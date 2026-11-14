@@ -482,13 +482,22 @@ identity provider and the portal link (the same link as the plain error and
 nothing. A passphrase or credential is entered only in the portal; the unlock
 prompt says so.
 
-**Which clients get it.** `client_supports_input_required`
-(`mcp/input_required.py`) reads the negotiated connection, not the client name.
-The protocol must be one with multi-round-trip results (`2026-07-28` or later),
-and the client must have declared form-mode elicitation; a URL-only declaration
-cannot show the form. Every other caller gets the plain error text unchanged:
-a client on an earlier protocol, a client that cannot elicit, and every client
-of a broker without `broker_state_key`.
+**Which clients get which prompt.** `prompt_route` (`mcp/input_required.py`)
+is the one place that decides, from the negotiated connection, not the client
+name:
+
+| Negotiated | Prompt |
+|---|---|
+| Protocol `2026-07-28` or later, form-mode elicitation declared | An `InputRequiredResult`, as this section describes; needs `broker_state_key` to seal `request_state` |
+| An earlier protocol, form-mode elicitation declared | A form-mode elicitation from the server within the same request, with the same message and the options `I've linked it — try again` and `Cancel`; after `I've linked it — try again` the call runs once more |
+| Anything else: no elicitation, URL-only elicitation, or protocol `2026-07-28` without `broker_state_key` | The plain error text, unchanged |
+
+A URL-only declaration cannot show the form; an empty `elicitation: {}` counts
+as form mode. A client on protocol `2026-07-28` that cannot elicit would repeat
+a call that returns only a state, with no user involved, so it gets the plain
+error. If the elicitation on an earlier protocol fails, the broker logs
+`mcp.portal_prompt_elicit_failed` at `warning` level with `exc_type` and returns
+the plain error. Both routes prompt at most once per call.
 
 **`request_state`.** The state is self-contained, so the retry can reach any
 replica. It is sealed twice:

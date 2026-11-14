@@ -238,12 +238,12 @@ the people who run the gateway at your site.
 | `The broker is in maintenance mode.`, sometimes followed by `Reason: <reason>` (HTTP 503) | Wait | Your facility has paused the gateway for maintenance. Try again later; the reason, when given, says why. |
 | An error naming a service and saying it failed or timed out | Wait | Try again later; if it continues, contact your facility. |
 
-A client on protocol `2026-07-28` that can ask you questions during a call
-shows the "not linked", "rejected" and "unlock required" cases as a prompt
-instead: the same portal link and a confirmation. Do what the portal asks, then
-confirm; the client calls the tool again. If you decline, or confirm without
-acting, the call ends with the error above. Other clients show the error text
-unchanged. See
+A client that can ask you questions during a call shows the "not linked",
+"rejected" and "unlock required" cases as a prompt instead: the same portal link
+and a confirmation. Do what the portal asks, then confirm (on older clients,
+choose "I've linked it — try again"); the call then runs again. If you decline,
+or confirm without acting, the call ends with the error above. Clients that
+cannot ask questions show the error text unchanged. See
 [Portal prompts](auth.md#portal-prompts-through-multi-round-trip-results).
 
 A tool you lack the permission for is not in your tool list at all; it does
