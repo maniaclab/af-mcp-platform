@@ -415,11 +415,11 @@ the metrics table and the tracing settings are on that page.
 
 **One audit record per call, at the point of decision.**
 `AuthorizationMiddleware` writes one structured record for every tool call,
-whatever the outcome (`success`, `denied`, `rate_limited`, `error`), including
-calls to the gateway's own `af_*` methods. It sits where authorization is
-decided, so it sees denied calls and knows the caller from the validated
-bearer and the directory, not from anything the client reports. The record
-carries the calling token's `token_id` (a PAT's public `lookup_id`, `null` for
+whatever the outcome (`success`, `denied`, `rate_limited`, `input_required`,
+`error`), including calls to the gateway's own `af_*` methods. It sits where
+authorization is decided, so it sees denied calls and knows the caller from the
+validated bearer and the directory, not from anything the client reports. The
+record carries the calling token's `token_id` (a PAT's public `lookup_id`, `null` for
 a JWT), so the calls of one leaked PAT can be found and that token revoked.
 `af_usage` is metered too, so each call to it appears in the usage it reports.
 
