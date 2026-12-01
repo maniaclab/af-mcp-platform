@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from af_mcp_broker.api import (
     admin,
     admin_tokens,
+    admin_usage,
     admin_users,
     catalog_tools,
     credentials,
@@ -74,3 +75,4 @@ router.include_router(usage.router, dependencies=_maintenance_gated)
 router.include_router(admin.router)
 router.include_router(admin_tokens.router)
 router.include_router(admin_users.router)
+router.include_router(admin_usage.router)
