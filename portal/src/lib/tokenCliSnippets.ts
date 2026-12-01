@@ -79,7 +79,7 @@ asyncio.run(main())`;
  * own copy button.
  *
  * This deliberately differs from docs/connecting-a-client.md's Claude Code
- * section, which reads the bearer from `$MCP_BEARER_TOKEN` (never a literal
+ * section, which reads the PAT from `$MCP_PAT` (never a literal
  * token) because that doc is meant to be copy-pasted broadly, well after the
  * token was minted. Here the token is only ever available in this dialog,
  * exactly once -- the convenience of one ready-to-run command outweighs the

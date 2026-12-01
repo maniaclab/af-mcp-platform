@@ -20,7 +20,7 @@ onMounted(async () => {
 });
 
 // Trailing slash matters: some MCP clients don't follow the redirect a bare
-// /mcp gets from Starlette's Mount (see docs/connecting-a-client.md).
+// /mcp gets from Starlette's Mount.
 const endpoint = computed(() => (origin.value === null ? null : `${origin.value}/mcp/`));
 
 const curlSnippet = computed(
