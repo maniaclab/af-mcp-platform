@@ -43,63 +43,58 @@ there is no ForwardAuth proxy in this path, or in front of the portal's
 HTML/static assets — the portal enforces its own client-side OIDC login —
 see [Portal auth](#portal-auth-oidc-public-client) below.
 
+```mermaid
+flowchart TD
+    user["ATLAS AF User"]
+    keycloak["AF Keycloak"]
+    broker["AF Credential Broker<br>(Identity subsystem)"]
+    credential["Credential subsystem"]
+    pathA["Path A: ATLAS IAM token<br>(for Rucio, PanDA, AMI)"]
+    pathC["Path C: x509/VOMS proxy<br>(for AMI, grid jobs, SRM, FTS)"]
+    backend["Backend MCP server"]
+    user -->|"(1) Login via AF portal / device flow"| keycloak
+    keycloak -->|"issues AF access token<br>(JWT, audience: mcp-gateway)"| broker
+    broker --> credential
+    credential --> pathA
+    credential --> pathC
+    pathA --> backend
+    pathC --> backend
 ```
-ATLAS AF User
-    │
-    │  (1) Login via AF portal / device flow
-    ▼
-AF Keycloak  ──────────────────────────────────────────────────────────────
-    │  issues AF access token (JWT, audience: mcp-gateway)
-    ▼
-AF Credential Broker  (Identity subsystem)
-    │  validates JWT signature + expiry + audience (broker is the sole
-    │  validator on this path — no ForwardAuth proxy in front of it)
-    │  resolves current groups and POSIX uid/gid/unixname from the
-    │  PrincipalDirectory (issue #144 steps 3/3b — NOT from groups/posix
-    │  claims; any such claims are ignored), then permissions from those
-    │  groups via policy.yaml
-    ▼
-Credential subsystem
-    │
-    ├── Path A: ATLAS IAM token (for Rucio, PanDA, AMI)
-    │       GET /realms/example/broker/atlas-oidc/token
-    │       (Keycloak's stored brokered token for the principal's linked
-    │        atlas-auth.cern.ch identity — this is the ONLY way to obtain
-    │        a token that atlas-auth.cern.ch will accept)
-    │
-    └── Path C: x509/VOMS proxy (for AMI, grid jobs, SRM, FTS)
-            Linked once at the portal (user passphrase). Minting goes
-            through voms-token-service, named by the x509
-            identity_providers entry's `service_url` (see the x509 row
-            below): the broker asks voms-token-service — the only
-            component that mounts user homes — to run voms-proxy-init
-            with the passphrase, then persists BOTH the proxy and the
-            Globus passphrase in Vault/OpenBao (the issue #112
-            custodianship decision). The stored passphrase enables
-            HANDS-FREE RENEWAL: an expired stored proxy is re-minted on
-            the user's behalf with no interaction. If that re-mint fails
-            on a bad passphrase (the user changed their Globus
-            password), the identity is unlinked and the portal prompts a
-            re-link.
 
-            An x509 backend (auth_type: x509) is called over /mcp with
-            an AF Broker Identity Token (aud = the backend) and redeems
-            the caller's proxy itself via
-            POST /v1/credentials/x509/redeem — issue #112's
-            "backend calls back" wire format. Redeem serves the
-            Vault-stored proxy, renewing it hands-free in the same
-            request when expired (failed renewals write outcome=error
-            audit records). The redeem response is the
-            ONE deliberate exception to "the PEM never leaves the broker":
-            scoped to authenticated backend targets, released once per
-            request over in-cluster TLS, audited as a distinct
-            x509_proxy_release event, and never persisted backend-side
-            (per-call temp file, deleted when the AMI call finishes).
-    │
-    ▼
-Backend MCP server  (receives the brokered credential in the Authorization
-                     header; x509 backends redeem their proxy server-side)
-```
+- **AF Credential Broker** validates JWT signature + expiry + audience (broker
+  is the sole validator on this path — no ForwardAuth proxy in front of it),
+  resolves current groups and POSIX uid/gid/unixname from the
+  PrincipalDirectory (issue #144 steps 3/3b — NOT from groups/posix claims; any
+  such claims are ignored), then permissions from those groups via
+  policy.yaml.
+- **Path A** calls `GET /realms/example/broker/atlas-oidc/token` (Keycloak's
+  stored brokered token for the principal's linked atlas-auth.cern.ch identity
+  — this is the ONLY way to obtain a token that atlas-auth.cern.ch will
+  accept).
+- **Path C** is linked once at the portal (user passphrase). Minting goes
+  through voms-token-service, named by the x509 identity_providers entry's
+  `service_url` (see the x509 row below): the broker asks voms-token-service —
+  the only component that mounts user homes — to run voms-proxy-init with the
+  passphrase, then persists BOTH the proxy and the Globus passphrase in
+  Vault/OpenBao (the issue #112 custodianship decision). The stored passphrase
+  enables HANDS-FREE RENEWAL: an expired stored proxy is re-minted on the
+  user's behalf with no interaction. If that re-mint fails on a bad passphrase
+  (the user changed their Globus password), the identity is unlinked and the
+  portal prompts a re-link.
+
+    An x509 backend (auth_type: x509) is called over /mcp with an AF Broker
+    Identity Token (aud = the backend) and redeems the caller's proxy itself via
+    `POST /v1/credentials/x509/redeem` — issue #112's "backend calls back" wire
+    format. Redeem serves the Vault-stored proxy, renewing it hands-free in the
+    same request when expired (failed renewals write outcome=error audit
+    records). The redeem response is the ONE deliberate exception to "the PEM
+    never leaves the broker": scoped to authenticated backend targets, released
+    once per request over in-cluster TLS, audited as a distinct
+    x509_proxy_release event, and never persisted backend-side (per-call temp
+    file, deleted when the AMI call finishes).
+
+- **Backend MCP server** receives the brokered credential in the Authorization
+  header; x509 backends redeem their proxy server-side.
 
 ### The x509 link / re-link UX
 
@@ -158,32 +153,30 @@ the `example` realm itself, the same way any other caller of the broker does
 (see [Full Auth Chain](#full-auth-chain) above). This is Phase B; Phase A
 (mcpHost's own direct Bearer validation for Claude Desktop) is in place.
 
+```mermaid
+flowchart TD
+    browser["Browser (portal SPA)"]
+    keycloak["AF Keycloak (example realm)"]
+    callback["GET /callback?code=...#amp;state=...<br>(portal/src/pages/callback.astro)"]
+    storage["sessionStorage<br>(portal/src/lib/auth.ts)"]
+    fetch["Every /v1/* and /mcp/* fetch<br>(portal/src/lib/api.ts)"]
+    broker["AF Credential Broker"]
+    browser -->|"(1) No valid session → redirect to Keycloak"| keycloak
+    keycloak -->|"(2) silent redirect back with code,<br>or the user signs in once"| callback
+    callback -->|"(3) Exchange code + PKCE verifier for tokens"| storage
+    storage -->|"access_token: aud=[#quot;mcp-gateway#quot;, ...],<br>refresh_token, id_token"| fetch
+    fetch -->|"Authorization: Bearer #lt;access_token#gt;"| broker
 ```
-Browser (portal SPA)
-    │
-    │  (1) No valid session → redirect to Keycloak
-    │      GET /realms/example/protocol/openid-connect/auth
-    │      ?client_id=mcp-portal&response_type=code
-    │      &code_challenge=<S256>&scope=openid profile email mcp-gateway
-    ▼
-AF Keycloak (example realm)
-    │  (2) Already has a Keycloak SSO session cookie from a previous login
-    │      to any client in this realm? → silent redirect back with `code`,
-    │      no interactive login. Otherwise: user signs in once.
-    ▼
-GET /callback?code=...&state=...     (portal/src/pages/callback.astro)
-    │  (3) Exchange code + PKCE verifier for tokens
-    │      POST /realms/example/protocol/openid-connect/token
-    ▼
-sessionStorage                        (portal/src/lib/auth.ts)
-    │  access_token: aud=["mcp-gateway", ...], refresh_token, id_token
-    ▼
-Every /v1/* and /mcp/* fetch          (portal/src/lib/api.ts)
-    │  Authorization: Bearer <access_token>
-    ▼
-AF Credential Broker  — validates the Bearer exactly like it validates
-                         Claude Desktop's or curl's; no special-casing.
-```
+
+1. The redirect to Keycloak is
+   `GET /realms/example/protocol/openid-connect/auth?client_id=mcp-portal&response_type=code&code_challenge=<S256>&scope=openid profile email mcp-gateway`.
+2. Already has a Keycloak SSO session cookie from a previous login to any
+   client in this realm? → silent redirect back with `code`, no interactive
+   login. Otherwise: user signs in once.
+3. The code exchange is `POST /realms/example/protocol/openid-connect/token`.
+
+The AF Credential Broker validates the Bearer exactly like it validates Claude
+Desktop's or curl's; no special-casing.
 
 Key points:
 

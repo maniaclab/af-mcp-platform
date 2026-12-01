@@ -21,28 +21,23 @@ The reference deployment is the [UChicago ATLAS Analysis Facility](https://af.uc
 
 ## Architecture at a glance
 
-```
-Claude / Gemini / any MCP client         Browser (portal SPA)
-        │  own Bearer (OIDC)                     │  own OIDC login (client-side)
-        ▼                                         ▼
-mcp.example.org                         mcp-portal.example.org
-(broker validates the                   (portal does its own OIDC;
- Bearer itself)                          /v1 + /mcp carry no gate)
-        │                                         │
-        └───────────────────┬─────────────────────┘
-                             ▼
-┌──────────────────────────────────────────────┐
-│  FastMCP Aggregator  +  AF Credential Broker │
-│  (FastAPI /v1 HTTP API)                      │
-│  • Identity  • AuthZ  • Credential  • Audit  │
-└──────────────────────────────────────────────┘
-        │
-        ├── rucio-mcp        (dataset / file catalog; ATLAS + ESCAPE)
-        ├── ami-mcp          (ATLAS metadata interface)
-        ├── condor-mcp       (HTCondor local cluster)
-        ├── jupyterlab-mcp   (JupyterLab server / notebook management)
-        ├── filesystem-mcp   (read-only AF filesystem access)
-        └── …                (Nth service — no code change)
+```mermaid
+flowchart TD
+    client["Claude / Gemini / any MCP client"]
+    browser["Browser (portal SPA)"]
+    mcphost["mcp.example.org<br>(broker validates the Bearer itself)"]
+    portalhost["mcp-portal.example.org<br>(portal does its own OIDC;<br>/v1 + /mcp carry no gate)"]
+    broker["FastMCP Aggregator + AF Credential Broker<br>(FastAPI /v1 HTTP API)<br>• Identity • AuthZ • Credential • Audit"]
+    client -->|"own Bearer (OIDC)"| mcphost
+    browser -->|"own OIDC login (client-side)"| portalhost
+    mcphost --> broker
+    portalhost --> broker
+    broker --> rucio["rucio-mcp<br>(dataset / file catalog; ATLAS + ESCAPE)"]
+    broker --> ami["ami-mcp<br>(ATLAS metadata interface)"]
+    broker --> condor["condor-mcp<br>(HTCondor local cluster)"]
+    broker --> jupyterlab["jupyterlab-mcp<br>(JupyterLab server / notebook management)"]
+    broker --> filesystem["filesystem-mcp<br>(read-only AF filesystem access)"]
+    broker --> more["…<br>(Nth service — no code change)"]
 ```
 
 See [Architecture](architecture.md) for the full breakdown of the four

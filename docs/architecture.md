@@ -11,47 +11,48 @@ to the LLM or requiring backends to implement their own auth plumbing.
 Two distinct client identities authenticate against the same Keycloak realm,
 then hit the broker the same way, but end up with different credential shapes:
 
-```
-mcp-portal              MCP-client identities
-(portal SPA;         (Claude Desktop, Claude Code, et al. — bootstrap a
- Code+PKCE)            broker-issued PAT instead; see docs/auth.md#mcp-
-                       oauth-discovery-pat-bootstrap-issue-140)
-     │                          │
-     ▼                          ▼
-AF Keycloak OIDC          Broker's own /v1/oauth/authorize,
-(operator-configured        which itself logs in against the
- realm) issues an            same Keycloak realm on the client's
- aud=mcp-gateway token       behalf, then mints a PAT (mcp_pat_…)
-     │                          │
-     └──────────┬───────────────┘
-                 ▼
-       Bearer sent directly by the client — a raw Keycloak JWT for
-       the portal, a broker-issued PAT for most MCP clients
+```mermaid
+flowchart TD
+    portal["mcp-portal<br>(portal SPA; Code+PKCE)"]
+    mcpclients["MCP-client identities<br>(Claude Desktop, Claude Code, et al. —<br>bootstrap a broker-issued PAT instead)"]
+    keycloak["AF Keycloak OIDC<br>(operator-configured realm) issues an aud=mcp-gateway token"]
+    oauth["Broker's own /v1/oauth/authorize, which itself logs in against the same Keycloak realm on the client's behalf, then mints a PAT (mcp_pat_…)"]
+    bearer["Bearer sent directly by the client — a raw Keycloak JWT for the portal, a broker-issued PAT for most MCP clients"]
+    portal --> keycloak
+    mcpclients --> oauth
+    keycloak --> bearer
+    oauth --> bearer
 ```
 
+For how MCP clients bootstrap that PAT, see
+[MCP OAuth discovery + PAT bootstrap (issue #140)](auth.md#mcp-oauth-discovery-pat-bootstrap-issue-140).
+
+```mermaid
+flowchart TD
+    client["LLM client / Portal SPA"]
+    aggregator["FastMCP Aggregator (mounted at /mcp)"]
+    identity["IdentityMiddleware"]
+    authz["EntitlementMiddleware (tools/list) /<br>AuthorizationMiddleware (tools/call)"]
+    factory["client_factory"]
+    backend["Backend MCP server<br>(rucio-mcp, ami-mcp, condor-mcp, …)"]
+    client -->|"Authorization: Bearer #lt;aud=mcp-gateway token#gt;"| aggregator
+    aggregator --> identity
+    identity --> authz
+    authz --> factory
+    factory --> backend
+    backend -.->|"result / error<br>(back up the chain)"| client
 ```
-LLM client / Portal SPA
-    │  Authorization: Bearer <aud=mcp-gateway token>
-    ▼
-FastMCP Aggregator (mounted at /mcp)
-    │  IdentityMiddleware — validates the Bearer itself, same
-    │  identity.get_principal() /v1 uses; no ForwardAuth proxy
-    │  in this path — see docs/auth.md
-    ▼
-    │  EntitlementMiddleware (tools/list) / AuthorizationMiddleware
-    │  (tools/call) — permission check in-process against the same
-    │  functions POST /v1/authorize calls; AuthorizationMiddleware
-    │  also writes the audit record for every call
-    ▼
-    │  client_factory — for auth_type="bearer" backends, mints the
-    │  caller's credential in-process via the same provider code
-    │  POST /v1/credential calls (rucio token, x509 proxy, IAM token, …)
-    ▼
-Backend MCP server  (rucio-mcp, ami-mcp, condor-mcp, …)
-    │  result / error
-    ▼  (back up the chain)
-LLM client / Portal SPA
-```
+
+- **IdentityMiddleware** validates the Bearer itself, same
+  `identity.get_principal()` /v1 uses; no ForwardAuth proxy in this path —
+  see [Authentication](auth.md).
+- **EntitlementMiddleware** (tools/list) / **AuthorizationMiddleware**
+  (tools/call): permission check in-process against the same functions
+  `POST /v1/authorize` calls; AuthorizationMiddleware also writes the audit
+  record for every call.
+- **client_factory**: for `auth_type="bearer"` backends, mints the caller's
+  credential in-process via the same provider code `POST /v1/credential` calls
+  (rucio token, x509 proxy, IAM token, …).
 
 No ForwardAuth proxy sits in front of any host or path — `ingress-portal.yaml`
 serves every portal page (public and authenticated alike) from a single `/`
