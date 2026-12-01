@@ -69,3 +69,20 @@ def test_image_puts_the_broker_environment_on_path() -> None:
     containerfile = _PIXI_TOML.with_name("Containerfile.broker").read_text()
 
     assert 'ENV PATH="/app/.pixi/envs/broker/bin:$PATH"' in containerfile
+
+
+def test_each_task_name_is_defined_in_one_feature(manifest: dict) -> None:
+    """Pixi resolves a task name defined in several features nondeterministically."""
+    features_by_task: dict[str, list[str]] = {}
+    for feature, spec in manifest.get("feature", {}).items():
+        for task in spec.get("tasks", {}):
+            features_by_task.setdefault(task, []).append(feature)
+    for task in manifest.get("tasks", {}):
+        features_by_task.setdefault(task, []).append("default")
+
+    duplicated = {
+        task: features
+        for task, features in features_by_task.items()
+        if len(features) > 1
+    }
+    assert duplicated == {}
