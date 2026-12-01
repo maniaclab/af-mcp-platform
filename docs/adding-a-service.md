@@ -778,16 +778,19 @@ library (its own repository and PyPI package).
 
 ### The chain
 
-```
-user (portal LINK, one-time passphrase entry)
-  → broker mints VOMS proxy via voms-token-service
-  → broker stores passphrase + proxy in Vault/OpenBao (VaultX509Store)
-LLM client → mcp.example.org /mcp
-  → aggregator mints AF Broker Identity Token (aud=ami) per call
-  → ami-mcp verifies it against the broker JWKS (af-credentials)
-  → ami-mcp redeems the proxy: POST /v1/credentials/x509/redeem
-      (expired? broker re-mints hands-free with the stored passphrase)
-  → ami-mcp runs the AMI call with the proxy, deletes it immediately
+```mermaid
+flowchart TD
+    user["user<br>(portal LINK, one-time passphrase entry)"]
+    mint["broker mints VOMS proxy<br>via voms-token-service"]
+    store["broker stores passphrase + proxy<br>in Vault/OpenBao (VaultX509Store)"]
+    user --> mint --> store
+    client["LLM client"]
+    mcp["mcp.example.org /mcp"]
+    token["aggregator mints AF Broker Identity Token<br>(aud=ami) per call"]
+    verify["ami-mcp verifies it against the broker JWKS<br>(af-credentials)"]
+    redeem["ami-mcp redeems the proxy:<br>POST /v1/credentials/x509/redeem<br>(expired? broker re-mints hands-free<br>with the stored passphrase)"]
+    run["ami-mcp runs the AMI call with the proxy,<br>deletes it immediately"]
+    client --> mcp --> token --> verify --> redeem --> run
 ```
 
 The broker never mounts user homes: minting happens in voms-token-service,
