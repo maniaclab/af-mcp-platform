@@ -1,8 +1,8 @@
 # Chart Values Reference
 
 Every value of the `af-mcp-platform` Helm chart: its key path, type, default,
-whether it must be set, and a one-line description. The full explanation of a
-value is the comment above it in
+whether it must be set, and the first sentence of its description. The full
+explanation of a value is the comment above it in
 [`values.yaml`](https://github.com/maniaclab/af-mcp-platform/blob/main/charts/af-mcp-platform/values.yaml).
 For the order in which to set them, see the
 [Deployment Runbook](deployment-runbook.md).
@@ -15,6 +15,10 @@ A test fails when it is stale.
 time. Values that are required only by a combination of other values (for
 example `broker.vault.kvRoot` once a Vault-backed store is selected) are
 explained in the Deployment Runbook.
+
+A value that is a list of objects lists each entry's fields as `key[].field`,
+and a map of objects as `key.<key>.field`. For those rows, "Required" means
+each entry must set the field.
 
 ## `global`
 
@@ -39,6 +43,7 @@ explained in the Deployment Runbook.
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
 | `imagePullSecrets` | array | `[]` | no | List of imagePullSecrets to add to all pods (name references only) |
+| `imagePullSecrets[].name` | string |  | no | Name of an existing image pull Secret in the release namespace. |
 
 ## `nameOverride`
 
@@ -71,18 +76,18 @@ explained in the Deployment Runbook.
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
 | `broker.replicaCount` | integer | `2` | no | Number of broker pods. More than one needs broker.sharedState (or sharedState.allowPerReplicaState) so the replicas agree on shared state. |
-| `broker.builtinServiceName` | string | `""` | no | Name of the builtin gateway service (issue #240) -- the entry the registry self-registers for the broker's own af_* methods (af_whoami, af_usage, ...), used as its catalog identity and its ... |
+| `broker.builtinServiceName` | string | `""` | no | Name of the builtin gateway service -- the entry the registry self-registers for the broker's own af_* methods (af_whoami, af_usage, ...), used as its catalog identity and its audit/usage `mcp_service` label. |
 | `broker.adminGroup` | string | `""` | no | Keycloak group whose members see and can use admin-only broker surfaces (the Admin portal page, the usage-for-other-users view, maintenance mode). |
-| `broker.accessGroups` | array | `[]` | no | Groups that gate the whole platform: a user holding ANY listed group (case insensitive, exact match -- a subgroup member must be listed explicitly, because the directory reports only direct ... |
+| `broker.accessGroups` | array | `[]` | no | Groups that gate the whole platform: a user holding ANY listed group (case insensitive, exact match -- a subgroup member must be listed explicitly, because the directory reports only direct memberships) may use the portal, /v1 and /mcp; everyone else gets a 403 naming these groups. |
 | `broker.admin.userDisplayName.attributes` | array | `[firstName, lastName]` | no | Keycloak user fields (e.g. firstName, lastName) or custom user attributes joined with spaces into the name the search shows and matches on. |
-| `broker.mcpStatelessHttp` | boolean | `true` | no | Whether the /mcp aggregator runs Streamable HTTP statelessly (issue #128). |
+| `broker.mcpStatelessHttp` | boolean | `true` | no | Whether the /mcp aggregator runs Streamable HTTP statelessly. |
 | `broker.resources.requests.cpu` | string | `"100m"` | no | CPU and memory requests and limits of the broker container. |
 | `broker.resources.requests.memory` | string | `"256Mi"` | no | CPU and memory requests and limits of the broker container. |
 | `broker.resources.limits.cpu` | string | `"2"` | no | CPU and memory requests and limits of the broker container. |
 | `broker.resources.limits.memory` | string | `"2Gi"` | no | CPU and memory requests and limits of the broker container. |
 | `broker.env` | object | `{}` | no | Extra environment variables merged into the broker container. |
 | `broker.oidc.audience` | string | `"mcp-gateway"` | no | Resource-server audience (`aud`) the broker requires in every token it validates. |
-| `broker.oidc.internalUrl` | string | `""` | no | Realm URL for the broker's server-to-server (back-channel) Keycloak calls — JWKS, token endpoint, Admin REST API, brokered-token fetch — independent of the top-level `oidc.issuer` used for `iss` ... |
+| `broker.oidc.internalUrl` | string | `""` | no | Realm URL for the broker's server-to-server (back-channel) Keycloak calls — JWKS, token endpoint, Admin REST API, brokered-token fetch — independent of the top-level `oidc.issuer` used for `iss` claim validation and browser-facing redirects. |
 | `broker.existingServiceTokenSecret` | string | `""` | no | Name of a pre-existing Secret providing the AF service token. |
 | `broker.tokenMint.clientId` | string | `""` | no | Client id of the confidential client. Not a secret -- a plain value, like portal.oidc.clientId above. |
 | `broker.tokenMint.existingClientSecretSecret` | string | `""` | no | Name of a pre-existing Secret providing the client secret. |
@@ -91,12 +96,29 @@ explained in the Deployment Runbook.
 | `broker.posixAttributes.uid` | string | `"uid"` | no | Keycloak user-profile attribute holding the POSIX uid. |
 | `broker.posixAttributes.gid` | string | `"gid"` | no | Keycloak user-profile attribute holding the POSIX gid. |
 | `broker.posixAttributes.unixname` | string | `"unixname"` | no | Keycloak user-profile attribute holding the POSIX unix account name. |
-| `broker.groupFullPath` | boolean | `false` | no | Whether the PAT path (KeycloakPrincipalDirectory) matches a Keycloak group by its full `path` (e.g. "/examplevo/users") instead of its bare `name` (e.g. "users") -- issue #148. |
+| `broker.groupFullPath` | boolean | `false` | no | Whether the PAT path (KeycloakPrincipalDirectory) matches a Keycloak group by its full `path` (e.g. "/examplevo/users") instead of its bare `name` (e.g. "users"). |
 | `broker.cimd.clientName` | string | `""` | no | Human-readable `client_name` published in the CIMD document; empty publishes none. |
-| `broker.publicOrigin` | string | `""` | no | Canonical origin (scheme + host, no trailing slash, e.g. "`https://mcp-portal.af.example.org`") for every externally-visible OAuth 2.1 URL the broker constructs itself: the redirect_uri sent to a ... |
-| `broker.identityProviders` | array | `[]` | no | Identity providers — one entry per identity provider the broker can link a user's account to, either Keycloak's stored-broker-token pattern (type: keycloak-brokered, e.g. a VO IAM) or the broker ... |
+| `broker.publicOrigin` | string | `""` | no | Canonical origin (scheme + host, no trailing slash, e.g. "`https://mcp-portal.af.example.org`") for every externally-visible OAuth 2.1 URL the broker constructs itself: the redirect_uri sent to a backend AS at authorize/callback time, and every redirect_uris entry in the CIMD document above. |
+| `broker.identityProviders` | array | `[]` | no | Identity providers — one entry per identity provider the broker can link a user's account to, either Keycloak's stored-broker-token pattern (type: keycloak-brokered, e.g. a VO IAM) or the broker acting as a direct OAuth 2.1 client (type: oauth21-direct, e.g. rucio-mcp). |
+| `broker.identityProviders[].type` | `keycloak-brokered`, `oauth21-direct`, `broker-issued`, `condor-token`, `krb5-token`, `x509`, `servicex-token` |  | yes | Kind of provider; it decides which of the other fields apply and which are required. |
+| `broker.identityProviders[].alias` | string |  | yes | The entry's id, also its id on `GET /v1/identities`; for `keycloak-brokered` it must equal the IdP alias in the Keycloak realm. |
+| `broker.identityProviders[].targets` | array |  | no | Names of the `aggregator.services` entries whose calls use the credential this entry supplies. |
+| `broker.identityProviders[].displayName` | string |  | no | Label of the identity on the portal's Identities page. |
+| `broker.identityProviders[].enables` | string |  | no | One line on the Identities page saying what linking this identity enables. |
+| `broker.identityProviders[].authorizationEndpoint` | string |  | when `type` is `"oauth21-direct"` | Authorization endpoint of the backend's OAuth 2.1 server (`oauth21-direct`). |
+| `broker.identityProviders[].tokenEndpoint` | string |  | when `type` is `"oauth21-direct"` | Token endpoint of the backend's OAuth 2.1 server (`oauth21-direct`). |
+| `broker.identityProviders[].revocationEndpoint` | string |  | no | RFC 7009 revocation endpoint (`oauth21-direct`); unset, unlinking deletes only the locally stored token. |
+| `broker.identityProviders[].issuer` | string |  | when `type` is `"oauth21-direct"` | Issuer of the backend's OAuth 2.1 server (`oauth21-direct`). |
+| `broker.identityProviders[].scope` | string |  | no | Scope the broker requests from the backend's OAuth 2.1 server (`oauth21-direct`); the broker's default is `openid profile email`. |
+| `broker.identityProviders[].clientId` | string |  | no | Client id the backend's OAuth 2.1 server registered the broker under (`oauth21-direct`); unset, the server identifies the broker by its CIMD URL. |
+| `broker.identityProviders[].existingClientSecretSecret` | string |  | no | Existing Secret whose `client-secret` key makes this `oauth21-direct` entry a confidential client; the chart does not create it. |
+| `broker.identityProviders[].serviceUrl` | string |  | when `type` is `"condor-token"` or when `type` is `"krb5-token"` or when `type` is `"x509"` or when `type` is `"servicex-token"` | Base URL of the token service the broker exchanges its identity token at (`condor-token`, `krb5-token`, `x509`, `servicex-token`); the broker appends the path. |
+| `broker.identityProviders[].audience` | string |  | no | The `aud` the token service verifies on the broker's identity token; the broker defaults it to the token service's own default. |
+| `broker.identityProviders[].voms` | string |  | when `type` is `"x509"` | VOMS attribute set (the experiment's VO name) forwarded on every proxy mint (`x509`). |
+| `broker.identityProviders[].valid` | string |  | no | Proxy validity as `HH:MM` forwarded on every proxy mint (`x509`); the broker's default is `192:00`. |
+| `broker.identityProviders[].externalLoginUrl` | string |  | no | Where the portal sends a user to get their ServiceX token (`servicex-token`); unset hides that link. |
 | `broker.identityToken.existingSigningKeySecret` | string | `""` | no | Name of a pre-existing Secret providing the RS256 private key PEM. |
-| `broker.identityToken.existingAdditionalPublicKeysSecret` | string | `""` | no | Optional pre-existing Secret of ADDITIONAL public key PEMs published in the JWKS alongside the active key, for rotation overlap: publish the successor key here before switching signing to it, and ... |
+| `broker.identityToken.existingAdditionalPublicKeysSecret` | string | `""` | no | Optional pre-existing Secret of ADDITIONAL public key PEMs published in the JWKS alongside the active key, for rotation overlap: publish the successor key here before switching signing to it, and keep the retiring key here until every token it signed has expired. |
 | `broker.identityToken.issuer` | string | `""` | no | `iss` claim minted into every token. Consumers verify it against the origin that serves the broker's JWKS, the MCP host. |
 | `broker.identityToken.ttlSeconds` | string / integer | `""` | no | Token TTL in seconds. Empty means the broker default (600). |
 | `broker.credmon.enabled` | boolean | `false` | no | Whether the broker syncs per-user credmon top tokens into the facility's credd. |
@@ -110,7 +132,7 @@ explained in the Deployment Runbook.
 | `broker.credmon.prometheusRule.enabled` | boolean | `false` | no | Alert when no replica has finished a sync for 2x the interval. |
 | `broker.credmon.prometheusRule.namespace` | string | `""` | no | Namespace for the PrometheusRule; defaults to the release namespace. |
 | `broker.credmon.prometheusRule.labels` | object | `{}` | no | Extra labels so your Prometheus' ruleSelector picks the rule up. |
-| `broker.vault.kvRoot` | string | `""` | no | Root path under oauth21.tokenStore.vault.kvMount from which the broker derives the KV-v2 prefix of every Vault-backed store: tokens, token-registry, principal-cache, maintenance-mode, x509, krb5, ... |
+| `broker.vault.kvRoot` | string | `""` | no | Root path under oauth21.tokenStore.vault.kvMount from which the broker derives the KV-v2 prefix of every Vault-backed store: tokens, token-registry, principal-cache, maintenance-mode, x509, krb5, servicex and credmon, each as {kvRoot}/<name>. |
 | `broker.oauth21.existingStateKeySecret` | string | `""` | no | Name of a pre-existing Secret providing the Fernet key (urlsafe- base64-encoded 32 bytes) that encrypts the OAuth 2.1 linking flow's `state` token. |
 | `broker.oauth21.stateIssuer` | string | `""` | no | `iss`/`aud` self-reference embedded in the state token. |
 | `broker.oauth21.tokenStore.backend` | `in_memory`, `in-memory`, `vault` | `"in-memory"` | no | Where OAuth 2.1 credentials are stored: "in-memory" or "vault". |
@@ -122,7 +144,7 @@ explained in the Deployment Runbook.
 | `broker.principalCache.backend` | `in_memory`, `in-memory`, `vault` | `"in-memory"` | no | Where the principal cache is stored: "in-memory" or "vault". |
 | `broker.metering.backend` | `in_process`, `in-process`, `inline` | `"in-process"` | no | Transport carrying success/error audit records from the tool-call hot path to the metering worker that measures and writes them (broker metering.py). |
 | `broker.usage.backend` | `in_memory`, `in-memory`, `postgres` | `"in-memory"` | no | Where usage records are stored: "in-memory" or "postgres". |
-| `broker.usage.batchMax` | integer | `100` | no | The metering worker buffers usage records and writes them to the store as one batch (one round trip, not one per tool call) once batchMax records are buffered or batchIntervalMs have passed since the ... |
+| `broker.usage.batchMax` | integer | `100` | no | The metering worker buffers usage records and writes them to the store as one batch (one round trip, not one per tool call) once batchMax records are buffered or batchIntervalMs have passed since the first one, whichever comes first, and on graceful shutdown. |
 | `broker.usage.batchIntervalMs` | integer | `1000` | no | Longest time in milliseconds a usage record waits in the buffer before its batch is written. |
 | `broker.usage.retentionDays` | integer | `365` | no | Days of raw usage rows kept in the events table (Postgres backend only). |
 | `broker.usage.rollupIntervalSeconds` | integer | `3600` | no | Seconds between attempts of the retention rollup job. |
@@ -147,7 +169,7 @@ explained in the Deployment Runbook.
 | `broker.otlp.headers.existingSecret.name` | string | `""` | no | Secret whose `key` holds the whole header string, rendered through secretKeyRef. |
 | `broker.otlp.headers.existingSecret.key` | string | `"headers"` | no | Secret whose `key` holds the whole header string, rendered through secretKeyRef. |
 | `broker.tracing.enabled` | boolean | `false` | no | OpenTelemetry trace EMISSION (broker tracing.py, observability roadmap PR D). |
-| `broker.tracing.sampleRatio` | string / number | `""` | no | Head sampling ratio in [0, 1]. When set, rendered as OTEL_TRACES_SAMPLER=parentbased_traceidratio with OTEL_TRACES_SAMPLER_ARG=<ratio>; empty means the SDK default (parentbased_always_on, i.e. every ... |
+| `broker.tracing.sampleRatio` | string / number | `""` | no | Head sampling ratio in [0, 1]. When set, rendered as OTEL_TRACES_SAMPLER=parentbased_traceidratio with OTEL_TRACES_SAMPLER_ARG=<ratio>; empty means the SDK default (parentbased_always_on, i.e. every trace -- equivalent to 1.0), fine at tool-call volumes. |
 | `broker.metrics.otlp.enabled` | boolean | `false` | no | OpenTelemetry aggregate METRICS emission over OTLP (broker otel_metrics.py): calls, errors, duration and result-size sums by service, method, action_type and outcome -- never per-user. |
 | `broker.usageEvents.otlp.enabled` | boolean | `false` | no | Per-call usage records emitted as OpenTelemetry LOG records over OTLP (broker usage/otel_events.py), beside the usage store above, which stays authoritative. |
 | `broker.usage.postgres.networkPolicy.podSelector` | object |  | no | The postgres pods for the broker's NetworkPolicy egress rule (rendered only when backend="postgres" and networkPolicy.enabled). |
@@ -166,6 +188,23 @@ explained in the Deployment Runbook.
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
 | `aggregator.services` | array | `[]` | yes | The backend MCP services the aggregator serves, one ServiceSpec object per service, passed verbatim into services.yaml. |
+| `aggregator.services[].name` | string |  | yes | The service's name: its registry key, catalog identity and audit label. |
+| `aggregator.services[].prefix` | string |  | no | Prefix of the service's tool names (`<prefix>_<tool>`); defaults to `name`. |
+| `aggregator.services[].url` | string |  | yes | URL of the backend's MCP endpoint. |
+| `aggregator.services[].transport` | `http` |  | no | Transport the broker speaks to the backend; only Streamable HTTP is supported. |
+| `aggregator.services[].required_permission` | string / object / null |  | no | Permission a caller needs to call the service's tools: a name, `__none__` for any authenticated user, a map from native tool name to permission, or unset to gate on the linked credential alone. |
+| `aggregator.services[].auth_type` | `bearer`, `x509`, `krb5`, `servicex`, `none` |  | no | Which credential the broker sends the backend; the broker's default is `bearer`. |
+| `aggregator.services[].audience` | string |  | no | The exact `aud` the backend validates the broker's identity token against; defaults to `name`. |
+| `aggregator.services[].description` | string |  | no | What the service does, shown in the portal catalog. |
+| `aggregator.services[].display_name` | string |  | no | Name of the service shown in the portal catalog. |
+| `aggregator.services[].apply_namespace` | boolean |  | no | Whether the broker exposes the service's tools as `<prefix>_<tool>`; defaults to true, set false only for a backend whose tools are already prefixed. |
+| `aggregator.services[].timeout_seconds` | number |  | no | Per-call read timeout in seconds; the broker's default is 30. |
+| `aggregator.services[].tools_cache_ttl` | number |  | no | Seconds the broker may serve the service's cached tool list; 0 disables the cache, the broker's default is 300. |
+| `aggregator.services[].trust_tier` | `user-tier`, `service-tier`, `infrastructure-tier` |  | no | The service's declared trust tier. |
+| `aggregator.services[].agent_policy` | string |  | no | Guidance on using the service that the broker gives the LLM agent; it is not an access-control boundary. |
+| `aggregator.services[].requires_posix` | boolean |  | no | Whether the broker puts the caller's uid, gid and unixname in the backend's identity token, and refuses a caller without them. |
+| `aggregator.services[].exclude_tools` | array |  | no | Native tool names the broker hides from `tools/list` and refuses on `tools/call`. |
+| `aggregator.services[].docs_url` | string |  | no | Absolute URL of the service's documentation, linked from its portal card. |
 
 ## `entitlements`
 
@@ -175,6 +214,10 @@ explained in the Deployment Runbook.
 | `entitlements.custom_permissions` | object | `{}` | no | Permissions your services.yaml `required_permission` uses that the broker doesn't ship, each with its action type (read \| state_change). |
 | `entitlements.target_action_types` | object | `{}` | no | Per-tool action_type overrides (read \| state_change). |
 | `entitlements.rate_limits` | array | `[]` | no | Per-principal call budgets. Each rule sets action_type (read \| state_change) and/or tool (fnmatch glob over the wire tool name), plus limit and window_seconds; every matching rule must pass. |
+| `entitlements.rate_limits[].action_type` | string |  | no | Action type the rule counts (`read` or `state_change`). |
+| `entitlements.rate_limits[].tool` | string |  | no | Glob (fnmatch) over the wire tool name the rule counts. |
+| `entitlements.rate_limits[].limit` | integer |  | yes | Calls a principal may make in each window. |
+| `entitlements.rate_limits[].window_seconds` | integer |  | yes | Length of the window in seconds. |
 
 ## `portal`
 
@@ -214,15 +257,24 @@ explained in the Deployment Runbook.
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
 | `networkPolicy.enabled` | boolean | `true` | no | Master switch. false renders no NetworkPolicy objects at all. |
-| `networkPolicy.ipFamilies` | array | `[IPv4, IPv6]` | no | Address families the pods use. Every ipBlock the chart renders (the public-internet rule) is emitted once per family listed, and `egress.external.exceptCidrs` are split by family automatically (an ... |
+| `networkPolicy.ipFamilies` | array | `[IPv4, IPv6]` | no | Address families the pods use. Every ipBlock the chart renders (the public-internet rule) is emitted once per family listed, and `egress.external.exceptCidrs` are split by family automatically (an IPv4 CIDR only on the IPv4 block, an IPv6 CIDR only on the IPv6 block). |
 | `networkPolicy.egress.generate` | boolean | `true` | no | Generate the egress rules from the URLs the broker connects to (see below). |
 | `networkPolicy.egress.endpoints` | object | `{}` | no | What a URL cannot say, per host (the host part of the URL, no scheme or port). |
-| `networkPolicy.egress.external.exceptCidrs` | array | `[]` | no | CIDRs the public rule must not reach, in addition to RFC-1918, IPv6 ULA (fc00::/7, which includes the pod range), link-local and the cloud metadata address (169.254.169.254/32), which are always ... |
-| `networkPolicy.egress.extraEgress` | array | `[]` | no | NetworkPolicy egress rules appended verbatim to the broker's policy, for destinations no URL in these values names (a public hostname with no URL, a node service such as an S3 NodePort or an XCache, ... |
+| `networkPolicy.egress.endpoints.<key>.targetPort` | integer |  | no | The pod's port, when the URL carries the Service's port and the two differ. |
+| `networkPolicy.egress.endpoints.<key>.podSelector` | object |  | no | Labels of the pods behind the host (the Service's own selector); `{}` selects every pod in the namespace. |
+| `networkPolicy.egress.endpoints.<key>.namespace` | string |  | no | Namespace whose pods serve a host that is not a `*.svc` name. |
+| `networkPolicy.egress.external.exceptCidrs` | array | `[]` | no | CIDRs the public rule must not reach, in addition to RFC-1918, IPv6 ULA (fc00::/7, which includes the pod range), link-local and the cloud metadata address (169.254.169.254/32), which are always excluded. |
+| `networkPolicy.egress.extraEgress` | array | `[]` | no | NetworkPolicy egress rules appended verbatim to the broker's policy, for destinations no URL in these values names (a public hostname with no URL, a node service such as an S3 NodePort or an XCache, a store reached by a Secret-held URL). |
 | `networkPolicy.ingress.broker.sources` | array | see `values.yaml` | no | Who may reach the broker pods (API and MCP on 8080, metrics on 9090). |
+| `networkPolicy.ingress.broker.sources[].namespaceSelector` | object |  | no | Label selector of the namespaces the traffic may come from; set it, `podSelector`, or both. |
+| `networkPolicy.ingress.broker.sources[].podSelector` | object |  | no | Label selector of the pods the traffic may come from; set it, `namespaceSelector`, or both. |
+| `networkPolicy.ingress.broker.sources[].ports` | array |  | yes | Pod ports these sources may reach. |
 | `networkPolicy.ingress.broker.jwks.generate` | boolean | `true` | no | The in-cluster clients that fetch the broker's /.well-known/jwks.json (the identity providers' token services and the backends that verify a broker-signed token) may reach the API port (8080). |
 | `networkPolicy.ingress.broker.extraIngress` | array | `[]` | no | NetworkPolicy ingress rules appended verbatim. |
 | `networkPolicy.ingress.portal.sources` | array | see `values.yaml` | no | Who may reach the portal pods (port 8081). |
+| `networkPolicy.ingress.portal.sources[].namespaceSelector` | object |  | no | Label selector of the namespaces the traffic may come from; set it, `podSelector`, or both. |
+| `networkPolicy.ingress.portal.sources[].podSelector` | object |  | no | Label selector of the pods the traffic may come from; set it, `namespaceSelector`, or both. |
+| `networkPolicy.ingress.portal.sources[].ports` | array |  | yes | Pod ports these sources may reach. |
 | `networkPolicy.ingress.portal.extraIngress` | array | `[]` | no | NetworkPolicy ingress rules appended verbatim. |
 
 ## `serviceMonitor`

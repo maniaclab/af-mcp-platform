@@ -5,7 +5,10 @@ The table is derived from the chart's own files so it cannot drift from them:
 
 * key path, default and description come from ``values.yaml`` (the description
   is the first sentence of the comment above the key);
-* type and required-ness come from ``values.schema.json``.
+* type and required-ness come from ``values.schema.json``;
+* a list or map whose entries are objects also gets one row per entry field
+  (``key[].field`` or ``key.<key>.field``), with type, required-ness and
+  description from the entry's schema.
 
 A key the schema lists but ``values.yaml`` omits also gets a row, with no
 default. ``broker/tests/unit/test_chart_values_reference.py`` fails when the
@@ -33,8 +36,8 @@ _HEADER = """\
 # Chart Values Reference
 
 Every value of the `af-mcp-platform` Helm chart: its key path, type, default,
-whether it must be set, and a one-line description. The full explanation of a
-value is the comment above it in
+whether it must be set, and the first sentence of its description. The full
+explanation of a value is the comment above it in
 [`values.yaml`](https://github.com/maniaclab/af-mcp-platform/blob/main/charts/af-mcp-platform/values.yaml).
 For the order in which to set them, see the
 [Deployment Runbook](deployment-runbook.md).
@@ -47,6 +50,10 @@ A test fails when it is stale.
 time. Values that are required only by a combination of other values (for
 example `broker.vault.kvRoot` once a Vault-backed store is selected) are
 explained in the Deployment Runbook.
+
+A value that is a list of objects lists each entry's fields as `key[].field`,
+and a map of objects as `key.<key>.field`. For those rows, "Required" means
+each entry must set the field.
 """
 
 _KEY_LINE = re.compile(r"^(?P<indent> *)(?P<key>[A-Za-z0-9_.\-]+):(?:\s|$)")
@@ -59,12 +66,15 @@ _SENTENCE_END = re.compile(r"(?<!e\.g)(?<!i\.e)\.(?:\s|$)")
 # docs link check would try to fetch placeholder hosts).
 _BARE_URL = re.compile(r"(?<![`\w])(\w+://[^\s`\"']*[^\s`\"'.,;:)])")
 _MIN_DESCRIPTION = 40
-_MAX_DESCRIPTION = 200
 _MAX_DEFAULT = 80
 
 
 def _description(lines: list[str]) -> str:
-    """The comment's first sentence, extended to the next while it is very short."""
+    """The comment's first sentence, extended to the next while it is very short.
+
+    The sentence is never cut: the table row is the whole of it, and the rest
+    of the comment stays in ``values.yaml``.
+    """
     text = re.sub(r"\s+", " ", " ".join(lines)).strip()
     sentence = ""
     while text and len(sentence) < _MIN_DESCRIPTION:
@@ -72,9 +82,12 @@ def _description(lines: list[str]) -> str:
         end = match.start() + 1 if match else len(text)
         sentence = f"{sentence} {text[:end]}".strip()
         text = text[end:].strip()
-    if len(sentence) > _MAX_DESCRIPTION:
-        sentence = sentence[:_MAX_DESCRIPTION].rsplit(" ", 1)[0] + " ..."
-    return _BARE_URL.sub(r"`\1`", sentence.rstrip(":")).replace("|", r"\|")
+    return _cell_text(sentence.rstrip(":"))
+
+
+def _cell_text(text: str) -> str:
+    """*text* made safe for a table cell: bare URLs as code, pipes escaped."""
+    return _BARE_URL.sub(r"`\1`", text).replace("|", r"\|")
 
 
 def _comment_text(line: str) -> str:
@@ -234,12 +247,65 @@ def _required_paths(schema: dict[str, Any]) -> tuple[set[str], dict[str, str]]:
             )
             for key in then_required:
                 if described:
-                    conditional[join(key)] = f"when {described}"
+                    # A key several clauses require is required under each.
+                    previous = conditional.get(join(key))
+                    condition = f"when {described}"
+                    conditional[join(key)] = (
+                        f"{previous} or {condition}" if previous else condition
+                    )
         for key, child in node.get("properties", {}).items():
             walk(child, join(key), chain_required and key in required)
 
     walk(schema, "", chain_required=True)
     return always, conditional
+
+
+def _required_cell(path: str, always: set[str], conditional: dict[str, str]) -> str:
+    if path in always:
+        return "yes"
+    return conditional.get(path, "no")
+
+
+def _row_line(cells: list[str]) -> str:
+    return "| " + " | ".join(cells) + " |"
+
+
+def _entry_schema(node: dict[str, Any] | None) -> tuple[str, dict[str, Any]] | None:
+    """The schema of each entry of a list or map of objects, and the path segment naming an entry."""
+    if node is None:
+        return None
+    items = node.get("items")
+    if isinstance(items, dict) and items.get("properties"):
+        return "[]", items
+    extra = node.get("additionalProperties")
+    if isinstance(extra, dict) and extra.get("properties"):
+        return ".<key>", extra
+    return None
+
+
+def _entry_field_rows(path: str, node: dict[str, Any] | None) -> list[str]:
+    """One row per field of the entries of the list or map value at *path*.
+
+    Entries have no defaults, so the Default cell is empty; the description is
+    the field's ``description`` in the entry schema.
+    """
+    entry = _entry_schema(node)
+    if entry is None:
+        return []
+    segment, schema = entry
+    always, conditional = _required_paths(schema)
+    return [
+        _row_line(
+            [
+                f"`{path}{segment}.{field}`",
+                _type_cell(child, None),
+                "",
+                _required_cell(field, always, conditional),
+                _cell_text(child.get("description", "")),
+            ]
+        )
+        for field, child in schema["properties"].items()
+    ]
 
 
 def render_reference(values_path: Path, schema_path: Path) -> str:
@@ -262,23 +328,20 @@ def render_reference(values_path: Path, schema_path: Path) -> str:
     for path in [*defaults, *schema_only]:
         has_default = path in defaults
         default = defaults.get(path)
-        if path in always:
-            required = "yes"
-        else:
-            required = conditional.get(path, "no")
-        rows.setdefault(path.split(".")[0], []).append(
-            "| "
-            + " | ".join(
+        node = _schema_node(schema, path)
+        group_rows = rows.setdefault(path.split(".")[0], [])
+        group_rows.append(
+            _row_line(
                 [
                     f"`{path}`",
-                    _type_cell(_schema_node(schema, path), default),
+                    _type_cell(node, default),
                     _default_cell(default) if has_default else "",
-                    required,
+                    _required_cell(path, always, conditional),
                     _described(described, path),
                 ]
             )
-            + " |"
         )
+        group_rows += _entry_field_rows(path, node)
 
     sections = [_HEADER]
     for group, group_rows in rows.items():
