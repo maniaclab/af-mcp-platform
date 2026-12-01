@@ -41,11 +41,11 @@ Default primary personas per document:
 | `docs/overview.md`                                                                                                                    | `stakeholder.md`                 |
 | `docs/connecting-a-client.md`                                                                                                         | `af-user.md`                     |
 | `docs/deployment-runbook.md`, `docs/values-reference.md`, `docs/admin.md`, `docs/observability.md`                                    | `operator.md`                    |
-| `docs/credmon.md`, `docs/rucio-per-site-setup.md`, `docs/x509-deployment-notes.md`, `docs/mlflow.md`                                  | `operator.md`                    |
+| `docs/credmon.md`, `docs/identity-providers.md`                                                                                       | `operator.md`                    |
 | `docs/adding-a-service.md`                                                                                                            | `operator.md`, `mcp-developer.md` |
 | `docs/architecture.md`, `docs/auth.md`                                                                                                | `operator.md`, `mcp-developer.md` |
 | `docs/mcp-design.md`, `docs/ecosystem.md`                                                                                             | `mcp-developer.md`               |
-| `docs/local-development.md`, `docs/testing.md`, `docs/portal-styling.md`, `docs/phase1-acceptance-checklist.md`, `docs/agentgateway-spike.md` | `contributor.md`                 |
+| `docs/local-development.md`, `docs/testing.md`, `docs/portal-styling.md`, `docs/internals.md`                                         | `contributor.md`                 |
 
 The run's scoping notes override this table when Giordon says so; the panel
 fixes the primaries at its first round from this section and those notes.
@@ -118,8 +118,8 @@ never a document's own earlier text. Specific checks:
   against it with the `atlas-af` gateway tools (`af_whoami`,
   `af_list_mcp_servers`, `af_search_tools`) when the session has them, and are
   otherwise marked as unverified in the run report.
-- Figures about adoption, users, or impact (for `docs/overview.md` and the
-  README) come from a source Giordon supplies or a cited public page; a run
+- The documents carry no figures about adoption, users, or call volume (see
+  `.claude/rules/docs-voice.md`); a draft that adds one is reverted, and a run
   never estimates them.
 
 ## Status dimension
@@ -162,9 +162,8 @@ suggested cross-document move, and every claim left unverified.
   expired one; use an obvious placeholder.
 - Reclassification — changing a section's declared quadrant while keeping its
   content — is a scoping decision made by Giordon, never a review-round outcome.
-- Some documents began as notes from earlier AI-assisted sessions (for example
-  `docs/agentgateway-spike.md` and `docs/phase1-acceptance-checklist.md`) and
-  may describe experiments, plans, or states that no longer hold. A run checks
+- Some documents began as notes from earlier AI-assisted sessions and may
+  describe experiments, plans, or states that no longer hold. A run checks
   such a document against the working tree before revising it; sections that
   describe something that no longer exists are removed. When a whole document
   has no current reader, the run reports it to Giordon as a suggested deletion

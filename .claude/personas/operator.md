@@ -16,8 +16,7 @@ prerequisite costs you an outage.
 
 **Scope.** `docs/deployment-runbook.md`, `docs/values-reference.md`,
 `docs/admin.md`, `docs/observability.md`, `docs/adding-a-service.md`,
-`docs/credmon.md`, `docs/rucio-per-site-setup.md`,
-`docs/x509-deployment-notes.md`, `docs/mlflow.md`, `docs/architecture.md`,
+`docs/credmon.md`, `docs/identity-providers.md`, `docs/architecture.md`,
 `docs/auth.md`, and the operator sections of `README.md` and `docs/index.md`.
 You read them alongside `charts/af-mcp-platform/values.yaml`,
 `values.schema.json`, `examples/example-values.yaml`, and the broker's

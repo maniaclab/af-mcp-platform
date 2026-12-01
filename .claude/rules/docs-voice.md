@@ -31,8 +31,12 @@ prose, not to code, manifests, or commit messages.
 - Prefer the shortest text at equal clarity, never below what an unambiguous
   reading needs.
 - `docs/overview.md` is written for readers without a computing background:
-  outcomes and reasons before mechanisms, no configuration or code, and every
-  claim about scale or impact attributed to its source.
+  outcomes and reasons before mechanisms, no configuration or code.
+- `docs/overview.md` stays true without dated upkeep: no user counts, call
+  counts, registered-user totals, adoption percentages, or other point-in-time
+  figures. Describe who the platform serves and what it enables in qualitative
+  terms; a figure someone needs for a specific report comes from the usage
+  data at that time, not from the page.
 
 ## Conventions
 
