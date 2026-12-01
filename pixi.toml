@@ -99,9 +99,9 @@ design-preview = { cmd = "node scripts/design-preview.mjs", cwd = "portal", depe
 astro-check = { cmd = "npm run check", cwd = "portal", depends-on = ["install"], description = "Run `astro check` and `vue-tsc --noEmit` (types + template diagnostics for .astro and .vue)" }
 format = { cmd = "npx prettier --write .", cwd = "portal", depends-on = ["install"], description = "Auto-format portal source" }
 format-check = { cmd = "npx prettier --check .", cwd = "portal", depends-on = ["install"], description = "Verify portal source is prettier-formatted (CI-safe)" }
-lint = { cmd = "npx eslint .", cwd = "portal", depends-on = ["install"], description = "Lint portal source with eslint-plugin-astro" }
-test = { cmd = "npx vitest run", cwd = "portal", depends-on = ["install"], description = "Run portal vitest suite" }
-check = { depends-on = ["format-check", "lint", "astro-check", "test"], description = "Full portal CI check: format + lint + astro check + tests" }
+portal-lint = { cmd = "npx eslint .", cwd = "portal", depends-on = ["install"], description = "Lint portal source with eslint-plugin-astro" }
+portal-test = { cmd = "npx vitest run", cwd = "portal", depends-on = ["install"], description = "Run portal vitest suite" }
+portal-check = { depends-on = ["format-check", "portal-lint", "astro-check", "portal-test"], description = "Full portal CI check: format + lint + astro check + tests" }
 
 # Each task name must be defined in exactly one feature: pixi resolves
 # duplicate names across features nondeterministically.

@@ -428,8 +428,8 @@ is resolved where it is declared and would otherwise stay on the `<html>` accent
 ## Running the checks and the preview
 
 ```bash
-pixi run -e portal test            # vitest, including both tests above
-pixi run -e portal check           # format + lint + astro check + tests
+pixi run -e portal portal-test     # vitest, including both tests above
+pixi run -e portal portal-check    # format + lint + astro check + tests
 pixi run -e portal design-preview  # build, then serve every page with example data
 ```
 

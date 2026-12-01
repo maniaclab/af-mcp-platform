@@ -161,7 +161,7 @@ pixi run -e portal dev
 ```bash
 pixi run -e dev test          # broker unit tests
 pixi run test-spikes          # spike validation tests
-pixi run -e portal test       # portal vitest suite
+pixi run -e portal portal-test # portal vitest suite
 ```
 
 ### Lint / format

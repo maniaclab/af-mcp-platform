@@ -88,7 +88,7 @@ jobs:
       # Runs prettier --check, eslint, astro check, and vitest — the same
       # aggregate command a developer runs locally before a PR.
       - name: Portal check (format + lint + astro check + tests)
-        run: pixi run -e portal check
+        run: pixi run -e portal portal-check
 
       - name: Build portal
         run: pixi run -e portal build

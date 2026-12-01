@@ -267,11 +267,11 @@ pixi run -e dev lint-all     # everything CI's lint job runs
 Portal (Astro + Vue + Tailwind):
 
 ```bash
-pixi run -e portal test         # vitest
+pixi run -e portal portal-test  # vitest
 pixi run -e portal astro-check  # astro check (types + templates)
-pixi run -e portal lint         # eslint
+pixi run -e portal portal-lint  # eslint
 pixi run -e portal format-check # prettier --check
-pixi run -e portal check        # the aggregate CI runs
+pixi run -e portal portal-check # the aggregate CI runs
 ```
 
 ## Previewing every page with example data (design review)
