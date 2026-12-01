@@ -19,12 +19,12 @@ operators run into. A few common questions, and where to read the answer:
 | If you're wondering... | Read |
 |---|---|
 | How does a browser or CLI get its first token at all? | [Portal auth (OIDC public client)](#portal-auth-oidc-public-client) |
-| Does `mcp-gateway`'s audience decide who's allowed to do what, or just who's talking to the broker at all? | [`mcp-gateway`/`mcp-gateway-b`: audience is population, not permission](deployment-runbook.md#mcp-gatewaymcp-gateway-b-audience-is-population-not-permission) |
+| Does `mcp-gateway`'s audience decide who's allowed to do what, or just who's talking to the broker at all? | [The audience decides who reaches the broker, not what they may do](deployment-runbook.md#the-audience-decides-who-reaches-the-broker-not-what-they-may-do) |
 | Why did `read-token`/`broker` appear or vanish from someone's token when their group membership changed? | [Client scope Scope tab: a filter, not a grant](deployment-runbook.md#client-scope-scope-tab-a-filter-not-a-grant) |
 | How does an MCP client (Claude Desktop, Claude Code) get a credential without a human visiting the portal? | [MCP OAuth discovery + PAT bootstrap](#mcp-oauth-discovery-pat-bootstrap-issue-140) |
 | Why can't a leaked PAT just mint itself a replacement? | [Where PATs are accepted — and where they deliberately are not](#where-pats-are-accepted-and-where-they-deliberately-are-not) |
 | Why doesn't removing someone from a Keycloak group take effect instantly everywhere? | [Authorization is an attribute of the principal, not the token](#authorization-is-an-attribute-of-the-principal-not-the-token) |
-| Which Keycloak clients/roles/scopes do I need to create, and why so many? | [Keycloak operator setup reference](deployment-runbook.md#keycloak-operator-setup-reference) |
+| Which Keycloak clients/roles/scopes do I need to create, and why so many? | [Deployment Runbook: 2. Keycloak](deployment-runbook.md#2-keycloak) |
 | Why does Rucio/PanDA/AMI reject a token the broker minted? | [Critical Note: Keycloak Token Exchange Limitations](#critical-note-keycloak-token-exchange-limitations) |
 
 The rest of this document reads narrative-first — what happens when someone uses the system —

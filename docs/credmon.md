@@ -104,7 +104,7 @@ condor_token_create -identity af-mcp-storer@<UID_DOMAIN> -authz WRITE -lifetime 
   pool's `UID_DOMAIN`.
 
 The Vault paths and policy grants the credmon sync needs are in
-[Deployment Runbook: Credmon paths + policy](deployment-runbook.md#credmon-paths-policy).
+[Deployment Runbook: Narrower policies per store](deployment-runbook.md#narrower-policies-per-store).
 
 ## Access point prerequisites
 

@@ -6,12 +6,13 @@ its grant under. Until a record is rewritten, the fail-closed guard in
 as deny-all (never as unrestricted -- see that guard's docstring), so the
 deploy -> migrate window denies scoped PATs rather than widening them. Run
 this once per deployment, inside a broker pod (which already carries the
-Vault env), e.g.:
+Vault env). The image does not contain ``scripts/``, so pipe this file in
+from a checkout at the deployed release's tag, e.g.:
 
-    kubectl exec deploy/af-mcp-platform-broker -- \
-        python /app/scripts/migrate-pat-capability-grant.py            # dry run
-    kubectl exec deploy/af-mcp-platform-broker -- \
-        python /app/scripts/migrate-pat-capability-grant.py --apply
+    kubectl exec -i -n af-mcp deploy/af-mcp-af-mcp-platform-broker -- \
+        python - < scripts/migrate-pat-capability-grant.py            # dry run
+    kubectl exec -i -n af-mcp deploy/af-mcp-af-mcp-platform-broker -- \
+        python - --apply < scripts/migrate-pat-capability-grant.py
 
 Builds ``Settings`` from the environment and drives the broker's own
 ``VaultKV`` transport (same construction as ``token_sweep.py``) -- never raw
