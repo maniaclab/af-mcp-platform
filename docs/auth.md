@@ -109,6 +109,50 @@ Backend MCP server  (receives the brokered credential in the Authorization
                      header; x509 backends redeem their proxy server-side)
 ```
 
+### The x509 link / re-link UX
+
+- **Link (once)**: the user enters their Globus passphrase at the portal
+  (`POST /v1/x509/proxy`, the unlock endpoint). The broker
+  mints via the service and stores passphrase + proxy in Vault. A bad
+  passphrase is a 400 (and burns the unlock rate-limit budget);
+  a service outage is a 502 (and does not). The request body carries no VO
+  or lifetime: the broker mints with the `voms` and `valid` of the x509
+  identity provider entry.
+- **Hands-free renewal**: any consumer hitting an expired stored proxy —
+  `issue()` on the `/v1` surface, or the redeem endpoint mid-tool-call —
+  triggers a re-mint with the stored passphrase; the user does nothing.
+- **Re-link**: if a hands-free re-mint fails on a bad passphrase (the user
+  changed their Globus password), the record is deleted (unlink) and the
+  user is prompted — redeem answers 404 "re-link at the AF portal",
+  `is_linked()` flips to false. Entering the new passphrase at the portal
+  re-links.
+- **Revoke** (`DELETE /v1/x509/proxy`): clears the stored proxy but keeps
+  the link — the next issue renews hands-free. Unlinking is only ever the
+  bad-passphrase path above (or a future portal unlink action).
+- **Portal visibility**: each x509 `identity_providers` entry is an
+  ordinary row on `GET /v1/identities` (its `alias` matching the
+  `credential_provider` alias `/v1/catalog` reports for its targets):
+  `linked` from `X509Provider.is_linked()` (the Vault link record),
+  `link_mechanism: "passphrase"`
+  (no `link_url` — linking is the in-portal passphrase form, not a
+  redirect), and `proxy_expires_at` from the Vault-stored proxy. The
+  Identities page renders it as its own card whose Link/Re-link action
+  POSTs to `/v1/x509/proxy`, surfacing the 400/429/502 taxonomy above
+  inline.
+
+
+### Where each x509 piece lives
+
+| | Where |
+| --- | --- |
+| Mint | HTTP call to voms-token-service (only IT mounts homes) |
+| Proxy storage | Vault KV-v2, shared across replicas and restarts |
+| Passphrase | persisted in Vault (the issue maniaclab/af-mcp-platform#112 custodianship decision) for hands-free renewal, unless the user declines at link time |
+| Expiry | renewed hands-free; user only re-enters on a changed Globus password |
+| Credential kind | `x509_proxy_redeem` (no local file; backends redeem the PEM) |
+| Broker POSIX/NFS needs | none (POSIX identity is captured at link time and asserted to the service) |
+
+
 ---
 
 ## Identity provider types
@@ -135,10 +179,10 @@ OIDC identity provider Keycloak already understands — this is the path for
 ATLAS IAM (`atlas-oidc`). Use `oauth21-direct` when the backend is an OAuth
 2.1 authorization server in its own right and cannot be made to look like an
 OIDC IdP to Keycloak — this is the path for rucio-mcp. See
-[Rucio: Per-Site Setup](rucio-per-site-setup.md) for the concrete, deployed
+[Worked example: one rucio-mcp per site](adding-a-service.md#worked-example-one-rucio-mcp-per-site) for the concrete, deployed
 `oauth21-direct` configuration rucio-mcp uses, one entry per Rucio site.
 Use `x509` for backends whose real credential is a VOMS proxy (ami-mcp) —
-see [x509 deployment notes](x509-deployment-notes.md) for the deployed
+see [Worked example: an x509 backend](adding-a-service.md#worked-example-an-x509-backend-ami-mcp) for the deployed
 configuration.
 
 A fourth `identity_providers` type, `broker-issued`, is deliberately **not**

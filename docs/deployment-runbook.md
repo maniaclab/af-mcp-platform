@@ -133,6 +133,22 @@ broker:
 
 Changing `kvRoot` on a running release orphans the records stored under the old root.
 
+### x509 paths + policy
+
+One KV-v2 record per subject at
+`{VAULT_KV_MOUNT}/data/{VAULT_KV_ROOT}/x509/{subject}/x509` holding the
+Globus passphrase, the POSIX identity captured at link time, and the current
+proxy PEM with its expiry. The broker's Vault policy needs, on
+`{VAULT_KV_ROOT}/x509/*`: `create`+`update` on `data/` (CAS writes),
+`read` on `data/`, and `delete` on `metadata/` (unlink destroys all
+versions). The `x509` suffix is distinct from the other stores' suffixes
+(`tokens`, `token-registry`, `principal-cache`, `maintenance-mode`, `krb5`,
+`servicex`, `credmon`), all derived from the one root, so the stores never
+collide. It holds the platform's most sensitive material — scope the policy
+to exactly this prefix, nothing broader. The chart renders the root from
+`broker.vault.kvRoot`. Two releases sharing one KV mount must set distinct
+roots.
+
 ## 4. Postgres (optional)
 
 Needed for a durable usage store (`broker.usage.backend: postgres`) and, optionally, maintenance mode. With `in-memory` usage data is lost on restart and not shared between replicas.

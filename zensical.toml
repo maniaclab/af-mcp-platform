@@ -23,26 +23,35 @@ Copyright &copy; 2026 The AF MCP Platform authors
 """
 
 # Explicit nav — the docs/ tree is flat, so we spell it out here rather than
-# rely on filesystem-order discovery.
+# rely on filesystem-order discovery. Sections group pages by audience.
 nav = [
-  { "Home" = "index.md" },
-  { "Architecture" = "architecture.md" },
-  { "Authentication" = "auth.md" },
-  { "Ecosystem" = "ecosystem.md" },
-  { "Adding a Service" = "adding-a-service.md" },
-  { "Deployment Runbook" = "deployment-runbook.md" },
-  { "Testing" = "testing.md" },
-  { "Chart Values Reference" = "values-reference.md" },
-  { "Admin Capabilities" = "admin.md" },
-  { "MCP Design Guide" = "mcp-design.md" },
-  { "Rucio: Per-Site Setup" = "rucio-per-site-setup.md" },
-  { "HTCondor Credmon" = "credmon.md" },
-  { "Connecting a Client" = "connecting-a-client.md" },
-  { "Observability" = "observability.md" },
-  { "MLflow" = "mlflow.md" },
-  { "Portal Styling" = "portal-styling.md" },
-  { "Phase 1 Acceptance Checklist" = "phase1-acceptance-checklist.md" },
-  { "agentgateway Spike" = "agentgateway-spike.md" },
+  { "About" = [
+    { "Home" = "index.md" },
+  ] },
+  { "Using the platform" = [
+    { "Connecting a Client" = "connecting-a-client.md" },
+  ] },
+  { "Deploying and operating" = [
+    { "Deployment Runbook" = "deployment-runbook.md" },
+    { "Adding a Service" = "adding-a-service.md" },
+    { "Admin Capabilities" = "admin.md" },
+    { "HTCondor Credmon" = "credmon.md" },
+    { "Observability" = "observability.md" },
+    { "Chart Values Reference" = "values-reference.md" },
+  ] },
+  { "How it works" = [
+    { "Architecture" = "architecture.md" },
+    { "Authentication" = "auth.md" },
+  ] },
+  { "Building MCP servers" = [
+    { "MCP Design Guide" = "mcp-design.md" },
+    { "Ecosystem" = "ecosystem.md" },
+  ] },
+  { "Contributing" = [
+    { "Local Development" = "local-development.md" },
+    { "Testing" = "testing.md" },
+    { "Portal Styling" = "portal-styling.md" },
+  ] },
 ]
 
 # ----------------------------------------------------------------------------

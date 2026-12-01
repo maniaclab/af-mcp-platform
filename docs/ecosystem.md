@@ -37,7 +37,7 @@ mechanism — see that section for the general native-backend pattern.
 - **[voms-token-service](https://github.com/maniaclab/voms-token-service)** —
   mints x509/VOMS proxies for users who complete the broker's OIDC login,
   via an `x509` identity-provider entry with `serviceUrl` set (see
-  [x509 deployment notes](x509-deployment-notes.md)).
+  [Worked example: an x509 backend](adding-a-service.md#worked-example-an-x509-backend-ami-mcp)).
 - **[af-credentials](https://github.com/maniaclab/af-credentials)** — the
   library an x509-backed MCP server (like ami-mcp) uses to redeem a proxy
   from the broker at call time via `POST /v1/credentials/x509/redeem`,
@@ -53,7 +53,7 @@ the ones registered in the reference deployment today:
 - **[rucio-mcp](https://github.com/kratsg/rucio-mcp)** — ATLAS distributed
   data management: dataset/file/replica lookup, via the `oauth21-direct`
   identity-provider type (see
-  [Rucio: Per-Site Setup](rucio-per-site-setup.md)).
+  [Worked example: one rucio-mcp per site](adding-a-service.md#worked-example-one-rucio-mcp-per-site)).
 - **[ami-mcp](https://github.com/kratsg/ami-mcp)** — ATLAS Metadata
   Interface: dataset provenance and physics metadata, via an x509/VOMS
   proxy redeemed through af-credentials above.

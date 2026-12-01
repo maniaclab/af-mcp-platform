@@ -837,6 +837,38 @@ error-level lines sees a `/v1` outage; a 4xx (authentication, validation,
 rate limit, conflict) logs at `info`, because it is the caller's request being
 refused as designed, not a broker failure.
 
+## Why the broker meters usage itself
+
+The question of using [MLflow](https://mlflow.org/) as the metering system came up in an alignment
+review in 2026, and the decision was that it would not be. The broker meters
+usage on its own, for these reasons:
+
+- **The audit log is authoritative.** Each tool invocation produces one
+  structured audit record with identity attached, written at the point where
+  authorization is decided. The usage store, `GET /v1/usage`, the `af_usage`
+  method and the portal usage page are all derived from those records and are
+  best-effort ([Observability](observability.md)).
+- **The broker sits at the trust boundary.** It sees every call, including
+  denied and rate-limited ones, and it knows the caller's identity from the
+  validated token and the directory, not from anything the client reports.
+  Telemetry sent by an agent-side library is client-reported, so it can be
+  missing, partial or wrong. It is useful, but it cannot be the record of what
+  a user was allowed to do.
+- **What is measured differs.** The broker measures the size of each tool
+  result (per content type: text, images, …) and a token estimate of it (`result_bytes`, `result_tokens_est`, `result_content`).
+  It cannot see the user's prompts or model output, so it does not report LLM
+  spend. An agent-side tracer sees the model calls but not the broker's
+  authorization decisions.
+- **Dependency direction.** The audit and usage path works with no tracking
+  server deployed. MLflow's OTLP trace ingest requires the server to run with
+  a SQL-based backend store
+  ([ingest docs](https://mlflow.org/docs/latest/genai/tracing/opentelemetry/ingest/)),
+  so making MLflow the record would tie each tool-call record to an external
+  service's availability.
+
+MLflow is therefore a place to *view* broker traces next to agent-side traces,
+not a place the broker's records live.
+
 ## Why `subject` and `request_id`
 
 One name per concept across logs, audit records, usage rows and `/v1` bodies,
