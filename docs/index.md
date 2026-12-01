@@ -53,6 +53,12 @@ broker subsystems and the `/v1` contract, and
 
 The pages are grouped by who reads them.
 
+**About the platform.** You need to describe this work to others, without
+technical detail.
+
+- [Overview](overview.md) — what the platform is, why it was built, who
+  benefits, and what it does not do.
+
 **Using the platform.** You connect an MCP client to a facility's gateway and
 call its tools.
 

@@ -33,6 +33,10 @@ _FACILITY_NAME_ALLOWED: dict[str, tuple[str, ...]] = {
     ),
     "docs/index.md": ("[UChicago ATLAS Analysis Facility](https://af.uchicago.edu/)",),
     "docs/ecosystem.md": ("make up the UChicago ATLAS Analysis",),
+    "docs/overview.md": (
+        "[MANIACLab](https://maniaclab.uchicago.edu/)",
+        "[ATLAS Analysis Facility at the University of Chicago](https://af.uchicago.edu/)",
+    ),
     "CLAUDE.md": (
         "The reference deployment is UChicago's ATLAS Analysis Facility (`mcp.af.uchicago.edu`",
     ),
