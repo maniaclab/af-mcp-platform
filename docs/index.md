@@ -108,6 +108,8 @@ gateway.
 - [Portal Styling](portal-styling.md) — how the portal's styling is built:
   tokens, light and dark themes, the facility accent, icons, and the tests
   and preview tooling that keep it on the design contract.
+- [Internals](internals.md) — the broker's import layers and startup
+  builders, the aggregator's credential dispatch, and Vault storage layering.
 
 ## Connecting an MCP client
 

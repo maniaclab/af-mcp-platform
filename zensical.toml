@@ -52,6 +52,7 @@ nav = [
     { "Local Development" = "local-development.md" },
     { "Testing" = "testing.md" },
     { "Portal Styling" = "portal-styling.md" },
+    { "Internals" = "internals.md" },
   ] },
 ]
 
