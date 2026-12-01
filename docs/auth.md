@@ -580,47 +580,8 @@ portal action exists or is needed, and `GET /v1/identities` lists the
 provider as always linked with no `link_url` and
 `link_mechanism: "none"`.
 
-### The token format — an internal protocol
-
-Broker-issued JWTs are **identity assertions, nothing more** (SPIFFE-style:
-documented once, every AF-native backend consumes the same format; future
-backends — slurm-mcp, k8s-mcp, cvmfs-mcp — never invent a new
-authentication story). RS256, signed by the broker's own key, TTL
-`BROKER_TOKEN_TTL_SECONDS` (default 600 s — deliberately 2× the credential
-cache's 300 s min-remaining floor, so cached tokens are actually servable;
-a TTL at or below that floor makes every call a fresh mint).
-
-| Claim      | Required | Value |
-|------------|----------|-------|
-| `iss`      | yes      | The broker issuer URL — `BROKER_TOKEN_ISSUER`. The chart sets it to `broker.identityToken.issuer`, or `https://<ingress.mcpHost>` when that is empty and the ingress is enabled (the broker itself falls back to `BROKER_PUBLIC_ORIGIN`, which the chart never relies on). Consumers verify `iss` against the origin serving `/.well-known/jwks.json`, the MCP host. |
-| `sub`      | yes      | The principal's subject (Keycloak `sub`) |
-| `aud`      | yes      | The service's `effective_audience` — its `ServiceSpec.audience` if set, else its `name` (issue #257) — consumers **MUST reject** tokens whose `aud` is not exactly themselves |
-| `exp` / `iat` | yes   | Mint time and mint time + TTL |
-| `jti`      | yes      | Unique per token (uuid4) |
-| `rid`      | optional | The `request_id` of the client request the token was minted for (tool calls and tool listings). A request identifier, not an authorization claim: the redeem call a backend later makes with this token is logged with it as `parent_request_id`. Verifiers may ignore it |
-| `uid` / `gid` / `unixname` | optional | POSIX identity from the directory-backed `Principal` (the same source x509 minting uses — never a token claim), included **only** for services that set `requires_posix` |
-
-**Deliberately absent: permissions, groups, or any authorization claim.**
-Authorization is an attribute of the principal, decided per-call by the
-broker's entitlement check — it must never migrate into tokens (see
-"Authorization is an attribute of the principal, not the token" above; the
-same reasoning). If a backend is ever written to test `token.permissions`,
-this design has failed. Backends use the token to answer "who is this and
-did the broker send them," nothing else.
-
-Consumers verify against the broker's JWKS at
-`GET /.well-known/jwks.json` (public, unauthenticated, served next to the
-other well-known documents and routed by the same ingress) with any
-standard JWT library: select the key by the token header's `kid`, then
-check signature, `iss`, `aud`, and `exp`. `kid` is the RFC 7638 JWK
-thumbprint of the key, so it is stable across replicas and restarts with
-no coordination. This also lets services like HTCondor trust the broker as
-a token issuer directly via their native token auth (SCITOKENS issuer
-config) — no Keycloak in the path.
-
-**First consumer: condor-token-service**
-([maniaclab/condor-token-service](https://github.com/maniaclab/condor-token-service)),
-verifying `aud=condor-token-service` against this JWKS.
+The token format a backend receives and verifies is in
+[What a backend receives and may trust](mcp-design.md#what-a-backend-receives-and-may-trust).
 
 ## Programmatic client bootstrap
 

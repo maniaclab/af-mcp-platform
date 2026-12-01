@@ -728,7 +728,7 @@ is this and did the broker send them", and nothing else. The full design is in
 - **Spec.** [Token handling](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#token-handling)
   and [Token requirements](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#token-requirements)
   (a server MUST validate that a token was issued for it).
-- **In this repo.** The claim table is in `docs/auth.md` ("The token format").
+- **In this repo.** The claim table is in [The token format](#the-token-format-an-internal-protocol).
   The token TTL is `BROKER_TOKEN_TTL_SECONDS`, 600 s by default.
 
 ### U3: Never accept raw user credentials as tool arguments
@@ -765,15 +765,14 @@ is this and did the broker send them", and nothing else. The full design is in
 - **Why.** The broker is where credentials are minted, renewed, stored and
   audited. The redeem routes are the deliberate, audited exception to "the PEM
   never leaves the broker", scoped to authenticated backend targets and released
-  once per request. The krb5 route never mints or renews, because a synchronous
-  backend call cannot prompt a user.
+  once per request.
 - **Verify.** Reading for any other credential source (environment variables,
   files in the user's home, shared service accounts). A test that the temporary
   file is deleted after a successful call and after a failed one. A deployment's audit log
   shows `x509_proxy_release` and `krb5_ticket_release` events for each call.
 - **Spec.** Platform-specific.
-- **In this repo.** `docs/auth.md` (the x509 redeem flow and "Redeeming the
-  ticket"), `broker/src/af_mcp_broker/api/credentials.py`. ami-mcp is the
+- **In this repo.** `docs/auth.md` (the x509 redeem flow), [Redeeming
+  credentials](#redeeming-credentials), `broker/src/af_mcp_broker/api/credentials.py`. ami-mcp is the
   example: its `BrokerProxyClientFactory` (`src/ami_mcp/auth/broker.py`)
   redeems per call.
 
@@ -839,9 +838,56 @@ is this and did the broker send them", and nothing else. The full design is in
   the implementation.
 - **In this repo.** `JwksCache` in the skill's reference server
   (`skills/af-mcp-builder/references/example-server/shelf_mcp/auth.py`). The
-  token format is in `docs/auth.md`.
+  token format is in [The token format](#the-token-format-an-internal-protocol).
 
 ---
+
+## What a backend receives and may trust
+
+What the broker sends an AF-native backend, how the backend verifies it,
+and how it redeems a credential through the broker.
+
+### The token format — an internal protocol
+
+Broker-issued JWTs are **identity assertions, nothing more** (SPIFFE-style:
+documented once, every AF-native backend consumes the same format; future
+backends — slurm-mcp, k8s-mcp, cvmfs-mcp — never invent a new
+authentication story). RS256, signed by the broker's own key, TTL
+`BROKER_TOKEN_TTL_SECONDS` (default 600 s — deliberately 2× the credential
+cache's 300 s min-remaining floor, so cached tokens are actually servable;
+a TTL at or below that floor makes every call a fresh mint).
+
+| Claim      | Required | Value |
+|------------|----------|-------|
+| `iss`      | yes      | The broker issuer URL — `BROKER_TOKEN_ISSUER`. The chart sets it to `broker.identityToken.issuer`, or `https://<ingress.mcpHost>` when that is empty and the ingress is enabled (the broker itself falls back to `BROKER_PUBLIC_ORIGIN`, which the chart never relies on). Consumers verify `iss` against the origin serving `/.well-known/jwks.json`, the MCP host. |
+| `sub`      | yes      | The principal's subject (Keycloak `sub`) |
+| `aud`      | yes      | The service's `effective_audience` — its `ServiceSpec.audience` if set, else its `name` (issue #257) — consumers **MUST reject** tokens whose `aud` is not exactly themselves |
+| `exp` / `iat` | yes   | Mint time and mint time + TTL |
+| `jti`      | yes      | Unique per token (uuid4) |
+| `rid`      | optional | The `request_id` of the client request the token was minted for (tool calls and tool listings). A request identifier, not an authorization claim: the redeem call a backend later makes with this token is logged with it as `parent_request_id`. Verifiers may ignore it |
+| `uid` / `gid` / `unixname` | optional | POSIX identity from the directory-backed `Principal` (the same source x509 minting uses — never a token claim), included **only** for services that set `requires_posix` |
+
+**Deliberately absent: permissions, groups, or any authorization claim.**
+Authorization is an attribute of the principal, decided per-call by the
+broker's entitlement check — it must never migrate into tokens (see
+[Authorization is an attribute of the principal, not the token](auth.md#authorization-is-an-attribute-of-the-principal-not-the-token); the
+same reasoning). If a backend is ever written to test `token.permissions`,
+this design has failed. Backends use the token to answer "who is this and
+did the broker send them," nothing else.
+
+Consumers verify against the broker's JWKS at
+`GET /.well-known/jwks.json` (public, unauthenticated, served next to the
+other well-known documents and routed by the same ingress) with any
+standard JWT library: select the key by the token header's `kid`, then
+check signature, `iss`, `aud`, and `exp`. `kid` is the RFC 7638 JWK
+thumbprint of the key, so it is stable across replicas and restarts with
+no coordination. This also lets services like HTCondor trust the broker as
+a token issuer directly via their native token auth (SCITOKENS issuer
+config) — no Keycloak in the path.
+
+**First consumer: condor-token-service**
+([maniaclab/condor-token-service](https://github.com/maniaclab/condor-token-service)),
+verifying `aud=condor-token-service` against this JWKS.
 
 ### Backends must reject a bad bearer with HTTP 401
 
@@ -858,6 +904,55 @@ leaves out `expires_in`, and the broker serves the token until a backend
 rejects it. The caller's catalog entry then reads `link_required` with
 `link_state: "rejected"` until they re-link. See
 [Rejected `oauth21-direct` tokens](identity-providers.md#rejected-oauth21-direct-tokens).
+
+### Redeeming credentials
+
+**Redeeming the ticket: `POST /v1/credentials/krb5/redeem`.** Mirrors
+`redeem_x509_proxy` exactly in shape (`api/credentials.py`): mounted on
+the same `backend_router` as `POST /v1/credentials/x509/redeem` (not the
+Keycloak-gated router), authenticated by an AF Broker Identity Token in
+the `Authorization` header rather than a Keycloak JWT, and requiring its
+`aud` to map to a configured krb5 target via `BrokerState.krb5_audiences`
+— an `effective_audience -> target` reverse map, the same shape as
+`x509_audiences` (issue #257's audience/target split applies here too,
+since the token's `aud` is the service's `effective_audience`, which can
+differ from the krb5 target name the ticket/provider are keyed under).
+An `aud` that doesn't map to any krb5 target 403s and writes a
+`krb5_ticket_release` audit record with `outcome="denied"` — the same
+audit scope x509's redeem writes on its own audience-mismatch path.
+
+Once the audience
+resolves to a target, it calls `KrbTokenProvider.peek_ticket(subject,
+target, min_remaining_seconds=0)`: whatever is already cached in-process
+or Vault-stored, at **zero** freshness margin — not `issue()`'s
+300-second "plenty of runway" default. A
+300-second buffer here would silently 404 tickets that are still
+genuinely usable for tens of minutes; using `issue()`'s default was
+exactly this route's own shipped bug, and 0 is the fix.
+
+On success, it writes a second `krb5_ticket_release` audit record
+(`outcome="success"`, `args_summary` naming the released principal and
+target — never the ccache itself) and returns `KrbTicketRedeemResponse`:
+`ccache_b64`, `principal`, `realm`, `expires_at`, `remaining_seconds`,
+and `renew_until` (null when the ticket isn't renewable). This is the
+krb5 analogue of `ProxyRedeemResponse` — the same deliberate, audited
+exception to "credentials never transit to the client" that x509's PEM
+redeem makes, scoped identically: authenticated backend targets only,
+over in-cluster TLS, one release per request.
+
+**ServiceX.** Delivery to a backend is the same redeem-pull pattern x509/krb5 use for
+a backend that needs the raw credential material itself (not header
+injection): the aggregator's `mcp/aggregator.py` carries a `servicex`
+branch identical in shape to the existing `x509`/`krb5` ones — mint an AF
+Broker Identity Token (`aud` = the service's `effective_audience`) and
+inject it as `Authorization: Bearer`, mint-and-inject only. The backend
+(servicex-mcp, in a future broker-mode client factory — not yet built, see
+maniaclab/servicex-mcp#2) redeems the actual access token itself via
+`POST /v1/credentials/servicex/redeem`; no access token material ever
+transits the aggregator. `resolve_list_time_credential` folds `"servicex"`
+into the same `auth_type in ("x509", "krb5", "servicex")` best-effort
+list-time branch, for the same reason: never call `provider.issue()` from
+an unauthenticated tool listing.
 
 ### Example: the ami-mcp side of an x509 backend
 
@@ -884,6 +979,21 @@ stamps differs from the URL ami-mcp reaches it at in-cluster.)
   service `url` (declare the pods under `networkPolicy.egress.endpoints.<host>`,
   with `targetPort` when the Service port differs from the pod port).
 
+### The AP credmon
+
+The credmon is a long-running daemon on the AP (not part of this
+repository). Its contract:
+
+- scan `<creddir>/*/<prefix>*.top`; the kind is the filename minus the
+  prefix and `.top`;
+- read `access_token` from the `.top` JSON and call
+  `POST <broker>/v1/credentials/<kind>/redeem` with it as the Bearer token --
+  the same contract `af_credentials.ProxyClient` already implements;
+- write `<creddir>/<user>/<prefix><kind>.use` atomically (temp file in the
+  same directory, mode 0400, root-owned, rename) before it expires;
+- on a 404 (identity no longer linked), remove the stale `.use`;
+- primary mode: write `<creddir>/pid`, rescan on SIGHUP, touch
+  `CREDMON_COMPLETE` after each scan. Poll-only mode: touch neither.
 
 ---
 
