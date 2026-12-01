@@ -47,33 +47,14 @@ logged once per call as `measure.unknown_content_type` — never dropped.
   **base64** length; a `resource_link` or unknown block is its serialized JSON.
 - **Tokens** come from a per-type rule table
   (`broker/src/af_mcp_broker/audit/measure.py`, `_TOKEN_RULES`; a new rule is
-  one entry):
-  - `text`, `structured` and text `resource`: a tiktoken estimate, using the
-    `o200k_base` encoding by default (`TOKEN_ESTIMATE_ENCODING`; an empty
-    string disables token estimation: every `tokens_est` is then 0 and
-    `result_tokens_est` is `null`, byte measurement is unaffected).
-  - `image`: Anthropic's vision rule — `ceil(width/28) × ceil(height/28)`
-    visual tokens after downscaling to the tier's limits
-    ([Vision](https://platform.claude.com/docs/en/build-with-claude/vision),
-    [How Claude resizes and pads images](https://platform.claude.com/docs/en/build-with-claude/vision-coordinates)).
-    The broker cannot know the client's model, so the tier is a fixed
-    assumption: the high-resolution tier (2,576 px long edge, 4,784 visual
-    tokens; Claude 4.7 and later), `audit/image_tokens.py`'s `ASSUMED_TIER`.
-    Dimensions are read from the PNG/JPEG/GIF/WebP header; an unreadable image
-    is logged (`measure.image_dimensions_unreadable`) and charged the tier maximum,
-    never 0. Example: a 640×480 PNG is 23 × 18 = 414 tokens.
-  - everything else (audio, blob `resource`, `resource_link`, unknown): 0 —
-    the model does not consume it as tokens.
-- `structuredContent` is measured only when the result has no text blocks (the
-  two are alternatives, never summed, since backends commonly mirror one into
-  the other).
-
-Be clear about what the token number is: an estimate of what each tool
-result would inject into an LLM client's context — **not**
-provider-reported usage, and **not** the user's full token volume (their
-prompts, the model's own output, and every non-tool token are invisible to
-the broker). The broker reports token counts only and attaches no monetary
-figure to them.
+  one entry); the rules are in
+  [How token counts are estimated](#how-token-counts-are-estimated). An empty
+  `TOKEN_ESTIMATE_ENCODING` string disables token estimation: every
+  `tokens_est` is then 0 and `result_tokens_est` is `null`, byte measurement
+  is unaffected. Image dimensions are read from the PNG/JPEG/GIF/WebP header;
+  an unreadable image is logged (`measure.image_dimensions_unreadable`).
+  The broker reports token counts only and attaches no monetary figure to
+  them.
 
 A record whose measurement failed (or that arrived via the queue-overflow
 inline fallback) is still written and still counts as a call — its
@@ -119,90 +100,8 @@ constant `ASSUMED_TIER` in `broker/src/af_mcp_broker/audit/image_tokens.py`.
 `broker/tests/unit/test_token_explainer_docs.py` fails if these numbers and the
 portal tooltip (`portal/src/lib/tokenExplainer.ts`) drift from the code.
 
-## Self-service usage: `GET /v1/usage`
-
-Every user can query their own usage — and nobody else's: the subject
-comes from the authenticated principal, never from a parameter. Like all
-of `/v1`, the endpoint takes a Keycloak JWT (`aud=mcp-gateway`), not a
-PAT.
-
-Query parameters:
-
-- `days` — trailing window in UTC calendar days, today inclusive
-  (`1..365`, default `30`; `days=1` is just today).
-
-```bash
-read -s -p "Bearer token: " MCP_BEARER_TOKEN
-export MCP_BEARER_TOKEN
-
-curl -sS "https://mcp.example.org/v1/usage?days=7" \
-  -H "Authorization: Bearer $MCP_BEARER_TOKEN"
-```
-
-Trimmed response:
-
-```json
-{
-  "subject": "f1b0…",
-  "window_days": 7,
-  "totals": {
-    "calls": 42,
-    "errors": 1,
-    "duration_ms": 91834.2,
-    "result_bytes": 1048576,
-    "result_tokens_est": 262144
-  },
-  "by_service": [
-    {
-      "service": "rucio-mcp",
-      "calls": 30,
-      "errors": 0,
-      "result_bytes": 917504,
-      "result_tokens_est": 229376
-    }
-  ],
-  "by_day": [
-    { "date": "2026-08-24", "calls": 42, "result_tokens_est": 262144 }
-  ],
-  "by_content_type": [
-    { "content_type": "image", "blocks": 3, "bytes": 786432, "tokens_est": 1242 },
-    { "content_type": "text", "blocks": 39, "bytes": 262144, "tokens_est": 260902 }
-  ]
-}
-```
-
-**Honesty caveats**: token counts are ESTIMATES of what tool results add to
-the LLM client's context, not provider-reported usage and not the user's full
-token volume. Text is counted with tiktoken `o200k_base`; images by Claude's
-vision rule (28x28 px patches on the high-resolution tier). The full rules
-are in [How token counts are estimated](#how-token-counts-are-estimated); the
-endpoint's own description and the `af_usage` tool description state the same
-rules.
-
-`by_content_type` is the same sums split per content type. Calls recorded
-without a breakdown (unmeasured, or written by a replica older than the
-breakdown) are in `totals` but in no `by_content_type` entry, so the entries
-can sum to less than the totals, never to more.
-
-An MCP client doesn't need to leave the MCP surface for this: the
-broker-native `af_usage` method (alongside `af_whoami` and the builtin
-`gateway_service` service's other methods) returns the same payload — totals,
-`by_service`, `by_day` — for the calling principal, with the same
-`days` parameter and the same honesty caveats in its tool
-description, so the LLM can relay them.
-
-`af_*` calls are themselves audited and metered like every other call
-(service `gateway_service` in audit lines, usage rows, and metric labels — issue
-maniaclab/af-mcp-platform#240), so they show up in this data too. In particular `af_usage` meters
-itself: each call to it appears as one `gateway_service` call in the next usage
-window it reports — accepted and deliberately visible.
-
-The portal shows the same numbers as a usage card on its overview page
-(`mcp-portal.example.org/overview/`), labeled with the same estimate
-caveat, and in full — window selector, per-service table, daily activity —
-on its Usage page (`mcp-portal.example.org/usage/`), which also splits tokens
-by content type (`by_content_type`) and shows calls recorded without a
-breakdown as an "Unattributed" row, so the rows always add up to the totals.
+Users query their own usage with `GET /v1/usage` or `af_usage`; see
+[Connecting a Client](connecting-a-client.md#self-service-usage-get-v1usage).
 
 ## Operator: the usage store
 
@@ -548,51 +447,8 @@ there unfiltered. Tool arguments and results never become span attributes
 (see [payload privacy](architecture.md#distributed-tracing-opentelemetry)),
 which bounds the damage but does not excuse an open trace UI.
 
-## Users: joining your own traces
-
-If your client instruments itself with OpenTelemetry, its trace does not
-stop at the broker: a W3C `traceparent` sent inside the MCP request's
-`_meta` (SEP-414 — see
-[the tracing design](architecture.md#distributed-tracing-opentelemetry))
-becomes the remote parent of the broker's `tools/call` span, and an
-instrumented backend MCP server continues the same trace.
-
-With the fastmcp Python client (3.4.4+) this is automatic — no manual
-`_meta` plumbing. `Client.call_tool` injects the current span context into
-`_meta` whenever a span is active and an OTel SDK is configured
-(`fastmcp.telemetry.inject_trace_context`; with no SDK installed it
-no-ops). A minimal traced script:
-
-```python
-import asyncio
-import os
-
-from fastmcp import Client
-from fastmcp.client.transports import StreamableHttpTransport
-from opentelemetry import trace
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
-# Exports to your own collector -- reads OTEL_EXPORTER_OTLP_ENDPOINT.
-provider = TracerProvider()
-provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
-trace.set_tracer_provider(provider)
-tracer = trace.get_tracer("my-agent")
-
-async def main() -> None:
-    transport = StreamableHttpTransport(
-        "https://mcp.example.org/mcp/",
-        headers={"Authorization": f"Bearer {os.environ['MCP_BEARER_TOKEN']}"},
-    )
-    async with Client(transport) as client:
-        with tracer.start_as_current_span("my-analysis-step"):
-            # The client injects the active span's traceparent into _meta;
-            # the broker's spans (and an instrumented backend's) join this trace.
-            await client.call_tool("rucio_whoami", {})
-
-asyncio.run(main())
-```
+Users join their own traces to the broker's as described in
+[Connecting a Client](connecting-a-client.md#users-joining-your-own-traces).
 
 Every `AuditRecord` also carries the span's `trace_id` (32-hex, `null`
 when tracing is off). That is the join key for operators: given a trace
