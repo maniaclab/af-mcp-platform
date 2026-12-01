@@ -1086,9 +1086,26 @@ the simplest correct thing. The extraction path if it becomes necessary:
 2. **Standalone FastMCP sidecar** — FastMCP runs as a separate container in the
    same pod, talking to the broker via loopback. Useful if FastMCP needs
    independent scaling.
-3. **agentgateway** — if the agentgateway spike (see `docs/agentgateway-spike.md`)
-   passes, agentgateway can replace the FastMCP aggregator while the broker
-   remains unchanged. The `/v1` contract is invariant.
+3. **agentgateway** — if it meets the acceptance test below, agentgateway
+   can replace the FastMCP aggregator while the broker remains unchanged. The
+   `/v1` contract is invariant.
+
+[agentgateway](https://agentgateway.dev/) is an open-source MCP proxy/gateway
+that can multiplex many MCP backends behind a single endpoint. It qualifies
+if and only if it satisfies **all** of the following:
+
+> **Does agentgateway expose an `ext_authz` / `ext_proc` hook (or equivalent
+> interceptor mechanism) that:**
+> 1. fires on every `tools/call` invocation,
+> 2. receives the tool name, tool arguments, and calling identity (principal),
+> 3. can **block** the call (return an error to the client) before the backend
+>    receives it, and
+> 4. supports **server-side credential injection** — i.e., the hook or a
+>    downstream filter can modify the outbound request to the backend
+>    (e.g., add/replace an Authorization header) without the LLM client ever
+>    seeing the credential?
+
+All four conditions must be met. A "maybe with a workaround" is a **Fail**.
 
 ---
 

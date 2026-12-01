@@ -59,7 +59,7 @@ _HINTS: dict[str, str] = {
     "requires an x509/VOMS proxy, which needs a POSIX": (
         "x509 services are callable via /mcp, but this account has no "
         "POSIX/grid identity, which voms-token-service needs to mint a proxy "
-        "as you -- see docs/x509-deployment-notes.md. Contact your Analysis "
+        "as you -- see docs/adding-a-service.md. Contact your Analysis "
         "Facility operator to request a grid identity."
     ),
     "No service registered for tool": (

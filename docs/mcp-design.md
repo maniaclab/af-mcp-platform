@@ -843,6 +843,34 @@ is this and did the broker send them", and nothing else. The full design is in
 
 ---
 
+### Example: the ami-mcp side of an x509 backend
+
+Run ami-mcp ≥0.3.0 in broker mode:
+
+```
+ami-mcp serve --transport http --auth broker \
+    --broker-url   https://mcp.example.org \
+    --audience     ami \
+    --host 0.0.0.0 --port 8000
+```
+
+(`--broker-jwks-url` defaults to `BROKER_URL/.well-known/jwks.json`,
+`--broker-issuer` to `BROKER_URL` — override if the issuer URL the broker
+stamps differs from the URL ami-mcp reaches it at in-cluster.)
+
+- Needs `af-credentials[mcp]` installed (the `broker` extra of ami-mcp).
+- Holds NO credential of its own: no `X509_USER_PROXY`, no homes mount.
+  `X509_CERT_DIR` is still required for pyAMI's TLS verification of
+  atlas-ami.cern.ch (ship the grid CA bundle, e.g. conda-forge
+  `ca-policy-lcg`).
+- NetworkPolicy: ami-mcp needs egress to the broker (redeem + JWKS) and to
+  atlas-ami.cern.ch:443; the broker's egress to ami-mcp is generated from the
+  service `url` (declare the pods under `networkPolicy.egress.endpoints.<host>`,
+  with `targetPort` when the Service port differs from the pod port).
+
+
+---
+
 ## Observability
 
 What a backend writes to its own log so that one tool call can be followed from

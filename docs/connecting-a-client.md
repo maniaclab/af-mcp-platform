@@ -240,9 +240,8 @@ before assuming your token is broken.
 
 **Trailing slash**: point clients at `/mcp/` (trailing slash). Whether a
 client that only supports a bare `/mcp` (no trailing slash) works depends
-on how it handles the redirect Starlette's `Mount` issues — this is one of
-the items pending live verification; see
-[Phase 1 Acceptance Checklist](phase1-acceptance-checklist.md).
+on how it handles the redirect Starlette's `Mount` issues — this is
+pending live verification.
 
 ## Usage and tracing
 
@@ -262,6 +261,3 @@ to your own traces — both are covered in
   and x509/VOMS proxies work.
 - The portal's [Identities page](https://mcp-portal.example.org/identities/)
   — link the accounts your tool calls need credentials for.
-- [Phase 1 Acceptance Checklist](phase1-acceptance-checklist.md) — what's
-  verified by automated tests vs. what still needs a live-deploy check with
-  `pixi run test-e2e`.
