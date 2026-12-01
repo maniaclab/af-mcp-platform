@@ -101,7 +101,7 @@ constant `ASSUMED_TIER` in `broker/src/af_mcp_broker/audit/image_tokens.py`.
 portal tooltip (`portal/src/lib/tokenExplainer.ts`) drift from the code.
 
 Users query their own usage with `GET /v1/usage` or `af_usage`; see
-[Connecting a Client](connecting-a-client.md#self-service-usage-get-v1usage).
+[Connecting a Client](connecting-a-client.md#your-usage).
 
 ## Operator: the usage store
 
@@ -448,7 +448,7 @@ there unfiltered. Tool arguments and results never become span attributes
 which bounds the damage but does not excuse an open trace UI.
 
 Users join their own traces to the broker's as described in
-[Connecting a Client](connecting-a-client.md#users-joining-your-own-traces).
+[Connecting a Client](connecting-a-client.md#join-your-own-traces).
 
 Every `AuditRecord` also carries the span's `trace_id` (32-hex, `null`
 when tracing is off). That is the join key for operators: given a trace

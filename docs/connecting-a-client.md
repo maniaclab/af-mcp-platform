@@ -1,237 +1,142 @@
 # Connecting a Client
 
-How to point an MCP client at an AF broker and get real AF tools (Rucio,
-AMI, ...) inside it. Examples below use a placeholder deployment
-(`https://mcp.example.org/mcp`) as the concrete worked example —
-connecting to another facility's deployment follows the same flow against
-that facility's own broker hostname and Keycloak realm. This page covers the
-client side; see [Architecture](architecture.md) for how the broker itself
-authenticates, authorizes, and brokers credentials for every call, and
-[Authentication](auth.md) for the full credential chain.
+This page is for researchers who use an analysis facility (AF) that runs this
+gateway. It explains how to connect a Model Context Protocol (MCP) client,
+such as Claude or Claude Code, and how to read the errors the gateway returns.
+It assumes no knowledge of how your facility deployed the gateway.
 
-## Prerequisites
+Go directly to the part you need:
 
-Before a tool call succeeds, three things have to be true, in order:
+- First connection: [Before you start](#before-you-start), then your client
+  under [Connect your client](#connect-your-client).
+- A tool is missing or a call failed:
+  [Diagnose a failed call](#diagnose-a-failed-call).
+- A token for a script or a CI job:
+  [Personal access tokens](#personal-access-tokens).
+- Your limits and usage: [Your rate limits](#your-rate-limits) and
+  [Your usage](#your-usage).
 
-1. **You have an AF account** that can obtain an `aud=mcp-gateway` access
-   token from AF Keycloak's `connect` realm. This is the same login the
-   portal (`mcp-portal.example.org`) uses.
-2. **Your Keycloak group membership grants the permission the tool's
-   backend requires** (e.g. Rucio tools require `read_data`). Permissions
-   come from your Keycloak groups, which the broker looks up in the
-   facility's user directory (not from claims on your token), via
-   `policy.yaml`'s `group_permissions` — see
-   [Authorization](architecture.md#2-authorization).
-   Missing this means the tool is invisible in `tools/list`, not just
-   denied at call time (see [Errors](#errors-youll-see) below).
-3. **For backends that need your own credential** (`auth_type: bearer` in
-   `services.yaml` — Rucio is the Phase 1 example), **you've linked that
-   identity provider from the portal's Identities page**
-   (`mcp-portal.example.org/identities/`). Without this, the tool is
-   visible in `tools/list` (entitlement filtering only checks the
-   permission, not linkage) but fails at call time with a "not linked"
-   error.
+The examples use the placeholder hosts `https://mcp.example.org` (the gateway)
+and `https://mcp-portal.example.org` (the portal). Use your facility's hosts
+instead; the portal's Overview page shows your gateway address under
+"Connect to this endpoint".
 
-## Getting a bearer token
+## 📋 Before you start
 
-Every MCP client presents its own `aud=mcp-gateway` bearer token directly —
-there is no ForwardAuth proxy in front of `/mcp` (see
-[Architecture](architecture.md)). There are now two ways to get one:
+A tool call succeeds only when all three of these are true:
 
-- **OAuth discovery (recommended)** — a client that speaks the MCP
-  authorization spec bootstraps its own credential with no manual step at
-  all. Point it at the server URL with no header/token configured; the
-  first request 401s, the client discovers the broker's own
-  `/v1/oauth/authorize`/`/v1/oauth/token` (RFC 9728 + RFC 8414 metadata,
-  `client_id_metadata_document_supported: true` — see
-  [MCP OAuth discovery + PAT bootstrap](auth.md#mcp-oauth-discovery-pat-bootstrap-issue-140)
-  for the full mechanism), opens your browser to a real Keycloak login, and
-  comes back with a working PAT it stores itself. This is now the default
-  path for any interactive client below that supports it.
-- **A manually minted PAT** — for CI, scripts, and clients that cannot do
-  OAuth (no browser to open, or a client too old to implement the spec).
-  Mint one at
-  [`mcp-portal.example.org/tokens`](https://mcp-portal.example.org/tokens/)
-  and paste it into your client's configuration once (see
-  [Programmatic client bootstrap](auth.md#programmatic-client-bootstrap) for
-  what that page's mint/list/revoke endpoints actually do, including the
-  remaining known limitations and how revocation is enforced). The token's
-  value is shown exactly once at mint time — if you lose it, revoke it from
-  the portal and mint a new one, rather than trying to retrieve it again.
+1. **You can sign in to the gateway.** You need an account that your
+   facility's login accepts (the same login the portal uses), and your
+   facility may limit the gateway to members of some groups. If you are not
+   a member, every request is refused with a message that names the groups to
+   ask for (see [Errors you'll see](#errors-youll-see)).
+2. **Your groups grant the permission the service requires.** The facility
+   maps groups to permissions; each service requires one. The gateway reads
+   your groups from the facility's user directory and refreshes them
+   periodically, so a group change takes effect after a short delay without
+   a new sign-in. Tools of a service you lack the permission for do not
+   appear in your client at all.
+3. **You have linked the identities the service needs.** Some services act
+   with your own credential for another system: an account at an external
+   service, a grid certificate, or a Kerberos login. Link each of these once
+   on the portal's Identities page. Until you do, the tools are visible but a
+   call fails with a "not linked" error.
 
-Either way, the resulting PAT behaves identically once you have it — same
-`mcp_pat_…` shape, same `/tokens` list entry, same revocation. The sections
-below say which path each client uses.
+## 📖 How your client signs in
 
-## Minting a token from the command line
+Your client presents a credential on every request. That credential says only
+who you are. The credentials a service needs, such as your account at an
+external service or your grid certificate, are a separate matter: you link
+them once on the portal's Identities page, and the gateway uses them on your
+behalf. Your client never holds them.
 
-Once you have one `aud=mcp-gateway` bearer (e.g. copied out of a logged-in
-portal session), you can mint further tokens without going back to the
-browser — handy for CI or scripts that need to rotate their own short-lived
-token. The `/tokens` page has a copy-paste "Use from the command line"
-section with these exact snippets pre-filled with your broker's origin; this
-is the same request:
+There are two ways to get the client's credential:
 
-```bash
-read -s -p "Bearer token: " MCP_BEARER_TOKEN
-export MCP_BEARER_TOKEN
+- **OAuth discovery (recommended).** OAuth is the standard browser sign-in
+  that lets an application act for you. A client that supports
+  [MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)
+  needs only the gateway address. On its first request the gateway answers
+  "401 Unauthorized" and describes its own sign-in endpoints; the client opens
+  your browser at your facility's login page and stores the result itself.
+- **A personal access token (PAT).** A PAT is a long-lived token that the
+  gateway issues to you, of the form `mcp_pat_…`. You create it on the
+  portal's Tokens page or from the command line and paste it into the client's
+  configuration. Use it for scripts, continuous integration (CI) jobs, and
+  clients that cannot open a browser. The gateway shows the token value
+  exactly once, when you create it; if you lose it, revoke it and create a new
+  one.
 
-curl -sS -X POST "https://mcp.example.org/v1/tokens" \
-  -H "Authorization: Bearer $MCP_BEARER_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"name": "my-laptop", "note": "optional free-text note"}'
-```
+OAuth discovery also produces a PAT, stored by the client. Both kinds appear in
+the portal's Tokens page, expire after 90 days unless your facility changed
+that default, and can be revoked there.
 
-`name` and `note` are both optional (see
-[Programmatic client bootstrap](auth.md#programmatic-client-bootstrap)). The
-response's `token` field is shown exactly once — the broker never returns a
-minted token's value again.
+## Connect your client
 
-**Only tokens minted this way — through `POST /v1/tokens` — show up in the
-portal's `/tokens` list** (name, expiry, revoke). A token obtained directly
-from Keycloak (e.g. a local PKCE script) is a perfectly valid `aud=mcp-gateway`
-bearer, but the broker never saw it minted, so it has no metadata to list or
-revoke there; see the [Programmatic client bootstrap](auth.md#programmatic-client-bootstrap)
-known limitations for why.
+Each client below uses OAuth discovery first and a PAT as the fallback.
 
-### What the token endpoints do
+### 🔧 Claude (Claude.ai, Claude Desktop)
 
-1. **Mint** — `POST /v1/tokens` generates a 256-bit random secret and a
-   non-secret `lookup_id`, formatted `mcp_pat_<lookup_id>_<secret>`
-   (`pat.mint_pat`). No Keycloak round trip is involved in minting — the
-   broker is the sole issuer. Only the SHA-256 hash of the secret is ever
-   persisted (`pat.hash_secret`; see that module for why plain SHA-256 is
-   correct for a 256-bit random secret, unlike a slow KDF meant for
-   low-entropy human passwords); the **plain token value is shown exactly
-   once**, in this response — the portal never displays it again, and the
-   broker never persists it. The registry (below) stores only metadata
-   (`lookup_id`, `secret_hash`, the owning principal id, an optional
-   user-supplied name or a server-generated `mcp-YYYYMMDD-<lookup_id
-   prefix>` default, an optional free-text note, created/expiry/last-used
-   times, revocation state) — never anything the token could be
-   reconstructed from, and never any groups/permissions (see below).
-   `name` is a unique-per-principal identifier, not free text: minting a
-   second token whose name matches an existing *live* one for the same
-   principal (case-insensitive) is rejected with 409. Live means neither
-   revoked nor expired (or never-expiring) — a name freed up by revocation
-   or natural expiry can be reused, since the dead token can no longer be
-   mistaken for the new one. `note`, unlike `name`, is purely
-   self-descriptive free text (up to 256 chars) that the broker never
-   inspects or acts on. Expiry defaults to 90 days
-   (`Settings.pat_default_expiry_days`, `PAT_DEFAULT_EXPIRY_DAYS`);
-   never-expiring is an explicit opt-in (`never_expires: true` in the mint
-   request), logged loudly (`tokens.pat_minted_without_expiry`) and never the
-   default.
-2. **List** — `GET /v1/tokens` shows metadata for PATs minted through this
-   endpoint, including ones already revoked (shown with a revoked status
-   rather than removed, so the portal can distinguish active/revoked/
-   expired). Also covers PATs minted via the MCP OAuth discovery bootstrap
-   flow below (issue maniaclab/af-mcp-platform#140) — both mint through the same registry, so a PAT
-   obtained either way shows up here identically, named after the MCP
-   client's own CIMD `client_name` when the bootstrap flow minted it.
-3. **Revoke** — `DELETE /v1/tokens/{lookup_id}` marks the PAT revoked in the
-   registry. The registry itself
-   is durable and HA-safe: it's backed by the same Vault/OpenBao KV-v2
-   pattern `credentials/vault.py`'s `VaultTokenStore` uses (one entry per
-   principal, CAS writes), selected via
-   `TOKEN_REGISTRY_BACKEND=vault` the same way `TOKEN_STORE_BACKEND` selects
-   the oauth21 token store — so a PAT minted on one broker replica can be
-   listed and revoked from another, and survives a pod restart. Revocation
-   sets `revoked_at` on the PAT's record with a single CAS write, and that
-   field is what `/mcp` enforces (see "Where PATs are accepted" below):
-   validation reads the record from Vault on every request, so a revoked PAT
-   is rejected with 401 on its next request, on every replica, with no
-   cache window. Keycloak JWTs are validated by signature and claims alone;
-   the registry is never read for them.
-4. **Delete a cleared row** — revoking keeps the row (as a tombstone, so
-   revoked tokens stay visible), so revoked and expired rows accumulate.
-   `DELETE /v1/tokens/{lookup_id}/record` hard-deletes one of the caller's
-   own rows, and `DELETE /v1/tokens?inactive=true` deletes all of them. Only
-   a revoked or expired row is deletable: an active token is refused with 409
-   (revoke it first), and the bulk form never touches an active one. Each
-   deletion emits a `token.deleted` audit event. Both are owner-only; an
-   admin can revoke but not delete another user's token (see "Admin
-   revocation" below).
-5. **Sweep** (operations) — unaffected by this change; see
-   `token_sweep.py`/`tokenSweep.*` as before. A never-expiring PAT
-   (`expires_at` unset) is never touched by the sweep — there is no natural
-   expiry to sweep against; once revoked, its row stays until its owner
-   deletes it (step 4).
-
-### Permission PATs
-
-A permission PAT carries a grant that restricts it to a subset of your
-permissions (see [Permission PATs](auth.md#permission-pats-issue-144-step-4)).
-
-**Minting one.** `POST /v1/tokens` accepts an optional `permissions` field
-— a list of permission names. Omitted (`None`, the default) mints an
-ordinary identity PAT, unchanged from every PAT minted before this field
-existed. A non-`None` value (including `[]`, a token scoped to nothing)
-mints a permission PAT; the response's and every subsequent `GET
-/v1/tokens` row's `permission_grant` field is `null` for an identity PAT or
-the sorted list of granted permission names otherwise. The portal's mint
-dialog (`TokensPage.vue`) offers this as an opt-in "Restrict permissions"
-checkbox that, when checked, lists the caller's *current* permissions
-(`GET /v1/permissions`) as choices — never a static or cached list, since
-a stale choice list would misrepresent what the resulting grant could
-possibly enforce. The token list shows each row's scope via
-`tokenDisplay.ts`'s `permissionGrantLabel()`: "Full account access" for an
-identity PAT, or the comma-joined permission names for a permission PAT.
-
-**When to prefer one.** An identity PAT remains the right default for a
-human's own interactive tooling (Claude Desktop, a personal script) — its
-authority tracks whatever the human is currently entitled to, with no
-extra bookkeeping. A permission PAT is the better choice for **CI and
-long-lived automation** specifically because it is least-privilege: a
-credential checked into a pipeline or left running unattended should hold
-only the permission it actually exercises, so that a leak exposes the
-narrowest possible blast radius — and because the grant can never exceed
-what its owner (the human or service account that minted it) currently
-holds, rotating that owner's group membership continues to bound every
-permission PAT they've ever minted, not just their own interactive access.
-
-## Claude (Claude.ai, Claude Desktop)
-
-Add a custom connector with just the server URL — no header, no token:
-
-1. Go to **Settings > Connectors > Add custom connector**.
-2. Enter the server URL: `https://mcp.example.org/mcp/` (note the
-   trailing slash — see [Errors](#errors-youll-see)).
-3. Click **Add**, then enable the connector for your conversation via the
+1. Open the custom connector dialog:
+   - On a Free, Pro, Max, or Ultra plan: **Customize > Connectors > Add >
+     Add custom connector**.
+   - On a Team or Enterprise plan, an organization Owner adds the connector
+     for the whole organization under **Organization settings > Connectors >
+     Add > Custom > Web**. If you are not an Owner, ask one.
+2. Enter the server URL `https://mcp.example.org/mcp/`, with the trailing
+   slash.
+3. Click **Add**, then enable the connector for your conversation from the
    "+" button's Connectors menu.
+4. On the first tool call, Claude opens your facility's login page. Sign in;
+   Claude stores the resulting token and does not show it to you.
 
-The first call triggers OAuth discovery: Claude opens a browser window to
-Keycloak's login, and on success stores the resulting PAT itself — you never
-see or handle the token directly. If your client predates OAuth support (or
-the "custom connectors" feature isn't available to you yet), fall back to a
-static bearer via **Request headers** instead:
+If your Claude client cannot use OAuth for custom connectors, and the
+connector is one only you use (a Free, Pro, Max, or Ultra plan), create a PAT
+and add it under **Request headers** in the same dialog instead. Anthropic
+describes request header authentication as a beta available to a limited set
+of organizations; if the section is absent, you do not have access to it.
 
 - Name: `Authorization`
-- Value: `Bearer <your-token>` — include the literal word `Bearer` and the
-  space; Claude sends the value exactly as entered, with no scheme
-  prepended.
+- Value: `Bearer <your-token>`, including the word `Bearer` and the space.
+  Claude sends the value exactly as entered and adds no scheme.
 - Mark it **Required**.
 
-Claude stores either credential securely and does not display it again.
+You cannot edit a header value after you create the connector. To change the
+token, remove the connector and add it again.
 
-## Claude Code
+On a Team or Enterprise plan, the connector serves the whole organization, so
+a PAT in its headers would make every member act as the person who owns the
+token. Members there connect through the sign-in in step 4, so each acts as
+themselves. Never put a personal token in an organization-wide connector.
 
-```bash
-claude mcp add --transport http atlas-af https://mcp.example.org/mcp/
-```
+If your Claude client offers neither the sign-in nor **Request headers**,
+connect with [Claude Code](#claude-code) or
+[another MCP client](#any-other-mcp-client) instead, or ask your facility.
 
-No `--header` needed. The first tool call 401s, Claude Code discovers the
-broker's OAuth metadata, and opens your browser to complete the Keycloak
-login — the PAT it gets back is stored for you, not printed to the
-terminal.
+Sources: Anthropic's
+[Add a custom connector](https://claude.com/docs/connectors/custom/add-unlisted)
+and
+[Get started with custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
 
-Equivalent JSON (`.mcp.json` for project scope, `~/.claude.json` for user
-scope via `claude mcp add --scope user ...`):
+### 🔧 Claude Code
+
+1. Add the server:
+
+   ```bash
+   claude mcp add --transport http af-mcp https://mcp.example.org/mcp/
+   ```
+
+   `af-mcp` is the local name of the server in Claude Code; choose any
+   name.
+
+2. Make a tool call. Claude Code opens your browser at your facility's login
+   page and stores the resulting token.
+
+The same server in a project's `.mcp.json`:
 
 ```json
 {
   "mcpServers": {
-    "atlas-af": {
+    "af-mcp": {
       "type": "http",
       "url": "https://mcp.example.org/mcp/"
     }
@@ -239,308 +144,327 @@ scope via `claude mcp add --scope user ...`):
 }
 ```
 
-If you'd rather skip the browser step entirely (e.g. a headless environment
-with no way to open one), mint a PAT from the portal and wire it in as a
-static header instead, the same way as before:
-
-```bash
-read -s -p "Bearer token: " MCP_BEARER_TOKEN
-export MCP_BEARER_TOKEN
-
-claude mcp add --transport http atlas-af https://mcp.example.org/mcp/ \
-  --header "Authorization: Bearer $MCP_BEARER_TOKEN"
-```
-
-Claude Code expands `${MCP_BEARER_TOKEN}` from the environment at connect
-time — the token itself never needs to be written into the JSON file.
-
-## Any other MCP-over-HTTP client
-
-The pattern is the same everywhere: HTTP (or SSE) transport, pointed at
-`https://mcp.example.org/mcp/`. A client built on an MCP SDK with OAuth
-support (e.g. the Python or TypeScript `mcp` SDKs' own client auth helpers)
-needs nothing else configured — it follows the same discovery-then-login
-sequence described above on its own. A client without that support still
-needs an explicit `Authorization: Bearer <token>` header on every request,
-using a PAT minted from the portal or the command line above. This is
-exactly what `broker/tests/e2e/test_mcp_flow.py` does via the `fastmcp`
-Python client (bearer-header path, not OAuth discovery) — read it for a
-minimal working example, or run it directly to sanity-check your own token
-before wiring up a client:
-
-```bash
-read -s -p "Bearer token: " MCP_BEARER_TOKEN
-export MCP_BEARER_TOKEN
-E2E_BROKER_URL=https://mcp.example.org pixi run test-e2e
-```
-
-## What tools you should expect to see
-
-`tools/list` is entitlement-filtered: you only see tools for backends whose
-`required_permission` your Keycloak groups grant (see
-[Authorization](architecture.md#2-authorization)). Tool names are
-namespaced by backend prefix (`<prefix>_<toolname>`), except where a
-backend already self-prefixes its own tools (rucio-mcp ships
-`rucio_list_dids`, `rucio_whoami`, etc. — namespacing it again would double
-up into `rucio_rucio_*`, so its `services.yaml` entry opts out via
-`apply_namespace: false`). Either way, every tool you see starts with its
-backend's prefix, e.g. `rucio_whoami`.
-
-## Diagnosing tool problems yourself
-
-The broker exposes these tools directly on the aggregator, named with the
-reserved `af_` prefix so a backend can never shadow them (see
-[Architecture](architecture.md)). They need no permission and stay visible
-and callable for every authenticated caller no matter what's broken
-elsewhere — that's the point: they answer "why" when a tool is missing or a
-call fails, without needing anything else to be working first.
-
-| Tool | Call it when |
-|---|---|
-| `af_whoami` | A call fails with a permission error, to see your own subject, groups, and effective permissions. |
-| `af_list_identities` | A call fails with a "not linked" error, or a backend's tools are missing/non-functional, to see which identity provider it needs and whether you've linked it. |
-| `af_list_mcp_servers` | An expected tool is missing from `tools/list`, or a call fails for a reason that isn't an obviously bad argument — lists every backend, its tool prefix, the identity provider it depends on, and a short reason if it's unavailable. A `link_required` service also carries `link_state`: `not_linked` (never linked) or `rejected` (linked, but the service rejected the stored credential, so re-link it). A `permission_required` service carries `granting_groups` (the groups whose membership grants it); every service carries `docs_url`, a link to where it is described. |
-| `af_link_identity` | A call fails with a "not linked" error, or `af_list_identities` shows `linked: false` for a provider a backend needs — returns the exact portal URL to visit to link (or re-link) that identity provider. |
-| `af_search_tools` | You need a tool but don't know its name — `query` (keywords) and `limit` (1–50, default 10) return the best matches among the tools you are entitled to, each with its service, one-line summary, and annotations. Ranked: exact name, then every word in the name, then description/title/tags; ties by name. A tool you lack permission for never appears. Read-only; served from the cached tool listing. |
-| `af_rate_limits` | Before a large batch of state-changing calls, or after a "Rate limit ... exceeded" error — returns the call limits that apply to you (`action_type` and/or tool glob, `limit` per `window_seconds`), your `used` count and `resets_in_seconds` for each, and up to 20 of your tools each limit covers. A one-line `summary` comes first; `note` says what to do when there are no limits or usage could not be read. Counts are yours alone. Read-only. |
-
-An MCP client that lets you invoke tools directly (or an LLM using the
-broker through you) can call these the same way as any other tool — no
-extra setup, since they don't proxy to a backend at all.
-
-## Your rate limits
-
-An operator can cap how often you call some tools (see
-[Tool rate limits](auth.md#tool-rate-limits)).
-
-- **What the caller sees.** A tool error such as `Rate limit of 10 calls per
-  3600s exceeded for condor_submit_job. Retry-After: 1800 seconds; retry_at:
-  2026-11-13T12:00:00Z`, the same fields the `/v1` unlock limit returns.
-- **Seeing your limits.** Both users and agents can look before a call is
-  refused; neither read counts against any limit by itself, apart from the
-  note on `af_rate_limits` below.
-    - *Portal.* The Entitlements page has a "Rate limits" section: each rule
-      as a sentence ("State-changing methods: 60 calls per 5 minutes"), the
-      methods of yours it covers, and your usage ("12 of 60 used, resets in
-      3 min", or "Limit reached" with a status mark). With no rules it says
-      "No rate limits are configured."
-    - *API.* `GET /v1/rate-limits` (any authenticated caller, JWT like the
-      rest of `/v1`) returns `rate_limits`, one entry per rule with
-      `action_type`, `tool`, `limit`, `window_seconds`, and the caller's
-      `used` (calls counted in the open window, refused attempts included, so
-      it can exceed `limit`), `resets_in_seconds` (null while no window is
-      open), `tools` (the caller's tools the rule covers, sorted, matched
-      with `RateLimitRule.matches`, the matcher the limiter counts calls
-      with, capped at 20) and `tool_count` (the uncapped number), plus
-      `usage_available` and `unlisted_services`. It is separate
-      from `GET /v1/entitlements`, which is static policy identical for
-      every caller; this response reads live per-caller counters. The
-      counters are read with `SharedState.get_window` under the same
-      `tool_rate_limit_key` the limiter writes, for the authenticated
-      subject only. `tools` needs every service's tool list, so with at
-      least one rule the route lists each registered service the way
-      `GET /v1/catalog/{service}/tools` does (same credentials, same
-      per-service cache); with no rules it contacts no backend. Services are
-      listed concurrently on every request: a cached listing costs no
-      backend call, while a cold cache or a failed listing (failures are not
-      cached) costs one, bounded by `mcp_list_timeout_seconds`.
-      `unlisted_services` names the services missing from every `tools`:
-      the caller lacks the permission to see any of them, or listing failed
-      (logged as `rate_limits.service_tools_failed` when it raised).
-    - *Gateway tool.* `af_rate_limits` returns the same rules and usage and
-      also lists, per rule, up to 20 of the caller's entitled tools it
-      covers (`tools`, capped as in the API, with `tool_count` for the full
-      number), after a
-      one-line `summary`. It is read-only and needs no permission. Calling it
-      is itself a tool call, so a rule that matches `af_rate_limits` (for
-      example `action_type: read`) counts it. The rate-limit error text
-      ends with "Call af_rate_limits to see all your limits and usage."
-    - *Store unavailable.* If the shared state store is unreachable (or none
-      is installed), the rules are still returned, with `used` and
-      `resets_in_seconds` null and `usage_available` false, and the broker
-      logs `rate_limits.shared_state_unavailable`. The limits themselves
-      still apply: enforcement falls back to per-replica counting as
-      described under Replicas, so the visible count is deliberately not
-      that partial one.
-
-## What the catalog says about a service
-
-The catalog (`GET /v1/catalog`, `af_list_mcp_servers`) tells a rejected
-credential apart from one that was never linked, by asking the provider
-(`CredentialProvider.is_rejected()`, true only for a stored `rejected_at`):
-
-| State of the caller's credential | `status` | `link_state` |
-|---|---|---|
-| nothing stored | `link_required` ("Link your identity…") | `not_linked` |
-| stored, `rejected_at` set | `link_required` ("Your linked credential was rejected. Re-link your identity…") | `rejected` |
-| stored, usable (including after a refresh that fixed a 401, or an AS outage during the refresh) | `available` | `null` |
-
-For a provider with `tracks_rejection` (`OAuth21Provider`) the stored
-credential alone decides this. The caller's recorded `unauthorized` listing
-failure (see [Catalog status and listing failures](architecture.md#catalog-status-and-listing-failures))
-is ignored for it, because the credential may have been refreshed or re-linked
-since that 401. Re-linking therefore clears `rejected` at once; no listing
-needs to succeed first. The listing itself is not negative-cached after an
-injected-credential 401, so a re-linked caller's next `tools/list` already
-carries the new token. A caller whose listing was cached as a different
-failure (for example `not_linked`, while the credential was rejected) can
-still wait out that entry's 30 s negative-cache window
-(`_NEGATIVE_LIST_CACHE_TTL_SECONDS`), because linking does not invalidate the
-per-caller listing cache (issue #355).
-`GET /v1/identities` (and `af_list_identities`) report `linked: false` for a
-rejected credential, as `linked` keeps meaning "has a usable credential", and
-add `rejected: true` for it: true only for a provider with `tracks_rejection`
-whose `is_rejected()` is true, false everywhere else. The portal's Identities
-page shows that identity as "Credential rejected" with a re-link action, the
-same way its Services page does.
-
-A `/mcp` tool call by such a caller gets the catalog's re-link sentence
-("Your linked credential was rejected. Re-link your identity…") plus the
-portal link, not the generic "not linked" error, and the elicitation offered
-to a capable client says the same.
-
-This is what ends a token with no expiry, so the MCP server must answer
-HTTP 401 when the AS rejects the bearer. See
-[Adding a Service](mcp-design.md#backends-must-reject-a-bad-bearer-with-http-401).
-
----
-
-## Errors you'll see
-
-These are the exact strings the aggregator raises (see
-`broker/src/af_mcp_broker/mcp/aggregator.py` and
-`mcp/middleware/authorization_mw.py`) — a client that surfaces raw MCP tool
-errors to you will show one of these verbatim:
-
-| Situation | What you'll see |
-|---|---|
-| No `Authorization` header sent at all | `Missing Authorization: Bearer <token> header` |
-| Token invalid, expired, or wrong audience | `Invalid or expired token` |
-| Tool call denied (permission missing) | `Authorization denied: target '<service>' requires permission '<permission>'. Granted by membership in: <groups>.` (the last sentence is omitted when no group grants the permission) |
-| Tool name doesn't match any backend | `No service registered for tool '<name>'` |
-| Bearer backend, not linked | ``<ProviderClassName> not linked. Visit <portal-identities-link> to connect it, or call `af_link_identity` (provider="<alias>") to get this link. Call `af_list_identities` to see which identity provider this service needs, or `af_list_mcp_servers` for this service's current status.`` (e.g. `OAuth21Provider not linked...` for rucio-mcp-escape) |
-| Bearer backend, linked credential rejected | `Your linked credential was rejected. Re-link your identity. ...` followed by the portal Identities link; `af_list_identities` shows `linked: false, rejected: true` for it |
-| x509 backend needs unlock | `Credential unlock required. Visit the portal: <portal-url>/v1/x509/proxy` |
-| x509 backend, no proxy minted yet | The backend's own tool error surfaces the redeem 404: `No valid x509/VOMS proxy is cached for this account — mint one at the AF portal and retry.` |
-| Backend unreachable / times out | A clean MCP tool error naming the failure, never a raw traceback or the backend's HTTP body |
-
-A tool you lack the permission for won't appear in `tools/list` at all
-(entitlement filtering, not an error) — it isn't visible-but-denied the way
-the "not linked" case is. If a tool you expect is missing, call
-`af_list_mcp_servers` (see [above](#diagnosing-tool-problems-yourself)) or
-check `GET /v1/permissions` on the broker (or the portal's Services page)
-before assuming your token is broken.
-
-**Trailing slash**: point clients at `/mcp/` (trailing slash). Whether a
-client that only supports a bare `/mcp` (no trailing slash) works depends
-on how it handles the redirect Starlette's `Mount` issues — this is
-pending live verification.
-
-## Usage and tracing
-
-Once connected, you can see how much context your tool calls injected (estimated tokens,
-via `GET /v1/usage` or the portal's overview page) and, if
-your client instruments itself with OpenTelemetry, join the broker's spans
-to your own traces — both are covered below.
-
-### Self-service usage: `GET /v1/usage`
-
-Every user can query their own usage — and nobody else's: the subject
-comes from the authenticated principal, never from a parameter. Like all
-of `/v1`, the endpoint takes a Keycloak JWT (`aud=mcp-gateway`), not a
-PAT.
-
-Query parameters:
-
-- `days` — trailing window in UTC calendar days, today inclusive
-  (`1..365`, default `30`; `days=1` is just today).
-
-```bash
-read -s -p "Bearer token: " MCP_BEARER_TOKEN
-export MCP_BEARER_TOKEN
-
-curl -sS "https://mcp.example.org/v1/usage?days=7" \
-  -H "Authorization: Bearer $MCP_BEARER_TOKEN"
-```
-
-Trimmed response:
+Without a browser (for example on a remote machine), use a PAT. Right after
+you create a token, the portal's Tokens page shows a ready
+`claude mcp add … --header` command that contains it; it puts the token into
+your shell history. To avoid that, use `.mcp.json`. Claude Code
+expands `${VAR}` references in `.mcp.json`, so the file holds only the
+variable name:
 
 ```json
 {
-  "subject": "f1b0…",
-  "window_days": 7,
-  "totals": {
-    "calls": 42,
-    "errors": 1,
-    "duration_ms": 91834.2,
-    "result_bytes": 1048576,
-    "result_tokens_est": 262144
-  },
-  "by_service": [
-    {
-      "service": "rucio-mcp",
-      "calls": 30,
-      "errors": 0,
-      "result_bytes": 917504,
-      "result_tokens_est": 229376
+  "mcpServers": {
+    "af-mcp": {
+      "type": "http",
+      "url": "https://mcp.example.org/mcp/",
+      "headers": { "Authorization": "Bearer ${MCP_PAT}" }
     }
-  ],
-  "by_day": [
-    { "date": "2026-08-24", "calls": 42, "result_tokens_est": 262144 }
-  ],
-  "by_content_type": [
-    { "content_type": "image", "blocks": 3, "bytes": 786432, "tokens_est": 1242 },
-    { "content_type": "text", "blocks": 39, "bytes": 262144, "tokens_est": 260902 }
-  ]
+  }
 }
 ```
 
-**Honesty caveats**: token counts are ESTIMATES of what tool results add to
-the LLM client's context, not provider-reported usage and not the user's full
-token volume. The full rules
-are in [How token counts are estimated](observability.md#how-token-counts-are-estimated); the
-endpoint's own description and the `af_usage` tool description state the same
-rules.
+Set the variable before you start Claude Code, without writing the token into
+your shell history:
 
-`by_content_type` is the same sums split per content type. Calls recorded
-without a breakdown (unmeasured, or written by a replica older than the
-breakdown) are in `totals` but in no `by_content_type` entry, so the entries
-can sum to less than the totals, never to more.
+```bash
+read -s -p "PAT: " MCP_PAT
+export MCP_PAT
+```
 
-An MCP client doesn't need to leave the MCP surface for this: the
-broker-native `af_usage` method (alongside `af_whoami` and the builtin
-`gateway_service` service's other methods) returns the same payload — totals,
-`by_service`, `by_day` — for the calling principal, with the same
-`days` parameter and the same honesty caveats in its tool
-description, so the LLM can relay them.
+### 🔧 Any other MCP client
 
-`af_*` calls are themselves audited and metered like every other call
-(service `gateway_service` in audit lines, usage rows, and metric labels — issue
-maniaclab/af-mcp-platform#240), so they show up in this data too. In particular `af_usage` meters
-itself: each call to it appears as one `gateway_service` call in the next usage
-window it reports — accepted and deliberately visible.
+1. Configure the HTTP transport with the URL `https://mcp.example.org/mcp/`.
+2. If the client supports MCP authorization (for example a client built on an
+   MCP SDK's OAuth helpers), configure nothing else; it signs in as described
+   in [How your client signs in](#how-your-client-signs-in).
+3. Otherwise, create a PAT and send the header
+   `Authorization: Bearer <your-token>` on every request.
 
-The portal shows the same numbers as a usage card on its overview page
-(`mcp-portal.example.org/overview/`), labeled with the same estimate
-caveat, and in full — window selector, per-service table, daily activity —
-on its Usage page (`mcp-portal.example.org/usage/`), which also splits tokens
-by content type (`by_content_type`) and shows calls recorded without a
-breakdown as an "Unattributed" row, so the rows always add up to the totals.
+The portal's Tokens page, under "Use from the command line", shows a Python
+example with the `fastmcp` client. It reads your login token from
+`MCP_BEARER_TOKEN`, creates a PAT with it, and lists your tools with the PAT.
 
-### Users: joining your own traces
+## 🔧 Diagnose a failed call
 
-If your client instruments itself with OpenTelemetry, its trace does not
-stop at the broker: a W3C `traceparent` sent inside the MCP request's
-`_meta` (SEP-414 — see
-[the tracing design](architecture.md#distributed-tracing-opentelemetry))
-becomes the remote parent of the broker's `tools/call` span, and an
-instrumented backend MCP server continues the same trace.
+Use this when a tool is missing from your client or a call fails. Each step
+uses a gateway tool (see
+[Gateway tools for diagnosing problems](#gateway-tools-for-diagnosing-problems)),
+which works even when other tools do not.
 
-With the fastmcp Python client (3.4.4+) this is automatic — no manual
-`_meta` plumbing. `Client.call_tool` injects the current span context into
-`_meta` whenever a span is active and an OTel SDK is configured
-(`fastmcp.telemetry.inject_trace_context`; with no SDK installed it
-no-ops). A minimal traced script:
+1. Find the message in [Errors you'll see](#errors-youll-see). The table says
+   whether you can fix it yourself, should wait, or must contact your
+   facility.
+2. If a tool is missing, call `af_list_mcp_servers` and find the service by
+   its tool prefix. Its `status` tells you why (see
+   [Service status in the catalog](#service-status-in-the-catalog)).
+3. If the status is `permission_required` or the call was denied, ask your
+   facility for membership in one of the groups that the error's
+   "Granted by membership in:" sentence or `granting_groups` names.
+   `af_whoami` shows your current groups and permissions.
+4. If the status is `link_required`, call `af_link_identity` (or open the
+   portal's Identities page), link or re-link the identity, and call the tool
+   again.
+5. If the status is `unavailable`, wait and try again. If it is
+   `misconfigured`, or the problem continues, contact your facility.
+
+When you contact your facility, give the full message (including any ID it
+quotes), the tool name, and the time of the call.
+
+## 📋 Errors you'll see
+
+The messages below are the exact texts the gateway returns. "You" means you
+can fix it; "Wait" means it is temporary; "Facility" means you must contact
+the people who run the gateway at your site.
+
+| Message | Who acts | What to do |
+|---|---|---|
+| `Missing Authorization: Bearer <token> header` | You | The client sent no credential. Configure OAuth discovery or a PAT. |
+| `Invalid or expired token` | You | Sign in again, or create a new PAT; the old one is wrong, expired, or revoked. |
+| `Your account is not authorized to use this platform yet. Contact your AF administrators and quote this ID: <id>` | Facility | Quote the ID. |
+| `You don't have access to this platform. It requires membership in one of: <groups>. Ask to join one of these groups.` | Facility | Ask to join one of the groups named. |
+| `Unable to determine your current group membership and POSIX identity right now -- the authorization directory is temporarily unavailable. …` | Wait | Try again shortly; your credential is fine. |
+| `Authorization denied: <reason>. Granted by membership in: <groups>.` | Facility | Ask to join a group named. Without the second sentence, no group grants the permission; ask your facility. |
+| `No service registered for tool '<name>'` | You | Check the tool name with `af_search_tools`. |
+| ``<Provider> not linked. Visit <url> to connect it, or call `af_link_identity` (provider="<alias>") to get this link. …`` | You | `<Provider>` is an internal name such as `X509Provider`; the URL, or `af_list_identities`, shows which identity to link. Link it and call again. |
+| ``Your linked credential was rejected. Re-link your identity. …`` followed by the portal link | You | Re-link the identity at the link given. |
+| `Credential unlock required. Visit the portal: <portal-url><path>` | You | The service needs an identity you have not unlocked. The path names it: `/v1/x509/proxy` (grid certificate), `/v1/krb5/ticket` (Kerberos), or `/v1/servicex/link` (ServiceX). Link that identity on the portal's Identities page; do not open the address itself. |
+| `No valid x509/VOMS proxy is cached for this account — mint one at the AF portal and retry.` | You | Create your grid proxy (x509/VOMS proxy) on the Identities page, then call again. |
+| `The stored Globus passphrase was rejected (changed password?) — the x509 identity has been unlinked. Re-link it at the AF portal and retry.` | You | Re-link your grid certificate on the Identities page with the current passphrase. |
+| `No Kerberos ticket is cached for this account — mint one via POST /v1/krb5/ticket and retry.` | You | Link your Kerberos login on the Identities page, then call again. |
+| `No ServiceX refresh token is linked for this account — link one via POST /v1/servicex/link and retry.` | You | Link ServiceX on the Identities page, then call again. |
+| `The stored ServiceX refresh token was rejected (revoked/expired?) — the ServiceX identity has been unlinked. Re-link it via POST /v1/servicex/link and retry.` | You | Re-link ServiceX on the Identities page. |
+| `Rate limit of <N> calls per <S>s exceeded for <tool>. Retry-After: <s> seconds; retry_at: <time>. Call af_rate_limits to see all your limits and usage.` | Wait | Wait until `retry_at`. See [Your rate limits](#your-rate-limits). |
+| An error naming a service and saying it failed or timed out | Wait | Try again later; if it continues, contact your facility. |
+
+A client that can ask you questions during a call may instead show
+`You need to link <name> before I can do this. Visit <url> to link it, then let me know when you're done.`
+or `Your linked <name> credential was rejected. Visit <url> to re-link it, then let me know when you're done.`
+Link the identity and choose "I've linked it — try again". Choosing "Cancel",
+or declining, ends the call with the "not linked" or "rejected" error above. If
+the identity is still missing after you retry, the call ends with
+`<name> still not linked. Visit <url> to connect it, then try again.`
+or `<name> is still rejected. Visit <url> to re-link it, then try again.`
+
+A tool you lack the permission for is not in your tool list at all; it does
+not produce an error.
+
+## 📋 Service status in the catalog
+
+The catalog (`GET /v1/catalog`, `af_list_mcp_servers`, and the portal's
+Services page) gives each service a `status` for you:
+
+| `status` | Meaning | What to do |
+|---|---|---|
+| `available` | You can use it. | Nothing. |
+| `link_required` with `link_state: not_linked` | You have not linked the identity it needs. | Link it on the Identities page. |
+| `link_required` with `link_state: rejected` | You linked it, but the service refused the stored credential. The portal shows "Credential rejected". | Re-link it on the Identities page. |
+| `permission_required` | You lack the permission. `granting_groups` lists the groups that grant it. | Ask your facility for membership in one of those groups. |
+| `unavailable` | The service is down or not answering. | Try again later. |
+| `misconfigured` | The facility's configuration of the service is broken. | Contact your facility. |
+
+Each service also carries `docs_url`, a link to its documentation.
+`GET /v1/identities` and `af_list_identities` report a rejected credential as
+`linked: false, rejected: true`; re-linking clears it at once.
+
+## 📋 Gateway tools for diagnosing problems
+
+The gateway provides its own tools, named with the `af_` prefix. They need no
+permission and no linked identity, so they work when other tools do not.
+
+| Tool | Call it when |
+|---|---|
+| `af_whoami` | A call is denied: shows your subject (your account's identifier at the facility's login), groups, and effective permissions. |
+| `af_list_identities` | A call says "not linked", or a service's tools fail: shows which identity providers exist and whether you have linked each (`linked`; `rejected: true` when a service refused the stored credential). |
+| `af_list_mcp_servers` | A tool you expect is missing, or a call fails for no clear reason: lists every service with its tool prefix, the identity provider it needs, and its status (see [Service status in the catalog](#service-status-in-the-catalog)). |
+| `af_link_identity` | You must link or re-link an identity: returns the portal address that does it. |
+| `af_search_tools` | You need a tool but do not know its name: `query` (keywords) and `limit` (1 to 50, default 10) return the best matches among the tools you may use. |
+| `af_rate_limits` | Before many state-changing calls, or after a rate-limit error: see [Your rate limits](#your-rate-limits). |
+| `af_usage` | You want your own usage: see [Your usage](#your-usage). |
+
+Your client, or the assistant working for you, calls them like any other tool.
+
+## 📋 What tools you will see
+
+Your client's tool list contains only the tools of services whose permission
+you hold. Each tool name has the form `<prefix>_<tool>`, where the prefix
+names its service, for example `rucio_whoami`. `af_list_mcp_servers` and the
+portal's Services page list the prefixes at your facility.
+
+## Personal access tokens
+
+The sections below cover creating and managing PATs outside the portal's
+Tokens page, which offers the same actions.
+
+### 🔧 Mint a token from the command line
+
+Most users create tokens on the portal's Tokens page. Use the command line
+when a script must create its own tokens.
+
+The token endpoints accept only a login token from your facility's identity
+provider, not a PAT, so a PAT can never create another PAT. Ask your facility
+how to obtain a login token for scripts if you need one.
+
+1. Read the login token into an environment variable, so it does not appear
+   in your shell history:
+
+   ```bash
+   read -s -p "Login token: " MCP_LOGIN_TOKEN
+   export MCP_LOGIN_TOKEN
+   ```
+
+2. Mint the PAT:
+
+   ```bash
+   curl -sS -X POST "https://mcp.example.org/v1/tokens" \
+     -H "Authorization: Bearer $MCP_LOGIN_TOKEN" \
+     -H "Content-Type: application/json" \
+     -d '{"name": "my-laptop", "note": "optional free-text note"}'
+   ```
+
+3. Copy the `token` field from the response now. The gateway never returns it
+   again.
+
+The new token appears in the portal's Tokens page with its name, expiry, and a
+**Revoke** action. The fields you can send are in
+[Token endpoints](#token-endpoints).
+
+### 🔧 Restrict a token to some permissions
+
+A restricted PAT can use only the permissions you choose, and only while you
+still hold them.
+
+- **Portal.** In the Tokens page's create dialog, check
+  **Restrict permissions** and select from your current permissions.
+- **API.** Add a `permissions` list to the mint request:
+
+  ```bash
+  curl -sS -X POST "https://mcp.example.org/v1/tokens" \
+    -H "Authorization: Bearer $MCP_LOGIN_TOKEN" \
+    -H "Content-Type: application/json" \
+    -d '{"name": "ci-read-only", "permissions": ["read_data"]}'
+  ```
+
+  `read_data` is an example; `GET /v1/permissions` lists the permission names
+  you hold. Asking for one you do not hold fails with
+  `Cannot grant permissions you don't currently hold: <names>`.
+
+The token list shows the scope of each token: "Full account access" for an
+unrestricted PAT, or the names of the permissions it is restricted to.
+
+### 📖 When to restrict a token
+
+An unrestricted PAT carries whatever permissions you hold at the moment of
+each call. That suits your own interactive tools, such as Claude Desktop or a
+personal script.
+
+A token that runs unattended, such as one stored in a CI pipeline, is better
+restricted to the permissions it uses. If it leaks, it exposes only those
+permissions. The restriction never adds authority: the token's permissions
+are always the intersection of its list and your current permissions, so if
+you lose a group membership, every token you own loses that permission too.
+
+### 📋 Token endpoints
+
+All under `https://mcp.example.org/v1/tokens`; all take a login token, not a
+PAT, and act only on your own tokens.
+
+| Request | Does | Errors you may see |
+|---|---|---|
+| `POST /v1/tokens` | Mints a PAT. Returns `token` (this one time only), `lookup_id`, `created_at`, `expires_at` (`null`: never expires), `name`, `note`, `permission_grant`. | 409 `Token name '<name>' is already in use.`; 400 `Cannot grant permissions you don't currently hold: <names>`; 429 `Too many tokens minted …` |
+| `GET /v1/tokens` | Lists your tokens, including revoked and expired ones, without their values. | |
+| `DELETE /v1/tokens/{lookup_id}` | Revokes a token. The next request with it is refused. | 404 `Unknown token`; 403 `Not your token` |
+| `DELETE /v1/tokens/{lookup_id}/record` | Deletes the listing row of a revoked or expired token. | 409 `Token is still active; revoke it before deleting it` |
+| `DELETE /v1/tokens?inactive=true` | Deletes every revoked or expired row you own; never an active token. | 422 `inactive=true is required` |
+
+Mint request fields, all optional:
+
+- `name`: up to 200 characters. Must differ, ignoring case, from the names of
+  your other live (not revoked, not expired) tokens. Default:
+  `mcp-<YYYYMMDD>-<prefix>`; a token from OAuth discovery is named after the
+  client when the client gives its name.
+- `note`: free text up to 256 characters, for your own reference.
+- `expires_in_days`: 1 to 3650. Default: 90, unless your facility changed it.
+- `never_expires`: `true` for a token without expiry. Not together with
+  `expires_in_days`.
+- `permissions`: see
+  [Restrict a token to some permissions](#restrict-a-token-to-some-permissions).
+  `permission_grant` in responses is `null` for an unrestricted token, or the
+  sorted list of permission names.
+
+## 📋 Your rate limits
+
+Your facility can limit how often you call some tools. A limit has a number
+of calls per time window, applies to a kind of call (`read` or
+`state_change`) or to tools matching a name pattern, and counts only your own
+calls. A refused call returns the rate-limit error in
+[Errors you'll see](#errors-youll-see).
+
+You can see your limits before a call is refused:
+
+- **Portal.** The Entitlements page has a "Rate limits" section: each limit
+  as a sentence (for example "State-changing methods: 60 calls per 5
+  minutes"), the tools of yours it covers, and your usage ("12 of 60 used,
+  resets in 3 min", or "Limit reached"). With no limits it says
+  "No rate limits are configured."
+- **Gateway tool.** `af_rate_limits` returns the same information, starting
+  with a one-line `summary`. It is itself a tool call, so a limit on all
+  `read` calls also counts it.
+- **API.** `GET /v1/rate-limits` (login token) returns `rate_limits`, one
+  entry per limit:
+
+  | Field | Meaning |
+  |---|---|
+  | `action_type`, `tool` | What the limit applies to. |
+  | `limit`, `window_seconds` | Calls allowed per window. |
+  | `used` | Your calls in the open window, refused ones included, so it can exceed `limit`. `null` when usage cannot be read. |
+  | `resets_in_seconds` | Time until the window closes; `null` when no window is open. |
+  | `tools`, `tool_count` | Up to 20 of your tools the limit covers, and their total number. |
+
+  plus `usage_available` (`false` when your usage could not be read; the
+  limits still apply) and `unlisted_services` (services missing from every
+  `tools` list, because you lack their permission or their tools could not be
+  listed).
+
+## 📋 Your usage
+
+You can see your own tool usage, never anyone else's.
+
+- **Portal.** The Overview page shows a usage card. The Usage page shows a
+  time-window selector, a table per service, daily activity, and estimated
+  tokens by content type; calls recorded without a breakdown appear as an
+  "Unattributed" row.
+- **Gateway tool.** `af_usage` returns the same totals, `by_service`, and
+  `by_day`, with the same `days` parameter.
+- **API.** `GET /v1/usage` (login token, not a PAT). `days` is the window in
+  UTC calendar days including today, from 1 to 365, default 30.
+
+  ```bash
+  curl -sS "https://mcp.example.org/v1/usage?days=7" \
+    -H "Authorization: Bearer $MCP_LOGIN_TOKEN"
+  ```
+
+  The response has `subject`, `window_days`, `totals` (`calls`, `errors`,
+  `duration_ms`, `result_bytes`, `result_tokens_est`), and `by_service`,
+  `by_day`, and `by_content_type` lists. Calls recorded without a content-type
+  breakdown are in `totals` but in no `by_content_type` entry.
+
+Token counts are estimates of how much tool results add to your assistant's
+context, not the counts your model provider reports, and not your total model
+usage. [How token counts are estimated](observability.md#how-token-counts-are-estimated)
+gives the rules. Calls to `af_` tools, including `af_usage` itself, are
+counted too, under the service `gateway_service`.
+
+## 🔧 Join your own traces
+
+If your client records OpenTelemetry traces, the gateway's spans can join
+them. Send a W3C `traceparent` in the MCP request's `_meta`; the gateway's
+`tools/call` span becomes its child, and a backend service that records traces
+continues the same trace. See
+[the tracing design](architecture.md#distributed-tracing-opentelemetry).
+
+The `fastmcp` Python client adds `traceparent` to `_meta` by itself when a span
+is active and an OpenTelemetry SDK is configured. The example reads a PAT from
+`MCP_PAT`:
 
 ```python
 import asyncio
@@ -553,7 +477,7 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExport
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
-# Exports to your own collector -- reads OTEL_EXPORTER_OTLP_ENDPOINT.
+# Exports to your own collector; reads OTEL_EXPORTER_OTLP_ENDPOINT.
 provider = TracerProvider()
 provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
 trace.set_tracer_provider(provider)
@@ -562,24 +486,27 @@ tracer = trace.get_tracer("my-agent")
 async def main() -> None:
     transport = StreamableHttpTransport(
         "https://mcp.example.org/mcp/",
-        headers={"Authorization": f"Bearer {os.environ['MCP_BEARER_TOKEN']}"},
+        headers={"Authorization": f"Bearer {os.environ['MCP_PAT']}"},
     )
     async with Client(transport) as client:
         with tracer.start_as_current_span("my-analysis-step"):
-            # The client injects the active span's traceparent into _meta;
-            # the broker's spans (and an instrumented backend's) join this trace.
-            await client.call_tool("rucio_whoami", {})
+            # The client puts the active span's traceparent into _meta;
+            # the gateway's spans join this trace.
+            await client.call_tool("af_whoami", {})
 
 asyncio.run(main())
 ```
 
-## See also
+`af_whoami` is answered by the gateway itself. A call to a backend service's
+tool also brings that service's spans into the trace when the service records
+traces.
 
-- [Architecture](architecture.md) — the full request path from your bearer
-  token to a backend MCP server.
-- [Observability](observability.md) — checking your own usage and tracing
-  your own agent's tool calls.
-- [Authentication](auth.md) — how identity providers, IAM-brokered tokens,
-  and x509/VOMS proxies work.
-- The portal's [Identities page](https://mcp-portal.example.org/identities/)
-  — link the accounts your tool calls need credentials for.
+## 📋 See also
+
+- [Architecture](architecture.md): the path of a request from your client to
+  a backend service.
+- [Authentication](auth.md): how the gateway obtains the credentials each
+  service needs.
+- [Observability](observability.md): how usage and traces are recorded.
+- The portal's Identities page (`https://mcp-portal.example.org/identities/`):
+  link the accounts your tools need.

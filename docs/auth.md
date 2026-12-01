@@ -602,7 +602,15 @@ and (issue maniaclab/af-mcp-platform#144 step 2a) it now mints a **broker-issued
 another JWT:
 
 What the mint, list, revoke and delete endpoints do is described in
-[Connecting a Client](connecting-a-client.md#what-the-token-endpoints-do).
+[Connecting a Client](connecting-a-client.md#token-endpoints); how the broker
+stores and revokes PATs is in
+[Internals](internals.md#personal-access-tokens).
+
+Only tokens minted through `POST /v1/tokens` show up in the portal's
+`/tokens` list (name, expiry, revoke). A token obtained directly from the
+identity provider (e.g. a local PKCE script) is a perfectly valid
+`aud=mcp-gateway` bearer, but the broker never saw it minted, so it has no
+metadata to list or revoke there.
 
 ### MCP OAuth discovery + PAT bootstrap (issue #140)
 
@@ -785,7 +793,7 @@ a way to avoid that dependency, because the kill switch it preserves is
 exactly what that lookup provides.
 
 How to mint one, and when to prefer one, is in
-[Connecting a Client](connecting-a-client.md#permission-pats).
+[Connecting a Client](connecting-a-client.md#restrict-a-token-to-some-permissions).
 
 **Audit.** A denied tool call's audit record (`AuditRecord
 .permission_grant`, written by `mcp/middleware/authorization_mw
