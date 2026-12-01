@@ -107,197 +107,8 @@ each caller the deadline at most once per 30 seconds. The deadline also bounds
 not expose it; set the environment variable on the broker pod if the default
 does not suit.
 
-### `apply_namespace` — tool naming
-
-`apply_namespace` controls whether the aggregator mounts this service's
-tools as `<prefix>_<toolname>` and **defaults to `true`** — the safe
-choice, since it's what prevents two services from advertising the same
-tool name and one silently shadowing the other in `tools/list`. Leave it
-unset unless you have a specific reason to change it.
-
-Set it to `false` only for a service whose tools are already self-prefixed
-at the source (baked into the tool names the service itself advertises,
-not added by the aggregator). rucio-mcp is the shipped example: it serves
-tools already named `rucio_list_dids`, `rucio_whoami`, etc., so leaving
-`apply_namespace: true` would double-prefix them into
-`rucio_rucio_list_dids`. The shipped `services.yaml` therefore sets
-`apply_namespace: false` on its `rucio` entry, and callers see the plain
-`rucio_list_dids` name. The aggregator routes calls to an `apply_namespace:
-false` service by that same prefix, so every tool it advertises must be
-named `<prefix>_<tool>` -- a tool name missing the prefix is unreachable,
-and it is hidden from `tools/list` unless its name happens to match another
-service's prefix (in which case it is attributed to that service instead).
-
-`false` is only safe when no other configured service can advertise an
-overlapping tool name — with one rucio site configured, that holds. It
-stops holding the moment a second self-prefixed service enters the picture:
-configuring both an ATLAS and an ESCAPE rucio site as separate services
-(see the shipped `services.yaml` comment) means both would advertise the
-same un-namespaced `rucio_*` names, and fastmcp resolves un-namespaced
-mounts in registration order — the second one silently shadows the first
-instead of failing loudly. The accepted fix for that case is to set
-`apply_namespace: true` on both site entries and accept the resulting
-double-prefixed names (`rucio_atlas_rucio_whoami`, `rucio_escape_rucio_whoami`)
-— ugly, but unambiguous and requires no upstream rucio-mcp change. See
-maniaclab/af-mcp-platform#113 for the
-full tradeoff discussion.
-
-#### `apply_namespace: false` couples `prefix` to the backend's tool names
-
-With `apply_namespace: false`, `prefix` is no longer a name the broker
-chooses: it has to match the prefix the backend puts on its own tool
-names. The same goes for every per-tool `required_permission` key and
-every `exclude_tools` entry, since those are written with the backend's
-names too. Routing, entitlement and audit all find a tool's service from
-`<prefix>_`. A tool without that prefix belongs to no service, so callers
-never see it.
-
-So a backend-side rename breaks the service even though the broker config
-never changed. When atlas-search-mcp-bridge renamed `atlas_opensearch_*` to
-`aos_*` while the deployment still had `prefix: atlas_opensearch`, all of
-the service's tools disappeared for every caller. This happened twice. Each
-time the backend was reachable and listed its tools without error, so
-nothing looked broken. The fix is config-only: set `prefix` to the
-backend's new prefix (`aos`) and rename the `required_permission` and
-`exclude_tools` keys to match. Upgrade the backend and the service entry in
-the same change.
-
-The broker reports the mismatch in the following places, as of the last
-time any caller listed the service's tools:
-
-- **Tool mapping drift** (`GET /v1/admin/tool-mapping-drift`, also the
-  portal Admin page): the service appears with its expected `prefix`,
-  `routable` / `advertised` counts, and an **unroutable** list of the
-  backend's offending tool names. A dict-form `required_permission` also
-  shows every old key as **stale**.
-- **Service status**: if the backend advertises tools and none of them can
-  be routed, `GET /v1/catalog` and `af_list_mcp_servers` report the service
-  as `misconfigured` ("No routable tools ...") rather than `available`.
-- **Metrics**: `af_mcp_service_tools_advertised` and
-  `af_mcp_service_tools_routable` (gauges, by `service`), and
-  `af_mcp_tool_mapping_drift_total{kind="unroutable"}`. The chart's optional
-  `prometheusRule` (`prometheusRule.enabled: true`) alerts as
-  `AfMcpServiceNoRoutableTools` once routable stays at 0 with advertised
-  above 0 for 15 minutes.
-- **Logs**: one `aggregator.tool_prefix_mismatch` warning per upstream
-  listing per service, carrying `service`, `prefix`, `count` and a `sample`
-  of the offending names.
-
-If only some of the tools are unroutable, the service stays `available`
-(the rest still work), but drift still lists the unroutable ones.
-
-Whatever you choose, the deployed tool names are what callers actually see
-via `tools/list` on `/mcp` — confirm the names you expect show up there (see
-Verification below) rather than assuming from the config alone. `GET
-/v1/catalog` and the portal's Services page show the service itself (name,
-permission, auth type); the individual tool names live one level down at
-`GET /v1/catalog/{service}/tools`, which the portal fetches when a server
-card's Tools section is expanded.
-
-### `exclude_tools` — hiding backend tools entirely
-
-`exclude_tools` is a list of native (pre-namespace) tool names a backend
-should never be exposed for, at all — not "gated behind a permission", but
-absent from `tools/list` and refused on `tools/call` exactly as if the
-backend never advertised them:
-
-```yaml
-- name: condor_service
-  prefix: condor
-  url: "http://condor-mcp:8000/mcp"
-  required_permission: manage_jobs
-  exclude_tools: ["advertise_to_collector"]
-```
-
-Use this for a backend tool that's infrastructure-facing with no user story
-behind the broker (condor-mcp's `advertise_to_collector`, the shipped
-example), not for something you merely want fewer callers to reach — that's
-what per-tool `required_permission` (Step 2 below) is for. Names are
-whatever the provider itself sees, which follows `apply_namespace` the same
-way `required_permission`'s dict keys do: the backend's own name for the
-(default) namespaced case, or the raw name including its self-declared
-prefix when `apply_namespace: false`. A name that never appears in the
-backend's own listing logs a one-time `aggregator.exclude_tools_not_found`
-warning — almost always a typo.
-
-### `docs_url` — linking to where the service is described
-
-`docs_url` is an optional link, so an existing registry keeps working
-unchanged:
-
-```yaml
-- name: rucio-mcp
-  prefix: rucio
-  url: "http://rucio-mcp:8000/mcp"
-  required_permission: read_data
-  docs_url: "https://docs.example.org/rucio"
-```
-
-It must be an absolute `https` URL; `http` is accepted only for `localhost`,
-`127.0.0.1` and `::1` (a local dev docs server). Anything else (a relative
-path, a bare host name, `javascript:`, an empty string) stops the broker at
-startup naming the service and the field.
-
-The portal shows it on the service's card as "About this service" for every
-status, and as the call to action on an "Access required" card. `GET
-/v1/catalog` and `af_list_mcp_servers` return it as `docs_url` for every
-status (`null` when unset).
-
-**Granting groups.** When a caller lacks a service's permission, the broker
-also names the Keycloak groups whose membership grants it, computed from
-`policy.yaml`'s `group_permissions` and the service's `required_permission`.
-The catalog and `af_list_mcp_servers` return them as `granting_groups`, the
-portal lists them ("Granted by membership in: ..."), and the permission-denied
-tool error appends them, so a user learns *which* group to ask to join. The
-rules:
-
-- `__authenticated__` is never listed. Every caller already has it, so it is
-  not a membership anyone can request.
-- For a single `required_permission`, the groups are those granting it.
-- For a per-tool `required_permission` map, the catalog entry lists the union
-  of the groups granting any of the tools' permissions. The service reads as
-  "access required" only when the caller holds none of them, so any listed
-  group unlocks at least one tool. A permission-denied tool error is narrower:
-  it names only the groups granting the permission of the tool that was
-  called.
-- A tool no group can reach (a per-tool map with no entry for it and no
-  `__default__`) gets no groups, since no membership would help.
-
-`granting_groups` is non-empty only while the caller lacks the permission
-(`status: permission_required`). Group names are only returned to
-authenticated callers.
-
-### Naming conventions
-
-New services are named `<backend>_service` per the Elwood v5 glossary (e.g.
-`rucio_service`). Methods (MCP "tools") use `verb_noun` naming (e.g.
-`list_dids`, `submit_job`). This documents the convention for new services —
-it renames nothing that already exists.
-
-**`name` is the registry identity, not the wire audience.** For AF-native
-(x509/broker-issued) services, the broker mints an AF Broker Identity Token
-whose `aud` each backend validates. That `aud` is the service's `audience`
-field, defaulting to `name` — so set an explicit `audience` and you can adopt
-the `<backend>_service` name (registry key, catalog, audit label) while the
-backend keeps validating its historical audience. Renaming `name` *without* an
-explicit `audience` silently re-points the contract and 401s the backend
-(learned the hard way, 2026-08-26 — see docs/auth.md's "AF Broker Identity
-Token"). A rename is: `name: <backend>_service` + `audience: <old-name>`, with
-the identity-provider `targets` updated to the new name in lockstep.
-
-**Reserved: the `af` prefix and the builtin gateway service name.** The
-registry always carries a builtin gateway service (issue maniaclab/af-mcp-platform#240) — the
-gateway's own identity, catalog, and usage methods (`af_whoami`,
-`af_list_identities`, `af_list_mcp_servers`, `af_link_identity`, `af_usage`,
-`af_search_tools`, `af_rate_limits`),
-served by the aggregator itself rather than proxied to any backend. Its name
-defaults to `gateway_service` and is deployment-configurable
-(`broker.builtinServiceName` / `BUILTIN_SERVICE_NAME`); the reserved `af`
-prefix is fixed, since the method wire-names are built from it. It is not a
-`services.yaml` entry and cannot be one: an entry claiming the `af` prefix or
-the configured builtin name fails registration with a clear error, since
-either would let a configured service shadow (or replace) the methods a caller
-relies on precisely when everything else is broken.
+The `apply_namespace`, `exclude_tools` and `docs_url` fields and the naming
+conventions are in [`services.yaml` field reference](#servicesyaml-field-reference).
 
 ---
 
@@ -359,7 +170,7 @@ remaining job is mapping permissions to Keycloak groups via
   drift apart: **unmapped** tools (advertised, no key, no `__default__`) are
   silently disabled, and **stale** keys map nothing (for an
   `apply_namespace: false` service a rename can also make the tools
-  **unroutable** — see the `apply_namespace` section above). The broker logs
+  **unroutable** — see the [`apply_namespace` section](#apply_namespace-tool-naming)). The broker logs
   `entitlement.tool_mapping_drift` once per change, counts them in
   `af_mcp_tool_mapping_drift_total`, and lists them at
   `GET /v1/admin/tool-mapping-drift` (the portal's admin page), as observed
@@ -471,7 +282,8 @@ namespace by accident.
   hangs. `kubectl get endpointslice -n <ns> -l kubernetes.io/service-name=<svc>`
   shows the pod port.
 - `namespace`: declares a host that is not a `*.svc` name as served by pods
-  in that namespace; see below.
+  in that namespace; see
+  [A public hostname that is served in the same cluster](deployment-runbook.md#a-public-hostname-that-is-served-in-the-same-cluster).
 
 ```yaml
 values:
@@ -487,120 +299,9 @@ values:
         exceptCidrs: [192.0.2.0/23, 2001:db8:10:200a::/64]
 ```
 
-### A public hostname that is served in the same cluster
-
-A public hostname resolves to a load balancer IP, which kube-proxy rewrites to
-the ingress controller's (or Gateway's) private pod IPs *before* NetworkPolicy
-is evaluated. The destination is then a private pod IP, so the public rule
-never matches it, and the broker hangs on a URL that works from a laptop.
-Either point the URL at the in-cluster Service (the usual fix, e.g.
-`broker.oidc.internalUrl`, while `oidc.issuer` stays the public name that
-appears in tokens), or declare the host as served by those pods:
-
-```yaml
-values:
-  networkPolicy:
-    egress:
-      endpoints:
-        hub.example.org:
-          namespace: envoy-gateway-system
-          targetPort: 10443        # the Gateway pods' port, not the Service's 443
-          podSelector:
-            gateway.envoyproxy.io/owning-gateway-name: public
-```
-
-Destinations no URL names (a public hostname whose URL is not in the values,
-such as client metadata documents fetched from user hostnames; a node
-service such as an S3 NodePort or XCache) go in `networkPolicy.egress.extraEgress`,
-a list of NetworkPolicy egress rules appended verbatim. An `ipBlock` there
-covers one address family: add an IPv6 twin next to each IPv4 block.
-
-### Switches, ingress, and extending the policies
-
-- `networkPolicy.enabled: false` renders no NetworkPolicy objects at all; it
-  is the full opt-out.
-- `networkPolicy.egress.generate: false` keeps the broker's ingress rules
-  and drops every URL-derived egress rule (the public-internet rule, the
-  in-cluster rules, and the Postgres and shared-state store rules). The
-  broker policy then allows DNS and `networkPolicy.egress.extraEgress` only,
-  so something must allow the rest: your own NetworkPolicies, or
-  `extraEgress`.
-- Ingress sources are `networkPolicy.ingress.broker.sources` (API and MCP on
-  8080, metrics on 9090; the in-cluster JWKS clients are generated, see below) and `networkPolicy.ingress.portal.sources` (8081):
-  lists of `{namespaceSelector, podSelector, ports}`, with at least one
-  selector. The defaults are the stock `ingress-nginx` and a `monitoring`
-  namespace; a list you set replaces the default. `extraIngress` appends raw
-  rules. The chart's own helm-test pod is always allowed on 8080.
-- The chart renders no CNI-specific objects. NetworkPolicies are additive,
-  so a site that needs more adds NetworkPolicies of its own next to the
-  chart's, selecting the broker pods by their labels, as a facility's
-  supplemental policies do. Another set of rules is never a patch to these.
-
-### The backends' way back: the JWKS ingress rule
-
-A client that verifies a broker-signed token fetches the broker's
-`/.well-known/jwks.json`, so it must reach the broker's API port (8080). Those
-clients are the token services (the `serviceUrl` of a `condor-token`,
-`krb5-token`, `servicex-token` or `x509` identity provider) and the backends
-that authenticate with an AF Broker Identity Token: a service with `auth_type`
-`x509`, `krb5` or `servicex`, or one that a `broker-issued` entry targets. A
-backend that holds only an upstream token (an `oauth21-direct` or
-`keycloak-brokered` target, a `condor-token` target, `auth_type` `bearer` or
-`none`) never reads the JWKS and is not a source, because the rule opens the
-whole API port. The chart generates the rule from the same URLs and the same
-`networkPolicy.egress.endpoints` entries as the egress rules: each client that
-names an in-cluster host becomes a peer selecting the pods behind it (their
-namespace and `podSelector`; `targetPort` does not apply, since the client
-connects to the broker's port, not its own). So Step 4's `endpoints` entry for a
-new backend covers both directions.
-
-- External hosts are skipped: a NetworkPolicy cannot select a DNS name, so
-  their access comes through `networkPolicy.ingress.broker.sources` (the
-  ingress controller) or `extraIngress`. A host declared through
-  `endpoints.<host>.namespace` as served by an ingress controller or Gateway
-  selects that controller's pods, not the backend's; the backend's own pods
-  need an `extraIngress` rule in that case.
-- With no in-cluster client the rule is omitted: an empty `from` would
-  allow every source.
-- The peers are selectors, so `networkPolicy.ipFamilies` does not change the
-  rule.
-- `networkPolicy.ingress.broker.jwks.generate: false` drops the rule, for a
-  site that manages the clients' access itself. The rule does not depend on
-  `networkPolicy.egress.generate`: with it on, every in-cluster client URL
-  needs its `endpoints` entry even while `egress.generate` is false.
-  `extraIngress` still appends raw rules.
-
-### Stores whose URL lives in a Secret
-
-The Postgres usage store and the shared state store (Redis or a compatible
-server) are reached through URLs held in Secrets, so no URL names their pods.
-Each declares its peer in the shape of an `endpoints` entry, minus the host:
-
-```yaml
-values:
-  broker:
-    usage:
-      postgres:
-        networkPolicy:
-          namespace: database         # empty = the release namespace
-          port: 5432                  # the default
-          podSelector:                # required; `{}` allows the whole namespace
-            postgres-operator.crunchydata.com/cluster: example-usage
-            postgres-operator.crunchydata.com/data: postgres
-    sharedState:
-      networkPolicy:
-        namespace: cache
-        port: 6379                    # the default
-        podSelector:
-          app.kubernetes.io/name: redis
-        # cidr: 203.0.113.0/24        # a managed instance outside the cluster
-        #                             # replaces namespace and podSelector
-```
-
-Like an `endpoints` entry, `podSelector` is required (the render fails naming
-the key), so a rule never opens a whole namespace by accident. The rules are
-rendered only while the store is configured and, like every egress rule,
-dropped by `networkPolicy.egress.generate: false`.
+The in-cluster public hostname case, the policy switches, the JWKS ingress
+rule and the stores' rules are in
+[Deployment Runbook: Network policy values](deployment-runbook.md#network-policy-values).
 
 Inspect the result with
 `helm template ... | yq 'select(.kind == "NetworkPolicy")'`; a backend that
@@ -670,6 +371,204 @@ This is the same check [Connecting a Client](connecting-a-client.md)
 recommends for sanity-checking a token — it asserts the tools visible to the
 caller (`pytest -rA` with `-k tools_list` shows the failing list in full)
 and calls one of them.
+
+---
+
+## `services.yaml` field reference
+
+The optional `ServiceSpec` fields and naming rules that Step 1 points to.
+
+### `apply_namespace` — tool naming
+
+`apply_namespace` controls whether the aggregator mounts this service's
+tools as `<prefix>_<toolname>` and **defaults to `true`** — the safe
+choice, since it's what prevents two services from advertising the same
+tool name and one silently shadowing the other in `tools/list`. Leave it
+unset unless you have a specific reason to change it.
+
+Set it to `false` only for a service whose tools are already self-prefixed
+at the source (baked into the tool names the service itself advertises,
+not added by the aggregator). rucio-mcp is the shipped example: it serves
+tools already named `rucio_list_dids`, `rucio_whoami`, etc., so leaving
+`apply_namespace: true` would double-prefix them into
+`rucio_rucio_list_dids`. The shipped `services.yaml` therefore sets
+`apply_namespace: false` on its `rucio` entry, and callers see the plain
+`rucio_list_dids` name. The aggregator routes calls to an `apply_namespace:
+false` service by that same prefix, so every tool it advertises must be
+named `<prefix>_<tool>` -- a tool name missing the prefix is unreachable,
+and it is hidden from `tools/list` unless its name happens to match another
+service's prefix (in which case it is attributed to that service instead).
+
+`false` is only safe when no other configured service can advertise an
+overlapping tool name — with one rucio site configured, that holds. It
+stops holding the moment a second self-prefixed service enters the picture:
+configuring both an ATLAS and an ESCAPE rucio site as separate services
+(see the shipped `services.yaml` comment) means both would advertise the
+same un-namespaced `rucio_*` names, and fastmcp resolves un-namespaced
+mounts in registration order — the second one silently shadows the first
+instead of failing loudly. The accepted fix for that case is to set
+`apply_namespace: true` on both site entries and accept the resulting
+double-prefixed names (`rucio_atlas_rucio_whoami`, `rucio_escape_rucio_whoami`)
+— ugly, but unambiguous and requires no upstream rucio-mcp change. See
+maniaclab/af-mcp-platform#113 for the
+full tradeoff discussion.
+
+#### `apply_namespace: false` couples `prefix` to the backend's tool names
+
+With `apply_namespace: false`, `prefix` is no longer a name the broker
+chooses: it has to match the prefix the backend puts on its own tool
+names. The same goes for every per-tool `required_permission` key and
+every `exclude_tools` entry, since those are written with the backend's
+names too. Routing, entitlement and audit all find a tool's service from
+`<prefix>_`. A tool without that prefix belongs to no service, so callers
+never see it.
+
+So a backend-side rename breaks the service even though the broker config
+never changed. When atlas-search-mcp-bridge renamed `atlas_opensearch_*` to
+`aos_*` while the deployment still had `prefix: atlas_opensearch`, all of
+the service's tools disappeared for every caller. This happened twice. Each
+time the backend was reachable and listed its tools without error, so
+nothing looked broken. The fix is config-only: set `prefix` to the
+backend's new prefix (`aos`) and rename the `required_permission` and
+`exclude_tools` keys to match. Upgrade the backend and the service entry in
+the same change.
+
+The broker reports the mismatch in the following places, as of the last
+time any caller listed the service's tools:
+
+- **Tool mapping drift** (`GET /v1/admin/tool-mapping-drift`, also the
+  portal Admin page): the service appears with its expected `prefix`,
+  `routable` / `advertised` counts, and an **unroutable** list of the
+  backend's offending tool names. A dict-form `required_permission` also
+  shows every old key as **stale**.
+- **Service status**: if the backend advertises tools and none of them can
+  be routed, `GET /v1/catalog` and `af_list_mcp_servers` report the service
+  as `misconfigured` ("No routable tools ...") rather than `available`.
+- **Metrics**: `af_mcp_service_tools_advertised` and
+  `af_mcp_service_tools_routable` (gauges, by `service`), and
+  `af_mcp_tool_mapping_drift_total{kind="unroutable"}`. The chart's optional
+  `prometheusRule` (`prometheusRule.enabled: true`) alerts as
+  `AfMcpServiceNoRoutableTools` once routable stays at 0 with advertised
+  above 0 for 15 minutes.
+- **Logs**: one `aggregator.tool_prefix_mismatch` warning per upstream
+  listing per service, carrying `service`, `prefix`, `count` and a `sample`
+  of the offending names.
+
+If only some of the tools are unroutable, the service stays `available`
+(the rest still work), but drift still lists the unroutable ones.
+
+Whatever you choose, the deployed tool names are what callers actually see
+via `tools/list` on `/mcp` — confirm the names you expect show up there (see
+[Verification](#verification)) rather than assuming from the config alone. `GET
+/v1/catalog` and the portal's Services page show the service itself (name,
+permission, auth type); the individual tool names live one level down at
+`GET /v1/catalog/{service}/tools`, which the portal fetches when a server
+card's Tools section is expanded.
+
+### `exclude_tools` — hiding backend tools entirely
+
+`exclude_tools` is a list of native (pre-namespace) tool names a backend
+should never be exposed for, at all — not "gated behind a permission", but
+absent from `tools/list` and refused on `tools/call` exactly as if the
+backend never advertised them:
+
+```yaml
+- name: condor_service
+  prefix: condor
+  url: "http://condor-mcp:8000/mcp"
+  required_permission: manage_jobs
+  exclude_tools: ["advertise_to_collector"]
+```
+
+Use this for a backend tool that's infrastructure-facing with no user story
+behind the broker (condor-mcp's `advertise_to_collector`, the shipped
+example), not for something you merely want fewer callers to reach — that's
+what per-tool `required_permission` ([Step 2](#step-2-pick-or-reuse-a-permission-for-the-service)) is for. Names are
+whatever the provider itself sees, which follows `apply_namespace` the same
+way `required_permission`'s dict keys do: the backend's own name for the
+(default) namespaced case, or the raw name including its self-declared
+prefix when `apply_namespace: false`. A name that never appears in the
+backend's own listing logs a one-time `aggregator.exclude_tools_not_found`
+warning — almost always a typo.
+
+### `docs_url` — linking to where the service is described
+
+`docs_url` is an optional link, so an existing registry keeps working
+unchanged:
+
+```yaml
+- name: rucio-mcp
+  prefix: rucio
+  url: "http://rucio-mcp:8000/mcp"
+  required_permission: read_data
+  docs_url: "https://docs.example.org/rucio"
+```
+
+It must be an absolute `https` URL; `http` is accepted only for `localhost`,
+`127.0.0.1` and `::1` (a local dev docs server). Anything else (a relative
+path, a bare host name, `javascript:`, an empty string) stops the broker at
+startup naming the service and the field.
+
+The portal shows it on the service's card as "About this service" for every
+status, and as the call to action on an "Access required" card. `GET
+/v1/catalog` and `af_list_mcp_servers` return it as `docs_url` for every
+status (`null` when unset).
+
+**Granting groups.** When a caller lacks a service's permission, the broker
+also names the Keycloak groups whose membership grants it, computed from
+`policy.yaml`'s `group_permissions` and the service's `required_permission`.
+The catalog and `af_list_mcp_servers` return them as `granting_groups`, the
+portal lists them ("Granted by membership in: ..."), and the permission-denied
+tool error appends them, so a user learns *which* group to ask to join. The
+rules:
+
+- `__authenticated__` is never listed. Every caller already has it, so it is
+  not a membership anyone can request.
+- For a single `required_permission`, the groups are those granting it.
+- For a per-tool `required_permission` map, the catalog entry lists the union
+  of the groups granting any of the tools' permissions. The service reads as
+  "access required" only when the caller holds none of them, so any listed
+  group unlocks at least one tool. A permission-denied tool error is narrower:
+  it names only the groups granting the permission of the tool that was
+  called.
+- A tool no group can reach (a per-tool map with no entry for it and no
+  `__default__`) gets no groups, since no membership would help.
+
+`granting_groups` is non-empty only while the caller lacks the permission
+(`status: permission_required`). Group names are only returned to
+authenticated callers.
+
+### Naming conventions
+
+New services are named `<backend>_service` per the Elwood v5 glossary (e.g.
+`rucio_service`). Methods (MCP "tools") use `verb_noun` naming (e.g.
+`list_dids`, `submit_job`). This documents the convention for new services —
+it renames nothing that already exists.
+
+**`name` is the registry identity, not the wire audience.** For AF-native
+(x509/broker-issued) services, the broker mints an AF Broker Identity Token
+whose `aud` each backend validates. That `aud` is the service's `audience`
+field, defaulting to `name` — so set an explicit `audience` and you can adopt
+the `<backend>_service` name (registry key, catalog, audit label) while the
+backend keeps validating its historical audience. Renaming `name` *without* an
+explicit `audience` silently re-points the contract and 401s the backend
+(learned the hard way, 2026-08-26 — see docs/auth.md's "AF Broker Identity
+Token"). A rename is: `name: <backend>_service` + `audience: <old-name>`, with
+the identity-provider `targets` updated to the new name in lockstep.
+
+**Reserved: the `af` prefix and the builtin gateway service name.** The
+registry always carries a builtin gateway service (issue maniaclab/af-mcp-platform#240) — the
+gateway's own identity, catalog, and usage methods (`af_whoami`,
+`af_list_identities`, `af_list_mcp_servers`, `af_link_identity`, `af_usage`,
+`af_search_tools`, `af_rate_limits`),
+served by the aggregator itself rather than proxied to any backend. Its name
+defaults to `gateway_service` and is deployment-configurable
+(`broker.builtinServiceName` / `BUILTIN_SERVICE_NAME`); the reserved `af`
+prefix is fixed, since the method wire-names are built from it. It is not a
+`services.yaml` entry and cannot be one: an entry claiming the `af` prefix or
+the configured builtin name fails registration with a clear error, since
+either would let a configured service shadow (or replace) the methods a caller
+relies on precisely when everything else is broken.
 
 ---
 
