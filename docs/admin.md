@@ -35,7 +35,7 @@ principal cache refreshes, the same as any other group-derived permission.
 
 ## What the admin group gates
 
-Three surfaces check `is_admin()` (directly, or via the `require_admin`
+These surfaces check `is_admin()` (directly, or via the `require_admin`
 FastAPI dependency):
 
 - **The portal's Admin page** (`/admin/`). The nav item itself is hidden
@@ -63,6 +63,12 @@ FastAPI dependency):
   user picker (the Admin page's usage view) calls it as you type and never loads
   a user list.
 - **`POST /v1/admin/maintenance`** — see below.
+- **Token revocation.** `GET /v1/admin/tokens` and `DELETE /v1/admin/tokens`
+  (all of one subject's tokens) or `DELETE /v1/admin/tokens/{lookup_id}` —
+  see [Cutting off a user](#cutting-off-a-user).
+- **Service diagnostics.** `GET /v1/admin/annotation-mismatches`,
+  `GET /v1/admin/tool-mapping-drift`, and `GET /v1/admin/credmon` with
+  `POST /v1/admin/credmon/sync` (see [HTCondor Credmon](credmon.md#operating-it)).
 
 ### How the user search scales
 

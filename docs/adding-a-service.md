@@ -380,7 +380,7 @@ If only some of the tools are unroutable, the service stays `available`
 Whatever you choose, the deployed tool names are what callers actually see
 via `tools/list` on `/mcp` — confirm the names you expect show up there (see
 Verification below) rather than assuming from the config alone. `GET
-/v1/catalog` and the portal's Catalog page show the service itself (name,
+/v1/catalog` and the portal's Services page show the service itself (name,
 permission, auth type); the individual tool names live one level down at
 `GET /v1/catalog/{service}/tools`, which the portal fetches when a server
 card's Tools section is expanded.
@@ -606,6 +606,10 @@ in the HelmRelease values:
 ```yaml
 values:
   entitlements:
+    # my-new-service:use is not a built-in permission, so declare its
+    # action type (Step 2) or the broker refuses to start
+    custom_permissions:
+      my-new-service:use: read
     group_permissions:
       # existing mappings omitted
       af-my-new-service-users:
@@ -826,14 +830,20 @@ and [`trust_tier`](mcp-design.md#p3-declare-a-trust_tier).
 
 ## Verification
 
+`/v1/catalog` needs a Keycloak access token (`aud=mcp-gateway`, e.g. copied
+out of a logged-in portal session); `/v1` refuses a PAT.
+
 ```bash
+read -s -p "Keycloak access token: " KEYCLOAK_TOKEN
+export KEYCLOAK_TOKEN
+
 # Check the broker sees the new service as a catalog entry
-kubectl exec -n af-mcp deploy/af-mcp-broker -- \
-  curl -s http://localhost:8080/v1/catalog | jq '.servers[].name'
+curl -fsS -H "Authorization: Bearer $KEYCLOAK_TOKEN" \
+  https://mcp.example.org/v1/catalog | jq '.servers[].name'
 
 # Confirm the new service's entry has the fields you expect
-kubectl exec -n af-mcp deploy/af-mcp-broker -- \
-  curl -s http://localhost:8080/v1/catalog | jq '.servers[] | select(.name=="my-new-service")'
+curl -fsS -H "Authorization: Bearer $KEYCLOAK_TOKEN" \
+  https://mcp.example.org/v1/catalog | jq '.servers[] | select(.name=="my-new-service")'
 ```
 
 `/v1/catalog` reports one entry per service, not per tool — per-tool
