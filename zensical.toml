@@ -38,6 +38,7 @@ nav = [
     { "HTCondor Credmon" = "credmon.md" },
     { "Observability" = "observability.md" },
     { "Chart Values Reference" = "values-reference.md" },
+    { "Identity Providers" = "identity-providers.md" },
   ] },
   { "How it works" = [
     { "Architecture" = "architecture.md" },

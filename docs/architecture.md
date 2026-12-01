@@ -635,96 +635,8 @@ Important: Keycloak Standard Token Exchange (V2) is internal-to-AF only. It
 brokered token path via `GET /realms/<realm>/broker/<alias>/token` for any
 credential that must be accepted by external ATLAS services (Rucio, PanDA, AMI).
 
-#### Client ID Metadata Document (CIMD)
-
-Some backends act as their own OAuth 2.1 authorization server rather than
-delegating entirely to Keycloak (rucio-mcp is the first). Instead of
-pre-registering the broker as a client via Dynamic Client Registration against
-every such backend, the broker publishes a public, unauthenticated
-`GET /.well-known/cimd` endpoint implementing
-[draft-ietf-oauth-client-id-metadata-document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/):
-a self-describing JSON document whose `client_id` is the URL of the document
-itself. A backend's authorization server fetches this URL directly to learn
-the broker's `redirect_uris` (one per `oauth21-direct` entry in
-`Settings.identity_providers`) and client metadata, with no per-backend
-registration step required.
-
-Every `redirect_uris` entry, and the `redirect_uri` the broker itself sends
-in the authorize/token-exchange calls, is built from
-`Settings.broker_public_origin` (chart `broker.publicOrigin`) — the
-canonical `<scheme>://<host>` the portal SPA is served from, with no
-trailing slash. Neither URL is derived from the incoming request: the same
-broker deployment is reachable through more than one ingress host, and the
-linking flow's nonce cookie is host-only, so a request-relative callback
-would land on whichever host a given request happened to arrive through and
-drop the cookie on the callback leg. `broker_public_origin` is required
-(the broker refuses to start otherwise) whenever `identity_providers`
-contains an `oauth21-direct` entry.
-
-#### Identity providers are a single, unified list
-
-`Settings.identity_providers` (env `IDENTITY_PROVIDERS`, chart
-`broker.identityProviders`) is the one config surface for every identity
-provider the broker can link a user's account to. Each entry is a
-discriminated union on `type`:
-
-- `keycloak-brokered` — Keycloak's stored-broker-token pattern (see below),
-  handled by `OIDCProvider`. `alias` must match the IdP alias configured in
-  the OIDC issuer's realm (e.g. `atlas-oidc`).
-- `oauth21-direct` — the broker acting as a direct OAuth 2.1 client (see
-  CIMD above), handled by `OAuth21Provider`.
-- `x509` — VOMS proxies from the user's grid certificate, handled by
-  `X509Provider`; delivered by backend-side redemption rather than header
-  injection (see `docs/auth.md`'s identity-provider-types table).
-
-An entry's `alias` doubles as the portal-facing id on `GET /v1/identities` —
-there is no separate id-to-alias mapping. `app.py`'s lifespan builds one
-`CredentialProvider` instance per entry, keyed by alias, on
-`BrokerState.identity_providers`, and registers each entry's `targets` with the
-`CredentialRegistry` the same way regardless of provider type — `x509`
-entries included: every backend wired with `auth_type: x509` must be
-covered by an explicit `x509` entry, or the lifespan refuses to start
-(there is no synthesized fallback — see `docs/auth.md`). The identities API
-(`api/identities.py`) iterates this dict — in the same order the entries
-were configured — to build `GET /v1/identities`'s `providers` list.
-
-#### Linkage detection is per-provider
-
-Before calling `issue()`, the API layer (`api/credentials.py`) gates on
-`provider.is_linked(principal)` — an abstract method every `CredentialProvider`
-implements against its own storage backend, since linkage state lives in
-whichever system actually holds it and cannot be represented uniformly as a
-JWT claim:
-
-- `OIDCProvider` probes Keycloak's stored-brokered-token endpoint
-  (`GET /realms/<realm>/broker/<alias>/token`) with the principal's own
-  bearer token; HTTP 200 means linked. The result is cached per uid for a
-  short TTL to avoid a Keycloak round-trip on every call.
-- `OAuth21Provider` checks the `TokenStore` for a non-expired stored token
-  for `(principal.sub, alias)`.
-- `X509Provider` checks for a readable `usercert.pem` + `userkey.pem` pair
-  under the principal's home directory.
-- `ServiceProvider` always reports linked — the broker's own service account
-  is the credential source, so there is no user-side linkage to check.
-
-The service tier's shared token comes from `AF_SERVICE_TOKEN`,
-`AF_SERVICE_TOKEN_FILE`, or a `client_credentials` grant (in that order of
-precedence). `ServiceProvider.issue()` honours `min_remaining_seconds` like
-the per-user providers: a cached token with less than the requested lifetime
-left is refreshed, and a refreshed token that is still shorter is returned
-as is. A `client_credentials` token expires per `expires_in`. A static token
-that is a JWT expires at its `exp` claim (read without verifying the
-signature, since the broker is not its audience); once past it, issuance
-fails with a "has expired" error until the Secret or file is replaced. A
-static token with no readable `exp` (opaque, or a JWT lacking the claim) is
-treated as non-expiring, and the broker logs `service.token.static_no_expiry`
-once at warning level, because it cannot tell when the token stops working.
-
-An unlinked provider surfaces as `404` before `issue()` is ever called, rather
-than as an opaque failure from inside the provider. `GET /v1/identities`'s
-`providers[].linked` is built the same way — by probing `is_linked()` — so it
-reflects Keycloak's (or the OAuth 2.1 `TokenStore`'s) actual state instead of
-a claim that may be absent from the token.
+CIMD, the identity-provider list and per-provider linkage detection are
+described in [Identity Providers](identity-providers.md).
 
 #### Passphrase-unlock rate limiting
 
@@ -1027,7 +939,7 @@ status it can change:
 `provider.is_linked()` is false, `rejected` when the caller linked and the
 backend refused the credential. An `oauth21` credential that a backend 401
 marked rejected (`rejected_at`, see
-[Rejected `oauth21-direct` tokens](auth.md#rejected-oauth21-direct-tokens))
+[Rejected `oauth21-direct` tokens](identity-providers.md#rejected-oauth21-direct-tokens))
 also fails `is_linked()`, so `service_status` asks
 `provider.is_rejected()` to report it as `rejected` rather than `not_linked`.
 Because that provider refreshes or rejects the credential itself
@@ -1050,7 +962,7 @@ service (a failed one for 30 seconds), so a caller's cached listing and own
 caller-specific record (never the service-wide one) are also dropped the moment a credential for that service is linked
 (OAuth 2.1 callback, ServiceX link, Kerberos keytab/ticket, x509 proxy mint)
 or revoked, and the next `tools/list` reaches the backend; see
-[docs/auth.md](auth.md#when-a-new-link-shows-up-in-toolslist). A
+[docs/auth.md](identity-providers.md#when-a-new-link-shows-up-in-toolslist). A
 `keycloak-brokered` link is made in Keycloak, which the broker does not
 observe, so that type still waits out the 30 seconds. Caller-specific records are held
 in process memory, capped at 4096 entries (least recently recorded evicted

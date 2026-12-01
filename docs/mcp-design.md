@@ -616,8 +616,8 @@ Each item has an ID, a level, and four parts.
   reports the status.
 - **Spec.** [Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#error-handling)
   (error handling).
-- **In this repo.** [Backends must reject a bad bearer with HTTP 401](adding-a-service.md#backends-must-reject-a-bad-bearer-with-http-401)
-  and [Rejected `oauth21-direct` tokens](auth.md#rejected-oauth21-direct-tokens).
+- **In this repo.** [Backends must reject a bad bearer with HTTP 401](#backends-must-reject-a-bad-bearer-with-http-401)
+  and [Rejected `oauth21-direct` tokens](identity-providers.md#rejected-oauth21-direct-tokens).
   af-jupyterhub-mcp's `HubTokenVerifier` is the worked example.
 
 ### X3: Answer `tools/list` without a downstream call
@@ -842,6 +842,22 @@ is this and did the broker send them", and nothing else. The full design is in
   token format is in `docs/auth.md`.
 
 ---
+
+### Backends must reject a bad bearer with HTTP 401
+
+The broker learns that an `oauth21-direct` token was revoked only when the
+MCP server it was sent to answers **HTTP 401**. Verify the bearer at the
+transport, before any tool runs: pass a `token_verifier` that checks the
+token against the AS, the way af-jupyterhub-mcp's `HubTokenVerifier` checks
+`/hub/api/user`. A rejection reported as a tool error inside a 200 response
+is invisible to the broker, which then keeps serving the token.
+
+This matters most for an AS whose tokens never expire and that issues no
+refresh token, such as Indico or a GitHub OAuth App. Its token response
+leaves out `expires_in`, and the broker serves the token until a backend
+rejects it. The caller's catalog entry then reads `link_required` with
+`link_state: "rejected"` until they re-link. See
+[Rejected `oauth21-direct` tokens](identity-providers.md#rejected-oauth21-direct-tokens).
 
 ### Example: the ami-mcp side of an x509 backend
 

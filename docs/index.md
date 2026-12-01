@@ -79,6 +79,8 @@ call its tools.
   `GET /v1/usage` endpoint and how to join your own traces.
 - [Chart Values Reference](values-reference.md) — every Helm chart value with
   its type, default and description.
+- [Identity Providers](identity-providers.md) — the identity-provider types,
+  how to add one, the boot rules each must satisfy, and token lifetimes.
 
 **How it works.** You want the design behind the gateway.
 
