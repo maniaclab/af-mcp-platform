@@ -27,6 +27,7 @@ Copyright &copy; 2026 The AF MCP Platform authors
 nav = [
   { "About" = [
     { "Home" = "index.md" },
+    { "Overview" = "overview.md" },
   ] },
   { "Using the platform" = [
     { "Connecting a Client" = "connecting-a-client.md" },

@@ -11,12 +11,13 @@ servers. It gives an AF's users a single endpoint that:
   ATLAS GitLab, Jupyter, HTCondor, …);
 - aggregates every registered backend MCP server behind one URL.
 
-LLM clients never hold raw x509 or IAM credentials. Every method invocation
-(MCP "tool" call) passes through the broker's authorization and audit layer
-before reaching any backend.
+LLM clients never hold raw x509 or IAM credentials. The broker authorizes
+every method invocation (MCP "tool" call) before it reaches any backend, and
+writes an audit record for each one: a denied call when it is denied, an
+allowed call after the backend call returns.
 
-The reference deployment is the [UChicago ATLAS Analysis Facility](https://af.uchicago.edu/)
-(~800 physics users); the diagrams and examples below use placeholder
+The reference deployment is the [UChicago ATLAS Analysis Facility](https://af.uchicago.edu/).
+The diagrams and examples below use placeholder
 `example.org` endpoint names and values, not universal facts.
 
 ## Architecture at a glance
@@ -52,6 +53,12 @@ broker subsystems and the `/v1` contract, and
 ## What this documentation covers
 
 The pages are grouped by who reads them.
+
+**About the platform.** You need to describe this work to others, without
+technical detail.
+
+- [Overview](overview.md) — what the platform is, why it was built, who
+  benefits, and what it does not do.
 
 **Using the platform.** You connect an MCP client to a facility's gateway and
 call its tools.
