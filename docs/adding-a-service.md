@@ -1,204 +1,276 @@
 # Adding a Service
 
-The platform is designed so that adding the Nth service requires **no code
-changes** — only configuration. The five steps below are the complete procedure.
+This page is for operators who connect a backend Model Context Protocol (MCP)
+server to the broker's aggregator, and for MCP server developers who want to
+know how their server will be configured. Adding a service needs no code
+change: it is one entry in the chart's `aggregator.services` list, which the
+chart renders into the broker's `services.yaml`, plus the permission, group and
+network-policy values that go with it.
 
-If the service needs its own credential-linking flow, add its identity
-provider first: see [Adding a new Identity Provider](identity-providers.md#adding-a-new-identity-provider).
+Related pages:
 
----
+- If the service needs a per-user credential that no configured identity
+  provider supplies yet, add the provider first:
+  [Adding a new Identity Provider](identity-providers.md#adding-a-new-identity-provider).
+- What a backend must implement to fit the platform (transport,
+  authentication, tool names, descriptions, errors, size limits), and what it
+  receives from the broker and may trust, is in the
+  [MCP Design Guide](mcp-design.md).
+- Every chart value is listed in the [Values Reference](values-reference.md).
+- To use a facility's gateway rather than run it, see
+  [Connecting a Client](connecting-a-client.md).
 
-## Step 1 — Add the service to the aggregator service list
+Operators follow the steps in order. MCP server developers will find what
+their server receives and how its tools are named in the
+[field reference](#servicesyaml-field-reference) (in particular
+[`auth_type`](#auth_type-which-credential-reaches-the-backend)) and in
+[Tool names and namespacing](#tool-names-and-namespacing).
 
-Edit the HelmRelease for the platform (typically
-`clusters/<cluster>/af-mcp-platform/helmrelease.yaml`) and add one entry under
-`values.aggregator.services`. The chart's `values.schema.json` requires at
-least one entry and rejects keys outside the `ServiceSpec` fields (the broker
-would otherwise drop a misspelt key silently), so `helm lint` and
-`helm template` catch a typo before Flux applies it:
+## 🔧 Step 1 — Add the service to the aggregator service list
+
+For operators: add one entry under `aggregator.services` in the values you
+deploy the chart with.
 
 ```yaml
-values:
-  aggregator:
-    services:
-      # existing services omitted for brevity
-      - name: my-new-service
-        url: http://my-new-service.af-mcp-backends.svc.cluster.local:8000/mcp
-        required_permission: my-new-service:use
-        timeout_seconds: 30
-        auth_type: none  # or "bearer" (default) / "x509" -- see below
-        tools_cache_ttl: 300  # seconds; see below
+aggregator:
+  services:
+    # existing services omitted
+    - name: my-new-service
+      url: http://my-new-service.my-namespace.svc.cluster.local:8000/mcp
+      required_permission: my-new-service:use
+      auth_type: none
+      display_name: My New Service
+      description: What the service does, in one sentence for the portal.
 ```
 
-`required_permission` is the permission string the broker's Authorization
-subsystem will check before forwarding any tool call to this service.
-When adding a service, also state its trust tier (Elwood v5 / Shannon:
-user-tier, service-tier, or infrastructure-tier) in its deployment
-manifests in the GitOps repo, and choose `required_permission` accordingly
-— see docs/architecture.md "Trust tiers". `required_permission: __none__`
-(open to any authenticated user) is only appropriate for user-tier
-read-only services.
+`name` and `url` are the only required keys; the
+[field reference](#servicesyaml-field-reference) lists every key and its
+default. The chart's `values.schema.json` rejects a key that is not a service
+field, so `helm lint` and `helm template` catch a misspelt key before the
+values are applied.
 
-`auth_type` controls what per-user credential the aggregator injects into
-the service call and **defaults to `bearer`** if omitted — meaning the
-broker will try to mint a per-user credential for every caller, which
-requires an identity provider configured for this service's `name` (see
-"Adding a new Identity Provider" above) and fails with a friendly
-"not linked" error otherwise. Set `auth_type: none` explicitly if the
-service authorizes itself some other way (e.g. a platform k8s service
-account) and needs no per-user credential forwarded at all. `auth_type: x509`
-marks a service whose per-user credential is a VOMS proxy (e.g. ami-mcp):
-the aggregator injects an AF Broker Identity Token (`aud` = the service's
-`audience`, defaulting to its `name` — issue maniaclab/af-mcp-platform#257) and the service
-redeems the caller's cached proxy itself via
-`POST /v1/credentials/x509/redeem` (issue maniaclab/af-mcp-platform#112) — this requires the broker
-signing key to be mounted (`broker.identityToken.existingSigningKeySecret`),
-and the service to run in a mode that verifies broker JWTs and redeems
-proxies (ami-mcp's `--auth broker`, via the `af-credentials` library). The new service's `name` must be added to some `identityProviders` entry's
-`targets` — every `auth_type: x509` service needs an explicit entry
-covering it, or the broker refuses to start naming it (there is no
-synthesized fallback; see "Adding a new Identity Provider" above).
-`auth_type: krb5` and `auth_type: servicex` services follow the same rule with
-a `krb5-token` / `servicex-token` entry: one with no covering entry of the
-matching type also refuses to boot, naming it.
-For a `bearer` service, the aggregator also attempts a best-effort per-user
-credential mint during `tools/list` (not only `tools/call`), so a service
-whose own MCP endpoint requires auth just to list tools (e.g. rucio-mcp)
-isn't invisible to every caller — see `mcp/aggregator.py`'s
-`_make_client_factory` docstring for the full rationale.
-For every auth type that carries a per-user credential (`bearer`, `x509`,
-`krb5` and `servicex`), a caller must have linked the credential for the
-service's tools to be listed: an unlinked caller's listing is skipped (no
-token minted, the backend not contacted, even if it would list its tools
-without a credential) and recorded as `not_linked`; a direct call of one of
-its tools still returns the not-linked error. A caller whose linked
-credential was rejected (`oauth21-direct` only) is likewise not listed and
-is recorded as `unauthorized`. A `bearer` service whose provider needs no
-user action (`broker-issued`, `condor-token`, the service-account provider)
-counts as always linked, so it is listed for everyone entitled to it, and a
-mint that fails for an operational reason is `unavailable`, not
-`not_linked`. A `bearer` service with no resolvable credential provider is
-still listed without a credential.
+Choose `auth_type` by the credential the backend needs from each caller:
 
-A caller who holds none of the service's required permissions is skipped for
-every auth type before any credential is minted or request sent, and recorded
-as `not_entitled` (INFO). This is not a link prompt: a direct call is refused
-by the per-tool permission check.
+- `none` — the backend needs no per-user credential.
+- `bearer` (the default) — the broker sends a per-user token. An
+  `identityProviders` entry must list the service's `name` in its `targets`.
+- `x509` — the backend redeems the caller's VOMS (Virtual Organization
+  Membership Service) proxy from the broker. See
+  [Worked example: an x509 backend](#worked-example-an-x509-backend-ami-mcp).
+- `krb5` or `servicex` — the backend receives a broker identity token, and an
+  entry of type `krb5-token` or `servicex-token` must list the service in its
+  `targets`.
 
-`tools_cache_ttl` (seconds, default 300, matching fastmcp's own
-`ProxyProvider` default) controls how long a cached component list for this
-service may be served from a by-name lookup (e.g. resolving a tool during a
-`tools/call`) before refreshing. Tool *schemas* are assumed
-caller-independent, so a schema cached under one caller's credential being
-served to another isn't a credential leak — only set this to `0` for a
-service whose tool list genuinely personalizes per caller.
+The identity-provider types are described in
+[Identity provider types](identity-providers.md#identity-provider-types).
 
-`timeout_seconds` (default 30) is the per-request read timeout for calls to
-this service. It does not bound `tools/list`: the broker gives each service
-one broker-wide listing deadline, `MCP_LIST_TIMEOUT_SECONDS` (default 10),
-covering that service's whole listing attempt including list-time credential
-setup. A service that has not answered by then is left out of that `tools/list`
-(the other services' tools are returned as normal), logged as
-`aggregator.service_list_failed` with `reason: unavailable`, and shown as
-`unavailable` to every caller until a listing succeeds. The failure is
-negative-cached for 30 seconds per caller, so a service that stays down costs
-each caller the deadline at most once per 30 seconds. The deadline also bounds
-`GET /v1/catalog/{service}/tools` (the portal's Methods list). The chart does
-not expose it; set the environment variable on the broker pod if the default
-does not suit.
+Also declare the service's `trust_tier`, and an `agent_policy` if the service
+can change state; the MCP Design Guide says how to choose them
+([P2](mcp-design.md#p2-write-an-agent_policy-for-the-service),
+[P3](mcp-design.md#p3-declare-a-trust_tier)).
 
-The `apply_namespace`, `exclude_tools` and `docs_url` fields and the naming
-conventions are in [`services.yaml` field reference](#servicesyaml-field-reference).
+## 🔧 Step 2 — Pick (or reuse) a permission for the service
 
----
+For operators: `required_permission` on the service entry is the only place a
+service's permission is declared; `policy.yaml` only maps permissions to groups
+(Step 3).
 
-## Step 2 — Pick (or reuse) a permission for the service
+1. Reuse a permission when one already describes the access, for example the
+   built-in `read_data` or `read_metadata`. The built-in permissions are the
+   `PERMISSIONS` table in `broker/src/af_mcp_broker/authorization/base.py`;
+   the policy format is shown in
+   [Deployment Runbook: Group-to-Permission Mapping Example](deployment-runbook.md#group-to-permission-mapping-example).
+   If the permission is already granted to the right groups, go to Step 4.
+2. Otherwise choose a new name and declare its action type, `read` or
+   `state_change`, under `entitlements.custom_permissions`:
 
-`required_permission` in `services.yaml` (Step 1 above) is the **sole**
-declaration of what a service target requires — the service registry, not
-`policy.yaml`, is authoritative here (see issue maniaclab/af-mcp-platform#60). `policy.yaml`'s only
-remaining job is mapping permissions to Keycloak groups via
-`group_permissions` (Step 3 below).
+   ```yaml
+   entitlements:
+     custom_permissions:
+       my-new-service:use: read
+   ```
 
-`required_permission` has four forms:
+3. If some tools of the service need a different permission than others, give
+   `required_permission` a map keyed by tool name; see
+   [`required_permission`](#required_permission-who-may-call-the-tools).
 
-- **A permission name** (e.g. `read_data`) — the caller must hold that
-  permission, granted via `group_permissions`, for every tool this service
-  exposes.
-- **`__none__`** — open to any authenticated user; no permission needed.
-  Use this only as a deliberate, explicit opt-in.
-- **Omitted entirely** — no permission gate; the credential layer becomes
-  the gate instead (the caller must have a linked identity / mintable
-  credential for this target, which is itself the authorization). The
-  broker **refuses to start** if a service omits `required_permission` and
-  no credential provider resolves for its target either (e.g. `auth_type:
-  bearer` with no `identity_providers` entry naming it, or `auth_type: none`
-  with nothing registered) — that combination would mean the service has no
-  gate at all, neither a permission nor a credential requirement.
-- **A dict, keyed by tool name** — different tools of the same service can
-  require different permissions:
+## 🔧 Step 3 — Map the permission to Keycloak groups (if new)
 
-  ```yaml
-  required_permission:
-    __default__: manage_jobs     # optional -- see below
-    query_jobs: read_monitoring
-    query_history_db: read_monitoring
-  ```
-
-  Keys are the tool's **native** name — the name the backend itself
-  advertises, before the aggregator's `<prefix>_` namespacing is applied (or
-  the raw name, unchanged, if `apply_namespace: false`) — so the same key
-  works regardless of that choice. `__default__` is the permission any tool
-  *not* listed as its own key falls back to, and it's **optional, not
-  required**: if you omit it, an unlisted tool is disabled outright (nobody
-  can call it, regardless of what they hold) rather than silently inheriting
-  some other tool's permission or falling open. This is deliberate —
-  per-tool gating is opt-in, so a new tool a backend adds later can never
-  slip through under a permission nobody meant to grant it. Give every tool
-  you want reachable its own key, or set `__default__` to whatever you want
-  the safe fallback to be — usually the service's *most* privileged
-  permission, with only the genuinely read-only tools de-escalated by their
-  own key, exactly as the example above does for `query_jobs`/
-  `query_history_db`. A service can appear as a target under more than one
-  permission's "your access" grants (`GET /v1/permissions`) when it uses
-  this form, and
-  `GET /v1/catalog/{service}/tools` reports each visible tool's own resolved
-  permission — `GET /v1/catalog`'s single `permission` field is `null` for a
-  dict form with no `__default__`, since there's no one value to summarize.
-
-  If a backend renames or adds tools, the dict and the backend's listing
-  drift apart: **unmapped** tools (advertised, no key, no `__default__`) are
-  silently disabled, and **stale** keys map nothing (for an
-  `apply_namespace: false` service a rename can also make the tools
-  **unroutable** — see the [`apply_namespace` section](#apply_namespace-tool-naming)). The broker logs
-  `entitlement.tool_mapping_drift` once per change, counts them in
-  `af_mcp_tool_mapping_drift_total`, and lists them at
-  `GET /v1/admin/tool-mapping-drift` (the portal's admin page), as observed
-  when a caller lists the service's tools.
-
-**Permission names must be built-in or declared.** Besides the built-in
-permissions (`read_data`, `submit_jobs`, ... see `PERMISSIONS` in
-`authorization/base.py`), a site can invent its own, but it must declare the
-permission's action type (`read` or `state_change`) so the catalog and audit
-labels are right:
+For operators: grant the permission to the Keycloak groups whose members may
+use the service.
 
 ```yaml
 entitlements:
-  custom_permissions:
-    exec_jobs: state_change
+  group_permissions:
+    # existing mappings omitted
+    my-new-service-users:
+      - my-new-service:use
 ```
 
-The broker **refuses to start** if a service requires a permission that is
-neither built-in nor listed in `custom_permissions` (an unknown name could
-otherwise only be labelled `read`). Declaring it does not grant it to anyone;
-Step 3 still applies.
+Members of `my-new-service-users` now hold `my-new-service:use`. The broker
+refuses to start when a service requires a permission that no group grants,
+and names the service and the permission. The policy format is described in
+[Deployment Runbook: Group-to-Permission Mapping Example](deployment-runbook.md#group-to-permission-mapping-example).
 
-**Overriding a tool's action type.** A tool's `action_type` (`read` or
-`state_change`) comes from its permission. To override it for specific tools,
-use `entitlements.target_action_types`. Keys are **service names** (the
-`name` in `services.yaml`, not the `prefix`), and the globs match the **wire
-tool name** a caller sees, including the `<prefix>_` namespace unless the
-service sets `apply_namespace: false`:
+## 🔧 Step 4 — Declare the pods behind the service for the NetworkPolicy
+
+For operators: the chart generates the broker's egress NetworkPolicy from the
+URLs in the values, including every `aggregator.services[].url`. A URL cannot
+name the pods behind a Service, so an in-cluster host needs an entry under
+`networkPolicy.egress.endpoints`, keyed by the host part of the URL. While
+`networkPolicy.enabled` and `networkPolicy.egress.generate` are true (the
+defaults), the render fails without the entry and names the host.
+
+1. Read the Service's pod selector:
+   `kubectl get svc <svc> -n <namespace> -o jsonpath='{.spec.selector}'`.
+   Leave out labels that change at runtime.
+2. Read the port the pods listen on:
+   `kubectl get endpointslice -n <namespace> -l kubernetes.io/service-name=<svc>`.
+   When it differs from the port in the URL, set `targetPort`: a NetworkPolicy
+   matches the pod's port, not the Service's.
+3. Add the entry:
+
+   ```yaml
+   networkPolicy:
+     egress:
+       endpoints:
+         my-new-service.my-namespace.svc.cluster.local:
+           targetPort: 9000
+           podSelector:
+             app.kubernetes.io/name: my-new-service
+   ```
+
+4. Check the rendered policy:
+   `helm template ... | yq 'select(.kind == "NetworkPolicy")'`.
+
+The same entry also lets a backend that receives a broker identity token reach
+the broker's JSON Web Key Set (JWKS). External hosts, a public hostname served
+in the same cluster, and the other policy values are in
+[Deployment Runbook: Network policy values](deployment-runbook.md#network-policy-values).
+
+## 🔧 Step 5 — Redeploy
+
+For operators: apply the changed values the way you deploy the chart (`helm
+upgrade`, or your GitOps tool's reconcile); see
+[Deployment Runbook: Install](deployment-runbook.md#9-install). The broker reads
+`services.yaml` and `policy.yaml` at startup, and the chart restarts the broker
+pods when either changes. A configuration error stops the new pods from
+starting and names the cause, while the previous pods keep serving; the
+messages are listed under
+[Boot-time checks](#boot-time-checks).
+
+## 🔧 Verification
+
+For operators: confirm the service is in the catalog, then call one of its
+tools through `/mcp`.
+
+`/v1/catalog` needs a Keycloak access token for the broker's audience
+(`mcp-gateway` by default), for example one copied from a logged-in portal
+session; `/v1` refuses a personal access token.
+
+```bash
+read -s -p "Keycloak access token: " KEYCLOAK_TOKEN
+export KEYCLOAK_TOKEN
+
+curl -fsS -H "Authorization: Bearer $KEYCLOAK_TOKEN" \
+  https://mcp.example.org/v1/catalog \
+  | jq '.servers[] | select(.name=="my-new-service")'
+```
+
+The entry's `status` is the service's state for you; the values are listed in
+[Connecting a Client: Service status in the catalog](connecting-a-client.md#service-status-in-the-catalog).
+`GET /v1/catalog/my-new-service/tools` lists the service's tools with the names
+callers see.
+
+To call a tool end to end, run the repository's end-to-end test against the
+deployment from a checkout of this repository with [pixi](https://pixi.sh).
+`MCP_BEARER_TOKEN` is a token `/mcp` accepts: a personal access token or a
+Keycloak access token. `E2E_TOOL` names a read-only tool of the new service
+that takes no arguments:
+
+```bash
+read -s -p "Bearer token: " MCP_BEARER_TOKEN
+export MCP_BEARER_TOKEN
+E2E_BROKER_URL=https://mcp.example.org E2E_TOOL=my-new-service_whoami \
+  pixi run test-e2e
+```
+
+The test prints the tools the token's user can see, grouped by service, and
+calls the `E2E_TOOL` tool. The other variables, such as `E2E_TIMEOUT`, are in
+[Testing: The e2e tier](testing.md#the-e2e-tier).
+
+## 📋 `services.yaml` field reference
+
+For operators and MCP server developers: the keys of one `aggregator.services`
+entry. The broker reads them from `services.yaml`
+(`broker/src/af_mcp_broker/service_registry.py`); the chart's
+`values.schema.json` accepts exactly these keys.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | string | required | Registry key, catalog identity, audit and metrics label; also the name `identityProviders[].targets` refers to. |
+| `url` | string | required | The backend's streamable HTTP MCP endpoint. |
+| `prefix` | string | `name` | Prefix of the service's tool names, `<prefix>_<tool>`. |
+| `transport` | `http` | `http` | The only supported transport, streamable HTTP. Any other value stops the broker at startup. |
+| `required_permission` | string, map, or unset | unset | Who may call the tools; see [below](#required_permission-who-may-call-the-tools). |
+| `auth_type` | `bearer`, `x509`, `krb5`, `servicex`, `none` | `bearer` | Which per-user credential reaches the backend; see [below](#auth_type-which-credential-reaches-the-backend). |
+| `audience` | string | `name` | The `aud` of the broker identity token minted for this backend; see [below](#audience-the-identity-tokens-aud). |
+| `display_name` | string | `""` | The service's name in the portal catalog. |
+| `description` | string | `""` | What the service does, shown in the portal catalog. The portal renders it as Markdown with raw HTML shown as text, images replaced by their alt text, and only `http(s)` and `mailto:` links kept. |
+| `apply_namespace` | boolean | `true` | Whether the aggregator adds `<prefix>_` to the backend's tool names; see [below](#apply_namespace-tool-naming). |
+| `timeout_seconds` | number > 0 | `30` | Read timeout, in seconds, for one tool call to this service. It does not bound `tools/list`; see [Listing deadline](#listing-deadline). |
+| `tools_cache_ttl` | number ≥ 0 | `300` | Seconds the broker serves a caller's cached listing of this service (tools, resources, resource templates, prompts) and the cached tool list used to look a tool up by name. `0` disables both caches; set `0` for a backend whose tool list differs per caller. |
+| `trust_tier` | `user-tier`, `service-tier`, `infrastructure-tier` | unset | The service's declared trust tier; see [MCP Design Guide, P3](mcp-design.md#p3-declare-a-trust_tier). Another value stops the broker at startup. |
+| `agent_policy` | string | unset | Guidance on the service that the broker gives the large language model (LLM) agent in its MCP instructions; not an access-control boundary. See [MCP Design Guide, P2](mcp-design.md#p2-write-an-agent_policy-for-the-service). |
+| `requires_posix` | boolean | `false` | Put the caller's Portable Operating System Interface (POSIX) identity, its `uid`, `gid` and `unixname` in the backend's identity token, and refuse a caller who has none; see [below](#requires_posix-the-callers-posix-identity). |
+| `exclude_tools` | list of strings | `[]` | Backend tools the broker hides and refuses; see [below](#exclude_tools-hiding-backend-tools-entirely). |
+| `docs_url` | string | unset | Link to the service's documentation; see [below](#docs_url-linking-to-where-the-service-is-described). |
+
+### `required_permission` — who may call the tools
+
+| Form | Effect |
+| --- | --- |
+| A permission name, for example `read_data` | The caller must hold that permission for every tool. |
+| `__none__` | Any authenticated caller may call every tool. |
+| Unset | No permission check; the caller's linked credential is the only gate. The broker refuses to start if no credential provider resolves for the service. |
+| A map from tool name to permission | Each listed tool needs its own permission. `__default__`, optional, applies to tools not listed. Without `__default__`, a tool not listed is disabled for every caller. |
+
+```yaml
+required_permission:
+  __default__: manage_jobs
+  query_jobs: read_monitoring
+  query_history_db: read_monitoring
+```
+
+Map keys and `exclude_tools` entries are the tool's native name: the name the
+backend advertises, before the aggregator adds `<prefix>_`. With
+`apply_namespace: false` that name already includes the backend's own prefix.
+
+A permission must be built in (`PERMISSIONS` in
+`broker/src/af_mcp_broker/authorization/base.py`) or declared under
+`entitlements.custom_permissions` with its action type, and at least one group
+in `entitlements.group_permissions` must grant it. The group
+`__authenticated__` in `group_permissions` grants its permissions to every
+authenticated caller.
+
+`GET /v1/catalog` reports one `permission` per service: the permission name,
+`__none__` for `__none__` or unset, the map's `__default__`, or `null` for a
+map without `__default__`. `GET /v1/catalog/{service}/tools` reports each
+tool's own permission.
+
+When a caller lacks a service's permission, `GET /v1/catalog` and
+`af_list_mcp_servers` return `granting_groups`: the groups whose membership
+grants it, computed from `group_permissions`. For a map, the list is the union
+over the service's tools, and a permission-denied tool error names only the
+groups granting that tool's permission. `__authenticated__` is never listed,
+and a tool no group can reach lists no group.
+
+### Action types: `entitlements.target_action_types`
+
+A tool's action type, `read` or `state_change`, comes from its permission and
+labels the catalog, the audit record and rate-limit rules. To override it for
+some tools, map a service `name` to globs over the tool names callers see
+(including `<prefix>_` unless `apply_namespace` is false):
 
 ```yaml
 entitlements:
@@ -207,623 +279,390 @@ entitlements:
       "condor_exec_*": state_change
 ```
 
-A key naming no registered service, or a glob matching no tool, silently
-overrides nothing. A value other than `read` or `state_change` is a boot
-error, naming the service, glob and value.
+A key that names no service, or a glob that matches no tool, changes nothing.
+A value other than `read` or `state_change` stops the broker at startup.
 
-If an existing permission already covers the new service (e.g. a generic
-`read_metadata` that several services already require), reuse it and skip to
-Step 4 — no policy change needed. Only continue to Step 3 if you're
-introducing a genuinely new permission name.
+### `auth_type` — which credential reaches the backend
 
----
+| Value | What the backend receives | Identity-provider entry required |
+| --- | --- | --- |
+| `bearer` | A per-user token from the provider whose entry lists the service in `targets`, in the `Authorization` header: the stored upstream token for `keycloak-brokered` and `oauth21-direct`, a broker identity token for `broker-issued`, an HTCondor IDTOKEN for `condor-token`. | Any type that supplies a bearer token. With no provider, the service's tools are listed without a credential, and a tool call is refused with "No credential provider registered for target ...". |
+| `x509` | A broker identity token; the backend redeems the caller's VOMS proxy at `POST /v1/credentials/x509/redeem`. | `x509`, listing the service. The broker refuses to start if an `x509` service is in no `x509` entry's `targets`, or an `x509` entry targets a service that is not `x509`. |
+| `krb5` | A broker identity token; the backend redeems the caller's Kerberos credential from the broker. | `krb5-token`, listing the service; the broker refuses to start otherwise. |
+| `servicex` | A broker identity token; the backend redeems the caller's ServiceX token from the broker. | `servicex-token`, listing the service; the broker refuses to start otherwise. |
+| `none` | No per-user credential. | None. |
 
-## Step 3 — Map the permission to Keycloak groups (if new)
+What a backend receives and how it verifies and redeems it is in
+[MCP Design Guide: What a backend receives and may trust](mcp-design.md#what-a-backend-receives-and-may-trust).
 
-If you added a new permission in Step 2, map it to one or more AF Keycloak groups
-in the HelmRelease values:
+A caller who has not linked the credential that a `bearer`, `x509`, `krb5` or
+`servicex` service needs does not see the service's tools, and calling one
+returns an error that tells the caller to link it. A provider that needs no
+action from the user (`broker-issued`, `condor-token`) counts as always
+linked. How each case is reported in the catalog is in
+[Architecture: Catalog status and listing failures](architecture.md#catalog-status-and-listing-failures).
 
-```yaml
-values:
-  entitlements:
-    # my-new-service:use is not a built-in permission, so declare its
-    # action type (Step 2) or the broker refuses to start
-    custom_permissions:
-      my-new-service:use: read
-    group_permissions:
-      # existing mappings omitted
-      af-my-new-service-users:
-        - my-new-service:use
-```
+### `audience` — the identity token's `aud`
 
-Principals in the `af-my-new-service-users` Keycloak group will be granted
-`my-new-service:use`. If you forget this step (or typo the permission name),
-the broker **refuses to start**, naming both the service and the permission
-it can't reach — see docs/auth.md's "Group-to-Permission Mapping Example".
+For a service that receives a broker identity token, `audience` is the `aud`
+claim the broker mints and the backend checks. It defaults to `name`. Set it
+when the backend expects a value other than `name`, or when you rename a
+service: change `name` and set `audience` to the old name, and update the
+`targets` of the identity-provider entry to the new name in the same change.
+Renaming `name` without `audience` changes the `aud` and the backend rejects
+every call.
 
----
+### Listing deadline
 
-## Step 4 — Declare the pods behind the service for the NetworkPolicy
+`tools/list` is bounded by one broker-wide deadline per service,
+`MCP_LIST_TIMEOUT_SECONDS` (default 10 seconds), which covers the whole
+listing attempt including any credential the broker obtains for it. The chart
+does not set this variable, so the default applies. A service that has not
+answered in time is left out of that `tools/list` (the other services' tools
+are returned), logged as `aggregator.service_list_failed` with
+`reason: unavailable`, and shown as `unavailable` in the catalog until a
+listing succeeds. The failure is cached for 30 seconds per caller, so a
+service that stays down delays each caller's listing at most once per 30
+seconds. The same deadline bounds `GET /v1/catalog/{service}/tools`. How
+listing failures are reported is in
+[Architecture: Catalog status and listing failures](architecture.md#catalog-status-and-listing-failures).
 
-The chart generates the broker's egress NetworkPolicy from the URLs already in
-your values: every `aggregator.services[].url`, plus `broker.oidc.internalUrl`
-(`oidc.issuer` when that is empty), the Vault `addr`, each identity provider's
-`serviceUrl` / `tokenEndpoint` / `revocationEndpoint`,
-`broker.credmon.htcondorApiUrl`, and `broker.otlp.endpoint` while an OTLP
-signal is on. What each URL becomes:
+### `requires_posix` — the caller's POSIX identity
 
-- **In-cluster host.** `http://svc:8080` is a Service in the release
-  namespace; `<service>.<namespace>.svc[.cluster.local]` names its namespace.
-  The rule pairs that namespace with the pods behind the Service, on the URL's
-  port (80 for `http://`, 443 for `https://` when the URL has none).
-- **External host.** A NetworkPolicy cannot select a DNS name, so every
-  external host shares one rule to public addresses on port 443 and the port
-  of each external URL. Pods are dual-stack, so the rule has one `ipBlock`
-  per family in `networkPolicy.ipFamilies` (default `[IPv4, IPv6]`): without
-  the `::/0` block IPv6 egress is dropped and clients that try IPv6 first
-  stall until they fall back. A single-stack cluster lists one family. RFC-1918, IPv6 ULA (`fc00::/7`, which
-  includes the pod range), link-local and the cloud metadata address
-  `169.254.169.254/32` are always excluded; list the facility's own node
-  ranges (kubelet, sshd and the Kubernetes API live there) in
-  `networkPolicy.egress.external.exceptCidrs`, IPv4 and IPv6 together.
-
-A URL cannot name the pods, so **every in-cluster host needs an entry under
-`networkPolicy.egress.endpoints`**, keyed by the host part of the URL. The render
-fails naming the host if it is missing, so a rule never opens a whole
-namespace by accident.
-
-- `podSelector` (required): `matchLabels` of the pods behind the Service.
-  Take the Service's own selector (`kubectl get svc <svc> -o
-  jsonpath='{.spec.selector}'`), leaving out labels that change at runtime
-  (OpenBao's `openbao-active`). `{}` opts into every pod in the namespace.
-- `targetPort`: a NetworkPolicy matches the **pod's** port, not the
-  Service's. A Service on port 80 that forwards to a pod listening on 9000
-  needs `targetPort: 9000`, or the rule opens port 80 and the connection
-  hangs. `kubectl get endpointslice -n <ns> -l kubernetes.io/service-name=<svc>`
-  shows the pod port.
-- `namespace`: declares a host that is not a `*.svc` name as served by pods
-  in that namespace; see
-  [A public hostname that is served in the same cluster](deployment-runbook.md#a-public-hostname-that-is-served-in-the-same-cluster).
-
-```yaml
-values:
-  networkPolicy:
-    egress:
-      endpoints:
-        rucio-mcp.mcp.svc.cluster.local:
-          targetPort: 9000
-          podSelector:
-            app.kubernetes.io/instance: rucio-mcp
-            app.kubernetes.io/name: rucio-mcp
-      external:
-        exceptCidrs: [192.0.2.0/23, 2001:db8:10:200a::/64]
-```
-
-The in-cluster public hostname case, the policy switches, the JWKS ingress
-rule and the stores' rules are in
-[Deployment Runbook: Network policy values](deployment-runbook.md#network-policy-values).
-
-Inspect the result with
-`helm template ... | yq 'select(.kind == "NetworkPolicy")'`; a backend that
-times out on the first call usually has a wrong `targetPort`.
-
----
-
-## Step 5 — Redeploy
-
-```bash
-flux reconcile helmrelease af-mcp-platform --namespace flux-system --with-source
-```
-
-Flux will render the new HelmRelease values, update the aggregator ConfigMap, and
-roll the broker pods. The new service appears as its own entry in
-`GET /v1/catalog` once the pods are healthy; its individual tool names show up
-in `tools/list` over `/mcp` (see Verification below).
-
----
-
-## Tool-authoring conventions
-
-Steps 1–5 wire a service in with no code. The tools the backend itself
-advertises are a separate matter: the aggregator forwards them verbatim, so the
-quality of each tool's description, schema, annotations and error text is set
-at the source. The portal's Services page renders service and tool descriptions
-as Markdown, sanitized: raw HTML is shown as text, images are replaced by their alt text, and only
-`http(s)` and `mailto:` links are kept. Those conventions, and the rest of what a backend must do to fit
-the platform (transport, authentication, size limits), are the
-[MCP Design Guide](mcp-design.md), a MUST/SHOULD checklist with a way to verify
-each item. Two of its items are service-entry fields you set alongside the
-Step 1 entry and are documented in the guide: [`agent_policy`](mcp-design.md#p2-write-an-agent_policy-for-the-service)
-and [`trust_tier`](mcp-design.md#p3-declare-a-trust_tier).
-
----
-
-## Verification
-
-`/v1/catalog` needs a Keycloak access token (`aud=mcp-gateway`, e.g. copied
-out of a logged-in portal session); `/v1` refuses a PAT.
-
-```bash
-read -s -p "Keycloak access token: " KEYCLOAK_TOKEN
-export KEYCLOAK_TOKEN
-
-# Check the broker sees the new service as a catalog entry
-curl -fsS -H "Authorization: Bearer $KEYCLOAK_TOKEN" \
-  https://mcp.example.org/v1/catalog | jq '.servers[].name'
-
-# Confirm the new service's entry has the fields you expect
-curl -fsS -H "Authorization: Bearer $KEYCLOAK_TOKEN" \
-  https://mcp.example.org/v1/catalog | jq '.servers[] | select(.name=="my-new-service")'
-```
-
-`/v1/catalog` reports one entry per service, not per tool — per-tool
-enumeration lives at `GET /v1/catalog/{service}/tools` (namespaced the same
-way `/mcp` namespaces them). To confirm the actual tool names callers will
-see end-to-end, talk to the aggregator's MCP protocol surface directly:
-
-```bash
-read -s -p "Bearer token: " MCP_BEARER_TOKEN
-export MCP_BEARER_TOKEN
-E2E_BROKER_URL=https://mcp.example.org pixi run test-e2e
-```
-
-This is the same check [Connecting a Client](connecting-a-client.md)
-recommends for sanity-checking a token — it asserts the tools visible to the
-caller (`pytest -rA` with `-k tools_list` shows the failing list in full)
-and calls one of them.
-
----
-
-## `services.yaml` field reference
-
-The optional `ServiceSpec` fields and naming rules that Step 1 points to.
+Set it only for a backend that acts as the caller's POSIX user, for example one
+that reads the caller's home directory. The broker then adds the caller's
+`uid`, `gid` and `unixname`, read from the directory, to the identity token it
+mints for the backend, and refuses the call when the caller has no POSIX
+identity. Leave it unset for other backends, so they do not receive these
+values. It applies to tokens a `broker-issued` provider mints. The identity
+token for an `x509`, `krb5` or `servicex` backend carries the caller's
+identity only, so `requires_posix` has no effect there.
 
 ### `apply_namespace` — tool naming
 
-`apply_namespace` controls whether the aggregator mounts this service's
-tools as `<prefix>_<toolname>` and **defaults to `true`** — the safe
-choice, since it's what prevents two services from advertising the same
-tool name and one silently shadowing the other in `tools/list`. Leave it
-unset unless you have a specific reason to change it.
-
-Set it to `false` only for a service whose tools are already self-prefixed
-at the source (baked into the tool names the service itself advertises,
-not added by the aggregator). rucio-mcp is the shipped example: it serves
-tools already named `rucio_list_dids`, `rucio_whoami`, etc., so leaving
-`apply_namespace: true` would double-prefix them into
-`rucio_rucio_list_dids`. The shipped `services.yaml` therefore sets
-`apply_namespace: false` on its `rucio` entry, and callers see the plain
-`rucio_list_dids` name. The aggregator routes calls to an `apply_namespace:
-false` service by that same prefix, so every tool it advertises must be
-named `<prefix>_<tool>` -- a tool name missing the prefix is unreachable,
-and it is hidden from `tools/list` unless its name happens to match another
-service's prefix (in which case it is attributed to that service instead).
-
-`false` is only safe when no other configured service can advertise an
-overlapping tool name — with one rucio site configured, that holds. It
-stops holding the moment a second self-prefixed service enters the picture:
-configuring both an ATLAS and an ESCAPE rucio site as separate services
-(see the shipped `services.yaml` comment) means both would advertise the
-same un-namespaced `rucio_*` names, and fastmcp resolves un-namespaced
-mounts in registration order — the second one silently shadows the first
-instead of failing loudly. The accepted fix for that case is to set
-`apply_namespace: true` on both site entries and accept the resulting
-double-prefixed names (`rucio_atlas_rucio_whoami`, `rucio_escape_rucio_whoami`)
-— ugly, but unambiguous and requires no upstream rucio-mcp change. See
-maniaclab/af-mcp-platform#113 for the
-full tradeoff discussion.
-
-#### `apply_namespace: false` couples `prefix` to the backend's tool names
-
-With `apply_namespace: false`, `prefix` is no longer a name the broker
-chooses: it has to match the prefix the backend puts on its own tool
-names. The same goes for every per-tool `required_permission` key and
-every `exclude_tools` entry, since those are written with the backend's
-names too. Routing, entitlement and audit all find a tool's service from
-`<prefix>_`. A tool without that prefix belongs to no service, so callers
-never see it.
-
-So a backend-side rename breaks the service even though the broker config
-never changed. When atlas-search-mcp-bridge renamed `atlas_opensearch_*` to
-`aos_*` while the deployment still had `prefix: atlas_opensearch`, all of
-the service's tools disappeared for every caller. This happened twice. Each
-time the backend was reachable and listed its tools without error, so
-nothing looked broken. The fix is config-only: set `prefix` to the
-backend's new prefix (`aos`) and rename the `required_permission` and
-`exclude_tools` keys to match. Upgrade the backend and the service entry in
-the same change.
-
-The broker reports the mismatch in the following places, as of the last
-time any caller listed the service's tools:
-
-- **Tool mapping drift** (`GET /v1/admin/tool-mapping-drift`, also the
-  portal Admin page): the service appears with its expected `prefix`,
-  `routable` / `advertised` counts, and an **unroutable** list of the
-  backend's offending tool names. A dict-form `required_permission` also
-  shows every old key as **stale**.
-- **Service status**: if the backend advertises tools and none of them can
-  be routed, `GET /v1/catalog` and `af_list_mcp_servers` report the service
-  as `misconfigured` ("No routable tools ...") rather than `available`.
-- **Metrics**: `af_mcp_service_tools_advertised` and
-  `af_mcp_service_tools_routable` (gauges, by `service`), and
-  `af_mcp_tool_mapping_drift_total{kind="unroutable"}`. The chart's optional
-  `prometheusRule` (`prometheusRule.enabled: true`) alerts as
-  `AfMcpServiceNoRoutableTools` once routable stays at 0 with advertised
-  above 0 for 15 minutes.
-- **Logs**: one `aggregator.tool_prefix_mismatch` warning per upstream
-  listing per service, carrying `service`, `prefix`, `count` and a `sample`
-  of the offending names.
-
-If only some of the tools are unroutable, the service stays `available`
-(the rest still work), but drift still lists the unroutable ones.
-
-Whatever you choose, the deployed tool names are what callers actually see
-via `tools/list` on `/mcp` — confirm the names you expect show up there (see
-[Verification](#verification)) rather than assuming from the config alone. `GET
-/v1/catalog` and the portal's Services page show the service itself (name,
-permission, auth type); the individual tool names live one level down at
-`GET /v1/catalog/{service}/tools`, which the portal fetches when a server
-card's Tools section is expanded.
+`true` (the default): callers see each backend tool as `<prefix>_<tool>`.
+`false`: callers see the backend's names unchanged, so the backend must name
+every tool `<prefix>_<tool>` itself; a tool without that prefix cannot be
+routed. Use `false` only for a backend whose tools already carry the prefix,
+and only while no other service can advertise the same names. Why, and what
+happens when the backend renames its tools, is in
+[Tool names and namespacing](#tool-names-and-namespacing).
 
 ### `exclude_tools` — hiding backend tools entirely
 
-`exclude_tools` is a list of native (pre-namespace) tool names a backend
-should never be exposed for, at all — not "gated behind a permission", but
-absent from `tools/list` and refused on `tools/call` exactly as if the
-backend never advertised them:
+A list of native tool names that the broker removes from `tools/list` and
+refuses on `tools/call`, as if the backend did not advertise them. It is for a
+backend tool that has no use through the broker, such as condor-mcp's
+`advertise_to_collector`; to limit who may call a tool, use a per-tool
+`required_permission` instead.
 
 ```yaml
 - name: condor_service
   prefix: condor
-  url: "http://condor-mcp:8000/mcp"
+  url: http://condor-mcp.my-namespace.svc.cluster.local:8000/mcp
   required_permission: manage_jobs
   exclude_tools: ["advertise_to_collector"]
 ```
 
-Use this for a backend tool that's infrastructure-facing with no user story
-behind the broker (condor-mcp's `advertise_to_collector`, the shipped
-example), not for something you merely want fewer callers to reach — that's
-what per-tool `required_permission` ([Step 2](#step-2-pick-or-reuse-a-permission-for-the-service)) is for. Names are
-whatever the provider itself sees, which follows `apply_namespace` the same
-way `required_permission`'s dict keys do: the backend's own name for the
-(default) namespaced case, or the raw name including its self-declared
-prefix when `apply_namespace: false`. A name that never appears in the
-backend's own listing logs a one-time `aggregator.exclude_tools_not_found`
-warning — almost always a typo.
+A name the backend does not advertise logs one
+`aggregator.exclude_tools_not_found` warning.
 
 ### `docs_url` — linking to where the service is described
 
-`docs_url` is an optional link, so an existing registry keeps working
-unchanged:
+An absolute `https` URL; `http` is accepted only for `localhost`, `127.0.0.1`
+and `::1`. Any other value (a relative path, a host name without a scheme,
+`javascript:`, an empty string) stops the broker at startup, naming the service
+and the field. The portal shows it on the service's card as "About this
+service", and as the link to follow on an "Access required" card.
+`GET /v1/catalog` and `af_list_mcp_servers` return it as `docs_url`, `null`
+when unset.
 
-```yaml
-- name: rucio-mcp
-  prefix: rucio
-  url: "http://rucio-mcp:8000/mcp"
-  required_permission: read_data
-  docs_url: "https://docs.example.org/rucio"
-```
+## 📋 Naming conventions and reserved names
 
-It must be an absolute `https` URL; `http` is accepted only for `localhost`,
-`127.0.0.1` and `::1` (a local dev docs server). Anything else (a relative
-path, a bare host name, `javascript:`, an empty string) stops the broker at
-startup naming the service and the field.
+For operators naming a new service.
 
-The portal shows it on the service's card as "About this service" for every
-status, and as the call to action on an "Access required" card. `GET
-/v1/catalog` and `af_list_mcp_servers` return it as `docs_url` for every
-status (`null` when unset).
+- **Tool names.** The backend names its tools; the rule is
+  [MCP Design Guide, N1](mcp-design.md#n1-tool-names-are-prefixed-stable-verb_noun-identifiers).
+- **Reserved prefix `af`.** It belongs to the gateway's own tools (`af_whoami`,
+  `af_list_identities`, `af_list_mcp_servers`, `af_link_identity`, `af_usage`,
+  `af_search_tools`, `af_rate_limits`), which the aggregator serves itself. A
+  service entry with `prefix: af` stops the broker at startup.
+- **Reserved service name.** The registry always contains the gateway's own
+  service, named by `broker.builtinServiceName` (environment variable
+  `BUILTIN_SERVICE_NAME`, default `gateway_service`). A service entry with that
+  name stops the broker at startup. The gateway service is not a
+  `services.yaml` entry.
+- **Unique permission keys.** A per-tool `required_permission` key, after
+  namespacing, and each service's `name` share one lookup table. Two services
+  that declare different permissions for the same key stop the broker at
+  startup.
+- **Renaming a service.** Keep the backend's `aud` with an explicit
+  `audience`; see [`audience`](#audience-the-identity-tokens-aud).
 
-**Granting groups.** When a caller lacks a service's permission, the broker
-also names the Keycloak groups whose membership grants it, computed from
-`policy.yaml`'s `group_permissions` and the service's `required_permission`.
-The catalog and `af_list_mcp_servers` return them as `granting_groups`, the
-portal lists them ("Granted by membership in: ..."), and the permission-denied
-tool error appends them, so a user learns *which* group to ask to join. The
-rules:
+## 📋 Boot-time checks
 
-- `__authenticated__` is never listed. Every caller already has it, so it is
-  not a membership anyone can request.
-- For a single `required_permission`, the groups are those granting it.
-- For a per-tool `required_permission` map, the catalog entry lists the union
-  of the groups granting any of the tools' permissions. The service reads as
-  "access required" only when the caller holds none of them, so any listed
-  group unlocks at least one tool. A permission-denied tool error is narrower:
-  it names only the groups granting the permission of the tool that was
-  called.
-- A tool no group can reach (a per-tool map with no entry for it and no
-  `__default__`) gets no groups, since no membership would help.
+For operators: the configuration errors that stop the broker at startup. The
+message names the service and the cause; the previous pods keep serving until
+the new ones start.
 
-`granting_groups` is non-empty only while the caller lacks the permission
-(`status: permission_required`). Group names are only returned to
-authenticated callers.
+| Condition | Where to fix |
+| --- | --- |
+| `transport` is not `http`. | The service entry. |
+| `prefix` is `af`, or `name` is the gateway service's name. | The service entry. |
+| Two services declare different permissions for the same tool key. | `required_permission` or `prefix`. |
+| `trust_tier` is not `user-tier`, `service-tier` or `infrastructure-tier`. | The service entry. |
+| `docs_url` is not an absolute `https` URL (or `http` on a loopback host). | The service entry. |
+| `exclude_tools` is not a list of strings. | The service entry. |
+| A required permission is neither built in nor in `entitlements.custom_permissions`. | `custom_permissions`, or the typo. |
+| A required permission is granted by no group in `entitlements.group_permissions`. | `group_permissions`. |
+| `required_permission` is unset and no credential provider resolves for the service. | Set `required_permission` (`__none__` to open it), or add an identity-provider entry that targets the service. |
+| An `auth_type: x509` service is in no `x509` entry's `targets`, or an `x509` entry targets a service that is not `auth_type: x509`. | `broker.identityProviders` or `auth_type`. |
+| An `auth_type: krb5` or `servicex` service is in no `krb5-token` or `servicex-token` entry's `targets`. | `broker.identityProviders` or `auth_type`. |
+| `custom_permissions` repeats a built-in name, or gives an action type other than `read` or `state_change`. | `custom_permissions`. |
+| `target_action_types` gives an action type other than `read` or `state_change`. | `target_action_types`. |
+| An entry needs the broker signing key (any `x509`, `broker-issued`, `condor-token`, `krb5-token` or `servicex-token` entry) and none is set. | `broker.identityToken.existingSigningKeySecret`. |
+| An `x509`, `krb5-token` or `servicex-token` entry exists and the Vault connection is incomplete. | `broker.oauth21.tokenStore.vault` and `broker.vault.kvRoot`. |
 
-### Naming conventions
+Values that the chart itself refuses to render are listed in
+[Deployment Runbook: Values the chart requires](deployment-runbook.md#values-the-chart-requires).
 
-New services are named `<backend>_service` per the Elwood v5 glossary (e.g.
-`rucio_service`). Methods (MCP "tools") use `verb_noun` naming (e.g.
-`list_dids`, `submit_job`). This documents the convention for new services —
-it renames nothing that already exists.
+## 📖 Tool names and namespacing
 
-**`name` is the registry identity, not the wire audience.** For AF-native
-(x509/broker-issued) services, the broker mints an AF Broker Identity Token
-whose `aud` each backend validates. That `aud` is the service's `audience`
-field, defaulting to `name` — so set an explicit `audience` and you can adopt
-the `<backend>_service` name (registry key, catalog, audit label) while the
-backend keeps validating its historical audience. Renaming `name` *without* an
-explicit `audience` silently re-points the contract and 401s the backend
-(learned the hard way, 2026-08-26 — see docs/auth.md's "AF Broker Identity
-Token"). A rename is: `name: <backend>_service` + `audience: <old-name>`, with
-the identity-provider `targets` updated to the new name in lockstep.
+For operators and MCP server developers: why tool names have a service prefix,
+and what changes when a backend supplies the prefix itself.
 
-**Reserved: the `af` prefix and the builtin gateway service name.** The
-registry always carries a builtin gateway service (issue maniaclab/af-mcp-platform#240) — the
-gateway's own identity, catalog, and usage methods (`af_whoami`,
-`af_list_identities`, `af_list_mcp_servers`, `af_link_identity`, `af_usage`,
-`af_search_tools`, `af_rate_limits`),
-served by the aggregator itself rather than proxied to any backend. Its name
-defaults to `gateway_service` and is deployment-configurable
-(`broker.builtinServiceName` / `BUILTIN_SERVICE_NAME`); the reserved `af`
-prefix is fixed, since the method wire-names are built from it. It is not a
-`services.yaml` entry and cannot be one: an entry claiming the `af` prefix or
-the configured builtin name fails registration with a clear error, since
-either would let a configured service shadow (or replace) the methods a caller
-relies on precisely when everything else is broken.
+Every MCP client sees one flat list of tools from all services. If two services
+advertised a tool with the same name, one would hide the other without an
+error. The aggregator prevents this by adding each service's `prefix`:
+condor-mcp's `query_jobs` reaches callers as `condor_query_jobs`. The broker
+also uses the prefix in the other direction: routing, the permission check and
+the audit record all find a tool's service from the `<prefix>_` at the start of
+its name.
 
----
+Some backends already prefix their own tools; rucio-mcp advertises
+`rucio_list_dids` and `rucio_whoami`. Namespacing them again would give
+`rucio_rucio_list_dids`, so such a service sets `apply_namespace: false` and
+callers see the backend's names unchanged. The broker still routes by prefix,
+so `prefix` is no longer a name the operator chooses freely: it must equal the
+prefix the backend puts on its names. Per-tool `required_permission` keys and
+`exclude_tools` entries are written with the backend's names too.
 
-## Worked example: one rucio-mcp per site
+This has two consequences.
 
-rucio-mcp fronts more than one Rucio VO/instance (ATLAS, ESCAPE, ...), and
-each site is its own OAuth 2.1 authorization surface — rucio-mcp acts as an
-OAuth 2.1 AS proxy per site, not one shared AS for all of them. This page is
-the operator procedure for wiring up one additional site, using the
-`oauth21-direct` identity-provider type (see below).
+- **Only one such backend per prefix.** Two services with
+  `apply_namespace: false` that advertise the same names (two rucio-mcp
+  instances, for two Rucio sites) would hide each other. Set
+  `apply_namespace: true` on both, with a different `prefix` each, and accept
+  names such as `rucio-atlas_rucio_whoami` and `rucio-escape_rucio_whoami`.
+- **A backend rename can break the service without a configuration change.**
+  If the backend changes its prefix, for example from `atlas_opensearch_` to
+  `aos_`, while the service entry still says `prefix: atlas_opensearch`, no
+  tool can be routed and the service's tools disappear for every caller. The
+  backend still answers and lists its tools without error. The fix is in the
+  configuration: set `prefix` to the backend's new prefix and rename the
+  per-tool `required_permission` keys and `exclude_tools` entries to match.
+  Upgrade the backend and change the service entry in the same change.
 
-Each site is both an [Adding a Service](adding-a-service.md) case (a new
-`aggregator.services` entry) and an identity-provider case (a new
-`broker.identityProviders` entry) — this page is the concrete, two-site
-worked example; read the rest of this page and
-[Identity provider types](identity-providers.md#identity-provider-types) first for what each field means in
-general.
+The broker reports this mismatch in several places; see
+[Tool-mapping drift](#tool-mapping-drift). The rule for backend developers is
+[MCP Design Guide, P1: The prefix rule](mcp-design.md#p1-the-prefix-rule).
 
-### The shape: `oauth21-direct`, not `keycloak-brokered`
+## 📋 Tool-mapping drift
 
-rucio-mcp is itself an OAuth 2.1 authorization server, so it's wired up the
-same way any `oauth21-direct` backend is (see
-[auth.md's identity provider types](identity-providers.md#identity-provider-types) and
-[architecture.md's CIMD section](identity-providers.md#client-id-metadata-document-cimd)):
-the broker acts as a direct OAuth 2.1 client to each site's authorize/token
-endpoints, identifying itself via its own CIMD document
-(`GET /.well-known/cimd`) instead of registering per site through Dynamic
-Client Registration. **No Keycloak Identity Provider is created for rucio-mcp
-at all** — an earlier design (maniaclab/af-mcp-platform#62)
-proposed one per site, but it was never built; `oauth21-direct` is what
-shipped.
+For operators: where the broker reports that a service's configuration and the
+tools its backend advertises no longer agree. The broker observes this when a
+caller lists the service's tools, so each report shows the state at the most
+recent listing.
 
-This is a different shape from the `atlas-oidc` `keycloak-brokered` provider
-that services PanDA and AMI: that one *is* a Keycloak Identity Provider (the
-user links their CERN account, Keycloak stores the resulting token, and the
-broker retrieves it via `GET /realms/<realm>/broker/atlas-oidc/token`). Rucio
-sites don't use that path or its prerequisites — no "Store Tokens" IdP
-config, no `read-token` client role (see
-[auth.md's `read-token` role section](deployment-runbook.md#required-keycloak-role-brokers-read-token))
-— because there is no Keycloak IdP in the loop for them.
+| Kind | Meaning |
+| --- | --- |
+| `unroutable` | An `apply_namespace: false` backend advertises a tool without the service's `prefix`. No caller can reach it. |
+| `unmapped` | A per-tool `required_permission` map has no key for an advertised tool and no `__default__`, so the tool is disabled. |
+| `stale` | A per-tool `required_permission` key names a tool the backend does not advertise, usually after a rename. |
 
+| Where | What it shows |
+| --- | --- |
+| `GET /v1/admin/tool-mapping-drift`, and the portal's Admin page (members of `broker.adminGroup` only; empty means nobody) | Per service: `prefix`, `advertised` and `routable` counts, and the `unmapped`, `stale` and `unroutable` tool names. |
+| `GET /v1/catalog` and `af_list_mcp_servers` | Status `misconfigured` ("No routable tools ...") when the backend advertises tools and none can be routed. If only some are unroutable, the status stays `available`. |
+| Metrics | `af_mcp_service_tools_advertised` and `af_mcp_service_tools_routable` (gauges, label `service`); `af_mcp_tool_mapping_drift_total` (counter, labels `service` and `kind`). |
+| Alert | `AfMcpServiceNoRoutableTools`, from the chart's optional PrometheusRule (`prometheusRule.enabled: true`), when routable stays at 0 while advertised is above 0 for 15 minutes. |
+| Logs | `entitlement.tool_mapping_drift` once per change; `aggregator.tool_prefix_mismatch` (warning) per upstream listing, with `service`, `prefix`, `count` and a `sample` of the names. |
 
-### Per-site endpoint pattern
+## Worked examples
 
-rucio-mcp serves each site's OAuth 2.1 surface under `/site/{site}`, not a
-shared path:
+Two complete service additions, each with its credential wiring.
 
-| Purpose | URL |
-|---|---|
-| Authorize | `https://rucio-mcp.example.org/site/<site>/authorize` |
-| Token | `https://rucio-mcp.example.org/site/<site>/token` |
-| Issuer | `https://rucio-mcp.example.org/site/<site>` |
-| MCP endpoint (aggregator backend `url`) | `https://rucio-mcp.example.org/site/<site>` |
+### 🔧 Worked example: a rucio-mcp service
 
-`<site>` is the Rucio VO/instance name (`atlas`, `escape`, ...). Everything
-below is per-site: adding a third site means repeating both config blocks
-with a new `<site>` value, not editing the existing entries.
+For operators adding [rucio-mcp](https://rucio-mcp.readthedocs.io/en/latest/),
+the MCP server for the Rucio data-management system. Rucio accepts more than
+one kind of credential, and which one your deployment uses depends on how
+Rucio is deployed for the experiment. The broker can supply two of them: a
+VOMS proxy (`auth_type: x509`) or an OpenID Connect (OIDC) token that Keycloak
+stored when the user linked their experiment account (`auth_type: bearer` with
+a `keycloak-brokered` provider). How rucio-mcp authenticates to Rucio with
+each credential is described in
+[rucio-mcp's documentation](https://rucio-mcp.readthedocs.io/en/latest/); this
+section covers only what the platform configures.
 
+rucio-mcp serves each Rucio site (one Rucio instance, such as the instance of
+one experiment) under its own path, `/site/<site>`, so the service `url` ends
+in `/site/<site>`. rucio-mcp prefixes its own tools (`rucio_list_dids`,
+`rucio_whoami`), so a single Rucio service sets `prefix: rucio` and
+`apply_namespace: false`, and callers see `rucio_list_dids`. With two or more
+sites, set `apply_namespace: true` and a different `prefix` on each; see
+[Tool names and namespacing](#tool-names-and-namespacing).
 
-### What to configure per site
+**With a VOMS proxy (`auth_type: x509`).** This is the arrangement of the
+reference deployment. It needs everything in
+[Worked example: an x509 backend](#worked-example-an-x509-backend-ami-mcp)
+(signing key, Vault, voms-token-service, an `x509` identity-provider entry);
+rucio-mcp is one more target of the same entry.
 
-Two config additions, both in the deploying HelmRelease's `values`, no chart
-template edits:
+1. Add the service entry:
 
-**1. `broker.identityProviders` — an `oauth21-direct` entry.**
+   ```yaml
+   aggregator:
+     services:
+       - name: rucio
+         prefix: rucio
+         apply_namespace: false
+         url: http://rucio-mcp.my-namespace.svc.cluster.local/site/<site>
+         auth_type: x509
+         audience: rucio-mcp-<site>
+         required_permission: read_data
+   ```
 
-```yaml
-broker:
-  publicOrigin: "https://mcp-portal.example.org"  # see below — must be the portal's origin
-  identityProviders:
-    - type: oauth21-direct
-      alias: rucio-mcp-<site>
-      targets: ["rucio-mcp-<site>"]
-      authorizationEndpoint: "https://rucio-mcp.example.org/site/<site>/authorize"
-      tokenEndpoint: "https://rucio-mcp.example.org/site/<site>/token"
-      issuer: "https://rucio-mcp.example.org/site/<site>"
-      displayName: "Rucio MCP for <Site>"
-      enables: "Access to rucio-mcp for <site> on your behalf"
-```
+2. Add `rucio` to the `targets` of the existing `x509` identity-provider
+   entry (here it already lists `ami`):
 
-`alias` and the single entry in `targets` both follow `rucio-mcp-<site>` —
-this is convention, not a requirement, but it's what the deployed config
-uses and keeps the identity-provider alias, its target, and the matching
-`aggregator.services` entry (below) trivially traceable to each other.
+   ```yaml
+   broker:
+     identityProviders:
+       - type: x509
+         alias: x509
+         targets: ["ami", "rucio"]
+         serviceUrl: http://voms-token-service.my-namespace.svc.cluster.local:8080
+         voms: "<vo>"
+   ```
 
-**2. `aggregator.services` — a matching service entry.**
+3. Configure rucio-mcp to accept the broker identity token. In the reference
+   deployment, the rucio-mcp chart sets `auth.mode: broker`, a `sites` list,
+   `broker.issuer` to the broker's identity-token issuer
+   (`broker.identityToken.issuer`; when that is empty and the ingress is
+   enabled, `https://<ingress.mcpHost>`), and `broker.audience` to the
+   service entry's `audience` (`rucio-mcp-<site>` above). The issuer is the
+   public origin in the token's `iss` claim, not the broker's in-cluster
+   Service URL. Check the key names against rucio-mcp's documentation for
+   the version you deploy.
 
-```yaml
-aggregator:
-  services:
-    - name: rucio-mcp-<site>
-      prefix: rucio-<site>
-      url: "http://rucio-mcp.<namespace>.svc.cluster.local:80/site/<site>"
-      transport: http
-      required_permission: read_data
-      auth_type: bearer
-```
+**With a Keycloak-stored token (`auth_type: bearer`).** The user links their
+experiment account in Keycloak once, Keycloak stores the token from that
+identity provider, and the broker reads the stored token on each call and sends
+it to rucio-mcp. Keycloak's Standard Token Exchange is not used: its tokens are
+accepted only by services inside the facility.
 
-`name` must match the `targets` entry above — that's how
-`CredentialRegistry` (see [adding-a-service.md](adding-a-service.md)) knows
-which identity provider services this backend's credential. `prefix` is
-distinct per site (`rucio-atlas`, `rucio-escape`, ...) so the aggregator can
-tell the sites' tools apart; `url` is the in-cluster Service address rather
-than the public hostname used for the authorize/token endpoints above, since
-tool calls stay inside the cluster.
+1. Configure the experiment's identity provider in Keycloak with "Store
+   Tokens" and "Stored Tokens Readable" on, grant callers the `read-token`
+   role of Keycloak's `broker` client, and add a `keycloak-brokered` entry whose `alias` equals the Keycloak identity
+   provider alias (the reference deployment's is `atlas-oidc`); see
+   [Adding a new Identity Provider](identity-providers.md#adding-a-new-identity-provider)
+   and
+   [Deployment Runbook: Required Keycloak role](deployment-runbook.md#required-keycloak-role-brokers-read-token).
 
-`required_permission: read_data` is the same permission across every site —
-reuse it (see [adding-a-service.md's Step
-2](adding-a-service.md#step-2-pick-or-reuse-a-permission-for-the-service)),
-no new `policy.yaml` entry needed as long as the groups you want to grant
-Rucio access already map to `read_data` (see
-[auth.md's Group-to-Permission Mapping Example](deployment-runbook.md#group-to-permission-mapping-example)).
+   ```yaml
+   broker:
+     identityProviders:
+       - type: keycloak-brokered
+         alias: <keycloak-idp-alias>
+         targets: ["rucio"]
+         displayName: "<Experiment> account"
+         enables: "Rucio access on your behalf"
+   ```
 
-#### Why `broker.publicOrigin` must be the portal's origin
+2. Add the service entry with `auth_type: bearer` (the default) and no
+   `audience`:
 
-`broker.publicOrigin` is what every `redirect_uri` the broker constructs for
-*any* `oauth21-direct` provider is built from — not just rucio-mcp's, but
-every site's. It must be the exact origin the portal SPA is served from
-because the linking flow's nonce cookie is host-only: the portal's own
-same-origin fetch to `/v1/oauth/authorize/{alias}` sets the cookie on
-whichever host received that call, and the authorization server's redirect
-back to `<publicOrigin>/v1/oauth/callback/{alias}` only carries that cookie
-if it lands on the same host. This is a broker-wide setting, not a per-site
-one — see
-[architecture.md's CIMD section](identity-providers.md#client-id-metadata-document-cimd)
-for the full mechanics, and set it once regardless of how many rucio-mcp
-sites (or other `oauth21-direct` backends) you configure.
+   ```yaml
+   aggregator:
+     services:
+       - name: rucio
+         prefix: rucio
+         apply_namespace: false
+         url: http://rucio-mcp.my-namespace.svc.cluster.local/site/<site>
+         required_permission: read_data
+   ```
 
-#### The CIMD client-id mechanism, concretely for rucio-mcp
+3. Configure rucio-mcp to accept the forwarded token as its documentation
+   describes.
 
-The broker's `GET /.well-known/cimd` document (served on the broker's own
-host, e.g. `https://mcp.example.org/.well-known/cimd`) is a
-self-describing client registration: its `client_id` is the literal URL used
-to fetch it, and its `redirect_uris` list one entry per configured
-`oauth21-direct` provider — so adding a second rucio-mcp site adds a second
-`redirect_uris` entry automatically, no separate registration step.
+For either credential, add the `networkPolicy.egress.endpoints` entry for the
+rucio-mcp host ([Step 4](#step-4-declare-the-pods-behind-the-service-for-the-networkpolicy)).
+The URLs above carry no port, so the rule uses port 80; set `targetPort` when
+the rucio-mcp pods listen on another port. Then verify with
+`E2E_TOOL=rucio_whoami` ([Verification](#verification)).
 
-This is a two-sided fit, not just the broker being economical about
-registration: rucio-mcp itself (`rucio_mcp/server.py`) deliberately disables
-Dynamic Client Registration and authenticates clients solely via CIMD,
-advertising `client_id_metadata_document_supported: true` in its OAuth 2.1
-authorization server metadata for every site. That's why `OAUTH21_CLIENT_ID`
-(the chart's `ingress.mcpHost`-derived CIMD URL) is what identifies the
-broker to rucio-mcp, rather than a client id issued through a registration
-step — rucio-mcp has no `/register` endpoint or per-client registry to
-register against in the first place.
+### 🔧 Worked example: an x509 backend (ami-mcp)
 
-
-### The linking flow the user experiences
-
-1. On the portal's Identities page, the user clicks **Link** next to "Rucio
-   MCP for ATLAS" (or whichever site's `displayName`).
-2. The portal SPA calls `GET /v1/oauth/authorize/rucio-mcp-atlas` with its
-   own bearer token and `Accept: application/json`, gets back an
-   `authorize_url`, and navigates the browser there. The broker sets an
-   HttpOnly nonce cookie on this call.
-3. The browser lands on rucio-mcp's `/site/atlas/authorize` — rucio-mcp
-   handles whatever authentication that site requires on its own; the broker
-   is not involved in that step.
-4. rucio-mcp redirects the browser back to the broker's
-   `<publicOrigin>/v1/oauth/callback/rucio-mcp-atlas` with an authorization
-   code (or an error, per OAuth 2.1 §4.1.2.1 — the broker surfaces either
-   case, see `broker/src/af_mcp_broker/api/oauth21.py`'s `callback` route).
-5. The broker validates the returned `state` and nonce cookie, exchanges the
-   code for a token at rucio-mcp's `/site/atlas/token` endpoint, and stores
-   the result in its own OAuth 2.1 `TokenStore` — Vault/OpenBao-backed in
-   production (`broker.oauth21.tokenStore.backend: vault`), keyed by
-   `(subject, alias)`. **This token lives in the broker's own store, not
-   Keycloak** — unlike the `atlas-oidc` path, there's no Keycloak
-   stored-broker-token involved anywhere in this flow.
-6. The portal redirects back to the Identities page with a confirmation that
-   `rucio-mcp-atlas` is now linked.
-
-From here, a tool call against a rucio-mcp-backed tool the caller's
-permissions allow (`read_data`) has the broker fetch (and refresh, near
-expiry) this stored token and forward it as the tool call's bearer
-credential — the same `auth_type: bearer` path any other backend uses.
-
-
-### Naming consequence: double-prefixed tool names
-
-rucio-mcp's tools are already self-prefixed at the source (`rucio_whoami`,
-`rucio_list_dids`, ...). With two sites configured, each as its own
-`aggregator.services` entry, `apply_namespace` is left at its default
-(`true`) rather than set to `false` — a single un-namespaced `rucio_*` mount
-would be ambiguous once a second site can advertise the same tool names (see
-[adding-a-service.md's `apply_namespace`
-section](adding-a-service.md#apply_namespace-tool-naming) for the full
-tradeoff and why `false` only stays safe for exactly one rucio-mcp backend).
-The result callers actually see is double-prefixed tool names —
-`rucio-atlas_rucio_whoami`, `rucio-escape_rucio_whoami` — ugly, but
-unambiguous. This isn't a per-site config knob; it falls directly out of
-`apply_namespace`'s default once more than one self-prefixed backend is
-configured, and applies equally to a third or fourth site.
-
----
-
-## Worked example: an x509 backend (ami-mcp)
-
-What an operator (the deployment's GitOps side) needs in place for an x509 backend —
-ami-mcp is the first — to work end-to-end over `/mcp`. Code references:
-`mcp/aggregator.py`'s x509 branch, `api/credentials.py`'s redeem endpoint,
-`credentials/voms_service.py` + `credentials/x509_vault.py` (the
-voms-token-service mint path), and the
-[af-credentials](https://github.com/maniaclab/af-credentials) client
-library (its own repository and PyPI package).
-
-### The chain
+For operators adding a backend whose per-user credential is a VOMS proxy; the
+example is ami-mcp, the MCP server for the ATLAS Metadata Interface (AMI).
+The broker never mounts user home directories. voms-token-service, a separate
+service, mints the proxy from the user's grid certificate; the broker stores
+the proxy and the user's passphrase in Vault, and the backend redeems the
+proxy from the broker on each call:
 
 ```mermaid
 flowchart TD
-    user["user<br>(portal LINK, one-time passphrase entry)"]
-    mint["broker mints VOMS proxy<br>via voms-token-service"]
-    store["broker stores passphrase + proxy<br>in Vault/OpenBao (VaultX509Store)"]
+    user["user links once in the portal<br>(enters the certificate passphrase)"]
+    mint["broker asks voms-token-service<br>to mint a VOMS proxy"]
+    store["broker stores passphrase and proxy<br>in Vault"]
     user --> mint --> store
-    client["LLM client"]
-    mcp["mcp.example.org /mcp"]
-    token["aggregator mints AF Broker Identity Token<br>(aud=ami) per call"]
-    verify["ami-mcp verifies it against the broker JWKS<br>(af-credentials)"]
-    redeem["ami-mcp redeems the proxy:<br>POST /v1/credentials/x509/redeem<br>(expired? broker re-mints hands-free<br>with the stored passphrase)"]
-    run["ami-mcp runs the AMI call with the proxy,<br>deletes it immediately"]
-    client --> mcp --> token --> verify --> redeem --> run
+    client["MCP client calls an ami_ tool"]
+    token["aggregator sends ami-mcp a broker identity token<br>(aud = the service's audience)"]
+    verify["ami-mcp verifies the token<br>against the broker's JWKS"]
+    redeem["ami-mcp redeems the proxy:<br>POST /v1/credentials/x509/redeem<br>(the broker re-mints an expired proxy<br>with the stored passphrase)"]
+    run["ami-mcp calls AMI with the proxy"]
+    client --> token --> verify --> redeem --> run
 ```
 
-The broker never mounts user homes: minting happens in voms-token-service,
-named by the `serviceUrl` of the x509 identity-provider entry. There is no
-synthesized fallback for an entry-less `auth_type: x509` backend, so every
-such backend needs an explicit `identityProviders` entry (step 3 below).
+The backend's side of the token and the redeem call is in
+[MCP Design Guide: Redeeming credentials](mcp-design.md#redeeming-credentials)
+and [Example: the ami-mcp side of an x509 backend](mcp-design.md#example-the-ami-mcp-side-of-an-x509-backend).
 
-
-### Broker side (this chart)
-
-1. **Signing key** — `broker.identityToken.existingSigningKeySecret` must be
-   set (same key the broker-issued / condor-token providers use). Required
-   at boot whenever an x509 entry exists: the broker refuses to start,
-   naming the affected services, when it is missing.
-2. **Service entry** — `aggregator.services` gets ami with
-   `auth_type: x509`. That flag drives aggregator identity-JWT injection
-   and the redeem endpoint's audience gate.
+1. **Signing key.** Set `broker.identityToken.existingSigningKeySecret` to a
+   Secret with a `signing-key.pem` key; the chart does not create it (see
+   [Deployment Runbook: Kubernetes Secrets](deployment-runbook.md#6-kubernetes-secrets)).
+   The broker signs the identity tokens for the backend, for the redeem call and
+   for the mint call with it, and refuses to start without it, naming the
+   affected services.
+2. **Vault.** Set the Vault connection (`broker.oauth21.tokenStore.vault`,
+   at least `addr` and `authRole`) and `broker.vault.kvRoot`, with a Vault
+   policy on `<kvRoot>/*`; see
+   [Deployment Runbook: Vault or OpenBao](deployment-runbook.md#3-vault-or-openbao). Proxies and passphrases are stored under
+   `<kvRoot>/x509`, one record per user shared by every `x509` entry; there is
+   no in-memory store.
+3. **voms-token-service.** Deploy it from its repository,
+   [maniaclab/voms-token-service](https://github.com/maniaclab/voms-token-service).
+   It is the only component that mounts the users' home directories
+   (read-only), where their grid certificates are.
+4. **Service entry.**
 
    ```yaml
    aggregator:
      services:
        - name: ami
          prefix: ami
-         url: http://ami-mcp.<namespace>.svc.cluster.local:8000/mcp
+         url: http://ami-mcp.my-namespace.svc.cluster.local:8000/mcp
          auth_type: x509
-         required_permission: read_metadata   # or as policy dictates
+         required_permission: read_metadata
    ```
 
-3. **Identity-provider entry** — `broker.identityProviders` gets a
-   `type: x509` entry targeting the backend. The broker refuses to start
-   when an `auth_type: x509` backend and the x509 entries' `targets` drift
-   in either direction, including the entry-less case — there is no
-   synthesized fallback, so every x509 backend needs an explicit entry.
+5. **Identity-provider entry.** One `x509` entry lists every `auth_type: x509`
+   service in `targets`. `serviceUrl` and `voms` are required; `valid`
+   defaults to `192:00`; `audience` is the `aud` that voms-token-service
+   expects on the mint call. Several entries with different `serviceUrl` or
+   `voms` values are allowed. The fields are described in
+   [Identity provider types](identity-providers.md#identity-provider-types).
 
    ```yaml
    broker:
@@ -831,56 +670,26 @@ such backend needs an explicit `identityProviders` entry (step 3 below).
        - type: x509
          alias: x509
          displayName: "Grid certificate (x509)"
-         enables: "VOMS proxy minting for x509-authenticated backends"
+         enables: "VOMS proxy minting for x509 backends"
          targets: ["ami"]
-         serviceUrl: "http://voms-token-service.<namespace>.svc.cluster.local:8080"
-         voms: "atlas"      # required: the experiment's VOMS attribute set
-         valid: "192:00"    # optional, default
+         serviceUrl: http://voms-token-service.my-namespace.svc.cluster.local:8080
+         voms: "<vo>"
    ```
 
-   Multiple entries with different `serviceUrl`/`voms` values are supported
-   (e.g. a second VO minting at its own voms-token-service).
+6. **NetworkPolicy.** Add `networkPolicy.egress.endpoints` entries for the
+   ami-mcp host and the voms-token-service host
+   ([Step 4](#step-4-declare-the-pods-behind-the-service-for-the-networkpolicy)).
+   The same entries let both reach the broker's JWKS.
+7. **Configure ami-mcp** to verify broker identity tokens and redeem proxies
+   (its `--auth broker` mode), with the service's `audience` (here the default,
+   `ami`).
 
-4. **Proxy minting prerequisites** — a running voms-token-service (see
-   below). The broker needs no home-directory mount. Until a user has
-   linked, redeem returns the actionable 404 and ami-mcp surfaces "mint one
-   at the AF portal".
+Verify:
 
-
-### voms-token-service
-
-The service lives in its own repository
-([maniaclab/voms-token-service](https://github.com/maniaclab/voms-token-service);
-repo shape mirrors condor-token-service). Flux entries mirror
-the deployment's GitOps repository's condor-token-service set:
-
-- Deployment + Service from `charts/voms-token-service`; the **homes PVC
-  mounts on this pod only** (read-only), never on the broker.
-- Service values: `brokerJwksUrl`, `brokerIssuer`, audience
-  `voms-token-service`, `HOME_ROOT` (the `.globus` parent directory root on
-  the mounted PVC — configurable, default `/home`).
-- NetworkPolicy: broker → voms-token-service egress only; the service needs
-  no egress beyond VOMS servers (plus the broker JWKS endpoint).
-
-#### Broker settings (per x509 identityProviders entry / chart values)
-
-| Setting | Meaning |
-| --- | --- |
-| entry `serviceUrl` | Base URL of the service (no path). Required. |
-| entry `audience` | `aud` minted into the mint call's AF Broker Identity Token; must match the service's `EXPECTED_AUDIENCE` (default `voms-token-service`). |
-| entry `voms` / `valid` | `voms`/`valid` forwarded on every mint (`voms` is required; `valid` defaults to `192:00`). |
-| `VAULT_KV_ROOT` | Root path under the KV mount (chart: `broker.vault.kvRoot`); the per-subject records live under `{VAULT_KV_ROOT}/x509`, shared by every x509 entry — one link record per user, not per service. **Required** whenever any Vault-backed store is configured. |
-| `VAULT_ADDR`, `VAULT_AUTH_MOUNT`, `VAULT_AUTH_ROLE`, `VAULT_KV_MOUNT`, `VAULT_SA_TOKEN_PATH` | The same shared Vault connection the other Vault-backed stores use (chart: `broker.oauth21.tokenStore.vault`). **Required** whenever an x509 entry exists (startup validation refuses a half-configured broker). |
-| `BROKER_SIGNING_KEY_FILE` | **Required** whenever an x509 entry exists — the aggregator's identity JWTs, the redeem endpoint, and the mint call are all authenticated by broker-signed identity tokens (fail-closed at boot, naming the affected services). |
-
-
-### Verification
-
-1. `curl -s https://mcp.example.org/.well-known/jwks.json | jq .keys`
-   — non-empty.
-2. Portal → mint a proxy (unlock flow), then from a pod with a broker-issued
-   test token: `curl -s -X POST -H "Authorization: Bearer $TOK" \
-   https://<broker>/v1/credentials/x509/redeem | jq .dn,.remaining_seconds`.
-3. `claude mcp add --transport http atlas-af https://mcp.example.org/mcp`
-   and run `ami_execute` with a trivial `SearchQuery` as a real user; check
-   the broker audit log for the paired `x509_proxy_release` record.
+1. `curl -s https://mcp.example.org/.well-known/jwks.json | jq .keys` returns a
+   non-empty list.
+2. As a user, link the grid certificate on the portal's Identities page.
+3. Call a read-only `ami_` tool as that user from an MCP client, and find the
+   `x509_proxy_release` record for the call in the broker's audit log. Until
+   the user has linked, the redeem call fails and the backend tells the user to
+   link the certificate in the portal.

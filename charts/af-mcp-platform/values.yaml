@@ -284,7 +284,7 @@ broker:
   #
   # Consolidates the former broker.oidc.idpAlias / broker.oauth21.providers /
   # broker.cimd.idpAliases / broker.identitiesLinkClientId — see
-  # docs/adding-a-service.md for the migration.
+  # docs/deployment-runbook.md ("Removed values") for the replacements.
   identityProviders: []
   # - type: keycloak-brokered
   #   alias: examplevo-oidc
