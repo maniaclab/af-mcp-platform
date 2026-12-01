@@ -51,9 +51,10 @@ broker code change (see [Adding a Service](adding-a-service.md)). These are
 the ones registered in the reference deployment today:
 
 - **[rucio-mcp](https://github.com/kratsg/rucio-mcp)** — ATLAS distributed
-  data management: dataset/file/replica lookup, via the `oauth21-direct`
-  identity-provider type (see
-  [Worked example: one rucio-mcp per site](adding-a-service.md#worked-example-one-rucio-mcp-per-site)).
+  data management: dataset/file/replica lookup, with an x509/VOMS proxy at
+  the reference deployment; Rucio also accepts an ATLAS IAM token through the
+  `keycloak-brokered` identity-provider type (see
+  [Worked example: a rucio-mcp service](adding-a-service.md#worked-example-a-rucio-mcp-service)).
 - **[ami-mcp](https://github.com/kratsg/ami-mcp)** — ATLAS Metadata
   Interface: dataset provenance and physics metadata, via an x509/VOMS
   proxy redeemed through af-credentials above.

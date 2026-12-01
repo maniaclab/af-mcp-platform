@@ -10,13 +10,11 @@ in your HelmRelease values. Each entry's `alias` doubles as the id shown on
 the portal's Identities page — no separate mapping to keep in sync.
 
 - **`type: oauth21-direct`** — use this when the service is itself an OAuth
-  2.1 authorization server (e.g. rucio-mcp). No Keycloak IdP configuration
+  2.1 authorization server (e.g. JupyterHub). No Keycloak IdP configuration
   is needed at all; the broker is a direct OAuth 2.1 client via its own
   CIMD document (`GET /.well-known/cimd`). Also requires
   `broker.publicOrigin` to be set to the portal's origin (see below) — the
-  broker refuses to start otherwise. See
-  [Worked example: one rucio-mcp per site](adding-a-service.md#worked-example-one-rucio-mcp-per-site) for a concrete, deployed
-  worked example of this provider type (one entry per Rucio site).
+  broker refuses to start otherwise.
 
   ```yaml
   broker:
@@ -189,9 +187,10 @@ Use `keycloak-brokered` when the backend is (or can be registered as) an
 OIDC identity provider Keycloak already understands — this is the path for
 ATLAS IAM (`atlas-oidc`). Use `oauth21-direct` when the backend is an OAuth
 2.1 authorization server in its own right and cannot be made to look like an
-OIDC IdP to Keycloak — this is the path for rucio-mcp. See
-[Worked example: one rucio-mcp per site](adding-a-service.md#worked-example-one-rucio-mcp-per-site) for the concrete, deployed
-`oauth21-direct` configuration rucio-mcp uses, one entry per Rucio site.
+OIDC IdP to Keycloak — at the reference deployment, this is the path for
+JupyterHub. A Rucio backend uses `keycloak-brokered` or `x509`, depending on
+how Rucio is deployed for the experiment; see
+[Worked example: a rucio-mcp service](adding-a-service.md#worked-example-a-rucio-mcp-service).
 Use `x509` for backends whose real credential is a VOMS proxy (ami-mcp) —
 see [Worked example: an x509 backend](adding-a-service.md#worked-example-an-x509-backend-ami-mcp) for the deployed
 configuration.
