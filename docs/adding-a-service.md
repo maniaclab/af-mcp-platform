@@ -3,199 +3,8 @@
 The platform is designed so that adding the Nth service requires **no code
 changes** — only configuration. The five steps below are the complete procedure.
 
----
-
-## Adding a new Identity Provider
-
-If your new service needs its own credential-linking flow (rather than
-reusing one already configured), add an entry to `broker.identityProviders`
-in your HelmRelease values. Each entry's `alias` doubles as the id shown on
-the portal's Identities page — no separate mapping to keep in sync.
-
-- **`type: oauth21-direct`** — use this when the service is itself an OAuth
-  2.1 authorization server (e.g. rucio-mcp). No Keycloak IdP configuration
-  is needed at all; the broker is a direct OAuth 2.1 client via its own
-  CIMD document (`GET /.well-known/cimd`). Also requires
-  `broker.publicOrigin` to be set to the portal's origin (see below) — the
-  broker refuses to start otherwise. See
-  [Worked example: one rucio-mcp per site](#worked-example-one-rucio-mcp-per-site) for a concrete, deployed
-  worked example of this provider type (one entry per Rucio site).
-
-  ```yaml
-  broker:
-    publicOrigin: "https://mcp-portal.example.org"
-    identityProviders:
-      - type: oauth21-direct
-        alias: my-service-oauth
-        targets: ["my-new-service"]
-        authorizationEndpoint: "https://my-new-service.example/authorize"
-        tokenEndpoint: "https://my-new-service.example/token"
-        issuer: "https://my-new-service.example"
-        displayName: "My New Service"
-        enables: "Access to my-new-service on your behalf"
-  ```
-
-  `broker.publicOrigin` is the canonical origin (scheme + host, no trailing
-  slash) every OAuth 2.1 URL the broker constructs itself is built from: the
-  `redirect_uri` it sends to the service's authorization server, and every
-  `redirect_uris` entry in the CIMD document above. Register the service's
-  authorization server client with exactly
-  `<publicOrigin>/v1/oauth/callback/<alias>` as its redirect_uri whitelist
-  entry (or point it at the CIMD document, which advertises the same URL).
-
-  If the authorization server only accepts pre-registered clients (e.g.
-  JupyterHub), see
-  [Confidential oauth21-direct clients](#confidential-oauth21-direct-clients)
-  below.
-
-- **`type: keycloak-brokered`** — use this when the service is (or can be
-  registered as) an OIDC identity provider. This *does* require configuring
-  the service as an Identity Provider in Keycloak (Settings → Identity
-  Providers), with "Store Tokens" and "Stored Tokens Readable" both on, plus
-  the `read-token` client role from Keycloak's `broker` client granted to
-  callers (see `docs/auth.md`).
-
-  ```yaml
-  broker:
-    identityProviders:
-      - type: keycloak-brokered
-        alias: my-service-oidc
-        targets: ["my-new-service"]
-        displayName: "My New Service"
-        enables: "Access to my-new-service on your behalf"
-  ```
-
-- **`type: x509`** — use this when the service's real credential is a VOMS
-  proxy (e.g. ami-mcp). Unlike the two types above, delivery is
-  **service-side redemption, not header injection**: the aggregator injects
-  only an AF Broker Identity Token, and the service redeems the caller's
-  proxy itself via `POST /v1/credentials/x509/redeem` (issue maniaclab/af-mcp-platform#112's wire
-  format — proxy PEM material never transits the aggregator). The service
-  must also be marked `auth_type: x509` in the aggregator service list
-  (Step 1); the broker refuses to start when the entry's `targets` and the
-  `auth_type: x509` services drift in either direction — including when a
-  service has no explicit entry at all, since there is no synthesized
-  fallback. The entry's `serviceUrl` (the voms-token-service base URL) is
-  required, as are the broker signing key
-  (`broker.identityToken.existingSigningKeySecret`) and the shared Vault
-  connection (`broker.oauth21.tokenStore.vault`) — see
-  [Worked example: an x509 backend](#worked-example-an-x509-backend-ami-mcp).
-
-  ```yaml
-  broker:
-    identityProviders:
-      - type: x509
-        alias: x509
-        targets: ["my-x509-service"]
-        serviceUrl: "http://voms-token-service.voms-token.svc.cluster.local:8080"
-        voms: "atlas"       # required: the experiment's VOMS attribute set
-        valid: "192:00"     # optional, default "192:00"
-        displayName: "Grid certificate (x509)"
-        enables: "VOMS proxy minting for x509-authenticated services"
-  ```
-
-See `docs/auth.md#identity-provider-types` for how the types differ.
-
-### Confidential oauth21-direct clients
-
-Some authorization servers cannot identify the broker by its CIMD URL
-because they only accept clients registered ahead of time, often as
-confidential clients. JupyterHub is one: every OAuth client is a hub
-service with a fixed `oauth_client_id`, and its token endpoint requires a
-`client_secret`. For these, give the entry its own `clientId` and, if the
-client is confidential, an `existingClientSecretSecret`:
-
-```yaml
-broker:
-  publicOrigin: "https://mcp.example.org"
-  identityProviders:
-    - type: oauth21-direct
-      alias: jupyterhub
-      targets: ["jupyterhub_service"]
-      authorizationEndpoint: "https://jupyterhub.example.org/hub/api/oauth2/authorize"
-      tokenEndpoint: "https://jupyterhub.example.org/hub/api/oauth2/token"
-      issuer: "https://jupyterhub.example.org"
-      # JupyterHub scopes are space-separated in the OAuth `scope` param.
-      scope: "servers!user access:servers!user read:users:name!user"
-      clientId: "service-af-mcp-platform"
-      existingClientSecretSecret: "af-mcp-platform-jupyterhub-client"
-      displayName: "JupyterHub"
-      enables: "Launching and driving your JupyterHub servers via af-jupyterhub-mcp"
-```
-
-- **`clientId`**: the id the AS registered the broker under. If you leave
-  it out, the broker uses its CIMD URL. If every oauth21-direct entry has
-  its own `clientId`, the CIMD id is never used. Entries with their own
-  `clientId` are also left out of the CIMD document's `redirect_uris`.
-- **`revocationEndpoint`** (optional): the service's RFC 7009 token
-  revocation URL. When set, unlinking also revokes the token upstream; when
-  unset, unlinking deletes only the broker's stored copy.
-- **`existingClientSecretSecret`**: the name of a pre-existing Secret
-  (create it with a SealedSecret; the chart does not create it) whose
-  `client-secret` key holds the client secret. Setting it makes the entry
-  confidential. The chart passes the secret to the broker as the env var
-  `OAUTH21_CLIENT_SECRET_<ALIAS>`, never in `IDENTITY_PROVIDERS`.
-  `<ALIAS>` is the alias uppercased with each non-alphanumeric character
-  replaced by `_`, so `jupyterhub` becomes `OAUTH21_CLIENT_SECRET_JUPYTERHUB`.
-  The broker sends the secret with `client_secret_post` on the code
-  exchange, refresh and revocation calls. It refuses to start if a
-  confidential entry's secret is missing or empty, or if the entry has no
-  `clientId`.
-- **PKCE** is always sent. An AS that ignores it, as JupyterHub does,
-  still works.
-
-On the JupyterHub side, register the broker as a hub service whose
-`api_token` is the same value as the Secret above. JupyterHub uses a
-service's `api_token` as its OAuth client secret.
-
-```yaml
-jupyterhub:
-  hub:
-    services:
-      af-mcp-platform:
-        oauth_client_id: service-af-mcp-platform
-        oauth_redirect_uri: https://mcp.example.org/v1/oauth/callback/jupyterhub
-        oauth_no_confirm: true
-        oauth_client_allowed_scopes:
-          - servers!user
-          - access:servers!user
-          - read:users:name!user
-```
-
-JupyterHub never issues refresh tokens, and its tokens last 14 days by
-default. The broker serves the linked token until 60 seconds before it
-expires. After that the user re-links from the portal's Identities page.
-JupyterHub has no revocation endpoint either, so unlinking deletes only
-the broker's stored copy, and the token stays valid at the hub until it
-expires. See [Token Lifetime and Refresh](auth.md#token-lifetime-and-refresh).
-
-### Backends must reject a bad bearer with HTTP 401
-
-The broker learns that an `oauth21-direct` token was revoked only when the
-MCP server it was sent to answers **HTTP 401**. Verify the bearer at the
-transport, before any tool runs: pass a `token_verifier` that checks the
-token against the AS, the way af-jupyterhub-mcp's `HubTokenVerifier` checks
-`/hub/api/user`. A rejection reported as a tool error inside a 200 response
-is invisible to the broker, which then keeps serving the token.
-
-This matters most for an AS whose tokens never expire and that issues no
-refresh token, such as Indico or a GitHub OAuth App. Its token response
-leaves out `expires_in`, and the broker serves the token until a backend
-rejects it. The caller's catalog entry then reads `link_required` with
-`link_state: "rejected"` until they re-link. See
-[Rejected `oauth21-direct` tokens](auth.md#rejected-oauth21-direct-tokens).
-
-### Migrating from the pre-unification chart values
-
-Older chart releases configured identity providers across four separate
-values. All four are consolidated into `broker.identityProviders` above:
-
-| Old value | New equivalent |
-|---|---|
-| `broker.oidc.idpAlias` | A `keycloak-brokered` entry's `alias` |
-| `broker.oauth21.providers` | `oauth21-direct` entries (same fields, still camelCase) |
-| `broker.cimd.idpAliases` | Derived automatically from `oauth21-direct` entries — remove this value entirely |
-| `broker.identitiesLinkClientId` | Removed entirely — `keycloak-brokered` entries no longer need it; the portal links them via its own client-side flow regardless |
+If the service needs its own credential-linking flow, add its identity
+provider first: see [Adding a new Identity Provider](identity-providers.md#adding-a-new-identity-provider).
 
 ---
 
@@ -876,15 +685,15 @@ Each site is both an [Adding a Service](adding-a-service.md) case (a new
 `aggregator.services` entry) and an identity-provider case (a new
 `broker.identityProviders` entry) — this page is the concrete, two-site
 worked example; read the rest of this page and
-[Identity provider types](auth.md#identity-provider-types) first for what each field means in
+[Identity provider types](identity-providers.md#identity-provider-types) first for what each field means in
 general.
 
 ### The shape: `oauth21-direct`, not `keycloak-brokered`
 
 rucio-mcp is itself an OAuth 2.1 authorization server, so it's wired up the
 same way any `oauth21-direct` backend is (see
-[auth.md's identity provider types](auth.md#identity-provider-types) and
-[architecture.md's CIMD section](architecture.md#client-id-metadata-document-cimd)):
+[auth.md's identity provider types](identity-providers.md#identity-provider-types) and
+[architecture.md's CIMD section](identity-providers.md#client-id-metadata-document-cimd)):
 the broker acts as a direct OAuth 2.1 client to each site's authorize/token
 endpoints, identifying itself via its own CIMD document
 (`GET /.well-known/cimd`) instead of registering per site through Dynamic
@@ -985,7 +794,7 @@ whichever host received that call, and the authorization server's redirect
 back to `<publicOrigin>/v1/oauth/callback/{alias}` only carries that cookie
 if it lands on the same host. This is a broker-wide setting, not a per-site
 one — see
-[architecture.md's CIMD section](architecture.md#client-id-metadata-document-cimd)
+[architecture.md's CIMD section](identity-providers.md#client-id-metadata-document-cimd)
 for the full mechanics, and set it once regardless of how many rucio-mcp
 sites (or other `oauth21-direct` backends) you configure.
 

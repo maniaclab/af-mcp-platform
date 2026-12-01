@@ -367,6 +367,10 @@ Removed values that now fail, and what replaced them:
 | `networkPolicy.broker.servicePorts`, and the `clusterName` and `namespaceSelector` keys of the Postgres and shared-state `networkPolicy` blocks | `networkPolicy.egress.endpoints` with `podSelector` and `targetPort`; `broker.usage.postgres.networkPolicy` and `broker.sharedState.networkPolicy` take the same peer shape |
 | `broker.tracing.endpoint`, `broker.tracing.networkPolicy` | `broker.otlp.endpoint`, shared by every OTLP signal (the schema rejects these two keys as unknown; the collector egress rule is generated from `broker.otlp.endpoint`, with the collector pods declared under `networkPolicy.egress.endpoints`) |
 | built-in facility defaults for hosts, TLS Secret names, cert-manager issuer, home-directory PVC and Grafana namespace | set them in your values (`ingress.*`, `grafanaDashboard.namespace`); TLS Secret names derive from the release when left empty |
+| `broker.oidc.idpAlias` | A `keycloak-brokered` entry's `alias` in `broker.identityProviders` |
+| `broker.oauth21.providers` | `oauth21-direct` entries in `broker.identityProviders` (same fields, still camelCase) |
+| `broker.cimd.idpAliases` | Derived automatically from `oauth21-direct` entries — remove this value entirely |
+| `broker.identitiesLinkClientId` | Removed entirely — `keycloak-brokered` entries no longer need it; the portal links them via its own client-side flow regardless |
 
 ## Failure modes
 
