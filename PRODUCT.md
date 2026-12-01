@@ -18,7 +18,7 @@ Two audiences, both first-class:
   HTCondor credmon sync. Operators still manage `policy.yaml` / `services.yaml`
   outside the portal, via config PRs to the repo (see `docs/adding-a-service.md`).
 
-The reference deployment is UChicago's ATLAS Analysis Facility (AF): ~800 physics users,
+The reference deployment is UChicago's ATLAS Analysis Facility (AF): its physics users,
 who with its operators are the audience for its portal (`mcp-portal.af.uchicago.edu`) and its broker
 (`mcp.af.uchicago.edu`). Other facilities deploying this platform have their own user
 population and hostnames for the same two surfaces.
@@ -133,7 +133,7 @@ URL without multiplying the number of places a client must trust with credential
 ## Evidence on Hand
 
 None yet. No collected user feedback, support-channel data, or usage metrics exist
-from the reference deployment's ~800 AF users, or from any other deployment. Future
+from the reference deployment's users, or from any other deployment. Future
 design work must not invent testimonials, satisfaction claims, or usage numbers to
 fill this gap.
 
