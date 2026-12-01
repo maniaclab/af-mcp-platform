@@ -39,7 +39,7 @@ such backend needs an explicit `identityProviders` entry (step 3 below).
 
    ```yaml
    aggregator:
-     backends:
+     services:
        - name: ami
          prefix: ami
          url: http://ami-mcp.<namespace>.svc.cluster.local:8000/mcp

@@ -81,7 +81,7 @@ uses and keeps the identity-provider alias, its target, and the matching
 
 ```yaml
 aggregator:
-  backends:
+  services:
     - name: rucio-mcp-<site>
       prefix: rucio-<site>
       url: "http://rucio-mcp.<namespace>.svc.cluster.local:80/site/<site>"

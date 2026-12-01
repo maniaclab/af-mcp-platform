@@ -18,8 +18,10 @@ Before a tool call succeeds, three things have to be true, in order:
    portal (`mcp-portal.example.org`) uses.
 2. **Your Keycloak group membership grants the permission the tool's
    backend requires** (e.g. Rucio tools require `read_data`). Permissions
-   come from the `groups` claim on your token via `policy.yaml`'s
-   `group_permissions` — see [Authorization](architecture.md#2-authorization).
+   come from your Keycloak groups, which the broker looks up in the
+   facility's user directory (not from claims on your token), via
+   `policy.yaml`'s `group_permissions` — see
+   [Authorization](architecture.md#2-authorization).
    Missing this means the tool is invisible in `tools/list`, not just
    denied at call time (see [Errors](#errors-youll-see) below).
 3. **For backends that need your own credential** (`auth_type: bearer` in
@@ -221,9 +223,9 @@ errors to you will show one of these verbatim:
 |---|---|
 | No `Authorization` header sent at all | `Missing Authorization: Bearer <token> header` |
 | Token invalid, expired, or wrong audience | `Invalid or expired token` |
-| Tool call denied (permission missing) | `Authorization denied: principal lacks permission '<cap>'. Granted permissions: [...]` |
-| Tool name doesn't match any backend | `No backend registered for tool '<name>'` |
-| Bearer backend, not linked | `<ProviderClassName> not linked. Visit the portal Identities page to connect it. Call af_list_identities to see which identity provider this backend needs, or af_list_mcp_servers for this backend's current status.` (e.g. `OAuth21Provider not linked...` for rucio-mcp-escape) |
+| Tool call denied (permission missing) | `Authorization denied: target '<service>' requires permission '<permission>'. Granted by membership in: <groups>.` (the last sentence is omitted when no group grants the permission) |
+| Tool name doesn't match any backend | `No service registered for tool '<name>'` |
+| Bearer backend, not linked | ``<ProviderClassName> not linked. Visit <portal-identities-link> to connect it, or call `af_link_identity` (provider="<alias>") to get this link. Call `af_list_identities` to see which identity provider this service needs, or `af_list_mcp_servers` for this service's current status.`` (e.g. `OAuth21Provider not linked...` for rucio-mcp-escape) |
 | Bearer backend, linked credential rejected | `Your linked credential was rejected. Re-link your identity. ...` followed by the portal Identities link; `af_list_identities` shows `linked: false, rejected: true` for it |
 | x509 backend needs unlock | `Credential unlock required. Visit the portal: <portal-url>/v1/x509/proxy` |
 | x509 backend, no proxy minted yet | The backend's own tool error surfaces the redeem 404: `No valid x509/VOMS proxy is cached for this account — mint one at the AF portal and retry.` |
@@ -233,7 +235,7 @@ A tool you lack the permission for won't appear in `tools/list` at all
 (entitlement filtering, not an error) — it isn't visible-but-denied the way
 the "not linked" case is. If a tool you expect is missing, call
 `af_list_mcp_servers` (see [above](#diagnosing-tool-problems-yourself)) or
-check `GET /v1/permissions` on the broker (or the portal's Catalog page)
+check `GET /v1/permissions` on the broker (or the portal's Services page)
 before assuming your token is broken.
 
 **Trailing slash**: point clients at `/mcp/` (trailing slash). Whether a
