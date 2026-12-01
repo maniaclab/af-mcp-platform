@@ -51,33 +51,61 @@ broker subsystems and the `/v1` contract, and
 
 ## What this documentation covers
 
+The pages are grouped by who reads them.
+
+**Using the platform.** You connect an MCP client to a facility's gateway and
+call its tools.
+
+- [Connecting a Client](connecting-a-client.md) — end-user setup for Claude,
+  Claude Code, and any other MCP-over-HTTP client, plus the exact error
+  strings you'll see if a prerequisite (permission, linked identity) is
+  missing.
+
+**Deploying and operating.** You run the gateway for a facility.
+
+- [Deployment Runbook](deployment-runbook.md) — the ordered procedure from an
+  empty Keycloak realm to a verified tool call, plus upgrades and failure
+  modes.
+- [Adding a Service](adding-a-service.md) — the five-step, config-only
+  procedure for wiring a new MCP backend into the aggregator, with worked
+  examples for a multi-site rucio-mcp and an x509 backend.
+- [Admin Capabilities](admin.md) — configuring the admin group, the
+  usage-for-other-users view, and maintenance mode (including its
+  fail-open-on-store-outage limitation).
+- [HTCondor Credmon](credmon.md) — delivering a user's credentials to
+  HTCondor jobs on worker nodes.
+- [Observability](observability.md) — operating the metering pipeline,
+  usage store, metrics, and trace emission, plus the user-facing
+  `GET /v1/usage` endpoint and how to join your own traces.
+- [Chart Values Reference](values-reference.md) — every Helm chart value with
+  its type, default and description.
+
+**How it works.** You want the design behind the gateway.
+
 - [Architecture](architecture.md) — the four broker subsystems (Identity,
   Authorization, Credential, Audit) and the `/v1` HTTP contract that is the
   platform boundary.
 - [Authentication](auth.md) — the full credential chain: AF Keycloak, the
   broker's own bearer-token validation, ATLAS IAM brokered tokens, and
   x509/VOMS proxy minting.
-- [Adding a Service](adding-a-service.md) — the five-step, config-only
-  procedure for wiring a new MCP backend into the aggregator.
-- [Rucio: Per-Site Setup](rucio-per-site-setup.md) — the concrete, deployed
-  procedure for wiring up an additional Rucio VO/site behind rucio-mcp.
-- [Connecting a Client](connecting-a-client.md) — end-user setup for Claude,
-  Claude Code, and any other MCP-over-HTTP client, plus the exact error
-  strings you'll see if a prerequisite (permission, linked identity) is
-  missing.
-- [Observability](observability.md) — operating the metering pipeline,
-  usage store, metrics, and trace emission, plus the user-facing
-  `GET /v1/usage` endpoint and how to join your own traces.
-- [Admin Capabilities](admin.md) — configuring the admin group, the
-  usage-for-other-users view, and maintenance mode (including its
-  fail-open-on-store-outage limitation).
+
+**Building MCP servers.** You write a backend MCP server to run behind the
+gateway.
+
+- [MCP Design Guide](mcp-design.md) — the MUST/SHOULD checklist a backend
+  meets to be onboarded, and how to audit a server against it.
+- [Ecosystem](ecosystem.md) — the separately maintained backends and
+  credential services the reference deployment runs.
+
+**Contributing.** You change the broker, the portal or the chart.
+
+- [Local Development](local-development.md) — running the broker and portal
+  locally.
+- [Testing](testing.md) — the unit, integration and e2e test tiers and how
+  to run each.
 - [Portal Styling](portal-styling.md) — how the portal's styling is built:
   tokens, light and dark themes, the facility accent, icons, and the tests
   and preview tooling that keep it on the design contract.
-- [Phase 1 Acceptance Checklist](phase1-acceptance-checklist.md) — what's
-  verified by automated tests vs. what still needs a live-deploy check.
-- [agentgateway Spike](agentgateway-spike.md) — the acceptance test that
-  decides whether agentgateway can replace the embedded FastMCP aggregator.
 
 ## Connecting an MCP client
 
