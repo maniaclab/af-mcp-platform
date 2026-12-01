@@ -292,72 +292,8 @@ the delete cascades them away.
   `ts` indexes are used (wrapping `ts` in `(ts AT TIME ZONE 'UTC')::date`
   would force a full index scan).
 
-### Postgres via Crunchy PGO
-
-The reference deployment uses [Crunchy PGO](https://access.crunchydata.com/documentation/postgres-operator/latest).
-The recipe:
-
-1. Create a `PostgresCluster` CR with a user and a database for the
-   broker, e.g.:
-
-    ```yaml
-    apiVersion: postgres-operator.crunchydata.com/v1beta1
-    kind: PostgresCluster
-    metadata:
-      name: af-mcp-usage
-    spec:
-      users:
-        - name: broker
-          databases: ["usage"]
-      # instances, storage, postgresVersion, … per your facility's PGO defaults
-    ```
-
-    **Give the user a writable schema** (learned in production): PGO can
-    create a schema owned by the user automatically via the
-    `postgres-operator.crunchydata.com/autoCreateUserSchema: "true"`
-    annotation on the `PostgresCluster`, but that annotation requires
-    **PGO ≥ 5.6**. On older operators (this facility runs 5.5.0) with
-    Postgres ≥ 15 — where `public` is no longer world-writable — the user
-    ends up with no writable schema at all, and the broker's startup DDL
-    fails with `permission denied for schema public`. The fix is to create
-    the user-owned schema yourself, in the user's database:
-
-    ```sql
-    CREATE SCHEMA IF NOT EXISTS broker AUTHORIZATION broker;
-    ```
-
-    ideally declaratively at cluster bootstrap via `spec.databaseInitSQL`
-    (a ConfigMap of SQL PGO runs once at cluster creation), or as a single
-    manual `psql` against an already-running cluster.
-
-2. PGO generates a secret named `<cluster>-pguser-<user>`
-   (here `af-mcp-usage-pguser-broker`) whose `uri` key is exactly the
-   asyncpg-compatible DSN the broker needs. Point the chart at it:
-
-    ```yaml
-    broker:
-      usage:
-        backend: "postgres"
-        postgres:
-          existingSecret:
-            name: "af-mcp-usage-pguser-broker"
-            key: "uri"          # the default
-          networkPolicy:
-            namespace: ""       # empty = the release namespace
-            podSelector:        # the postgres pods (Crunchy PGO labels)
-              postgres-operator.crunchydata.com/cluster: "af-mcp-usage"
-              postgres-operator.crunchydata.com/data: postgres
-    ```
-
-    The `existingSecret` is rendered as `USAGE_POSTGRES_DSN` via
-    `secretKeyRef`; the broker fails closed at startup if the backend is
-    `postgres` but the DSN is empty.
-
-3. `broker.usage.postgres.networkPolicy` renders an egress rule (only
-   when `backend: postgres` and the chart's NetworkPolicy is enabled)
-   allowing the broker to reach the pods matching `podSelector` in
-   `namespace` on `port` (5432 by default). `podSelector` is required; the
-   labels above are the ones PGO puts on the cluster's postgres pods.
+Deploying Postgres with Crunchy PGO is in
+[Deployment Runbook: Postgres via Crunchy PGO](deployment-runbook.md#postgres-via-crunchy-pgo).
 
 ### Schema
 
@@ -379,29 +315,8 @@ startup (replicas racing each other are fine); there is deliberately **no
 migration framework** yet — idempotent DDL does not justify one. Raw
 rows are bounded by the retention window described above.
 
-**Upgrading from the `principal_sub` column.** The user column is `subject`
-in all three tables that have one (`af_mcp_usage_events`, `af_mcp_usage_daily`,
-`af_mcp_usage_daily_content`); a database created earlier has `principal_sub`.
-Starting the broker renames the column in each table that still has the old
-name, keeping every row, and does nothing once renamed (the primary keys and
-indexes follow the column). During a rolling deploy a replica of the previous
-release still inserts `principal_sub`; those inserts fail, are logged as
-`usage.record_batch_failed` with their `audit_ids`, and the audit log keeps the
-records, so the rows can be rebuilt. Queries of your own against these tables
-must use `subject`.
-
-**Upgrading from a release without the breakdown.** Starting the broker
-creates the two content tables and backfills them once: each existing event
-row with `result_bytes > 0` and no child rows gets one `text` child row from
-its totals, and each daily row without content rows gets one `text` content
-row. Only text was measured before the breakdown, so `text` is what those
-totals were; the real block count is unknown, so `blocks` is an approximation
-(1 per event row, `calls` per daily row). The backfill uses `NOT EXISTS` and
-`ON CONFLICT DO NOTHING`, so it runs once per row no matter how often or from
-how many replicas the DDL runs. During a rolling deploy, replicas of the
-previous release keep inserting event rows without children; that does not
-fail, readers treat such a row as "breakdown unknown", and the next start
-adopts them as `text` (which is exactly what that release measured).
+Upgrading the usage store from older releases is covered under
+[Deployment Runbook: Upgrades](deployment-runbook.md#upgrades).
 
 ## Operator: metrics
 
@@ -504,17 +419,8 @@ broker:
   ([Adding a Service, Step 4](adding-a-service.md#step-4-declare-the-pods-behind-the-service-for-the-networkpolicy)).
   An in-cluster collector needs the `<service>.<namespace>.svc` host form and
   a `networkPolicy.egress.endpoints.<host>.podSelector` naming its pods.
-- **Breaking rename.** `broker.tracing.endpoint` and
-  `broker.tracing.networkPolicy` no longer exist, with no alias. Setting
-  either makes the chart fail with a message naming `broker.otlp.endpoint` /
-  `networkPolicy.egress.endpoints`. `broker.otlp.networkPolicy` was removed as well:
-  the collector rule is generated from `broker.otlp.endpoint`. Tracing with an empty endpoint used to render
-  silently as "off"; it now fails, because an enabled signal with no
-  collector is a misconfiguration. **Setting `OTEL_EXPORTER_OTLP_ENDPOINT`
-  alone no longer turns tracing on:** the broker now needs
-  `TRACING_ENABLED=true` too (the chart renders both from
-  `broker.tracing.enabled` and `broker.otlp.endpoint`). A deployment that
-  set the endpoint by hand to get traces must add `TRACING_ENABLED=true`.
+- Upgrading from `broker.tracing.endpoint`: see
+  [Deployment Runbook: Upgrades](deployment-runbook.md#upgrades).
 
 ## Operator: OTel metrics (OTLP)
 
@@ -900,17 +806,8 @@ so one query finds a user or a request on every surface:
   (`/v1/tokens`), the token registry and the principal use. The audit field was
   `principal_permission_grant`.
 
-The audit line renames both with no alias, so a query, dashboard or
-log-pipeline rule on the old names stops matching:
-
-| Before | Now |
-|---|---|
-| `principal_uid` | `uid` |
-| `principal_permission_grant` | `permission_grant` |
-
-No usage table has a column for either, and the OTel usage events do not
-carry them, so there is no database migration. `/v1` response bodies and the
-portal never carried the old names.
+The renames are listed under
+[Deployment Runbook: Upgrades](deployment-runbook.md#upgrades).
 
 ## Finding rate-limit refusals
 
