@@ -44,6 +44,7 @@ from af_mcp_broker.audit.measure import ContentMeasure
 from af_mcp_broker.constants import POOL_MAX_SIZE, POOL_MIN_SIZE
 from af_mcp_broker.usage.store import (
     SubjectActivity,
+    UsageActivityCounts,
     UsageAggregate,
     UsageStore,
     window_start,
@@ -300,17 +301,45 @@ _RAW_SUBJECT_ACTIVITY_QUERY = """
 SELECT subject, ts AS seen FROM af_mcp_usage_events WHERE ts >= $1
 """
 
-_SUBJECT_ACTIVITY_QUERY = f"""
-SELECT subject, max(seen) AS last_seen
-FROM (
+_SUBJECTS_SEEN = f"""
     {_RAW_SUBJECT_ACTIVITY_QUERY}
     UNION ALL
     SELECT subject, day::timestamp AT TIME ZONE 'UTC' AS seen
     FROM af_mcp_usage_daily WHERE day >= $2
-) AS merged
+"""  # noqa: S608 -- interpolates only the module-level constant _RAW_SUBJECT_ACTIVITY_QUERY; request values are bound parameters ($1, $2)
+
+_SUBJECT_ACTIVITY_QUERY = f"""
+SELECT subject, max(seen) AS last_seen
+FROM ({_SUBJECTS_SEEN}) AS merged
 GROUP BY subject
 ORDER BY last_seen DESC
-"""  # noqa: S608 -- interpolates only the module-level constant _RAW_SUBJECT_ACTIVITY_QUERY; request values are bound parameters ($1, $2)
+"""  # noqa: S608 -- interpolates only the module-level constant _SUBJECTS_SEEN; request values are bound parameters ($1, $2)
+
+# Aggregate activity for the admin usage summary. Old days live only in the
+# rollup once pruned, so both counts read raw rows and rollup rows; COUNT
+# (DISTINCT) over the union counts a subject present in both tables once.
+_ACTIVE_SUBJECTS_QUERY = f"""
+SELECT count(DISTINCT subject)::bigint FROM ({_SUBJECTS_SEEN}) AS merged
+"""  # noqa: S608 -- interpolates only the module-level constant _SUBJECTS_SEEN; request values are bound parameters ($1, $2)
+
+_RAW_SERVICE_CALLS_QUERY = """
+SELECT service, count(*)::bigint AS calls
+FROM af_mcp_usage_events WHERE ts >= $1
+GROUP BY service
+"""
+
+_SERVICE_CALLS_QUERY = f"""
+SELECT service, sum(calls)::bigint AS calls
+FROM (
+    {_RAW_SERVICE_CALLS_QUERY}
+    UNION ALL
+    SELECT service, sum(calls)::bigint AS calls
+    FROM af_mcp_usage_daily WHERE day >= $2
+    GROUP BY service
+) AS merged
+GROUP BY service
+ORDER BY service
+"""  # noqa: S608 -- interpolates only the module-level constant _RAW_SERVICE_CALLS_QUERY; request values are bound parameters ($1, $2)
 
 # Folds every raw row older than $1 into the daily rollup and deletes it in
 # ONE statement: the rows the DELETE returns are exactly the rows summed, so
@@ -507,6 +536,18 @@ class PostgresUsageStore(UsageStore):
             SubjectActivity(subject=row["subject"], last_seen=row["last_seen"])
             for row in rows
         ]
+
+    async def count_activity(self, days: int) -> UsageActivityCounts:
+        start = window_start(days)
+        pool = self._require_pool()
+        active = await pool.fetchval(
+            _ACTIVE_SUBJECTS_QUERY, _utc_midnight(start), start
+        )
+        rows = await pool.fetch(_SERVICE_CALLS_QUERY, _utc_midnight(start), start)
+        return UsageActivityCounts(
+            active_subjects=active,
+            calls_by_service={row["service"]: row["calls"] for row in rows},
+        )
 
     async def rollup_and_prune(self, retention_days: int) -> bool:
         """Fold raw rows older than *retention_days* UTC days into the daily rollup.

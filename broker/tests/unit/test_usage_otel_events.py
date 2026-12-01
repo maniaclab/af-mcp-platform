@@ -219,6 +219,17 @@ async def test_the_record_usage_path_emits_through_the_given_store(
     ]
 
 
+async def test_count_activity_reads_the_wrapped_store(
+    emitter: OtelUsageEventEmitter,
+) -> None:
+    inner = InMemoryUsageStore()
+    await inner.record(_full_record())
+    store = EventEmittingUsageStore(inner, emitter)
+
+    assert await store.count_activity(days=7) == await inner.count_activity(days=7)
+    emitter.shutdown()
+
+
 async def test_a_postgres_failure_still_propagates_and_events_still_go_out(
     emitter: OtelUsageEventEmitter, exporter: InMemoryLogRecordExporter
 ) -> None:

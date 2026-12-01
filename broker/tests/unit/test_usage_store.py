@@ -24,6 +24,7 @@ from af_mcp_broker.audit import AuditRecord
 from af_mcp_broker.audit.measure import ContentMeasure
 from af_mcp_broker.usage import (
     InMemoryUsageStore,
+    UsageActivityCounts,
     UsageStore,
     record_usage,
     record_usage_batch,
@@ -185,6 +186,47 @@ async def test_list_subject_activity_excludes_outside_window() -> None:
     await store.record(_record(subject="stale", timestamp=old_ts))
 
     assert await store.list_subject_activity(days=30) == []
+
+
+async def test_count_activity_counts_distinct_subjects_and_calls_per_service() -> None:
+    store = InMemoryUsageStore()
+    now = datetime.now(tz=UTC)
+    await store.record(_record(subject="alice"))
+    await store.record(_record(subject="alice", outcome="error"))
+    await store.record(_record(subject="bob", mcp_service="condor"))
+    await store.record(
+        _record(
+            subject="bob",
+            mcp_service="condor",
+            timestamp=(now - timedelta(days=2)).timestamp(),
+        )
+    )
+
+    counts = await store.count_activity(days=7)
+
+    assert counts == UsageActivityCounts(
+        active_subjects=2, calls_by_service={"condor": 2, "rucio": 2}
+    )
+
+
+async def test_count_activity_excludes_outside_window() -> None:
+    store = InMemoryUsageStore()
+    now = datetime.now(tz=UTC)
+    await store.record(_record(subject="recent"))
+    await store.record(
+        _record(subject="stale", timestamp=(now - timedelta(days=40)).timestamp())
+    )
+
+    assert await store.count_activity(days=30) == UsageActivityCounts(
+        active_subjects=1, calls_by_service={"rucio": 1}
+    )
+    assert (await store.count_activity(days=90)).active_subjects == 2
+
+
+async def test_count_activity_of_an_empty_store_is_zero() -> None:
+    assert await InMemoryUsageStore().count_activity(days=7) == UsageActivityCounts(
+        active_subjects=0, calls_by_service={}
+    )
 
 
 # ---------------------------------------------------------------------------

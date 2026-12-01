@@ -40,7 +40,12 @@ from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 
 from af_mcp_broker._version import version as __version__
 from af_mcp_broker.otel_resource import broker_resource
-from af_mcp_broker.usage.store import SubjectActivity, UsageAggregate, UsageStore
+from af_mcp_broker.usage.store import (
+    SubjectActivity,
+    UsageActivityCounts,
+    UsageAggregate,
+    UsageStore,
+)
 
 if TYPE_CHECKING:
     from opentelemetry.sdk._logs.export import LogRecordExporter
@@ -181,3 +186,6 @@ class EventEmittingUsageStore(UsageStore):
 
     async def list_subject_activity(self, days: int) -> list[SubjectActivity]:
         return await self._store.list_subject_activity(days)
+
+    async def count_activity(self, days: int) -> UsageActivityCounts:
+        return await self._store.count_activity(days)
