@@ -222,37 +222,6 @@ tells the portal how a linking flow starts: `"redirect"`
 to redirect to, so `link_url` stays null), or `"none"` (the AF-native types
 below, which have no linking step).
 
-### When a new link shows up in `tools/list`
-
-The aggregator caches each caller's listing per (subject, service), and a
-failed listing (for an x509/krb5/servicex service, an unlinked caller's
-skipped one) is cached for 30 seconds. Completing a link must not leave the
-caller waiting that out, so the `/v1` routes that complete one call
-`CredentialCache.notify_linked(subject, target)` — the counterpart of
-`revoke()`'s `on_revoke` — for every target of the identity-provider entry.
-That drops the caller's cached listing and their own caller-specific listing
-failure record (`not_linked`/`unauthorized`) for those services (no other
-caller's, no other service's, and never a service-wide `unavailable`), and their next `tools/list`
-reaches the backend. `app.py` wires both hooks to `ListCacheInvalidator`, which
-drops the entries on the replica that handled the event and publishes the
-drop over the shared state store so every other replica drops its own copy
-(see "Replica consistency" in `docs/architecture.md`). Without a store, or
-while it is down, the other replicas keep their entries until the TTL expires.
-
-| Type | Link event the broker sees | Listing cache after linking |
-|---|---|---|
-| `oauth21-direct` | `GET /v1/oauth/callback/{alias}` stores the token | dropped on a successful callback |
-| `servicex-token` | `POST /v1/servicex/link` | dropped on success |
-| `krb5-token` | `POST /v1/krb5/keytab` (keytab link) and `POST /v1/krb5/ticket` (ticket mint) | dropped on success |
-| `x509` | `POST /v1/x509/proxy` (proxy mint) | dropped on success |
-| `keycloak-brokered` | none — the link happens in Keycloak and the broker only fetches the brokered token later | not dropped; relies on the 30 s negative-entry TTL |
-| `broker-issued`, `condor-token`, service account | none — always linked | nothing to drop |
-
-A routine token refresh (`CredentialCache.put`) is not a link event and does
-not invalidate anything.
-
----
-
 ## Client ID Metadata Document (CIMD)
 
 Some backends act as their own OAuth 2.1 authorization server rather than
@@ -740,51 +709,8 @@ exception to "credentials never transit to the client" that x509's PEM
 redeem makes, scoped identically: authenticated backend targets only,
 over in-cluster TLS, one release per request.
 
-**The aggregator's `auth_type: "krb5"` dispatch.** `_make_client_factory`
-(`mcp/aggregator.py`) carries a `krb5` branch identical in shape to the
-existing `x509` one: on an authorized `tools/call`, it gates on
-`_require_linked`, then mints an AF Broker Identity Token (`aud` = the
-service's `effective_audience`) and injects it as `Authorization:
-Bearer` — mint-and-inject only, exactly like x509. The backend is
-expected to redeem its own ccache via `POST /v1/credentials/krb5/redeem`
-above; no ccache material ever transits the aggregator. On a
-`tools/list` (or a stale-cache refresh — no `authorized_call_target`
-match), it falls back to the same best-effort identity-header mint the
-x509 branch uses, gated by `_might_be_entitled`, so a listing never
-hard-fails or eats a wasted mint attempt just because a krb5 service is
-in the catalog. A caller must have linked the credential (a stored ticket,
-`is_linked()` true) for the service's tools to be listed: for an unlinked
-caller the branch raises `NotLinkedForListingError` before anything is minted,
-so no identity header is attached and the backend is never contacted. The
-service then contributes no tools to that caller's list (the rest of the
-list is unaffected), the outcome is recorded as `not_linked` for that
-caller (logged at INFO as `aggregator.service_list_failed`, catalog status
-"Link your identity…"), and a direct `tools/call` of one of its tools
-still gets the friendly not-linked error rather than "Unknown tool"
-(`_ObservableProxyProvider._get_tool` resolves it to a stand-in whose run
-reaches the authorized branch above). `unauthorized` ("Your linked
-credential was rejected") is reserved for a caller whose credential the
-backend rejected. The x509, servicex and bearer branches do the same: a
-`bearer` service's list-time mint (`resolve_list_time_headers`) raises
-`NotLinkedForListingError` for a caller whose provider is not linked, so for
-every auth type that carries a per-user credential an unlinked caller's
-listing sends the backend no request. A provider that needs no user action
-(`broker-issued`, `condor-token`, the service-account provider) reports
-`is_linked()` true, so it is unaffected; a mint that fails for an
-operational reason, or a provider that does not resolve, still connects
-without a credential and is classified `unavailable`. A caller who holds none of the service's
-permissions is skipped before any of this, for every auth type, and classified
-`not_entitled` (INFO, never recorded, no link prompt): the broker neither mints
-a credential nor contacts the backend for a caller whose tools are hidden
-anyway, and a direct call gets the permission denial. `resolve_list_time_credential` — the portal's
-per-service tool-listing entry point into this same logic
-(`api/catalog_tools.py`, which reports `not_linked` for the unlinked caller
-without contacting the backend) — folds `"x509"` and `"krb5"` into one shared
-`auth_type in ("x509", "krb5")` branch, since the two were byte-identical:
-mint an identity token, return it as an `Authorization` header, and
-— critically — never call `provider.issue()` for either, since minting
-a real credential is exactly the operation a best-effort, unauthenticated
-list-time code path must never trigger.
+The aggregator's `auth_type: "krb5"` dispatch is described in
+[Internals](internals.md#aggregator-credential-dispatch).
 
 
 ## ServiceXProvider: ServiceX access tokens (issue #295)
