@@ -671,43 +671,8 @@ a `krb5-token` entry with no signing key configured refuses to boot,
 since the provider cannot mint the identity token it exchanges with
 krb5-token-service.
 
-**Redeeming the ticket: `POST /v1/credentials/krb5/redeem`.** Mirrors
-`redeem_x509_proxy` exactly in shape (`api/credentials.py`): mounted on
-the same `backend_router` as `POST /v1/credentials/x509/redeem` (not the
-Keycloak-gated router), authenticated by an AF Broker Identity Token in
-the `Authorization` header rather than a Keycloak JWT, and requiring its
-`aud` to map to a configured krb5 target via `BrokerState.krb5_audiences`
-— an `effective_audience -> target` reverse map, the same shape as
-`x509_audiences` (issue #257's audience/target split applies here too,
-since the token's `aud` is the service's `effective_audience`, which can
-differ from the krb5 target name the ticket/provider are keyed under).
-An `aud` that doesn't map to any krb5 target 403s and writes a
-`krb5_ticket_release` audit record with `outcome="denied"` — the same
-audit scope x509's redeem writes on its own audience-mismatch path.
-
-**Read-only — this route never mints or renews.** Once the audience
-resolves to a target, it calls `KrbTokenProvider.peek_ticket(subject,
-target, min_remaining_seconds=0)`: whatever is already cached in-process
-or Vault-stored, at **zero** freshness margin — not `issue()`'s
-300-second "plenty of runway" default. A synchronous backend-to-backend
-call has no way to prompt a user for a CERN password, so unlike x509's
-redeem (which can hands-free-renew from a stored passphrase in
-voms-token-service mode), there's nothing this route can do to freshen an
-expiring ticket — it serves whatever is valid *right now*, at zero
-margin, or 404s with a hint pointing at `POST /v1/krb5/ticket`. A
-300-second buffer here would silently 404 tickets that are still
-genuinely usable for tens of minutes; using `issue()`'s default was
-exactly this route's own shipped bug, and 0 is the fix.
-
-On success, it writes a second `krb5_ticket_release` audit record
-(`outcome="success"`, `args_summary` naming the released principal and
-target — never the ccache itself) and returns `KrbTicketRedeemResponse`:
-`ccache_b64`, `principal`, `realm`, `expires_at`, `remaining_seconds`,
-and `renew_until` (null when the ticket isn't renewable). This is the
-krb5 analogue of `ProxyRedeemResponse` — the same deliberate, audited
-exception to "credentials never transit to the client" that x509's PEM
-redeem makes, scoped identically: authenticated backend targets only,
-over in-cluster TLS, one release per request.
+How a backend redeems the ticket is in
+[MCP Design Guide](mcp-design.md#redeeming-credentials).
 
 The aggregator's `auth_type: "krb5"` dispatch is described in
 [Internals](internals.md#aggregator-credential-dispatch).
@@ -773,20 +738,8 @@ broker's signing key (same fail-closed rule as `broker-issued`/
 the servicex-token-service redeem call and for the aggregator's mint-and-
 inject delivery below).
 
-Delivery to a backend is the same redeem-pull pattern x509/krb5 use for
-a backend that needs the raw credential material itself (not header
-injection): the aggregator's `mcp/aggregator.py` carries a `servicex`
-branch identical in shape to the existing `x509`/`krb5` ones — mint an AF
-Broker Identity Token (`aud` = the service's `effective_audience`) and
-inject it as `Authorization: Bearer`, mint-and-inject only. The backend
-(servicex-mcp, in a future broker-mode client factory — not yet built, see
-maniaclab/servicex-mcp#2) redeems the actual access token itself via
-`POST /v1/credentials/servicex/redeem`; no access token material ever
-transits the aggregator. `resolve_list_time_credential` folds `"servicex"`
-into the same `auth_type in ("x509", "krb5", "servicex")` best-effort
-list-time branch, for the same reason: never call `provider.issue()` from
-an unauthenticated tool listing.
-
+How the backend receives and redeems the token is in
+[MCP Design Guide](mcp-design.md#redeeming-credentials).
 
 ---
 

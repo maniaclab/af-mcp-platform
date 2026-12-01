@@ -116,7 +116,8 @@ SEC_CREDENTIAL_DIRECTORY_OAUTH = /var/lib/condor/oauth_credentials
 CRED_SUPER_USERS = af-mcp-storer   # bare user part of the storer token's identity
 ```
 
-plus the AP credmon daemon (see below). For example, the access point may be
+plus the AP credmon daemon (its contract is in
+[MCP Design Guide](mcp-design.md#the-ap-credmon)). For example, the access point may be
 `ap.example.org`, which also runs the pool's collector -- apply config changes with
 `condor_reconfig` (it starts newly listed daemons) rather than restarting the
 master.
@@ -151,22 +152,6 @@ already owns them the AP credmon must run in its poll-only mode.
 runs ahead of submission, so a linked user's files are normally in place; a
 user who links an identity just before submitting may need to wait for the
 next cycle, or an admin can run one now (below).
-
-## The AP credmon
-
-The credmon is a long-running daemon on the AP (not part of this
-repository). Its contract:
-
-- scan `<creddir>/*/<prefix>*.top`; the kind is the filename minus the
-  prefix and `.top`;
-- read `access_token` from the `.top` JSON and call
-  `POST <broker>/v1/credentials/<kind>/redeem` with it as the Bearer token --
-  the same contract `af_credentials.ProxyClient` already implements;
-- write `<creddir>/<user>/<prefix><kind>.use` atomically (temp file in the
-  same directory, mode 0400, root-owned, rename) before it expires;
-- on a 404 (identity no longer linked), remove the stale `.use`;
-- primary mode: write `<creddir>/pid`, rescan on SIGHUP, touch
-  `CREDMON_COMPLETE` after each scan. Poll-only mode: touch neither.
 
 ## Jobs
 
