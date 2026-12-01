@@ -101,12 +101,12 @@ class TestIssueCallCredential:
         self, settings: Any, make_principal
     ) -> None:
         cred = await _issue_call_credential(
-            _FakeProvider(token="t1"), make_principal(), _spec(), settings
+            _FakeProvider(token="t1"), make_principal(), _spec(), settings, None
         )
 
         assert cred.payload["access_token"] == "t1"
 
-    async def test_needs_unlock_names_the_portal_endpoint(
+    async def test_needs_unlock_names_the_identities_page(
         self, settings: Any, make_principal
     ) -> None:
         provider = _FakeProvider(
@@ -115,8 +115,17 @@ class TestIssueCallCredential:
             )
         )
 
-        with pytest.raises(ToolError, match="/v1/unlock/x"):
-            await _issue_call_credential(provider, make_principal(), _spec(), settings)
+        with pytest.raises(ToolError) as excinfo:
+            await _issue_call_credential(
+                provider, make_principal(), _spec(), settings, "x509"
+            )
+
+        # The POST-only unlock_endpoint is for /v1 API clients, not a link (#551).
+        portal = settings.portal_url.rstrip("/")
+        assert str(excinfo.value) == (
+            "Credential unlock required. Visit the portal: "
+            f"{portal}/identities#identity-card-x509"
+        )
 
     async def test_credential_error_detail_is_surfaced(
         self, settings: Any, make_principal
@@ -126,7 +135,9 @@ class TestIssueCallCredential:
         )
 
         with pytest.raises(ToolError, match="session expired"):
-            await _issue_call_credential(provider, make_principal(), _spec(), settings)
+            await _issue_call_credential(
+                provider, make_principal(), _spec(), settings, None
+            )
 
 
 class TestBearerCallClient:
