@@ -214,9 +214,6 @@ startup (replicas racing each other are fine); there is deliberately **no
 migration framework** yet — idempotent DDL does not justify one. Raw
 rows are bounded by the retention window described above.
 
-Upgrading the usage store from older releases is covered under
-[Deployment Runbook: Upgrades](deployment-runbook.md#upgrades).
-
 ## Operator: metrics
 
 Prometheus metrics are served on a dedicated port (9090, `METRICS_PORT`)
@@ -663,7 +660,7 @@ so one query finds a user or a request on every surface:
   `principal_permission_grant`.
 
 The renames are listed under
-[Deployment Runbook: Upgrades](deployment-runbook.md#upgrades).
+[Deployment Runbook: Renamed log and audit fields](deployment-runbook.md#renamed-log-and-audit-fields).
 
 ## Finding rate-limit refusals
 
