@@ -687,7 +687,7 @@ The platform's trust boundary: the broker authenticates the human, checks
 authorization, and either forwards a credential for an external system or
 issues an identity assertion for an AF-native backend. A backend is told "who
 is this and did the broker send them", and nothing else. The full design is in
-[Authentication](auth.md#af-broker-identity-token-issue-162).
+[Authentication](auth.md#federated-and-facility-native-backends).
 
 ### U1: Trust only the broker identity token
 
@@ -707,9 +707,11 @@ is this and did the broker send them", and nothing else. The full design is in
   another key, or none, must fail with 401 (see X2).
 - **Spec.** [Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
   (the MCP server as an OAuth resource server).
-- **In this repo.** `docs/auth.md`, "AF Broker Identity Token". A static shared
-  secret gating the server (ami-mcp's `--auth shared-secret`) is for running
-  the server outside the broker, not for a deployment behind it.
+- **In this repo.**
+  [Federated and facility-native backends](auth.md#federated-and-facility-native-backends).
+  A static shared secret gating the server (ami-mcp's `--auth shared-secret`)
+  is for running the server outside the broker, not for a deployment behind
+  it.
 
 ### U2: Validate signature, issuer, audience and expiry
 

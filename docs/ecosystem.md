@@ -23,7 +23,7 @@ services behind the same broker; nothing here is hardcoded into this repo.
 
 Backends whose real credential isn't a plain OAuth token need a service that
 mints it on the user's behalf, invoked via the broker's
-[AF Broker Identity Token](auth.md#af-broker-identity-token-issue-162)
+[Federated and facility-native backends](auth.md#federated-and-facility-native-backends)
 mechanism — see that section for the general native-backend pattern.
 
 - **[condor-token-service](https://github.com/maniaclab/condor-token-service)**

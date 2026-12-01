@@ -1,827 +1,506 @@
 # Authentication & Credential Chain
 
-## Overview
+This page is for operators who deploy and run the gateway and for developers of
+MCP servers behind it. It explains how the broker decides who a caller is,
+whether that caller may use the platform, what the caller may do, and how a
+per-user credential reaches a backend MCP server. Other pages own the practical
+steps:
 
-Every caller — the portal, Claude Desktop, `curl`, any future MCP client — authenticates to
-AF Keycloak on its own and hands the broker a credential: either a short-lived Keycloak-issued
-JWT, or a broker-issued PAT obtained through one of the flows below. From there, one fact
-explains almost everything else in this document: **the broker never trusts anything a token
-claims about what its holder is allowed to do** — no `groups` claim, no `posix` claim, nothing.
-It re-resolves the caller's groups, POSIX identity, and (from those) permissions live from
-Keycloak's own directory on every request (see
-[Authorization is an attribute of the principal, not the token](#authorization-is-an-attribute-of-the-principal-not-the-token)).
-A JWT and a PAT differ only in *how* the broker learns "who is this caller" — both defer to the
-same live lookup for "what are they allowed to do."
+- Keycloak setup and chart values: [Deployment Runbook](deployment-runbook.md).
+- Identity-provider entries and their configuration:
+  [Identity Providers](identity-providers.md).
+- What a user does to connect a client or mint a token:
+  [Connecting a Client](connecting-a-client.md).
+- What a backend receives and may trust:
+  [MCP design](mcp-design.md#what-a-backend-receives-and-may-trust).
+- Stores, caches, and code paths: [Internals](internals.md).
 
-That design choice is also the source of most of the surprising-until-you-trace-it behavior
-operators run into. A few common questions, and where to read the answer:
+## 📖 How a caller is identified
 
-| If you're wondering... | Read |
-|---|---|
-| How does a browser or CLI get its first token at all? | [Portal auth (OIDC public client)](#portal-auth-oidc-public-client) |
-| Does `mcp-gateway`'s audience decide who's allowed to do what, or just who's talking to the broker at all? | [The audience decides who reaches the broker, not what they may do](deployment-runbook.md#the-audience-decides-who-reaches-the-broker-not-what-they-may-do) |
-| Why did `read-token`/`broker` appear or vanish from someone's token when their group membership changed? | [Client scope Scope tab: a filter, not a grant](deployment-runbook.md#client-scope-scope-tab-a-filter-not-a-grant) |
-| How does an MCP client (Claude Desktop, Claude Code) get a credential without a human visiting the portal? | [MCP OAuth discovery + PAT bootstrap](#mcp-oauth-discovery-pat-bootstrap-issue-140) |
-| Why can't a leaked PAT just mint itself a replacement? | [Where PATs are accepted — and where they deliberately are not](#where-pats-are-accepted-and-where-they-deliberately-are-not) |
-| Why doesn't removing someone from a Keycloak group take effect instantly everywhere? | [Authorization is an attribute of the principal, not the token](#authorization-is-an-attribute-of-the-principal-not-the-token) |
-| Which Keycloak clients/roles/scopes do I need to create, and why so many? | [Deployment Runbook: 2. Keycloak](deployment-runbook.md#2-keycloak) |
-| Why does Rucio/PanDA/AMI reject a token the broker minted? | [Critical Note: Keycloak Token Exchange Limitations](#critical-note-keycloak-token-exchange-limitations) |
+Every caller of the broker (the portal, an MCP client such as Claude Code,
+`curl`) presents one of two credentials as an `Authorization: Bearer` header:
 
-The rest of this document reads narrative-first — what happens when someone uses the system —
-followed by an operator-facing Keycloak configuration reference: what you actually click
-through in the Keycloak admin console to make the narrative true.
+- **A JSON Web Token (JWT) from the identity provider**, with the broker's
+  audience `mcp-gateway`. The caller obtains it from Keycloak itself, for
+  example through the portal's sign-in.
+- **A personal access token (PAT)** that the broker issued, recognizable by its
+  `mcp_pat_` prefix. PATs are accepted on `/mcp` only; see
+  [Personal access tokens](#personal-access-tokens).
 
----
-
-## Full Auth Chain
-
-Every caller of the broker — the portal SPA, Claude Desktop, `curl`, any
-future MCP client — obtains its **own** OAuth token for the broker's
-audience (`mcp-gateway`) and sends it as a Bearer directly. The broker
-validates it itself (`HTTPBearer` + `keycloak_dependency` in `api/auth.py`);
-there is no ForwardAuth proxy in this path, or in front of the portal's
-HTML/static assets — the portal enforces its own client-side OIDC login —
-see [Portal auth](#portal-auth-oidc-public-client) below.
+Keycloak is the only supported identity provider today; issue #547 tracks
+others. The broker validates every bearer itself: on `/v1` through
+`keycloak_dependency` in `api/auth.py`, on `/mcp` through `AsgiAuthMiddleware`
+in `mcp/middleware/identity_mw.py`, which sends a `mcp_pat_` bearer to
+`pat_auth.resolve_pat_principal` and anything else to `identity.get_principal`.
+No proxy in front of the broker checks tokens; the
+[last section](#alternatives-considered-why-no-forwardauth-proxy) explains why.
 
 ```mermaid
 flowchart TD
-    user["ATLAS AF User"]
-    keycloak["AF Keycloak"]
-    broker["AF Credential Broker<br>(Identity subsystem)"]
-    credential["Credential subsystem"]
-    pathA["Path A: ATLAS IAM token<br>(for Rucio, PanDA, AMI)"]
-    pathC["Path C: x509/VOMS proxy<br>(for AMI, grid jobs, SRM, FTS)"]
+    user["User"]
+    keycloak["Keycloak"]
+    broker["Broker: identity, membership, authorization"]
+    credential["Broker: credential providers"]
+    federated["Federated credential<br>(brokered IAM token, x509 proxy, OAuth 2.1 token)"]
+    native["Broker-signed identity token<br>(facility-native backends)"]
     backend["Backend MCP server"]
-    user -->|"(1) Login via AF portal / device flow"| keycloak
-    keycloak -->|"issues AF access token<br>(JWT, audience: mcp-gateway)"| broker
+    user -->|"(1) Sign in through the portal<br>or an MCP client's OAuth discovery"| keycloak
+    keycloak -->|"(2) JWT, audience mcp-gateway<br>(or the broker issues a PAT)"| broker
     broker --> credential
-    credential --> pathA
-    credential --> pathC
-    pathA --> backend
-    pathC --> backend
+    credential --> federated
+    credential --> native
+    federated --> backend
+    native --> backend
 ```
 
-- **AF Credential Broker** validates JWT signature + expiry + audience (broker
-  is the sole validator on this path — no ForwardAuth proxy in front of it),
-  resolves current groups and POSIX uid/gid/unixname from the
-  PrincipalDirectory (issue #144 steps 3/3b — NOT from groups/posix claims; any
-  such claims are ignored), then permissions from those groups via
-  policy.yaml.
-- **Path A** calls `GET /realms/example/broker/atlas-oidc/token` (Keycloak's
-  stored brokered token for the principal's linked atlas-auth.cern.ch identity
-  — this is the ONLY way to obtain a token that atlas-auth.cern.ch will
-  accept).
-- **Path C** is linked once at the portal (user passphrase). Minting goes
-  through voms-token-service, named by the x509 identity_providers entry's
-  `service_url` (see the x509 row below): the broker asks voms-token-service —
-  the only component that mounts user homes — to run voms-proxy-init with the
-  passphrase, then persists BOTH the proxy and the Globus passphrase in
-  Vault/OpenBao (the issue #112 custodianship decision). The stored passphrase
-  enables HANDS-FREE RENEWAL: an expired stored proxy is re-minted on the
-  user's behalf with no interaction. If that re-mint fails on a bad passphrase
-  (the user changed their Globus password), the identity is unlinked and the
-  portal prompts a re-link.
+The credential answers one question only: **who is this?** The broker never
+trusts a token to say what its holder may do. It ignores any `groups` or
+`posix` claim in a JWT and resolves the caller's current groups and Portable
+Operating System Interface (POSIX) identity (uid, gid, unixname) from
+Keycloak's directory on every request. A JWT and a PAT differ only in how the
+broker learns the subject; both then use the same lookup, described in
+[Authorization is an attribute of the principal, not the token](#authorization-is-an-attribute-of-the-principal-not-the-token).
 
-    An x509 backend (auth_type: x509) is called over /mcp with an AF Broker
-    Identity Token (aud = the backend) and redeems the caller's proxy itself via
-    `POST /v1/credentials/x509/redeem` — issue #112's "backend calls back" wire
-    format. Redeem serves the Vault-stored proxy, renewing it hands-free in the
-    same request when expired (failed renewals write outcome=error audit
-    records). The redeem response is the ONE deliberate exception to "the PEM
-    never leaves the broker": scoped to authenticated backend targets, released
-    once per request over in-cluster TLS, audited as a distinct
-    x509_proxy_release event, and never persisted backend-side (per-call temp
-    file, deleted when the AMI call finishes).
+Two Keycloak questions that operators often meet are explained in the runbook:
+[the audience decides who reaches the broker, not what they may do](deployment-runbook.md#the-audience-decides-who-reaches-the-broker-not-what-they-may-do),
+and [the client scope Scope tab is a filter, not a grant](deployment-runbook.md#client-scope-scope-tab-a-filter-not-a-grant).
 
-- **Backend MCP server** receives the brokered credential in the Authorization
-  header; x509 backends redeem their proxy server-side.
+## 📖 Portal sign-in: an OIDC public client
 
-### The x509 link / re-link UX
-
-- **Link (once)**: the user enters their Globus passphrase at the portal
-  (`POST /v1/x509/proxy`, the unlock endpoint). The broker
-  mints via the service and stores passphrase + proxy in Vault. A bad
-  passphrase is a 400 (and burns the unlock rate-limit budget);
-  a service outage is a 502 (and does not). The request body carries no VO
-  or lifetime: the broker mints with the `voms` and `valid` of the x509
-  identity provider entry.
-- **Hands-free renewal**: any consumer hitting an expired stored proxy —
-  `issue()` on the `/v1` surface, or the redeem endpoint mid-tool-call —
-  triggers a re-mint with the stored passphrase; the user does nothing.
-- **Re-link**: if a hands-free re-mint fails on a bad passphrase (the user
-  changed their Globus password), the record is deleted (unlink) and the
-  user is prompted — redeem answers 404 "re-link at the AF portal",
-  `is_linked()` flips to false. Entering the new passphrase at the portal
-  re-links.
-- **Revoke** (`DELETE /v1/x509/proxy`): clears the stored proxy but keeps
-  the link — the next issue renews hands-free. Unlinking is only ever the
-  bad-passphrase path above (or a future portal unlink action).
-- **Portal visibility**: each x509 `identity_providers` entry is an
-  ordinary row on `GET /v1/identities` (its `alias` matching the
-  `credential_provider` alias `/v1/catalog` reports for its targets):
-  `linked` from `X509Provider.is_linked()` (the Vault link record),
-  `link_mechanism: "passphrase"`
-  (no `link_url` — linking is the in-portal passphrase form, not a
-  redirect), and `proxy_expires_at` from the Vault-stored proxy. The
-  Identities page renders it as its own card whose Link/Re-link action
-  POSTs to `/v1/x509/proxy`, surfacing the 400/429/502 taxonomy above
-  inline.
-
-
-### Where each x509 piece lives
-
-| | Where |
-| --- | --- |
-| Mint | HTTP call to voms-token-service (only IT mounts homes) |
-| Proxy storage | Vault KV-v2, shared across replicas and restarts |
-| Passphrase | persisted in Vault (the issue maniaclab/af-mcp-platform#112 custodianship decision) for hands-free renewal, unless the user declines at link time |
-| Expiry | renewed hands-free; user only re-enters on a changed Globus password |
-| Credential kind | `x509_proxy_redeem` (no local file; backends redeem the PEM) |
-| Broker POSIX/NFS needs | none (POSIX identity is captured at link time and asserted to the service) |
-
-The identity-provider types, their configuration and boot rules, and token
-lifetimes are in [Identity Providers](identity-providers.md).
-
----
-
-## Portal auth (OIDC public client)
-
-The portal (`mcp-portal.example.org`) is a static Astro/Vue SPA — there's
-no server-side session to hold a token, so it becomes its own OAuth 2.0
-**public client** (`mcp-portal`) and runs Authorization Code + PKCE against
-the `example` realm itself, the same way any other caller of the broker does
-(see [Full Auth Chain](#full-auth-chain) above). This is Phase B; Phase A
-(mcpHost's own direct Bearer validation for Claude Desktop) is in place.
+The portal (`mcp-portal.example.org`) is a static single-page application with
+no server-side session, so it signs the user in itself with OpenID Connect
+(OIDC), as an OAuth 2.0 **public client** (chart `portal.oidc.clientId`, for
+example `mcp-portal`; the chart has no default) running Authorization Code
+with Proof Key for Code Exchange (PKCE) against the realm. It then calls the
+broker with the resulting JWT, exactly as any other caller does; the broker
+treats it no differently.
 
 ```mermaid
 flowchart TD
-    browser["Browser (portal SPA)"]
-    keycloak["AF Keycloak (example realm)"]
-    callback["GET /callback?code=...#amp;state=...<br>(portal/src/pages/callback.astro)"]
+    browser["Browser (portal)"]
+    keycloak["Keycloak"]
+    callback["/callback<br>(portal/src/pages/callback.astro)"]
     storage["sessionStorage<br>(portal/src/lib/auth.ts)"]
-    fetch["Every /v1/* and /mcp/* fetch<br>(portal/src/lib/api.ts)"]
-    broker["AF Credential Broker"]
-    browser -->|"(1) No valid session → redirect to Keycloak"| keycloak
-    keycloak -->|"(2) silent redirect back with code,<br>or the user signs in once"| callback
-    callback -->|"(3) Exchange code + PKCE verifier for tokens"| storage
-    storage -->|"access_token: aud=[#quot;mcp-gateway#quot;, ...],<br>refresh_token, id_token"| fetch
-    fetch -->|"Authorization: Bearer #lt;access_token#gt;"| broker
+    fetch["Every /v1 and /mcp request<br>(portal/src/lib/api.ts)"]
+    broker["Broker"]
+    browser -->|"(1) No valid session: redirect to Keycloak"| keycloak
+    keycloak -->|"(2) Redirect back with a code<br>(silent if an SSO session exists)"| callback
+    callback -->|"(3) Exchange code + PKCE verifier"| storage
+    storage -->|"access token (aud includes mcp-gateway),<br>refresh token, ID token"| fetch
+    fetch -->|"Authorization: Bearer <access token>"| broker
 ```
 
-1. The redirect to Keycloak is
-   `GET /realms/example/protocol/openid-connect/auth?client_id=mcp-portal&response_type=code&code_challenge=<S256>&scope=openid profile email mcp-gateway`.
-2. Already has a Keycloak SSO session cookie from a previous login to any
-   client in this realm? → silent redirect back with `code`, no interactive
-   login. Otherwise: user signs in once.
-3. The code exchange is `POST /realms/example/protocol/openid-connect/token`.
+- **Client and audience are different things.** The portal client
+  (`portal.oidc.clientId`) is the OAuth client that runs the flow;
+  `mcp-gateway` is the audience the broker requires (`OIDC_AUDIENCE`, chart
+  `broker.oidc.audience`, default `mcp-gateway`), added by a client scope with
+  an audience mapper.
+  Any client that should reach the broker gets that scope, so the broker's
+  validation is the same for every caller.
+- **Tokens live in `sessionStorage`, not `localStorage`.** A token stolen
+  through cross-site scripting is then limited to one tab's lifetime. Closing
+  the tab loses the session; the next visit recovers it, usually without a
+  login prompt, from the Keycloak single sign-on (SSO) session. The top-of-file
+  comment in `portal/src/lib/auth.ts` records the trade-off.
+- **Refresh, not re-login.** `oidc-client-ts`'s `signinSilent()` uses the
+  refresh token with a plain request to the token endpoint (no hidden iframe).
+  `api.ts` tries it on an expired token or an unexpected 401 before it reports
+  that the session expired.
+- **The portal guards its own pages.** Every page, including static assets, is
+  served without a gate (`ingress-portal.yaml`). `portal/src/layouts/Base.astro`
+  calls `getUser()` on load and, without a valid session, calls `login()`,
+  keeping a splash screen visible until Keycloak's redirect takes over. `/v1`
+  and `/mcp` on the portal host (`ingress-portal-api.yaml`) have no gate either;
+  the broker validates the bearer.
+- **Configuration is read at run time.** The portal fetches its issuer, client
+  ID, and scope from `/config.json` (rendered by
+  `configmap-portal-config.yaml` from `oidc.issuer` and `portal.oidc.*`), so
+  one portal image serves any realm. An empty issuer makes the portal skip
+  sign-in for local development; see
+  [Local development](local-development.md).
 
-The AF Credential Broker validates the Bearer exactly like it validates Claude
-Desktop's or curl's; no special-casing.
+## 📖 Platform membership (`ACCESS_GROUPS`)
 
-Key points:
+Keycloak decides **how** a user signs in (password, a social login, a linked
+account); the broker decides **who is a member** of the platform. Any account
+in the realm can obtain a token with the `mcp-gateway` audience, including a
+first-time social login with no groups. Without a membership rule, every such
+account could call the gateway's own tools, which need no permission, and mint
+a PAT.
 
-- **Client identity vs. resource/audience.** `mcp-portal` is the OAuth
-  *client* that runs the code+PKCE flow; `mcp-gateway` is the *audience*
-  the broker's `OIDC_AUDIENCE` expects in the token — configured via a
-  Keycloak client scope with an Audience mapper, assigned as a default scope
-  on `mcp-portal` (and on any future MCP-client identity, e.g. a
-  `claude-desktop` client). Different clients, same audience — that's what
-  lets the broker's validator stay identical for every caller.
-- **Token storage: `sessionStorage`, not `localStorage`.** Confines a token
-  stolen via XSS to the tab's lifetime rather than indefinitely across tabs
-  and browser restarts, at the cost of losing the session on tab close (a
-  fresh — usually silent — SSO redirect recovers it immediately). The
-  portal's XSS surface is bounded: it renders only build-time constants and
-  Vue-escaped typed broker responses, under the CSP in
-  `portal/nginx.conf.template`. See the top-of-file comment in
-  `portal/src/lib/auth.ts` for the full tradeoff writeup.
-- **Refresh tokens, not re-login.** Keycloak's Standard flow issues a
-  refresh token alongside the access token; `oidc-client-ts`'s
-  `signinSilent()` uses it via the refresh_token grant (a plain `fetch()` to
-  the token endpoint — no hidden iframe, so the CSP only needs
-  `connect-src`, not `frame-src`). `api.ts` calls it automatically on an
-  expired token or an unexpected 401 before giving up and surfacing
-  "session expired."
-- **No ForwardAuth proxy gates the portal at all.** `ingress-portal.yaml`'s
-  `/` catch-all serves every portal page — public landing, authenticated
-  pages (`/overview`, `/catalog`, `/identities`, `/tokens`, `/callback`,
-  ...), and static assets — alike. Auth for the authenticated pages is
-  enforced entirely client-side: `Base.astro` calls `getUser()` on mount and,
-  if there's no valid local session, calls `login()` immediately (keeping a
-  splash screen up so the last thing visible is the splash, not a flash of
-  portal chrome, before Keycloak's redirect takes over) — see
-  `portal/src/layouts/Base.astro`. `/v1/*` and `/mcp/*` carry no gate of
-  their own on either host either — see `ingress-portal-api.yaml`.
-  An earlier design fronted the authenticated pages with a shared
-  oauth2-proxy ForwardAuth gate; it was removed once this client-side guard
-  covered the same case, since oauth2-proxy was otherwise out of the `/v1`
-  and `/mcp` paths entirely and added a redundant login hop.
-- **Runtime, not build-time, OIDC config.** The issuer/client id/scope the
-  portal uses come from `GET /config.json` (see `configmap-portal-config.yaml`
-  → top-level `oidc.issuer` plus `portal.oidc.clientId`/`scope`), fetched once
-  at startup — not baked into the
-  image. One built portal image is deployable against any realm, client, or
-  institution's fork via a values change and a rolling restart, mirroring
-  how the broker itself takes `OIDC_ISSUER` from an env var rather than
-  a build constant. Locally, an empty `oidc.issuer` (the checked-in
-  `portal/public/config.json` placeholder) makes the portal skip OIDC
-  entirely and run in unauthenticated / dev-bypass mode against a broker
-  started with `BROKER_DEV_INSECURE_PRINCIPAL` (see
-  `docs/local-development.md`).
+The chart value `broker.accessGroups` (a list) renders the comma-separated
+`ACCESS_GROUPS` environment variable:
 
----
+- A principal is a member when it holds **any** listed group, compared exactly
+  and without regard to case.
+- **An empty list admits every authenticated principal.** This is the default.
+- Write group names as the broker sees them: bare names by default, full paths
+  (`/example/af`) when `broker.groupFullPath` is true.
+- The directory reports only the groups a user belongs to **directly**, so a
+  member of `/example/af/analysis` does not match `/example/af`. List every
+  group that should be admitted, subgroups included.
 
-## Critical Note: Keycloak Token Exchange Limitations
-
-**Keycloak Standard Token Exchange (V2) is internal-to-AF only.**
-
-If the broker called Keycloak's token exchange endpoint on behalf of a principal,
-the resulting token would have:
-
-- Issuer: `https://auth.example.org/realms/example`
-- Audience: whatever `audience` was requested (an AF-internal service)
-
-`atlas-auth.cern.ch` (the CERN IAM instance that issues tokens for Rucio, PanDA,
-and AMI) **will reject** this token. It only trusts tokens issued by itself or
-by federation partners it has explicitly configured.
-
-**The correct path for ATLAS service credentials** is the stored brokered token
-that Keycloak holds after the principal has linked their CERN account:
-
-```
-GET https://auth.example.org/realms/example/broker/atlas-oidc/token
-Authorization: Bearer <af-token>
-```
-
-(`atlas-oidc` is the IdP alias in the example realm; configurable via the
-`alias` field of this provider's `keycloak-brokered` entry in
-`Settings.identity_providers` / `broker.identityProviders`.)
-
-This returns the ATLAS IAM access token that Keycloak obtained during the
-account-linking flow. That token:
-
-- Is issued by `atlas-auth.cern.ch`
-- Carries the principal's CERN identity and VO attributes
-- Is accepted by Rucio, PanDA, and AMI
-
-The broker always uses this path when the target backend requires an ATLAS IAM
-credential. The Keycloak prerequisites are in the
-[Deployment Runbook](deployment-runbook.md#2-keycloak).
-
-The broker itself does not infer linkage from anything in the caller's JWT —
-Keycloak is the only source of truth for whether a user has completed
-account-linking, and that state can't be represented as a token claim anyway
-(it's per-IdP, and x509/GitLab-style linkage lives in entirely different
-storage). Each `CredentialProvider` instead calls its own `is_linked()` check
-against the storage backend it actually understands before `issue()` runs;
-for `OIDCProvider` that means a live probe of the broker token endpoint above.
-See [docs/architecture.md](identity-providers.md#linkage-detection-is-per-provider)
-for the other providers.
-
----
-
-## Platform membership (`ACCESS_GROUPS`)
-
-Keycloak decides **how** users log in (username/password, a GitHub or CERN
-social login, an ORCID link); the broker decides **who is a member** of the
-platform. Any account in the realm can obtain a token whose audience is
-`mcp-gateway`, including a first-time social login that holds no groups, so
-without a membership rule every such account could call the gateway's own
-tools (`af_whoami`, `af_list_identities`, `af_list_mcp_servers`, which need no
-permission) and mint a PAT.
-
-`broker.accessGroups` (chart, a YAML list) renders the comma-separated
-`ACCESS_GROUPS` env var (`Settings.access_groups`). The name follows the other
-group setting, `ADMIN_GROUP`; the semantics mirror golang-htcondor's
-`HTTP_API_MCP_ACCESS_GROUP`:
-
-- Entries are separated by commas, surrounding whitespace is trimmed, empty
-  entries are dropped.
-- A principal is a member when it holds **any** listed group, compared
-  case-insensitively and exactly.
-- **Empty or unset admits every authenticated principal.** That is the
-  default, so a deployment that does not set it behaves as before.
-- Spell entries the way the broker sees group names: bare names by default,
-  full paths (`/example/af`) when `broker.groupFullPath` is true.
-- The principal directory reports only the groups a user belongs to
-  **directly** (Keycloak's `GET /users/{id}/groups` does not add parent
-  groups), so a member of `/example/af/analysis` does not match `/example/af`.
-  List every group, subgroups included, that should be admitted.
-
-The check runs once, in `identity.require_platform_member`, right after the
-principal's current groups are resolved: `get_principal` (JWT) and
-`pat_auth.resolve_pat_principal` (PAT) both call it, so it covers `/v1` and
-`/mcp` alike and runs before any route or tool. Groups are re-resolved per
-request through the principal cache, so a user removed from the group loses
-access within one cache refresh. A non-member gets a `403`:
+`identity.require_platform_member` runs once, right after the principal's
+groups are resolved, for both JWT and PAT callers, so it covers `/v1` and
+`/mcp` before any route or tool runs. Because groups are resolved again on each
+request, a user removed from the group loses access within one principal-cache
+refresh. A non-member receives a `403`:
 
 ```json
 {"detail": {"error": "not_a_platform_member",
             "message": "You don't have access to this platform. It requires membership in one of: /example/af. Ask to join one of these groups."}}
 ```
 
-`/mcp` answers the same status with the `message` as its `detail`. The
-unauthenticated routes (health, readiness, JWKS, well-known documents,
-OpenAPI) stay open. Members keep the gateway tools as a baseline even with no
-other permission; membership is a gate in front of authorization, not a
-permission. The local-development bypass principal is not checked.
+On `/mcp` the same status carries the `message` as its `detail`. The portal
+shows the message in its "Access not yet granted" state. Health, readiness,
+JWKS, well-known documents, and the OpenAPI schema stay open, and the
+local-development bypass principal is not checked.
 
-The denial is an expected policy outcome, so it logs at `info` as
-`identity.not_a_member` with `subject` and `reason`, and writes no audit
-record (audit records are per tool call, and a refused principal never
-reaches one). The broker logs `identity.access_groups` once at boot with
-`mode` (`open` or `restricted`) and the groups. The portal shows the
-message in its "Access not yet granted" state when `/v1` returns this 403.
+The denial is an expected outcome: it is logged at `info` as
+`identity.not_a_member` with `subject` and `reason`, and writes no audit record,
+because audit records are per tool call. At boot the broker logs
+`identity.access_groups` with `mode` (`open` or `restricted`) and the groups.
 
-The token audience check stays: it stops a token minted for another client of
-the realm from being replayed at the broker. It answers "was this token meant
-for us", membership answers "is this person allowed here", and neither
-substitutes for the other.
+Membership is a gate in front of authorization, not a permission: a member with
+no other permission keeps only the gateway tools. The audience check also
+stays. It answers "was this token meant for the broker", membership answers "is
+this person allowed here", and neither replaces the other.
 
----
+## 📖 Authorization is an attribute of the principal, not the token
 
-## Authorization is an attribute of the principal, not the token
+Every credential type takes its authority from the same place: the principal's
+current groups and POSIX identity, read from the directory. Three parts of the
+broker keep the concerns apart:
 
-**Issue maniaclab/af-mcp-platform#144 steps 3 and 3b unified this for every credential type.** Before
-this change, a JWT was self-contained -- it carried `groups`/`posix` claims
-re-validated on every request -- while a PAT (carrying no authorization or
-identity data of its own) always deferred to the principal cache. Two
-sources of the same facts, which could in principle disagree: a user could
-hold a valid JWT whose embedded claims disagreed with what the directory
-currently said about them. As of step 3, `identity.py` never reads a
-`groups` claim, even when a token happens to carry one -- **every**
-credential type, JWT and identity PAT alike, resolves current groups from
-the principal cache. As of step 3b, the same is true for `posix`
-(uid/gid/unixname) -- see "Keycloak: POSIX User Attribute mappers" below.
-The token answers only "who is this?"; the directory answers "what groups/
-POSIX identity do they have?" POSIX identity remains optional on every
-principal regardless of source (issue maniaclab/af-mcp-platform#148) -- only x509 credential minting
-genuinely needs it, enforced at that point of use.
+- **PAT store** (`token_registry.py`) answers "which user does this PAT belong
+  to?". A JWT answers that with its own signature.
+- **Principal cache** (`principal_cache.py`) answers "what groups and POSIX
+  identity does this user have now?". It is keyed by the Keycloak `sub`, not by
+  credential, so all of a user's JWTs and PATs share one entry, and revoking a
+  PAT does not disturb it.
+- **Permission engine** (`authorization/`) maps those groups to permissions
+  through `policy.yaml`, whatever credential type asked.
 
-Three separate concerns, deliberately kept separate in the code:
+The consequence is a single control for every credential: **removing a user
+from a Keycloak group removes the access that group gave, for JWTs and PATs
+alike**, within one refresh interval (`PRINCIPAL_CACHE_REFRESH_SECONDS`, default
+45 seconds). POSIX identity stays optional on a principal; only the backends
+that need it (x509, HTCondor, Kerberos) require it, at the point of use.
 
-- **PAT store** (`token_registry.py`) — "who is this token?" (PATs only;
-  a JWT's own signature already answers this for JWT callers).
-- **Principal cache** (`principal_cache.py`) — "what groups/POSIX identity
-  does this user *currently* have?", keyed by **principal id** (the
-  Keycloak `sub`), not by credential, so multiple PATs (and any number of
-  JWTs) belonging to one user share cached state, and rotating/revoking a
-  PAT never disturbs it. A group removal still propagates — within one refresh
-  interval (default ~45s, `PRINCIPAL_CACHE_REFRESH_SECONDS`) rather than
-  instantly, since neither credential type carries fresh claims of its own
-  to re-derive this from anymore. Stale-while-revalidate: a refresh failure
-  serves the last-known value for up to
-  `PRINCIPAL_CACHE_MAX_STALENESS_SECONDS` (default 6 hours) before failing
-  closed, logging loudly the whole time — a brief Keycloak outage should
-  not instantly lock out every authenticated caller.
-  **Disabling or deleting a user is not an outage.** When the directory
-  answers that the user is disabled (Keycloak `enabled: false`) or does not
-  exist, the cached value is dropped rather than served stale, and both
-  credential types are refused with the same vague 401 (a JWT would
-  otherwise get a 503) within one refresh interval (default ~45s) — a
-  still-valid access token and an unexpired, unrevoked PAT alike. The cause
-  (`disabled` or `not_found`) is only in the broker's
-  `principal_cache.principal_rejected` warning log, never in the response.
-  Re-enabling the user restores access at the next refresh. A directory view
-  that omits `enabled` entirely is treated as enabled; Keycloak's
-  `GET /users/{id}` always includes it.
-  The rejection is also written to the principal-cache backend as a
-  tombstone (an ordinary write to the same record; no new Vault capability
-  or policy change is needed). A restarted replica, or another replica with
-  nothing cached for that user, therefore fails closed during a Keycloak
-  outage instead of seeding the user's last good value, and stays closed
-  until Keycloak says the user is active again, at which point the next
-  successful resolve overwrites the tombstone. The guarantee is: refused
-  within one refresh interval on a replica that can reach Keycloak; durable
-  across restarts and replicas during an outage. One limit: a replica that
-  already holds that user's value in memory learns of the disablement only
-  from its own refresh, so it can keep serving it stale if it never reaches
-  Keycloak after the disablement. A failure writing the tombstone is logged
-  (`principal_cache.rejection_persist_failed`) and the request is still
-  refused.
-- **Permission engine** (`authorization/`) — unchanged; still gates on
-  `group_permissions` from whatever groups the principal cache currently
-  reports, regardless of which credential type asked.
+**Short directory outages.** When a refresh fails, the cache serves the last
+known value for up to `PRINCIPAL_CACHE_MAX_STALENESS_SECONDS` (default 6 hours)
+and logs each failure, so a brief Keycloak outage does not lock out every
+caller. After that bound it fails closed.
 
-**Availability regression for JWT callers (issue maniaclab/af-mcp-platform#144 steps 3/3b) -- read
-this before relying on it in production.** A JWT used to be self-contained:
-Keycloak being unreachable never blocked authentication, because the
-token's own signature and claims were the whole answer. That is no longer
-true. A JWT holder whose principal this cache has never resolved before --
-a genuinely new user, or a cold-started replica that has never seen them --
-hit during a Keycloak outage has no last-known value to fall back on and
-**cannot authenticate at all**, receiving a 503 (`identity.
-PrincipalDirectoryUnavailableError`) rather than a 401, specifically so the
-error reads as a platform outage rather than a bad credential. maniaclab/af-mcp-platform#150's
-persisted cache (below) covers the *restart* case for a principal already
-seen by some replica before the outage; it does nothing for a principal no
-replica has ever resolved. This is a deliberate tradeoff, not an oversight:
-it is what makes group removal a real kill switch for every credential type
-uniformly (the entire point of this unification), and it trades a rare,
-bounded, loudly-logged unavailability window for eliminating the
-JWT-claim/directory disagreement described above. Operators should
-understand this before removing the Group Membership mapper or the four
-POSIX User Attribute mappers (see below, both) as irreversible without a
-plan: after removal, there is no fallback path left at all if the Keycloak
-admin service account itself becomes unreachable for an extended period.
+**Disabled and deleted users.** When the directory answers that a user is
+disabled (`enabled: false`) or does not exist, the cache drops the value
+instead of serving it stale. Both credential types are then refused with the
+same generic 401 within one refresh interval, even a still-valid JWT or an
+unrevoked PAT. The cause (`disabled` or `not_found`) appears only in the
+`principal_cache.principal_rejected` log line. The rejection is also stored as
+a tombstone in the cache's persistence backend, so a restarted replica, or
+another replica with nothing cached, fails closed during a Keycloak outage
+instead of loading the user's last good value. One limit remains: a replica
+that already holds the user in memory learns of the change only from its own
+refresh. A failure to write the tombstone is logged as
+`principal_cache.rejection_persist_failed`, and the request is still refused.
 
-**Persisted across restarts (issue maniaclab/af-mcp-platform#144 step 2b).** The principal cache is
-backed by a `PrincipalCacheBackend`, selected via
-`PRINCIPAL_CACHE_BACKEND`/`broker.principalCache.backend` the same way
-`TOKEN_REGISTRY_BACKEND` selects the PAT store's backend — `in_memory`
-(single-replica, lost on restart) or `vault` (the same Vault/OpenBao
-instance the PAT store and oauth21 token store use, under
-`{broker.vault.kvRoot}/principal-cache`). Each persisted record carries the
-wall-clock time it was resolved; a cold start (process restart) loads it as
-this replica's initial last-known value, subject to the exact same
-`PRINCIPAL_CACHE_MAX_STALENESS_SECONDS` bound as an in-process refresh
-failure — a record persisted three days ago is not served when the
-staleness bound is six hours, same as any other stale value. A resolve is
-written back to Vault when its attributes actually differ from what's
-currently held (comparing content, not timestamps, so a changed value
-writes immediately) *or* when the last write is older than
-`PRINCIPAL_CACHE_HEARTBEAT_SECONDS` (default 3 hours, comfortably below the
-6-hour staleness bound) — the second condition matters because group
-memberships are typically stable for weeks, and writing on content-diff
-alone would leave a stable principal's persisted record dated from its
-last actual change, defeating the point of persisting at all once that
-date is further in the past than the staleness bound. Together, a
-population of principals whose groups rarely change still writes only once
-per heartbeat, not once per ~45s refresh, while guaranteeing a healthy,
-reachable system always has a persisted record well inside the staleness
-bound; a Vault read/write failure degrades to the in-memory-only behavior
-of the previous design rather than failing a request — see
-`principal_cache.py`'s module docstring for the full read/write layering
-and the write-amplification arithmetic. Before this persistence existed, a
-cold broker restart during a Keycloak outage had no last-known value to
-serve for any PAT-authenticated principal and failed closed for them until
-the directory recovered — even though their actual authority hadn't
-changed. This persistence covers the *restart* case for any principal some
-replica had already resolved before the outage started, for both credential
-types now that step 3 unified groups resolution -- but not a principal no
-replica has ever resolved (see the availability regression callout above).
+**The cost: a new principal during an outage.** Because no JWT is
+self-contained, a caller the cache has never resolved (a new user, or a user a
+newly started replica has not seen) cannot authenticate while Keycloak is
+unreachable. The broker answers 503 (`PrincipalDirectoryUnavailableError`)
+rather than 401, so the error reads as a platform outage, not a bad
+credential. This is the price of the single control above: trusting claims
+inside the JWT would keep such callers working during an outage, but a JWT's
+claims and the directory could then disagree, and a group removal would not
+reach a holder of an unexpired token.
 
-**Data at rest.** A persisted principal-cache record contains that user's
-group memberships and POSIX uid/gid/unixname — the same underlying data
-Keycloak already holds, but (when `PRINCIPAL_CACHE_BACKEND=vault`) now also
-resident in Vault, alongside the PAT store's own records (see above).
+**Persistence across restarts.** The chart value
+`broker.principalCache.backend` (`PRINCIPAL_CACHE_BACKEND`) selects where the
+cache is stored: `in-memory` (one replica, lost on restart) or `vault` (the
+Vault or OpenBao connection configured under `broker.oauth21.tokenStore.vault`,
+under `{broker.vault.kvRoot}/principal-cache`). A
+restarted replica loads persisted records as its last known values, under the
+same staleness bound. A record is written when its content changes or when the
+last write is older than `PRINCIPAL_CACHE_HEARTBEAT_SECONDS` (default 3 hours),
+which keeps a stable user's record inside the staleness bound without a write
+on every refresh. A Vault failure falls back to in-memory behavior rather than
+failing the request. Persistence helps only principals that some replica
+resolved before an outage started. The persisted records hold the user's groups
+and POSIX identity, the same data Keycloak holds.
 
----
+## 📖 Personal access tokens
 
-## Tool rate limits
+A PAT is a long-lived credential the broker issues, for a client that cannot
+run a browser sign-in each time: automation, or an MCP client that does not
+support OAuth discovery. A PAT is an identity credential only. Its authority is
+the owner's current permissions, resolved through the principal cache on every
+request, as for a JWT. How users mint, list, and revoke PATs is in
+[Connecting a Client](connecting-a-client.md#personal-access-tokens); how the
+broker stores them and limits the mint rate is in
+[Internals](internals.md#personal-access-tokens). Only PATs minted by the
+broker appear in the portal's token list; a JWT a user obtains directly from
+Keycloak is valid at the broker but has nothing to list or revoke there.
 
-`policy.yaml` accepts an optional `rate_limits` list (chart:
-`entitlements.rate_limits`) that caps how often one principal may call tools
-(issue maniaclab/af-mcp-platform#165). Without the block nothing is counted
-and behaviour is unchanged.
+### Getting a PAT through MCP OAuth discovery
 
-```yaml
-rate_limits:
-  # At most 60 state-changing calls per minute, across all tools.
-  - action_type: state_change
-    limit: 60
-    window_seconds: 60
-  # At most 10 condor submissions per hour.
-  - tool: "condor_submit_*"
-    limit: 10
-    window_seconds: 3600
+A client that implements
+[MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
+needs no manual step. It connects
+to `https://mcp.example.org/mcp` with no credential and completes the sign-in
+itself. The broker acts as the OAuth authorization server for MCP clients, but
+it is not an identity provider: Keycloak keeps passwords, multi-factor
+authentication, and accounts. What the client receives in `access_token` is a
+PAT, carried in the field OAuth clients expect.
+
+1. **Discovery.** An unauthenticated `/mcp` request gets a 401 with
+   `WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource/mcp"`.
+   That document (also served without the `/mcp` suffix) names the host the
+   request arrived on as `resource`, and always names `broker.publicOrigin` as
+   the authorization server. The broker serves its own authorization-server
+   metadata at `/.well-known/oauth-authorization-server`.
+2. **Client registration** uses Client ID Metadata Documents (CIMD): the
+   client's `client_id` is an `https://` URL that the broker fetches at
+   authorization time. There is no registration endpoint and no client
+   database; see
+   [Identity Providers](identity-providers.md#client-id-metadata-document-cimd).
+3. **`GET /v1/oauth/authorize`** checks the client document and `redirect_uri`,
+   then redirects the browser to Keycloak with the broker's own confidential
+   login client and scope `openid mcp-gateway`. The client's pending request
+   travels in an encrypted `state`.
+4. **`GET /v1/oauth/keycloak-login/callback`** exchanges Keycloak's code and
+   verifies both the ID token and the access token. The access token must carry
+   the `mcp-gateway` audience, checked by the same `identity.decode_broker_bearer`
+   that `/v1` uses; without it the client receives `access_denied` and no code.
+   Otherwise the broker issues a single-use authorization code valid for 120
+   seconds. The code is encrypted with `BROKER_STATE_KEY`, so any replica can
+   redeem it; single use is enforced through the shared state store
+   (`mcp_auth_code:<id>`).
+5. **`POST /v1/oauth/token`** checks the code, `client_id`, `redirect_uri`, and
+   PKCE verifier, then mints a new PAT named after the client's `client_name`
+   (or the usual dated default).
+
+Operators register the login client as described in
+[Deployment Runbook](deployment-runbook.md#operator-setup-the-mcp-oauth-discovery-bootstrap-login-client).
+
+### Where PATs are accepted
+
+**`/mcp` accepts PATs and JWTs.** **`/v1` accepts only identity-provider
+JWTs**, including `POST /v1/tokens`, which mints PATs. A PAT is not a JWT, so
+`/v1` rejects it during ordinary decoding.
+
+This is a settled design. If a PAT could authenticate on `/v1`, a PAT could mint
+more PATs: one leaked token would renew itself, and revocation would have to
+chase every token it had created. Because only a JWT can mint, every PAT traces
+back to an interactive Keycloak sign-in, from the portal or from OAuth
+discovery, and both mint paths require the `mcp-gateway` audience. The portal
+itself never holds a PAT: its short-lived JWT is safer in browser storage than
+a long-lived token.
+
+### Permission PATs
+
+A **permission PAT** carries a fixed set of permission names chosen at mint
+time, for automation that needs less than its owner holds (for example a CI job
+that only needs `read_data`). The grant restricts; it never adds authority:
+
+```text
+effective permissions = the owner's current permissions ∩ the grant
 ```
 
-- **Selectors.** A rule sets `action_type` (`read` or `state_change`, the
-  call's resolved action type), `tool` (an fnmatch glob over the wire tool
-  name, as in `target_action_types`), or both, in which case both must
-  match. At least one is required.
-- **Budget.** `limit` calls per `window_seconds`, both positive integers.
-  The window is fixed: it opens at the principal's first matching call and
-  closes `window_seconds` later, then the count starts over.
-- **Per principal.** Counting is keyed by the principal's subject, never
-  global; one user's calls do not use up another's budget.
-- **Precedence.** Every rule matching a call applies, each with its own
-  count, and the call must pass all of them (the strictest wins). Every
-  matching rule counts the attempt, including one that another rule
-  refuses, so probing one budget never leaves another untouched. When
-  several are exceeded the retry wait is the longest of them.
-- **Where it runs.** In the authorization middleware, after the entitlement
-  check (a caller refused there spends no budget) and before any credential
-  is minted or backend contacted. It applies to `/mcp` tool calls.
-- **What the caller sees, and seeing your limits.** See
-  [Connecting a Client](connecting-a-client.md#your-rate-limits).
-- **Audit and metrics.** The refused call is written as an audit record with
-  `outcome: "rate_limited"` and counted by
-  `af_mcp_tool_invocations_rate_limited_total{service,action_type}` (no
-  per-user label; per-user questions are answered from the audit log).
-- **Fail-closed validation.** The broker refuses to start on an unknown
-  `action_type`, a non-positive or non-integer `limit` or `window_seconds`,
-  an empty `tool` or one with an unclosed `[`, an unknown key, or a rule
-  with neither selector.
+The permission engine computes the group-derived set as for any caller and
+intersects it with `Principal.permission_grant` when one is present. Two
+properties follow:
 
-**Replicas.** Counters live in the broker's shared state store
-(`SHARED_STATE_URL`; see [Replica consistency](architecture.md#replica-consistency-and-the-shared-state-store)),
-one counter per rule and principal under the key
-`tool-rate-limit:<rule fingerprint>:<subject>`, so with a store configured a limit
-is cluster-wide however a user's calls are spread across replicas. The
-counts are per replica only when no store is configured
-(`allowPerReplicaState` with more than one replica, or a single replica), in
-which case the effective limit is up to `limit x N` for N replicas, and
-while the store is unreachable: the broker then counts per replica, logs
-`tool_rate_limit.shared_state_unavailable`, and goes back to the store when
-it recovers. The limiter neither fails open nor refuses every call during an
-outage, the same policy as the x509 unlock limiter.
-The fingerprint is a short hash of the rule's `action_type`, `tool`, `limit`
-and `window_seconds`. Reordering or inserting rules keeps every existing
-counter; editing a rule gives it a fresh counter, so it never inherits the
-count or the window of the rule it replaced. Identical rules share one
-counter, counted once per call.
+- **Group removal still applies.** A permission PAT stops working for a
+  permission as soon as its owner loses that permission, because the
+  intersection uses the owner's current groups.
+- **Escalation is impossible by construction.** The intersection cannot exceed
+  what the owner holds. `POST /v1/tokens` also checks the requested permissions
+  at mint time, but only to give a clear error; enforcement is the
+  intersection on every request.
 
-## AF Broker Identity Token (issue #162)
+A denied call's audit record carries the PAT's grant in `permission_grant`
+(`null` for a JWT or an identity PAT), so an administrator can tell "the user
+lacks this permission" from "this token is restricted away from it". When to
+choose a permission PAT is in
+[Connecting a Client](connecting-a-client.md#when-to-restrict-a-token).
 
-### Two classes of backends: federated vs AF-native
+## 📖 How credentials reach backends
 
-Every backend the broker fronts falls into one of two classes, and the
-credential story is different for each:
+This section is for operators choosing how a backend authenticates and for
+developers of a backend. After authorization, the broker obtains a credential
+for the backend on the user's behalf; the client never holds it.
 
-**External identity systems** (Rucio, ATLAS IAM — anything whose source of
-truth is not AF) are *federation* problems. They require account linking
-and a federated credential: OAuth 2.1 (`oauth21-direct`), a brokered OIDC
-token (`keycloak-brokered`), or an x509/VOMS proxy. This is the provider
-set documented above, unchanged.
+### Federated and facility-native backends
 
-**AF-native services** (condor-token-service, future jupyter-mcp,
-condor-mcp, and every future internal backend) are the opposite: AF is the
-source of truth. No federation occurs, no linking, no exchange — **the
-broker is authoritative.** The key architectural fact: *there is no trust
-boundary crossed by involving Keycloak in this path.* Round-tripping
-through Keycloak per call to re-encode facts the broker already resolved
-from the directory (subject, POSIX identity) is an availability and latency
-cost with no trust gain. The broker is already the authorization decision
-point; having AF-native services trust broker-issued identity assertions
-**preserves** that trust boundary rather than expanding it.
+Backends fall into two classes:
 
-In the provider hierarchy:
+- **Federated backends** trust an identity system outside the facility, such as
+  ATLAS Identity and Access Management (IAM) for Rucio, PanDA, and AMI. The
+  user must link an external identity once, and the broker obtains a
+  credential that the external system accepts: a brokered IAM token
+  (`keycloak-brokered`), an x509 Virtual Organization Membership Service
+  (VOMS) proxy (`x509`), or a token from an OAuth 2.1 authorization server
+  that the broker is a direct client of (`oauth21-direct`). Rucio uses the
+  brokered IAM token or an x509 proxy.
+- **Facility-native backends** (AF-native in the code: native to the analysis
+  facility) trust the facility itself. The broker is the authority: it signs a
+  short-lived identity token for the backend (`broker-issued`, and the
+  HTCondor, Kerberos, and ServiceX providers that build on it). No Keycloak
+  request happens per call, because the broker has already resolved the
+  subject and POSIX identity from the directory; asking Keycloak to re-sign
+  those facts would add latency and a failure point without adding trust.
+  `broker-issued` and `condor-token` need no linking at all: `GET
+  /v1/identities` lists them as always linked, with `link_mechanism: "none"`.
+  `krb5-token` and `servicex-token` still need a one-time secret from the user
+  (a Kerberos password or keytab, a ServiceX refresh token); see the table in
+  [Linking an identity](#linking-an-identity).
 
-```
-CredentialProvider (ABC — contract unchanged)
-├── federated providers      # linking + external credential
-│     OAuth21Provider, OIDCProvider (brokered), X509Provider
-└── native providers         # broker-authoritative, no linking
-      BrokerIssuedProvider   # credentials/broker_issued.py
+The token a backend receives, and what it may trust in it, is in
+[MCP design](mcp-design.md#what-a-backend-receives-and-may-trust). Each
+provider type's configuration is in
+[Identity Providers](identity-providers.md#identity-provider-types).
+
+### Keycloak token exchange versus the stored brokered token
+
+Keycloak Standard Token Exchange (V2) can mint a token for another audience,
+but that token is issued by the facility's realm
+(`https://auth.example.org/realms/example`). Only facility-internal services
+accept it; `atlas-auth.cern.ch`, which issues the tokens Rucio, PanDA, and AMI
+accept, rejects it. The broker therefore does not use token exchange for
+external ATLAS services.
+
+It uses the token Keycloak stored when the user linked their CERN account to the
+`atlas-oidc` identity provider:
+
+```text
+GET https://auth.example.org/realms/example/broker/atlas-oidc/token
+Authorization: Bearer <facility token>
 ```
 
-Because there is no linking step, an AF-native backend shows `available`
-on the catalog from day one — `is_linked()` is unconditionally true, no
-portal action exists or is needed, and `GET /v1/identities` lists the
-provider as always linked with no `link_url` and
-`link_mechanism: "none"`.
+That token is issued by `atlas-auth.cern.ch`, carries the user's CERN identity
+and virtual organization attributes, and is accepted by Rucio, PanDA, and AMI.
+The alias `atlas-oidc` comes from the `keycloak-brokered` entry's `alias`.
+Keycloak's prerequisites, including the `broker` client's `read-token` role, are
+in [Deployment Runbook](deployment-runbook.md#2-keycloak).
 
-The token format a backend receives and verifies is in
-[What a backend receives and may trust](mcp-design.md#what-a-backend-receives-and-may-trust).
+### Linking an identity
 
-## Programmatic client bootstrap
+The broker does not read linkage from the caller's JWT. Each provider checks
+its own store: for a brokered provider, a request to the stored-token endpoint
+above. Per-provider detection is described in
+[Identity Providers](identity-providers.md#linkage-detection-is-per-provider).
 
-The chain above ("Full Auth Chain") describes the interactive path: the
-portal's own OIDC login (`portal/src/lib/auth.ts`) handles browser-based
-login transparently, and a signed-in user never fetches, pastes, or
-configures a raw bearer token by hand. That story is unchanged and remains
-the default for anyone opening `mcp.example.org` in a browser-capable
-client.
+`GET /v1/identities` gives each provider a `link_mechanism` that tells the
+portal how to link it:
 
-It does not cover MCP clients that speak MCP-over-HTTP but can't yet perform
-OAuth discovery. Those clients have no browser session
-to inherit and no way to run the OIDC dance themselves, so they need a static
-credential to put directly in their config's `Authorization` header. The
-portal's `mcp-portal.example.org/tokens` page exists for exactly this,
-and (issue maniaclab/af-mcp-platform#144 step 2a) it now mints a **broker-issued identity PAT**
-(Personal Access Token) rather than exchanging the caller's Keycloak JWT for
-another JWT:
+| Provider type                          | `link_mechanism` | How the user links                             |
+| -------------------------------------- | ---------------- | ---------------------------------------------- |
+| `keycloak-brokered`, `oauth21-direct`  | `redirect`       | A browser redirect                             |
+| `broker-issued`, `condor-token`        | `none`           | No step; always linked                         |
+| `krb5-token`                           | `credential`     | Username and password, or a keytab, in the portal |
+| `x509`                                 | `passphrase`     | Globus passphrase in the portal                |
+| `servicex-token`                       | `servicex-token` | A ServiceX refresh token pasted in the portal  |
 
-What the mint, list, revoke and delete endpoints do is described in
-[Connecting a Client](connecting-a-client.md#token-endpoints); how the broker
-stores and revokes PATs is in
-[Internals](internals.md#personal-access-tokens).
+A brokered link uses Keycloak's own account-linking action
+(`kc_action=LINK_IDP`). The broker cannot remove a brokered link, because that
+needs Keycloak administrator rights it does not hold: the unlink request
+(`DELETE /v1/identities/link/<alias>`) answers 501 and points the user at the
+Keycloak account console. It does unlink `oauth21-direct`, `krb5-token`, and
+`servicex-token` identities by deleting the credential it stores.
+Linking or revoking a credential clears the cached tool list for that user and
+service on every replica, so new tools appear without waiting for a cache
+timeout; see
+[Internals](internals.md#when-a-new-link-shows-up-in-toolslist).
 
-Only tokens minted through `POST /v1/tokens` show up in the portal's
-`/tokens` list (name, expiry, revoke). A token obtained directly from the
-identity provider (e.g. a local PKCE script) is a perfectly valid
-`aud=mcp-gateway` bearer, but the broker never saw it minted, so it has no
-metadata to list or revoke there.
+### x509 proxies: link, renewal, and re-link
 
-### MCP OAuth discovery + PAT bootstrap (issue #140)
+An x509 backend needs a VOMS proxy, which only the user's Globus passphrase can
+create. The broker never mounts user home directories; voms-token-service
+does, and runs `voms-proxy-init` for the broker.
 
-The portal's mint page above still requires a signed-in human to visit it and
-copy-paste a token. Issue maniaclab/af-mcp-platform#140 adds a second way to obtain a PAT that a
-spec-compliant MCP client drives entirely itself, with no manual step: point
-the client at `mcp.example.org/mcp` with no credential at all, and it
-discovers and completes the login on its own.
+- **Link once.** The user enters the passphrase in the portal
+  (`POST /v1/x509/proxy`). The broker sends it with the user's POSIX identity to
+  voms-token-service, and stores the proxy and, by default, the passphrase in
+  Vault. A wrong passphrase is a 400 and counts against the unlock rate limit;
+  a service outage is a 502 and does not.
+- **Hands-free renewal.** When a stored proxy has expired, any consumer that
+  needs it triggers a new mint with the stored passphrase; the user does
+  nothing.
+- **Declining custody.** A user may link without storing the passphrase
+  (`remember: false`). The link then lasts exactly as long as the proxy.
+- **Re-link.** If a renewal fails because the passphrase changed, the broker
+  deletes the link and the portal asks the user to link again.
+- **Revoke** (`DELETE /v1/x509/proxy`) clears the stored proxy but keeps the
+  link; the next use renews it.
 
-The broker becomes an **OAuth-facing authorization endpoint for MCP clients
-that delegates user authentication to Keycloak and issues broker-native PATs
-after successful authentication.** It is emphatically *not* becoming an
-identity provider — no passwords, no MFA, no account lifecycle, no login UI
-of its own; those stay with Keycloak permanently. The returned PAT is not an
-OAuth access token in the security architecture — it is merely *transported*
-in the `access_token` field because that is the shape OAuth clients
-understand (RFC 6749 deliberately does not specify access-token format, which
-is why introspection, RFC 7662, exists at all).
+The backend obtains the proxy itself. The broker calls it with a broker-signed
+identity token whose audience is that backend, and the backend redeems the
+proxy with `POST /v1/credentials/x509/redeem`, which renews an expired proxy in
+the same request. This is the one place a proxy leaves the broker: only to an
+authenticated backend, once per request, over in-cluster TLS, audited as
+`x509_proxy_release`. The backend must not store it: the broker keeps custody
+so that revoking, renewing, and auditing the proxy stay in one place (see
+[U4: Redeem credentials through the broker](mcp-design.md#u4-redeem-credentials-through-the-broker)).
+If the stored passphrase is rejected during x509 redemption, the backend
+receives a 404 telling the user to re-link at the portal. Kerberos and ServiceX
+backends redeem their credentials the same way, through
+`POST /v1/credentials/krb5/redeem` and `POST /v1/credentials/servicex/redeem`;
+see [Redeeming credentials](mcp-design.md#redeeming-credentials). The x509
+entry's configuration is in
+[Identity Providers](identity-providers.md#identity-provider-types).
 
-1. **Discovery.** An unauthenticated `/mcp` request now returns a genuine
-   HTTP 401 (issue maniaclab/af-mcp-platform#138/maniaclab/af-mcp-platform#144 step 1) carrying
-   `WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource/mcp"`,
-   with the metadata URL's own host matching whichever Ingress host the
-   `/mcp` request itself arrived on. That URL, and its un-suffixed root form
-   (both served identically — `api/wellknown.py`), are RFC 9728
-   protected-resource metadata naming **the broker itself** — not the
-   Keycloak realm — as the authorization server: `{"resource":
-   "https://mcp.example.org/mcp", "authorization_servers":
-   ["https://mcp-portal.example.org"]}`. `resource` self-identifies
-   whichever host served that request (`/mcp` and this metadata are
-   reachable on both `ingress.mcpHost` and `ingress.portalHost` — see
-   `docs/architecture.md`'s "Full Data Flow for a Tool Call"), while
-   `authorization_servers` is always `broker.publicOrigin` (the portal
-   origin) regardless of which host is asked — the two must
-   never be conflated into a single fixed value, or a client that validates
-   `resource` against the URL it actually queried sees the wrong host back.
-   The broker in turn serves its own RFC 8414 metadata at
-   `/.well-known/oauth-authorization-server`, describing
-   `/v1/oauth/authorize`/`/v1/oauth/token` and advertising
-   `client_id_metadata_document_supported: true`.
-2. **Client registration is CIMD** (Client ID Metadata Documents,
-   `draft-ietf-oauth-client-id-metadata-document`), mirroring rucio-mcp's
-   in-house reference implementation (`rucio_mcp/server.py`/`auth/cimd.py`):
-   an MCP client's `client_id` is an `https://` URL the broker dereferences
-   at authorize time (`cimd_client.py` — SSRF-guarded fetch, self-reference
-   check, port-agnostic loopback `redirect_uri` matching for native/CLI
-   clients that bind an ephemeral port at runtime). No `/register` endpoint,
-   no per-client database. This sidesteps AF Keycloak not advertising CIMD
-   itself (it advertises DCR instead) — irrelevant here, since MCP clients
-   register with the broker, not Keycloak.
-3. **`GET /v1/oauth/authorize`** validates the client's CIMD document and
-   `redirect_uri`, then redirects the browser to Keycloak's own login using
-   the broker's *own* confidential client (see "Operator setup: the MCP
-   OAuth discovery bootstrap login client" below), requesting
-   `scope=openid mcp-gateway` — PKCE plus a Fernet-
-   encrypted `state` token (`oauth_state.py`'s `McpAuthorizePayload`,
-   sibling to the account-linking flow's `StatePayload`) carrying the MCP
-   client's own pending `redirect_uri`/`state`/PKCE challenge across the
-   round trip, since nothing else survives it.
-4. **`GET /v1/oauth/keycloak-login/callback`** receives Keycloak's redirect
-   back (nonce-cookie CSRF check, same shape as the account-linking flow's
-   callback), exchanges the code at Keycloak's token endpoint, verifies the
-   resulting `id_token`, and — issue maniaclab/af-mcp-platform#245 — verifies the exchange's
-   **access token** against the broker's `mcp-gateway` audience with the
-   same decode `/v1` applies to every bearer
-   (`identity.decode_broker_bearer`). The id_token proves *who* logged in;
-   the access token proves the login went through a client actually
-   entitled to request `mcp-gateway` (see "`mcp-gateway`/`mcp-gateway-b`:
-   audience is population, not permission" below) — a login that somehow
-   lacks the audience gets an `access_denied` redirect — no authorization
-   code, no PAT — symmetric with the `TokenAudienceError` a JWT caller
-   would get on `/mcp`. Only then does the broker mint a
-   short-lived (120 s), single-use authorization code
-   (`mcp_auth_codes.py`) before redirecting the browser back to the MCP
-   client's own `redirect_uri` with that code and its original `state`.
-   The code is self-contained: a Fernet token (the same `BROKER_STATE_KEY`
-   cipher as the authorize→callback state) holding the principal, client,
-   `redirect_uri`, PKCE challenge, expiry and a random code id. It is opaque
-   to the client, and any replica can open it, so the replica that receives
-   the redemption need not be the one that issued the code. Single use is
-   enforced through the shared-state store: redemption increments
-   `mcp_auth_code:<id>` with a TTL equal to the code's remaining lifetime,
-   and only a count of 1 proceeds. With `SHARED_STATE_URL` unset the marker
-   lives in process memory, which is correct for exactly one replica.
-5. **`POST /v1/oauth/token`** redeems the code: validates it hasn't been
-   used already (on any replica), that `client_id`/`redirect_uri` match, and
-   that the presented `code_verifier` hashes to the stored PKCE challenge — only then
-   mints a **new** PAT (never reuses one) via the same registry the portal's
-   `POST /v1/tokens` uses, named after the MCP client's CIMD `client_name`
-   when available (falling back to the usual dated default), and returns it
-   as `{"access_token": "mcp_pat_…", "token_type": "Bearer", "expires_in": …}`.
+## 📖 Tool rate limits
 
-`/v1` stays Keycloak-JWT-only throughout this flow, exactly as for the
-portal's own mint path — see "Where PATs are accepted" immediately below.
+An operator can cap how often one user calls tools, to protect backends and the
+facility from a runaway client. The limits are rules in `policy.yaml` (chart
+`entitlements.rate_limits`); without rules nothing is counted. Each field is
+described in
+[Values reference](values-reference.md#entitlements), and what a user sees and
+how a user checks their limits is in
+[Connecting a Client](connecting-a-client.md#your-rate-limits).
 
-### Where PATs are accepted — and where they deliberately are not
+- **Counted per user.** Every count is keyed by the caller's subject. One user's
+  calls never use another user's budget.
+- **Matched by kind of call.** A rule selects calls by `action_type` (`read` or
+  `state_change`), by a `tool` name pattern, or both. A typical use is a low
+  budget for state-changing calls and a separate one for a costly tool.
+- **Every matching rule applies.** A call must pass all rules that match it,
+  and each matching rule counts the attempt. The window is fixed: it opens at
+  the first matching call and resets after `window_seconds`.
+- **After authorization, before the backend.** The check runs on `/mcp` tool
+  calls after the permission check, so a refused caller spends no budget, and
+  before any credential is minted. A refused call is audited with
+  `outcome: "rate_limited"` and counted in
+  `af_mcp_tool_invocations_rate_limited_total`.
+- **Shared across replicas.** Counters live in the shared state store
+  (`SHARED_STATE_URL`; see
+  [Architecture](architecture.md#replica-consistency-and-the-shared-state-store)),
+  under `tool-rate-limit:<rule fingerprint>:<subject>`, so a limit holds however
+  a user's calls are spread. With more than one replica the broker refuses to
+  start without a store unless `broker.sharedState.allowPerReplicaState` is
+  set. In that case, or while the store is unreachable, each replica counts on
+  its own, so the effective limit can be up to the limit times
+  the number of replicas. During an outage the broker logs
+  `rate_limits.shared_state_unavailable` and returns to the store when it
+  recovers; it neither admits nor refuses every call.
+- **Editing a rule starts a new count.** The fingerprint is a hash of the rule's
+  fields, so reordering rules keeps existing counts and changing a rule starts
+  fresh.
 
-**`/mcp` accepts both identity PATs and Keycloak JWTs.**
-`mcp/middleware/identity_mw.py`'s `AsgiAuthMiddleware` recognizes a bearer
-starting with `mcp_pat_` and routes it to `pat_auth.resolve_pat_principal`;
-anything else follows the existing JWT path (`identity.get_principal`)
-unchanged. This is deliberately a *recognition* dispatch, not a cutover —
-both credential types work side by side until a future issue maniaclab/af-mcp-platform#144 step 5
-flips `/mcp` to PAT-only, now that the OAuth discovery bootstrap flow above
-gives every client a way to obtain a PAT without visiting the portal first.
-That cutover is deliberately not part of this change — see issue maniaclab/af-mcp-platform#144's
-"PAT-only must be the last step, not an early one" resolution.
+## 📖 Alternatives considered: why no ForwardAuth proxy
 
-**`/v1` remains Keycloak-JWT-only, including `POST /v1/tokens` itself.**
-`keycloak_dependency` is untouched by this design: a PAT is not a valid JWT,
-so it is rejected by ordinary JWT decoding, the same way any other
-non-JWT bearer always has been. This is a deliberate security property, not
-an oversight: if a PAT could authenticate on `/v1`, a PAT could mint further
-PATs — a single leaked credential would become self-renewing, and revocation
-would degrade into whack-a-mole against tokens the leaked one itself
-created (GitHub disallows this by default for the same reason). A PAT is
-therefore always traceable back to an interactive Keycloak login, whether
-initiated from the portal or from the MCP OAuth discovery bootstrap flow
-above — both authenticate via Keycloak first, and (issue maniaclab/af-mcp-platform#245) both mints
-sit behind the same `mcp-gateway` audience gate: the portal mint because
-`POST /v1/tokens` requires an audienced Keycloak JWT like the rest of
-`/v1`, the bootstrap mint because its callback verifies the login
-exchange's access token against that same audience before an
-authorization code is ever issued. The portal SPA itself is
-never issued a PAT — it keeps using its short-lived Keycloak JWT, since
-handing a long-lived credential to browser storage would be strictly worse
-than a JWT that expires in minutes.
+A common pattern puts an authenticating proxy, such as oauth2-proxy with
+ForwardAuth, in front of a web service. This platform deliberately has none, on
+either host, and an operator should not add one.
 
-### Permission PATs (issue #144 step 4)
-
-Every PAT described above is an **identity PAT**: it says "I am this user",
-and its authority is always the caller's current permissions, derived
-fresh from the principal cache's groups on every request — exactly as if
-the caller had presented a Keycloak JWT. A **permission PAT** additionally
-carries an explicit grant: a fixed set of permission names, chosen at mint
-time, for least-privilege automation credentials (a CI job that only ever
-needs `read_data` has no business holding a token that can also mint x509
-proxies or submit jobs, even though its owner can).
-
-**The grant is a RESTRICTION, never a source of authority.** This is the
-one binding refinement worth over-stating, because the naive design (the
-grant supplies authority *instead of* deferring to the principal cache) is
-wrong and must not be reintroduced:
-
-> effective permissions = the principal's *current* permissions ∩ the
-> grant
-
-Concretely, `authorization.get_principal_permissions` computes the same
-group-derived permission set it always has — unchanged for a JWT or an
-identity PAT — and, only when `Principal.permission_grant` is not `None`,
-intersects that set with the grant before returning it. Two consequences
-fall out of intersecting rather than substituting:
-
-1. **The kill switch survives.** If a grant conferred authority
-   independently of the principal cache, minting a permission PAT with
-   `read_data` and later being removed from the ATLAS group would leave
-   that PAT fully functional — reintroducing exactly the staleness problem
-   snapshotting groups into a PAT was rejected for (see "Open design gap"
-   in issue maniaclab/af-mcp-platform#144). Intersecting means removing a Keycloak group still kills
-   every credential the user holds, of any type, within one principal-cache
-   refresh interval — a permission PAT included.
-2. **Escalation is structurally impossible, not merely validated against.**
-   A user cannot mint (or otherwise come to hold) a permission PAT granting
-   more than they currently hold, because the intersection can never exceed
-   the group-derived set above, regardless of what the grant itself
-   contains. `POST /v1/tokens`' `permissions` field is still validated as a
-   subset of the caller's permissions at mint time (`MintTokenRequest
-   .permissions`, `api/tokens.py`) — but purely for a clear, immediate
-   error naming the offending permissions. That check is advisory only and
-   is never the only thing standing between a caller and extra access:
-   enforcement is the intersection above, on every request, and does not
-   consult whether mint-time validation ever ran.
-
-Semantics, stated plainly: *this token may use at most these permissions,
-and only while its owner still currently holds them.* A permission PAT is
-an identity PAT plus a narrowing filter — it still requires the same
-principal-cache lookup an identity PAT does (see "Authorization is an
-attribute of the principal, not the token" above); a permission PAT is not
-a way to avoid that dependency, because the kill switch it preserves is
-exactly what that lookup provides.
-
-How to mint one, and when to prefer one, is in
-[Connecting a Client](connecting-a-client.md#restrict-a-token-to-some-permissions).
-
-**Audit.** A denied tool call's audit record (`AuditRecord
-.permission_grant`, written by `mcp/middleware/authorization_mw
-.py`) carries the calling PAT's effective permission grant when it has
-one — `null` for a JWT or an identity PAT. This is what lets an admin
-reading a denial tell "the principal doesn't hold this permission at all"
-(grant is `null`, or the permission is missing from a non-`null` grant that
-still wouldn't have covered it) apart from "the principal holds it, but
-this particular PAT is scoped away from it" (the grant is a non-`null` list
-that omits the denied permission) — two very different remediation stories
-that a bare denial reason can't distinguish on its own.
-
-## Auth-edge decision
-
-The shared oauth2-proxy (`provider = "keycloak-oidc"`, v7.6.0) validates a
-Bearer's `aud` claim against its own `client_id`, not the broker's
-audience — so mcpHost's ForwardAuth gate 302'd every Bearer request,
-including Claude Desktop's, instead of letting it reach the broker's own
-JWT validator:
-
-```
-$ curl -sS -o /dev/null -w "HTTP %{http_code}\nLocation: %{redirect_url}\n" https://mcp.example.org/mcp/
-HTTP 302
-Location: https://oauth2-proxy.example.org/oauth2/sign_in?rd=%2Fmcp%2F
-```
-
-Phase A (`ingress-mcp.yaml` / `ingress-portal.yaml` split) removed the
-oauth2-proxy annotations from mcpHost so the broker validates Bearers
-itself there. Phase B (this doc's [Portal auth](#portal-auth-oidc-public-client)
-section) carries the same fix to portalHost: `/v1` and `/mcp` move to a
-separate `ingress-portal-api.yaml` with no oauth2-proxy annotations, and the
-portal SPA obtains its own `aud=mcp-gateway` Bearer instead of relying on a
-cookie oauth2-proxy never actually forwarded as a header anyway. Phase C
-removed oauth2-proxy from the portal's authenticated pages too, once
-`Base.astro`'s client-side `getUser()`-or-`login()` guard was confirmed to
-cover the same "no valid session → redirect to Keycloak" case on its own —
-see [Portal auth](#portal-auth-oidc-public-client) above. No ForwardAuth
-proxy is left anywhere in this platform's request path.
+The broker must validate every bearer itself in any case: it checks the
+`mcp-gateway` audience, accepts PATs on `/mcp`, and resolves groups from the
+directory, none of which a generic proxy does. A proxy in front would be a
+second validator with different rules. oauth2-proxy, for example, checks a
+token's audience against its own client ID, so it redirects valid broker tokens
+to a login page instead of passing them through, and it does not recognize PATs
+at all. With the broker as the only validator, `/mcp` and `/v1` share one
+implementation, and a browser has one login, not two. The portal's pages are
+protected by the portal's own sign-in check, described in
+[Portal sign-in](#portal-sign-in-an-oidc-public-client).
