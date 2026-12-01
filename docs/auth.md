@@ -511,55 +511,8 @@ rate_limits:
 - **Where it runs.** In the authorization middleware, after the entitlement
   check (a caller refused there spends no budget) and before any credential
   is minted or backend contacted. It applies to `/mcp` tool calls.
-- **What the caller sees.** A tool error such as `Rate limit of 10 calls per
-  3600s exceeded for condor_submit_job. Retry-After: 1800 seconds; retry_at:
-  2026-11-13T12:00:00Z`, the same fields the `/v1` unlock limit returns.
-- **Seeing your limits.** Both users and agents can look before a call is
-  refused; neither read counts against any limit by itself, apart from the
-  note on `af_rate_limits` below.
-    - *Portal.* The Entitlements page has a "Rate limits" section: each rule
-      as a sentence ("State-changing methods: 60 calls per 5 minutes"), the
-      methods of yours it covers, and your usage ("12 of 60 used, resets in
-      3 min", or "Limit reached" with a status mark). With no rules it says
-      "No rate limits are configured."
-    - *API.* `GET /v1/rate-limits` (any authenticated caller, JWT like the
-      rest of `/v1`) returns `rate_limits`, one entry per rule with
-      `action_type`, `tool`, `limit`, `window_seconds`, and the caller's
-      `used` (calls counted in the open window, refused attempts included, so
-      it can exceed `limit`), `resets_in_seconds` (null while no window is
-      open), `tools` (the caller's tools the rule covers, sorted, matched
-      with `RateLimitRule.matches`, the matcher the limiter counts calls
-      with, capped at 20) and `tool_count` (the uncapped number), plus
-      `usage_available` and `unlisted_services`. It is separate
-      from `GET /v1/entitlements`, which is static policy identical for
-      every caller; this response reads live per-caller counters. The
-      counters are read with `SharedState.get_window` under the same
-      `tool_rate_limit_key` the limiter writes, for the authenticated
-      subject only. `tools` needs every service's tool list, so with at
-      least one rule the route lists each registered service the way
-      `GET /v1/catalog/{service}/tools` does (same credentials, same
-      per-service cache); with no rules it contacts no backend. Services are
-      listed concurrently on every request: a cached listing costs no
-      backend call, while a cold cache or a failed listing (failures are not
-      cached) costs one, bounded by `mcp_list_timeout_seconds`.
-      `unlisted_services` names the services missing from every `tools`:
-      the caller lacks the permission to see any of them, or listing failed
-      (logged as `rate_limits.service_tools_failed` when it raised).
-    - *Gateway tool.* `af_rate_limits` returns the same rules and usage and
-      also lists, per rule, up to 20 of the caller's entitled tools it
-      covers (`tools`, capped as in the API, with `tool_count` for the full
-      number), after a
-      one-line `summary`. It is read-only and needs no permission. Calling it
-      is itself a tool call, so a rule that matches `af_rate_limits` (for
-      example `action_type: read`) counts it. The rate-limit error text
-      ends with "Call af_rate_limits to see all your limits and usage."
-    - *Store unavailable.* If the shared state store is unreachable (or none
-      is installed), the rules are still returned, with `used` and
-      `resets_in_seconds` null and `usage_available` false, and the broker
-      logs `rate_limits.shared_state_unavailable`. The limits themselves
-      still apply: enforcement falls back to per-replica counting as
-      described under Replicas, so the visible count is deliberately not
-      that partial one.
+- **What the caller sees, and seeing your limits.** See
+  [Connecting a Client](connecting-a-client.md#your-rate-limits).
 - **Audit and metrics.** The refused call is written as an audit record with
   `outcome: "rate_limited"` and counted by
   `af_mcp_tool_invocations_rate_limited_total{service,action_type}` (no
@@ -679,7 +632,7 @@ the default for anyone opening `mcp.example.org` in a browser-capable
 client.
 
 It does not cover MCP clients that speak MCP-over-HTTP but can't yet perform
-OAuth discovery — Claude Desktop today. Those clients have no browser session
+OAuth discovery. Those clients have no browser session
 to inherit and no way to run the OIDC dance themselves, so they need a static
 credential to put directly in their config's `Authorization` header. The
 portal's `mcp-portal.example.org/tokens` page exists for exactly this,
@@ -687,88 +640,8 @@ and (issue maniaclab/af-mcp-platform#144 step 2a) it now mints a **broker-issued
 (Personal Access Token) rather than exchanging the caller's Keycloak JWT for
 another JWT:
 
-1. **Mint** — `POST /v1/tokens` generates a 256-bit random secret and a
-   non-secret `lookup_id`, formatted `mcp_pat_<lookup_id>_<secret>`
-   (`pat.mint_pat`). No Keycloak round trip is involved in minting — the
-   broker is the sole issuer. Only the SHA-256 hash of the secret is ever
-   persisted (`pat.hash_secret`; see that module for why plain SHA-256 is
-   correct for a 256-bit random secret, unlike a slow KDF meant for
-   low-entropy human passwords); the **plain token value is shown exactly
-   once**, in this response — the portal never displays it again, and the
-   broker never persists it. The registry (below) stores only metadata
-   (`lookup_id`, `secret_hash`, the owning principal id, an optional
-   user-supplied name or a server-generated `mcp-YYYYMMDD-<lookup_id
-   prefix>` default, an optional free-text note, created/expiry/last-used
-   times, revocation state) — never anything the token could be
-   reconstructed from, and never any groups/permissions (see below).
-   `name` is a unique-per-principal identifier, not free text: minting a
-   second token whose name matches an existing *live* one for the same
-   principal (case-insensitive) is rejected with 409. Live means neither
-   revoked nor expired (or never-expiring) — a name freed up by revocation
-   or natural expiry can be reused, since the dead token can no longer be
-   mistaken for the new one. `note`, unlike `name`, is purely
-   self-descriptive free text (up to 256 chars) that the broker never
-   inspects or acts on. Expiry defaults to 90 days
-   (`Settings.pat_default_expiry_days`, `PAT_DEFAULT_EXPIRY_DAYS`);
-   never-expiring is an explicit opt-in (`never_expires: true` in the mint
-   request), logged loudly (`tokens.pat_minted_without_expiry`) and never the
-   default.
-2. **List** — `GET /v1/tokens` shows metadata for PATs minted through this
-   endpoint, including ones already revoked (shown with a revoked status
-   rather than removed, so the portal can distinguish active/revoked/
-   expired). Also covers PATs minted via the MCP OAuth discovery bootstrap
-   flow below (issue maniaclab/af-mcp-platform#140) — both mint through the same registry, so a PAT
-   obtained either way shows up here identically, named after the MCP
-   client's own CIMD `client_name` when the bootstrap flow minted it.
-3. **Revoke** — `DELETE /v1/tokens/{lookup_id}` marks the PAT revoked in the
-   registry. Unlike the mint-rate-limit window (still per-replica, in-memory
-   — see the module docstring in `api/tokens.py` for why that's an
-   acceptable tradeoff for a soft anti-abuse counter), the registry itself
-   is durable and HA-safe: it's backed by the same Vault/OpenBao KV-v2
-   pattern `credentials/vault.py`'s `VaultTokenStore` uses (one entry per
-   principal, CAS writes), selected via
-   `TOKEN_REGISTRY_BACKEND=vault` the same way `TOKEN_STORE_BACKEND` selects
-   the oauth21 token store — so a PAT minted on one broker replica can be
-   listed and revoked from another, and survives a pod restart. Revocation
-   sets `revoked_at` on the PAT's record with a single CAS write, and that
-   field is what `/mcp` enforces (see "Where PATs are accepted" below):
-   validation reads the record from Vault on every request, so a revoked PAT
-   is rejected with 401 on its next request, on every replica, with no
-   cache window. Keycloak JWTs are validated by signature and claims alone;
-   the registry is never read for them.
-4. **Delete a cleared row** — revoking keeps the row (as a tombstone, so
-   revoked tokens stay visible), so revoked and expired rows accumulate.
-   `DELETE /v1/tokens/{lookup_id}/record` hard-deletes one of the caller's
-   own rows, and `DELETE /v1/tokens?inactive=true` deletes all of them. Only
-   a revoked or expired row is deletable: an active token is refused with 409
-   (revoke it first), and the bulk form never touches an active one. Each
-   deletion emits a `token.deleted` audit event. Both are owner-only; an
-   admin can revoke but not delete another user's token (see "Admin
-   revocation" below).
-5. **Sweep** (operations) — unaffected by this change; see
-   `token_sweep.py`/`tokenSweep.*` as before. A never-expiring PAT
-   (`expires_at` unset) is never touched by the sweep — there is no natural
-   expiry to sweep against; once revoked, its row stays until its owner
-   deletes it (step 4).
-
-#### Admin revocation (issue #336)
-
-An operator who needs to cut off another user's PATs uses endpoints gated on
-`ADMIN_GROUP` (`require_admin`) instead of editing Vault by hand:
-
-| Endpoint | Effect |
-| --- | --- |
-| `GET /v1/admin/tokens?subject=<sub>` | List the principal's PATs: name, `lookup_id`, created / last-used / expiry, revoked state. |
-| `DELETE /v1/admin/tokens/{lookup_id}` | Revoke one PAT; the owner is resolved from the lookup index, so no owner check applies. |
-| `DELETE /v1/admin/tokens?subject=<sub>` | Revoke every active PAT of the principal in one CAS write. Already-revoked and expired tokens are left as they are. |
-
-The portal's Admin page drives these from its **User tokens** panel. Finding the `subject` to pass is `GET /v1/admin/users?search=<text>` (see
-[admin.md](admin.md)). `subject` is required on the collection routes. Each revoked token emits a
-`token.revoked` audit event, the same event an owner's own revoke emits,
-with the admin as the actor (`subject`) and the owner in `args_summary`
-as `subject=`. Revocation sets `revoked_at` on the record, so it takes effect
-on the owner's next request. There is no admin delete of a row; clearing
-revoked rows is the owner's housekeeping (step 4 above).
+What the mint, list, revoke and delete endpoints do is described in
+[Connecting a Client](connecting-a-client.md#what-the-token-endpoints-do).
 
 ### MCP OAuth discovery + PAT bootstrap (issue #140)
 
@@ -950,32 +823,8 @@ attribute of the principal, not the token" above); a permission PAT is not
 a way to avoid that dependency, because the kill switch it preserves is
 exactly what that lookup provides.
 
-**Minting one.** `POST /v1/tokens` accepts an optional `permissions` field
-— a list of permission names. Omitted (`None`, the default) mints an
-ordinary identity PAT, unchanged from every PAT minted before this field
-existed. A non-`None` value (including `[]`, a token scoped to nothing)
-mints a permission PAT; the response's and every subsequent `GET
-/v1/tokens` row's `permission_grant` field is `null` for an identity PAT or
-the sorted list of granted permission names otherwise. The portal's mint
-dialog (`TokensPage.vue`) offers this as an opt-in "Restrict permissions"
-checkbox that, when checked, lists the caller's *current* permissions
-(`GET /v1/permissions`) as choices — never a static or cached list, since
-a stale choice list would misrepresent what the resulting grant could
-possibly enforce. The token list shows each row's scope via
-`tokenDisplay.ts`'s `permissionGrantLabel()`: "Full account access" for an
-identity PAT, or the comma-joined permission names for a permission PAT.
-
-**When to prefer one.** An identity PAT remains the right default for a
-human's own interactive tooling (Claude Desktop, a personal script) — its
-authority tracks whatever the human is currently entitled to, with no
-extra bookkeeping. A permission PAT is the better choice for **CI and
-long-lived automation** specifically because it is least-privilege: a
-credential checked into a pipeline or left running unattended should hold
-only the permission it actually exercises, so that a leak exposes the
-narrowest possible blast radius — and because the grant can never exceed
-what its owner (the human or service account that minted it) currently
-holds, rotating that owner's group membership continues to bound every
-permission PAT they've ever minted, not just their own interactive access.
+How to mint one, and when to prefer one, is in
+[Connecting a Client](connecting-a-client.md#permission-pats).
 
 **Audit.** A denied tool call's audit record (`AuditRecord
 .permission_grant`, written by `mcp/middleware/authorization_mw

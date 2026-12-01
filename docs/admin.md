@@ -108,10 +108,29 @@ PATs remain in the token registry (not revoked) until revoked or expired;
 the Admin page's **User tokens** panel finds the user with the same search
 as above, lists their tokens, and revokes one or all of the active ones (each
 behind a confirmation) through `/v1/admin/tokens`, described in
-[auth.md](auth.md).
+[Admin revocation](#admin-revocation-issue-336).
 See "Authorization is an attribute of the principal, not the token" in
 [auth.md](auth.md). This does not revoke credentials already minted for
 backend services.
+
+### Admin revocation (issue #336)
+
+An operator who needs to cut off another user's PATs uses endpoints gated on
+`ADMIN_GROUP` (`require_admin`) instead of editing Vault by hand:
+
+| Endpoint | Effect |
+| --- | --- |
+| `GET /v1/admin/tokens?subject=<sub>` | List the principal's PATs: name, `lookup_id`, created / last-used / expiry, revoked state. |
+| `DELETE /v1/admin/tokens/{lookup_id}` | Revoke one PAT; the owner is resolved from the lookup index, so no owner check applies. |
+| `DELETE /v1/admin/tokens?subject=<sub>` | Revoke every active PAT of the principal in one CAS write. Already-revoked and expired tokens are left as they are. |
+
+The portal's Admin page drives these from its **User tokens** panel. Finding the `subject` to pass is `GET /v1/admin/users?search=<text>` (see
+[admin.md](admin.md)). `subject` is required on the collection routes. Each revoked token emits a
+`token.revoked` audit event, the same event an owner's own revoke emits,
+with the admin as the actor (`subject`) and the owner in `args_summary`
+as `subject=`. Revocation sets `revoked_at` on the record, so it takes effect
+on the owner's next request. There is no admin delete of a row; clearing
+revoked rows is the owner's housekeeping (step 4 above).
 
 ## Maintenance mode
 
