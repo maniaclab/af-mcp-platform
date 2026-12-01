@@ -70,7 +70,8 @@
         "properties": {
           "name": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "Name of an existing image pull Secret in the release namespace."
           }
         }
       }
@@ -258,62 +259,79 @@
                   "krb5-token",
                   "x509",
                   "servicex-token"
-                ]
+                ],
+                "description": "Kind of provider; it decides which of the other fields apply and which are required."
               },
               "alias": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "description": "The entry's id, also its id on `GET /v1/identities`; for `keycloak-brokered` it must equal the IdP alias in the Keycloak realm."
               },
               "targets": {
                 "type": "array",
                 "items": {
                   "type": "string"
-                }
+                },
+                "description": "Names of the `aggregator.services` entries whose calls use the credential this entry supplies."
               },
               "displayName": {
-                "type": "string"
+                "type": "string",
+                "description": "Label of the identity on the portal's Identities page."
               },
               "enables": {
-                "type": "string"
+                "type": "string",
+                "description": "One line on the Identities page saying what linking this identity enables."
               },
               "authorizationEndpoint": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "description": "Authorization endpoint of the backend's OAuth 2.1 server (`oauth21-direct`)."
               },
               "tokenEndpoint": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "description": "Token endpoint of the backend's OAuth 2.1 server (`oauth21-direct`)."
               },
               "revocationEndpoint": {
-                "type": "string"
+                "type": "string",
+                "description": "RFC 7009 revocation endpoint (`oauth21-direct`); unset, unlinking deletes only the locally stored token."
               },
               "issuer": {
-                "type": "string"
+                "type": "string",
+                "description": "Issuer of the backend's OAuth 2.1 server (`oauth21-direct`)."
               },
               "scope": {
-                "type": "string"
+                "type": "string",
+                "description": "Scope the broker requests from the backend's OAuth 2.1 server (`oauth21-direct`); the broker's default is `openid profile email`."
               },
               "clientId": {
-                "type": "string"
+                "type": "string",
+                "description": "Client id the backend's OAuth 2.1 server registered the broker under (`oauth21-direct`); unset, the server identifies the broker by its CIMD URL."
               },
               "existingClientSecretSecret": {
-                "type": "string"
+                "type": "string",
+                "description": "Existing Secret whose `client-secret` key makes this `oauth21-direct` entry a confidential client; the chart does not create it."
               },
               "serviceUrl": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "description": "Base URL of the token service the broker exchanges its identity token at (`condor-token`, `krb5-token`, `x509`, `servicex-token`); the broker appends the path."
               },
               "audience": {
-                "type": "string"
+                "type": "string",
+                "description": "The `aud` the token service verifies on the broker's identity token; the broker defaults it to the token service's own default."
               },
               "voms": {
-                "type": "string"
+                "type": "string",
+                "description": "VOMS attribute set (the experiment's VO name) forwarded on every proxy mint (`x509`)."
               },
               "valid": {
-                "type": "string"
+                "type": "string",
+                "description": "Proxy validity as `HH:MM` forwarded on every proxy mint (`x509`); the broker's default is `192:00`."
               },
               "externalLoginUrl": {
-                "type": "string"
+                "type": "string",
+                "description": "Where the portal sends a user to get their ServiceX token (`servicex-token`); unset hides that link."
               }
             },
             "required": [
@@ -1379,20 +1397,24 @@
             "properties": {
               "name": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "description": "The service's name: its registry key, catalog identity and audit label."
               },
               "prefix": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "description": "Prefix of the service's tool names (`<prefix>_<tool>`); defaults to `name`."
               },
               "url": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "description": "URL of the backend's MCP endpoint."
               },
               "transport": {
                 "enum": [
                   "http"
-                ]
+                ],
+                "description": "Transport the broker speaks to the backend; only Streamable HTTP is supported."
               },
               "required_permission": {
                 "type": [
@@ -1402,7 +1424,8 @@
                 ],
                 "additionalProperties": {
                   "type": "string"
-                }
+                },
+                "description": "Permission a caller needs to call the service's tools: a name, `__none__` for any authenticated user, a map from native tool name to permission, or unset to gate on the linked credential alone."
               },
               "auth_type": {
                 "enum": [
@@ -1411,49 +1434,61 @@
                   "krb5",
                   "servicex",
                   "none"
-                ]
+                ],
+                "description": "Which credential the broker sends the backend; the broker's default is `bearer`."
               },
               "audience": {
-                "type": "string"
+                "type": "string",
+                "description": "The exact `aud` the backend validates the broker's identity token against; defaults to `name`."
               },
               "description": {
-                "type": "string"
+                "type": "string",
+                "description": "What the service does, shown in the portal catalog."
               },
               "display_name": {
-                "type": "string"
+                "type": "string",
+                "description": "Name of the service shown in the portal catalog."
               },
               "apply_namespace": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "Whether the broker exposes the service's tools as `<prefix>_<tool>`; defaults to true, set false only for a backend whose tools are already prefixed."
               },
               "timeout_seconds": {
                 "type": "number",
-                "exclusiveMinimum": 0
+                "exclusiveMinimum": 0,
+                "description": "Per-call read timeout in seconds; the broker's default is 30."
               },
               "tools_cache_ttl": {
                 "type": "number",
-                "minimum": 0
+                "minimum": 0,
+                "description": "Seconds the broker may serve the service's cached tool list; 0 disables the cache, the broker's default is 300."
               },
               "trust_tier": {
                 "enum": [
                   "user-tier",
                   "service-tier",
                   "infrastructure-tier"
-                ]
+                ],
+                "description": "The service's declared trust tier."
               },
               "agent_policy": {
-                "type": "string"
+                "type": "string",
+                "description": "Guidance on using the service that the broker gives the LLM agent; it is not an access-control boundary."
               },
               "requires_posix": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "Whether the broker puts the caller's uid, gid and unixname in the backend's identity token, and refuses a caller without them."
               },
               "exclude_tools": {
                 "type": "array",
                 "items": {
                   "type": "string"
-                }
+                },
+                "description": "Native tool names the broker hides from `tools/list` and refuses on `tools/call`."
               },
               "docs_url": {
-                "type": "string"
+                "type": "string",
+                "description": "Absolute URL of the service's documentation, linked from its portal card."
               }
             },
             "required": [
@@ -1500,18 +1535,22 @@
             "type": "object",
             "properties": {
               "action_type": {
-                "type": "string"
+                "type": "string",
+                "description": "Action type the rule counts (`read` or `state_change`)."
               },
               "tool": {
-                "type": "string"
+                "type": "string",
+                "description": "Glob (fnmatch) over the wire tool name the rule counts."
               },
               "limit": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 1,
+                "description": "Calls a principal may make in each window."
               },
               "window_seconds": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 1,
+                "description": "Length of the window in seconds."
               }
             },
             "required": [
@@ -1692,13 +1731,16 @@
                   "targetPort": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 65535
+                    "maximum": 65535,
+                    "description": "The pod's port, when the URL carries the Service's port and the two differ."
                   },
                   "podSelector": {
-                    "type": "object"
+                    "type": "object",
+                    "description": "Labels of the pods behind the host (the Service's own selector); `{}` selects every pod in the namespace."
                   },
                   "namespace": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Namespace whose pods serve a host that is not a `*.svc` name."
                   }
                 },
                 "additionalProperties": false
@@ -1737,10 +1779,12 @@
                     "type": "object",
                     "properties": {
                       "namespaceSelector": {
-                        "type": "object"
+                        "type": "object",
+                        "description": "Label selector of the namespaces the traffic may come from; set it, `podSelector`, or both."
                       },
                       "podSelector": {
-                        "type": "object"
+                        "type": "object",
+                        "description": "Label selector of the pods the traffic may come from; set it, `namespaceSelector`, or both."
                       },
                       "ports": {
                         "type": "array",
@@ -1749,7 +1793,8 @@
                           "type": "integer",
                           "minimum": 1,
                           "maximum": 65535
-                        }
+                        },
+                        "description": "Pod ports these sources may reach."
                       }
                     },
                     "required": [
@@ -1797,10 +1842,12 @@
                     "type": "object",
                     "properties": {
                       "namespaceSelector": {
-                        "type": "object"
+                        "type": "object",
+                        "description": "Label selector of the namespaces the traffic may come from; set it, `podSelector`, or both."
                       },
                       "podSelector": {
-                        "type": "object"
+                        "type": "object",
+                        "description": "Label selector of the pods the traffic may come from; set it, `namespaceSelector`, or both."
                       },
                       "ports": {
                         "type": "array",
@@ -1809,7 +1856,8 @@
                           "type": "integer",
                           "minimum": 1,
                           "maximum": 65535
-                        }
+                        },
+                        "description": "Pod ports these sources may reach."
                       }
                     },
                     "required": [

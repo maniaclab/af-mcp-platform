@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 
+import pytest
 from values_reference_script import REPO_ROOT, load_generator
 
 _CHART = REPO_ROOT / "charts" / "af-mcp-platform"
@@ -58,3 +59,30 @@ def test_every_description_starts_as_a_sentence() -> None:
     }
 
     assert bad == {}
+
+
+def test_no_description_is_cut_short() -> None:
+    assert [
+        key for key, text in _descriptions().items() if text.strip().endswith("...")
+    ] == []
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "broker.identityProviders[].alias",
+        "aggregator.services[].url",
+        "entitlements.rate_limits[].window_seconds",
+        "networkPolicy.egress.endpoints.<key>.podSelector",
+    ],
+)
+def test_list_and_map_of_object_values_have_field_rows(field: str) -> None:
+    assert field in _descriptions()
+
+
+def test_values_comments_cite_no_issues() -> None:
+    # Operators read these comments (and the table built from them); the
+    # history behind a value belongs in git and the issue tracker.
+    values = (_CHART / "values.yaml").read_text()
+
+    assert re.findall(r"\bissue\b|\(#\d+|#\d+\)", values) == []

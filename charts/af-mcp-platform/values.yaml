@@ -55,7 +55,7 @@ oidc:
   # separately. Two values would have to be kept in sync by hand; letting them
   # drift means the portal mints tokens whose `iss` the broker rejects,
   # presenting as "login works, every API call 401s" with nothing obviously
-  # wrong in either config (issue #143). REQUIRED — set in your deploying
+  # wrong in either config. REQUIRED — set in your deploying
   # values overlay (e.g. a HelmRelease), there is no safe cross-institution
   # default. Left empty, the portal skips OIDC entirely and runs in
   # unauthenticated / dev-bypass mode (see docs/local-development.md); the
@@ -74,7 +74,7 @@ broker:
   # sharedState.allowPerReplicaState) so the replicas agree on shared state.
   replicaCount: 2
 
-  # Name of the builtin gateway service (issue #240) -- the entry the registry
+  # Name of the builtin gateway service -- the entry the registry
   # self-registers for the broker's own af_* methods (af_whoami, af_usage,
   # ...), used as its catalog identity and its audit/usage `mcp_service` label.
   # Empty means use the broker default (`gateway_service`). Override to align
@@ -110,7 +110,7 @@ broker:
         - firstName
         - lastName
 
-  # Whether the /mcp aggregator runs Streamable HTTP statelessly (issue #128).
+  # Whether the /mcp aggregator runs Streamable HTTP statelessly.
   # Streamable-HTTP sessions
   # are in-process state, so a stateful session (false) only survives an
   # unpinned load balancer routing its later requests to a *different*
@@ -171,7 +171,7 @@ broker:
 
   # Confidential Keycloak client the broker authenticates as (authorization_
   # code grant, PKCE) when it stands in for an MCP client during the OAuth
-  # discovery bootstrap flow (issue #140, api/mcp_oauth.py --
+  # discovery bootstrap flow (api/mcp_oauth.py --
   # Settings.keycloak_login_client_id/_secret): the broker's own
   # `/v1/oauth/authorize` redirects the browser to Keycloak using this
   # client, then exchanges the resulting code at Keycloak's token endpoint to
@@ -193,14 +193,14 @@ broker:
 
   # Confidential Keycloak client the broker authenticates as (client_credentials
   # grant) to call the Admin REST API and resolve an authenticated principal's
-  # *current* groups/uid/gid/unixname (issue #144 steps 2a/3) -- see
+  # *current* groups/uid/gid/unixname -- see
   # docs/auth.md's "Operator setup: the Keycloak admin service account"
   # section for the Keycloak-side setup (realm-management roles `view-users`
   # + `query-groups` ONLY -- a deliberate, narrowly-scoped privilege
   # increase, not a footnote). KEYCLOAK_ADMIN_CLIENT_ID/
   # KEYCLOAK_ADMIN_CLIENT_SECRET are each omitted when their source value
   # below is empty. This is REQUIRED for every deployment (JWT auth
-  # included, not just identity PATs; issue #144 step 3): the broker
+  # included, not just identity PATs): the broker
   # refuses to start with both unset, since the local-dev bypass this would
   # otherwise degrade to is never set via chart values (see the broker
   # section's own dev-bypass warning, if any, and docs/local-development.md).
@@ -217,7 +217,7 @@ broker:
 
   # Keycloak user-profile attribute keys `principal_directory.py`'s
   # KeycloakPrincipalDirectory reads a PAT-authenticated principal's POSIX
-  # identity from, via the Admin REST API -- issue #148. Defaults match AF's
+  # identity from, via the Admin REST API. Defaults match AF's
   # own profile attribute names. A facility whose POSIX identity is
   # LDAP-federated under different names (the common spelling is
   # uidNumber/gidNumber) overrides these rather than the broker hardcoding
@@ -236,7 +236,7 @@ broker:
 
   # Whether the PAT path (KeycloakPrincipalDirectory) matches a Keycloak
   # group by its full `path` (e.g. "/examplevo/users") instead of its bare `name`
-  # (e.g. "users") -- issue #148. False (bare name) matches AF's own Group
+  # (e.g. "users"). False (bare name) matches AF's own Group
   # Membership mapper convention ("Full group path: OFF", see docs/auth.md)
   # and the JWT path's `groups` claim shape. A site whose mapper has "Full
   # group path" enabled must set this true too, or every PAT-authenticated
@@ -331,7 +331,7 @@ broker:
   #   targets: ["condor-token-service"]
   #   # No per-target options here: each target's aud and POSIX requirement
   #   # are declared on its service entry (aggregator.services' `audience`
-  #   # and `requires_posix`, issue #257), so every token property of a
+  #   # and `requires_posix`), so every token property of a
   #   # service lives in one place.
   # - type: condor-token
   #   alias: condor
@@ -345,8 +345,8 @@ broker:
   #   alias: krb5
   #   displayName: "CERN Kerberos ticket"
   #   enables: "Kerberos-authenticated access via <some-downstream-service>"
-  #   # No downstream aggregator.services consumer is defined (issue
-  #   # #274) -- leave targets empty until one is chosen.
+  #   # No downstream aggregator.services consumer is defined
+  #   # -- leave targets empty until one is chosen.
   #   targets: []
   #   # Base URL of the krb5-token-service deployment (the broker appends
   #   # /v1/mint). audience defaults to "krb5-token-service".
@@ -376,7 +376,7 @@ broker:
   #   valid: "192:00"
   #   audience: "voms-token-service"
 
-  # AF Broker Identity Token (issue #162) — the broker's own RS256 signing
+  # AF Broker Identity Token — the broker's own RS256 signing
   # key for the short-TTL identity-assertion JWTs it mints for AF-native
   # backends (identityProviders type: broker-issued above). Downstream
   # consumers — condor-token-service (maniaclab/condor-token-service,
@@ -501,7 +501,7 @@ broker:
         kvMount: "secret"
 
   # Durable registry backing the manual bearer-token bootstrap flow
-  # (POST/GET/DELETE /v1/tokens, issue #115/#116). "in-memory" is
+  # (POST/GET/DELETE /v1/tokens). "in-memory" is
   # single-replica and lost on restart; "vault" persists to the same
   # Vault/OpenBao instance as oauth21.tokenStore.vault above (one shared
   # connection — addr/authMount/authRole/kvMount are not repeated here),
@@ -511,7 +511,7 @@ broker:
     # Where the token registry is stored: "in-memory" or "vault".
     backend: "in-memory"  # or "vault"
 
-  # Persists the principal cache (issue #144 step 2b) -- last-known
+  # Persists the principal cache -- last-known
   # groups/uid/gid/unixname/email for identity-PAT-authenticated principals
   # -- so a broker restart during a Keycloak outage doesn't fail closed for
   # every PAT-authenticated caller the instant a replica comes back up.
@@ -790,7 +790,7 @@ aggregator:
   #                             # described; shown on its portal card as
   #                             # "About this service".
   # For x509/broker-issued (AF-native) services, two more fields carry the
-  # token contract (issue #257):
+  # token contract:
   #     audience: my-tool-mcp   # the exact `aud` the backend validates the AF
   #                             # Broker Identity Token against. Omit ⇒ equals
   #                             # `name`. Set it explicitly so you can rename
@@ -831,13 +831,12 @@ entitlements:
   # group_permissions to your own Keycloak group names, or every service
   # whose `required_permission` (services.yaml) isn't __none__ becomes
   # unreachable by everyone -- the broker refuses to start, naming the
-  # offending service and permission, rather than deploying silently broken
-  # (issue #125). See examples/example-values.yaml for a worked mapping and
+  # offending service and permission, rather than deploying silently broken.
+  # See examples/example-values.yaml for a worked mapping and
   # docs/auth.md's "Group-to-Permission Mapping Example" section for a
   # site that is not this one.
   # Which permission a service target requires is declared by
-  # `required_permission` in services.yaml (aggregator.services), not here --
-  # see issue #60.
+  # `required_permission` in services.yaml (aggregator.services), not here.
   group_permissions: {}
   # group_permissions:
   #   my-experiment-users: [read_data, read_metadata, submit_jobs]
@@ -890,7 +889,7 @@ portal:
       memory: 512Mi
 
   # OIDC config for the portal SPA's own OAuth public client (Authorization
-  # Code + PKCE against top-level `oidc.issuer`; see docs/auth.md and #42).
+  # Code + PKCE against top-level `oidc.issuer`; see docs/auth.md).
   # Delivered to the browser at runtime via /config.json
   # (configmap-portal-config.yaml) rather than baked into the image at build
   # time, so one built image works against any realm/client/institution.
@@ -906,7 +905,7 @@ portal:
     # doing browser-side Authorization Code + PKCE and cannot hold a secret;
     # broker.oidc.audience is not a client at all, it's the *resource-server
     # audience* the broker validates incoming tokens against; and
-    # broker.tokenMint.clientId (#142) names a *confidential* client because
+    # broker.tokenMint.clientId names a *confidential* client because
     # RFC 8693 token exchange is a privileged operation — only the broker
     # may perform it. Merging any pair of these would blur that boundary:
     # e.g. folding tokenMint into this public client would let any holder of
