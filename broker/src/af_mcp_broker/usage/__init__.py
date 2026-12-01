@@ -25,6 +25,7 @@ from af_mcp_broker.usage.postgres import PostgresUsageStore
 from af_mcp_broker.usage.store import (
     InMemoryUsageStore,
     SubjectActivity,
+    UsageActivityCounts,
     UsageAggregate,
     UsageStore,
 )
@@ -39,6 +40,7 @@ __all__ = [
     "OtelUsageEventEmitter",
     "PostgresUsageStore",
     "SubjectActivity",
+    "UsageActivityCounts",
     "UsageAggregate",
     "UsageBatcher",
     "UsageStore",

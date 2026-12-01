@@ -71,6 +71,19 @@ class SubjectActivity:
     last_seen: datetime
 
 
+@dataclass(frozen=True)
+class UsageActivityCounts:
+    """Platform-wide activity over a trailing window, with no per-subject data.
+
+    ``active_subjects`` is the number of distinct subjects with at least one
+    recorded call; ``calls_by_service`` is the recorded calls (success and
+    error) per service. Services with no calls in the window are absent.
+    """
+
+    active_subjects: int
+    calls_by_service: dict[str, int]
+
+
 class UsageStore(abc.ABC):
     """Where per-user usage aggregates live.
 
@@ -113,6 +126,14 @@ class UsageStore(abc.ABC):
         Backs the admin user search, whose population is the people the
         platform has seen. One row per subject however many calls it made,
         so the result is bounded by the number of distinct users.
+        """
+
+    @abc.abstractmethod
+    async def count_activity(self, days: int) -> UsageActivityCounts:
+        """Return the distinct active subjects and calls per service over the trailing *days*-day window.
+
+        Backs the admin usage summary: aggregate counts only, so the answer
+        carries no subject and its size does not grow with the user count.
         """
 
 
@@ -236,3 +257,16 @@ class InMemoryUsageStore(UsageStore):
                 last_seen.items(), key=lambda item: item[1], reverse=True
             )
         ]
+
+    async def count_activity(self, days: int) -> UsageActivityCounts:
+        start = window_start(days)
+        subjects: set[str] = set()
+        calls: dict[str, int] = {}
+        for (sub, day, service, _m, _o), counters in self._counters.items():
+            if day < start:
+                continue
+            subjects.add(sub)
+            calls[service] = calls.get(service, 0) + counters.calls
+        return UsageActivityCounts(
+            active_subjects=len(subjects), calls_by_service=dict(sorted(calls.items()))
+        )

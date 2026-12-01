@@ -15,7 +15,7 @@ import asyncpg
 import pytest
 from usage_postgres_support import _record
 
-from af_mcp_broker.usage import PostgresUsageStore
+from af_mcp_broker.usage import PostgresUsageStore, UsageActivityCounts
 from af_mcp_broker.usage import postgres as usage_postgres
 
 if TYPE_CHECKING:
@@ -240,6 +240,45 @@ async def test_query_window_excludes_rolled_up_days_outside_it(
     assert sum(a.calls for a in await store.query("sub-abc", days=365)) == 5
 
 
+async def test_count_activity_unions_raw_and_rolled_up_rows(
+    store: PostgresUsageStore,
+) -> None:
+    """Old days live only in the rollup once pruned, so a count over a long
+    window must read both tables, and a subject in both counts once."""
+    await _seed_old_and_new(store)
+    await store.record(
+        _record(audit_id="condor-1", subject="other", mcp_service="condor")
+    )
+    before = await store.count_activity(days=365)
+
+    await store.rollup_and_prune(retention_days=90)
+
+    after = await store.count_activity(days=365)
+    assert after == before
+    assert after == UsageActivityCounts(
+        active_subjects=2, calls_by_service={"condor": 1, "rucio": 6}
+    )
+
+
+async def test_count_activity_window_excludes_rolled_up_days_outside_it(
+    store: PostgresUsageStore,
+) -> None:
+    await _seed_old_and_new(store)
+    await store.rollup_and_prune(retention_days=90)
+
+    assert await store.count_activity(days=30) == UsageActivityCounts(
+        active_subjects=1, calls_by_service={"rucio": 2}
+    )
+
+
+async def test_count_activity_of_an_empty_store_is_zero(
+    store: PostgresUsageStore,
+) -> None:
+    assert await store.count_activity(days=7) == UsageActivityCounts(
+        active_subjects=0, calls_by_service={}
+    )
+
+
 async def test_rollup_is_skipped_while_another_replica_holds_the_lock(
     store: PostgresUsageStore, postgres_dsn: str
 ) -> None:
@@ -313,8 +352,9 @@ async def test_background_job_is_off_without_retention(postgres_dsn: str) -> Non
     [
         (usage_postgres._RAW_QUERY, ("sub-abc", datetime.now(tz=UTC))),
         (usage_postgres._RAW_SUBJECT_ACTIVITY_QUERY, (datetime.now(tz=UTC),)),
+        (usage_postgres._RAW_SERVICE_CALLS_QUERY, (datetime.now(tz=UTC),)),
     ],
-    ids=["query", "list_subject_activity"],
+    ids=["query", "list_subject_activity", "count_activity_calls"],
 )
 async def test_raw_queries_can_use_the_ts_indexes(
     store: PostgresUsageStore, postgres_dsn: str, sql: str, args: tuple[Any, ...]
