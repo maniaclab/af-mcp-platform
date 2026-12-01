@@ -487,15 +487,23 @@ async def _issue_call_credential(
     principal: Principal,
     spec: ServiceSpec,
     settings: Settings,
+    alias: str | None,
 ) -> IssuedCredential:
-    """Mint *principal*'s credential for *spec*, turning a provider failure into the ``ToolError`` the caller sees."""
+    """Mint *principal*'s credential for *spec*, turning a provider failure into the ``ToolError`` the caller sees.
+
+    *alias* is the identity-provider alias servicing *spec*
+    (``target_to_alias.get(spec.name)``); an unlock error links to that
+    provider's card on the portal's Identities page via ``_identity_link_url``.
+    """
     try:
         return await provider.issue(principal, spec.name)
     except NeedsUnlockError as exc:
-        portal = settings.portal_url.rstrip("/")
+        # The person reading this opens the link in a browser, so it names the
+        # portal page where they unlock, not exc.unlock_endpoint: that is a
+        # POST-only /v1 path for API clients.
         raise ToolError(
             f"Credential unlock required. Visit the portal: "
-            f"{portal}{exc.unlock_endpoint}"
+            f"{_identity_link_url(settings, alias)}"
         ) from exc
     except CredentialError as exc:
         # Providers raise CredentialError (401 session expired, 404 no
@@ -515,7 +523,10 @@ async def _issue_call_credential(
 async def _bearer_call_client(ctx: Context, gate: _LinkGate) -> Client:
     """Call-time client for a bearer service: the caller's own minted credential as ``Authorization: Bearer``."""
     provider, principal = await gate.authorize(ctx)
-    cred = await _issue_call_credential(provider, principal, gate.spec, gate.settings)
+    alias = (gate.target_to_alias or {}).get(gate.spec.name)
+    cred = await _issue_call_credential(
+        provider, principal, gate.spec, gate.settings, alias
+    )
     call_headers, on_unauthorized = bearer_injection(provider, principal, cred)
     return build_client(
         gate.spec, headers=call_headers, on_unauthorized=on_unauthorized

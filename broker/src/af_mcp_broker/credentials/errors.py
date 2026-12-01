@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 class NeedsUnlockError(BrokerError):
     """Raised when a credential requires user interaction (e.g. passphrase entry) before it can be issued.
 
-    The caller should surface `unlock_endpoint` to the user so they know where to POST the passphrase.
+    `/v1` returns `unlock_endpoint` to API clients so they know where to POST the passphrase; the `/mcp` tool error links a person to the portal's Identities page instead, since a browser cannot open a POST-only path.
     """
 
     def __init__(

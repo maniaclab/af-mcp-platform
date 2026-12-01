@@ -608,7 +608,44 @@ async def test_client_factory_bearer_needs_unlock_raises_friendly_error(
 
     with pytest.raises(ToolError, match="portal") as excinfo:
         await _make_client_factory(spec, registry, settings, _OPEN_POLICY)()
-    assert "/v1/x509/proxy" in str(excinfo.value)
+    # unlock_endpoint is a POST-only /v1 path a browser cannot open (#551);
+    # the person reading the error is sent to the Identities page instead.
+    portal = settings.portal_url.rstrip("/")
+    assert str(excinfo.value) == (
+        f"Credential unlock required. Visit the portal: {portal}/identities"
+    )
+
+
+async def test_client_factory_bearer_needs_unlock_names_portal_deep_link(
+    settings: Any, make_principal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With an alias known, the unlock error deep-links to that provider's
+    Identities card, the same URL the not-linked error and af_link_identity
+    give, and never to the /v1 unlock_endpoint (#551)."""
+    _patch_context(monkeypatch, make_principal())
+    spec = _spec(auth_type="bearer")
+    provider = _FakeProvider(
+        needs_unlock=NeedsUnlockError(
+            spec.name, "no cached proxy", unlock_endpoint="/v1/x509/proxy"
+        )
+    )
+    registry = CredentialRegistry()
+    registry.register(spec.name, provider)
+
+    with pytest.raises(ToolError) as excinfo:
+        await _make_client_factory(
+            spec,
+            registry,
+            settings,
+            _OPEN_POLICY,
+            target_to_alias={spec.name: "x509"},
+        )()
+
+    portal = settings.portal_url.rstrip("/")
+    assert str(excinfo.value) == (
+        "Credential unlock required. Visit the portal: "
+        f"{portal}/identities#identity-card-x509"
+    )
 
 
 async def test_client_factory_bearer_provider_credential_error_surfaces_detail(
