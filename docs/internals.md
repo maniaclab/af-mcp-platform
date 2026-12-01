@@ -330,5 +330,89 @@ than re-implementing this transport.
 Neither consumer's Vault entries are pruned by the running broker process
 itself. `VaultTokenStore` leans on Vault's own credential lifetime; the token
 registry needs an external janitor instead, since a revoked or expired token
-record otherwise persists forever — see "Programmatic client bootstrap" §4
-in `docs/auth.md` for `token_sweep.py` and the `tokenSweep` CronJob.
+record otherwise persists forever — see [Deletion and sweep](#deletion-and-sweep)
+below for `token_sweep.py` and the `tokenSweep` CronJob.
+
+## Personal access tokens
+
+How the broker mints, stores and revokes PATs. The endpoints and fields a
+user sees are in [Connecting a Client](connecting-a-client.md#token-endpoints).
+
+### Minting and storage
+
+`POST /v1/tokens` generates a 256-bit random secret and a non-secret
+`lookup_id`, formatted `mcp_pat_<lookup_id>_<secret>` (`pat.mint_pat`). No
+identity-provider round trip is involved in minting — the broker is the sole
+issuer. Only the SHA-256 hash of the secret is ever persisted
+(`pat.hash_secret`; see that module for why plain SHA-256 is correct for a
+256-bit random secret, unlike a slow KDF meant for low-entropy human
+passwords); the plain token value is shown exactly once, in the mint
+response — the portal never displays it again, and the broker never persists
+it. The registry stores only metadata (`lookup_id`, `secret_hash`, the owning
+principal id, an optional user-supplied name or a server-generated
+`mcp-YYYYMMDD-<lookup_id prefix>` default, an optional free-text note,
+created/expiry/last-used times, revocation state) — never anything the token
+could be reconstructed from, and never any groups/permissions. `name` is a
+unique-per-principal identifier, not free text: minting a second token whose
+name matches an existing *live* one for the same principal
+(case-insensitive) is rejected with 409. Live means neither revoked nor
+expired (or never-expiring) — a name freed up by revocation or natural expiry
+can be reused, since the dead token can no longer be mistaken for the new
+one. `note`, unlike `name`, is purely self-descriptive free text that the
+broker never inspects or acts on. Never-expiring is an explicit opt-in
+(`never_expires: true` in the mint request), logged loudly
+(`tokens.pat_minted_without_expiry`) and never the default.
+
+### Registry durability and revocation
+
+The registry is durable and HA-safe: it's backed by the same Vault/OpenBao
+KV-v2 pattern `credentials/vault.py`'s `VaultTokenStore` uses (one entry per
+principal, CAS writes), selected via `TOKEN_REGISTRY_BACKEND=vault` the same
+way `TOKEN_STORE_BACKEND` selects the oauth21 token store — so a PAT minted on
+one broker replica can be listed and revoked from another, and survives a pod
+restart. Revocation (`DELETE /v1/tokens/{lookup_id}`) sets `revoked_at` on
+the PAT's record with a single CAS write, and that field is what `/mcp`
+enforces: validation reads the record from Vault on every request, so a
+revoked PAT is rejected with 401 on its next request, on every replica, with
+no cache window. Identity-provider JWTs are validated by signature and claims
+alone; the registry is never read for them.
+
+### Deletion and sweep
+
+An admin can revoke but not delete another user's token; deletion is
+owner-only. A never-expiring PAT (`expires_at` unset) is never touched by the
+sweep (`token_sweep.py`, the `tokenSweep.*` chart values) — there is no
+natural expiry to sweep against; once revoked, its row stays until its owner
+deletes it.
+
+### The portal's token page
+
+The portal's mint dialog (`TokensPage.vue`) offers permission PATs as an
+opt-in "Restrict permissions" checkbox that, when checked, lists the caller's
+*current* permissions (`GET /v1/permissions`) as choices — never a static or
+cached list, since a stale choice list would misrepresent what the resulting
+grant could possibly enforce. The token list shows each row's scope via
+`tokenDisplay.ts`'s `permissionGrantLabel()`: "Full account access" for an
+identity PAT, or the comma-joined permission names for a permission PAT.
+
+## The `/v1/rate-limits` route
+
+`tools` in each rule is matched with `RateLimitRule.matches`, the matcher the
+limiter counts calls with. The response is separate from
+`GET /v1/entitlements`, which is static policy identical for every caller;
+this response reads live per-caller counters. The counters are read with
+`SharedState.get_window` under the same `tool_rate_limit_key` the limiter
+writes, for the authenticated subject only. `tools` needs every service's
+tool list, so with at least one rule the route lists each registered service
+the way `GET /v1/catalog/{service}/tools` does (same credentials, same
+per-service cache); with no rules it contacts no backend. Services are listed
+concurrently on every request: a cached listing costs no backend call, while
+a cold cache or a failed listing (failures are not cached) costs one, bounded
+by `mcp_list_timeout_seconds`. A listing that raised is logged as
+`rate_limits.service_tools_failed`.
+
+If the shared state store is unreachable (or none is installed), the route
+logs `rate_limits.shared_state_unavailable` and returns the rules with
+`usage_available` false. The limits themselves still apply: enforcement
+falls back to per-replica counting, so the visible count is deliberately not
+that partial one.
