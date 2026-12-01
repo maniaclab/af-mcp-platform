@@ -38,7 +38,7 @@ the gateway against the aggregator and credential code.
 gateway-specific but read as universal, or the reverse; a stated MCP
 specification behavior that differs from the named revision; the identity and
 trust contract for backends scattered across several documents; examples that
-depend on UChicago infrastructure; the checklist and the skill disagreeing.
+depend on the reference deployment's infrastructure; the checklist and the skill disagreeing.
 
 **Your lens (what you scrutinize hardest).** Whether each design rule is
 precise, justified, and checkable, and whether the backend trust contract is

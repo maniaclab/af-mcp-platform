@@ -114,8 +114,7 @@ never a document's own earlier text. Specific checks:
   documented upstream tool invocation.
 - Version literals match a release tag (`git tag`) or `Chart.yaml`.
 - Every link resolves, including `#anchor` links into other documents.
-- Claims about the live reference deployment (`mcp.af.uchicago.edu`) are checked
-  against it with the `atlas-af` gateway tools (`af_whoami`,
+- Claims about the live reference deployment are checked against it with the `atlas-af` gateway tools (`af_whoami`,
   `af_list_mcp_servers`, `af_search_tools`) when the session has them, and are
   otherwise marked as unverified in the run report.
 - The documents carry no figures about adoption, users, or call volume (see
@@ -153,11 +152,14 @@ suggested cross-document move, and every claim left unverified.
 
 ## Extra guidelines
 
-- The platform is facility-generic; UChicago's ATLAS Analysis Facility is the
-  reference deployment. Hostnames, group names, and values from that deployment
-  appear as examples labeled as such, or as `example.org` placeholders, never
-  as universal facts. `docs/overview.md` is the exception: it is about the work
-  done at UChicago and names it directly.
+- The platform is facility-generic; one facility runs the reference
+  deployment (`CLAUDE.md` names it). Hostnames, group names, and values from
+  that deployment appear as examples labeled as such, or as `example.org`
+  placeholders, never as universal facts. The facility's name may appear only
+  in provenance phrases that
+  `broker/tests/integration/test_no_private_references.py` allowlists;
+  `docs/overview.md`, which is about the work done there, names it directly,
+  and the run that creates it adds each such phrase to that allowlist.
 - Never put a real token, passphrase, keytab, or proxy in an example, even an
   expired one; use an obvious placeholder.
 - Reclassification — changing a section's declared quadrant while keeping its

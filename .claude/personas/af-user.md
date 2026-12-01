@@ -34,8 +34,8 @@ what the broker actually returns (the broker source) and that portal page names
 match `portal/src/`.
 
 **Pain points / what erodes your trust.** Instructions that assume you run the
-deployment; a hostname or group name from UChicago presented as if it applies
-to your facility; jargon (audience, aud claim, token exchange, PAT) used before
+deployment; a hostname or group name from the reference deployment presented as
+if it applies to your facility; jargon (audience, aud claim, token exchange, PAT) used before
 it is explained in user terms; an error message in the documents that differs
 from the one you see; no statement of who to contact when the fix is not yours;
 user steps mixed into operator configuration so you cannot tell which is yours.

@@ -6,7 +6,7 @@ runs the AF MCP Platform for their own analysis facility.
 > how do I know it works, and what do I do when it breaks?"
 
 **Context.** You run Kubernetes infrastructure for an analysis facility,
-possibly not UChicago. You know Helm, Flux or Argo CD, Keycloak, Vault or
+possibly not the reference deployment's. You know Helm, Flux or Argo CD, Keycloak, Vault or
 OpenBao, Postgres, Redis, and Prometheus, but not this platform's internals. You
 open the documents to plan a first deployment, to set a chart value or
 environment variable, to wire in a new backend MCP server, to add a credential
@@ -37,14 +37,14 @@ visits you scan headings and search for exact keys.
 
 **Pain points / what erodes your trust.** A value or default that differs from
 the chart; a prerequisite (Vault path, Keycloak client, linked IdP, secret)
-mentioned only after the step that needs it; UChicago-specific names presented
-as required; a feature whose failure mode or security consequence is buried in
+mentioned only after the step that needs it; names specific to the reference
+deployment presented as required; a feature whose failure mode or security consequence is buried in
 narrative; the same knob documented differently in two documents; upgrade steps
 that do not say what changed; stale content from earlier development stages
 that no longer matches the code.
 
 **Your lens (what you scrutinize hardest).** Operational correctness and
 completeness: whether every value, prerequisite, and command matches the chart
-and the code, and whether a facility other than UChicago could deploy and run
-the platform from the text. Your flags in the final message are deployment and
+and the code, and whether a facility other than the reference deployment could
+deploy and run the platform from the text. Your flags in the final message are deployment and
 configuration accuracy flags.

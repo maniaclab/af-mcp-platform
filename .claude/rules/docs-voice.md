@@ -45,8 +45,8 @@ prose, not to code, manifests, or commit messages.
 - Prose hard-wrapped at about 80 columns, matching the existing documents; no
   formatter enforces it, so a run does not rewrap text it does not change.
 - Fenced code blocks name a language (`text` for diagrams and plain output).
-- Placeholder hostnames use `example.org`; values from the UChicago reference
-  deployment are labeled as such.
+- Placeholder hostnames use `example.org`; values from the reference deployment
+  are labeled as such.
 - Section headings carry their Diátaxis marker per
   `.claude/rules/diataxis-declaration.md`; container headings and document front
   matter carry none.
