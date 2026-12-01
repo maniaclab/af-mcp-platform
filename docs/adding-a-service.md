@@ -708,7 +708,7 @@ user links their CERN account, Keycloak stores the resulting token, and the
 broker retrieves it via `GET /realms/<realm>/broker/atlas-oidc/token`). Rucio
 sites don't use that path or its prerequisites — no "Store Tokens" IdP
 config, no `read-token` client role (see
-[auth.md's `read-token` role section](auth.md#required-keycloak-role-brokers-read-token))
+[auth.md's `read-token` role section](deployment-runbook.md#required-keycloak-role-brokers-read-token))
 — because there is no Keycloak IdP in the loop for them.
 
 
@@ -781,7 +781,7 @@ reuse it (see [adding-a-service.md's Step
 2](adding-a-service.md#step-2-pick-or-reuse-a-permission-for-the-service)),
 no new `policy.yaml` entry needed as long as the groups you want to grant
 Rucio access already map to `read_data` (see
-[auth.md's Group-to-Permission Mapping Example](auth.md#group-to-permission-mapping-example)).
+[auth.md's Group-to-Permission Mapping Example](deployment-runbook.md#group-to-permission-mapping-example)).
 
 #### Why `broker.publicOrigin` must be the portal's origin
 

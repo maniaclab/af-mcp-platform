@@ -406,7 +406,7 @@ Two axes define the provider matrix:
 
 | | **Short-lived mint** | **Stored brokered token** |
 |---|---|---|
-| **IAM-based** | Keycloak token exchange (AF-internal only) | `GET /realms/<realm>/broker/<alias>/token` → ATLAS IAM token |
+| **IAM-based** | — | `GET /realms/<realm>/broker/<alias>/token` → ATLAS IAM token |
 | **x509/VOMS** | voms-token-service `POST /v1/mint` (passphrase supplied at link time), result stored in Vault | The Vault-stored proxy, renewed hands-free with the stored passphrase |
 
 The `CredentialCache` (in-process, async-safe) stores minted credentials keyed by

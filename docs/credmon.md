@@ -103,27 +103,8 @@ condor_token_create -identity af-mcp-storer@<UID_DOMAIN> -authz WRITE -lifetime 
   code 8), so `broker.credmon.userDomain` (`CREDMON_USER_DOMAIN`) must be the
   pool's `UID_DOMAIN`.
 
-### Vault paths + policy
-
-The sync loop keeps its cross-replica lease and last-run status at
-`{VAULT_KV_MOUNT}/data/{VAULT_KV_ROOT}/credmon/{lease,status}`, written
-check-and-set. Users are enumerated
-by a KV LIST of each identity store's prefix as a *bare* path. On top of the
-stores' own grants, the broker's Vault policy needs:
-
-```hcl
-path "secret/data/mcp/credmon/*" {
-  capabilities = ["create", "read", "update"]
-}
-# one per enumerated store prefix (x509, krb5, servicex)
-path "secret/metadata/mcp/krb5" {
-  capabilities = ["list"]
-}
-```
-
-Missing either shows up as `VaultError ... status=403 ... permission denied`
-in `credmon_sync.tick_failed` (lease/status) or in a failed cycle's error
-(enumeration), and `GET /v1/admin/credmon` cannot read the status record.
+The Vault paths and policy grants the credmon sync needs are in
+[Deployment Runbook: Credmon paths + policy](deployment-runbook.md#credmon-paths-policy).
 
 ## Access point prerequisites
 
