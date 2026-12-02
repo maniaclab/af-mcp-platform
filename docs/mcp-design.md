@@ -1111,7 +1111,7 @@ Distributed tracing is never a deployment requirement for a backend.
   the request carried a `traceparent`. With the variable unset, nothing is
   exported and nothing fails.
 - **Spec.** Platform-specific. Trace context in `_meta` follows SEP-414 (see
-  [Observability](observability.md), "Users: joining your own traces").
+  [Connecting a Client: Join your own traces](connecting-a-client.md#join-your-own-traces)).
 - **In this repo.** `configure_tracing` and `ToolCallMiddleware` in the
   reference server. The broker's own spans and the join to audit lines are in
   [Architecture](architecture.md#distributed-tracing-opentelemetry).
