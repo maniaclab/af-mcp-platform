@@ -532,7 +532,6 @@ Create each Secret in the release namespace before installing. The names are you
 | `broker.oauth21.existingStateKeySecret` | `broker-state-key` | an `oauth21-direct` identity provider or the bootstrap client |
 | `broker.identityToken.existingSigningKeySecret` | `signing-key.pem` | any `broker-issued`, `condor-token`, `krb5-token`, `servicex-token` or `x509` provider |
 | `broker.identityToken.existingAdditionalPublicKeysSecret` | any `*.pem` | key rotation overlap |
-| `broker.existingServiceTokenSecret` | `af-service-token` | a service uses the shared service token |
 | `broker.usage.postgres.existingSecret.name` | `uri` (configurable) | Postgres usage store |
 | `broker.sharedState.existingSecret.name` | `url` (configurable) | shared state |
 | `broker.credmon.existingHtcondorApiTokenSecret` | `token` | credmon enabled |
@@ -997,6 +996,7 @@ Values the schema now rejects, and what replaces them:
 | `broker.oauth21.providers` | `oauth21-direct` entries in `broker.identityProviders` (same fields, still camelCase) |
 | `broker.cimd.idpAliases` | nothing; derived from the `oauth21-direct` entries |
 | `broker.identitiesLinkClientId` | nothing; the portal links `keycloak-brokered` providers with its own client |
+| `broker.existingServiceTokenSecret` | nothing; the broker never read it. Delete the Secret it named. |
 
 ### 📋 Renamed log and audit fields
 
