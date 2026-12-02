@@ -29,11 +29,11 @@ mechanism — see that section for the general native-backend pattern.
 - **[condor-token-service](https://github.com/maniaclab/condor-token-service)**
   — mints HTCondor IDTOKENs for users who complete the broker's OIDC login,
   via the `condor-token` identity-provider type (see
-  [Authentication](identity-providers.md#condortokenprovider-htcondor-idtokens-issue-169)).
+  [Identity Providers](identity-providers.md#condor-token-htcondor-idtokens)).
 - **[krb5-token-service](https://github.com/maniaclab/krb5-token-service)**
   mints CERN Kerberos tickets (ccaches) for CERN-authenticated identities
   via the `krb5-token` identity-provider type (see
-  [Authentication](identity-providers.md#krbtokenprovider-cern-kerberos-tickets-issue-274)).
+  [Identity Providers](identity-providers.md#krb5-token-kerberos-tickets)).
 - **[voms-token-service](https://github.com/maniaclab/voms-token-service)** —
   mints x509/VOMS proxies for users who complete the broker's OIDC login,
   via an `x509` identity-provider entry with `serviceUrl` set (see
@@ -42,7 +42,7 @@ mechanism — see that section for the general native-backend pattern.
   library an x509-backed MCP server (like ami-mcp) uses to redeem a proxy
   from the broker at call time via `POST /v1/credentials/x509/redeem`,
   without the proxy PEM ever transiting the aggregator (see
-  [Authentication](identity-providers.md#identity-provider-types)).
+  [Identity Providers](identity-providers.md#identity-provider-types)).
 
 ## Backend MCP servers
 

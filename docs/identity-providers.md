@@ -1,389 +1,341 @@
 # Identity Providers
 
-This page is the operator reference for `broker.identityProviders`: the identity-provider types, how to add one, what each needs at boot, and how long the credentials they broker live.
+This page is for operators configuring `broker.identityProviders`. Each entry
+in that list is one source of per-user backend credentials. The page gives
+each of the seven provider types its own section, with its fields, what it
+needs at boot, how users link it, and how its credential is refreshed. For the
+model behind them, read [Authentication](auth.md#how-credentials-reach-backends);
+for what a backend receives, read
+[MCP Design Guide](mcp-design.md#what-a-backend-receives-and-may-trust).
+Users who arrived here from an error message will find it explained in
+[Connecting a Client](connecting-a-client.md#errors-youll-see).
 
-## Adding a new Identity Provider
+## 🔧 Adding a new Identity Provider
 
-If your new service needs its own credential-linking flow (rather than
-reusing one already configured), add an entry to `broker.identityProviders`
-in your HelmRelease values. Each entry's `alias` doubles as the id shown on
-the portal's Identities page — no separate mapping to keep in sync.
+For operators connecting a backend whose credential no existing entry
+supplies.
 
-- **`type: oauth21-direct`** — use this when the service is itself an OAuth
-  2.1 authorization server (e.g. JupyterHub). No Keycloak IdP configuration
-  is needed at all; the broker is a direct OAuth 2.1 client via its own
-  CIMD document (`GET /.well-known/cimd`). Also requires
-  `broker.publicOrigin` to be set to the portal's origin (see below) — the
-  broker refuses to start otherwise.
+1. Pick a type: [Choosing a provider type](#choosing-a-provider-type).
+2. Complete that type's prerequisites, listed under **Boot** in its section
+   below. A missing prerequisite stops the broker at startup, with a log line
+   that names it.
+3. Add the entry to `broker.identityProviders` in the release's values, using
+   the example in the type's section. Put the names of the
+   `aggregator.services` entries that use the credential in `targets`.
+4. Redeploy.
+5. Sign in to the portal and open the Identities page. The entry is listed
+   under its `displayName`; `GET /v1/identities` returns it with `id` equal to
+   its `alias`.
 
-  ```yaml
-  broker:
-    publicOrigin: "https://mcp-portal.example.org"
-    identityProviders:
-      - type: oauth21-direct
-        alias: my-service-oauth
-        targets: ["my-new-service"]
-        authorizationEndpoint: "https://my-new-service.example/authorize"
-        tokenEndpoint: "https://my-new-service.example/token"
-        issuer: "https://my-new-service.example"
-        displayName: "My New Service"
-        enables: "Access to my-new-service on your behalf"
-  ```
+## 📖 Choosing a provider type
 
-  `broker.publicOrigin` is the canonical origin (scheme + host, no trailing
-  slash) every OAuth 2.1 URL the broker constructs itself is built from: the
-  `redirect_uri` it sends to the service's authorization server, and every
-  `redirect_uris` entry in the CIMD document above. Register the service's
-  authorization server client with exactly
-  `<publicOrigin>/v1/oauth/callback/<alias>` as its redirect_uri whitelist
-  entry (or point it at the CIMD document, which advertises the same URL).
+For operators deciding which type a backend needs. All seven start from a
+caller the broker has already identified through Keycloak. They differ in what
+the backend trusts:
 
-  If the authorization server only accepts pre-registered clients (e.g.
-  JupyterHub), see
-  [Confidential oauth21-direct clients](#confidential-oauth21-direct-clients)
-  below.
+- **An upstream identity provider:** `keycloak-brokered`. Tokens from
+  Keycloak's own token exchange are accepted only by facility-internal
+  services. An external experiment service therefore gets the upstream token
+  Keycloak stored when the user linked the account. The reference deployment
+  uses this for its Virtual Organization's Identity and Access Management (IAM)
+  tokens (alias `atlas-oidc`).
+- **Its own OAuth 2.1 authorization server:** `oauth21-direct`. The broker is
+  the OAuth client. The reference deployment uses this for JupyterHub.
+- **A grid proxy:** `x509`, a Virtual Organization Membership Service (VOMS)
+  proxy. Only the user's Globus passphrase can create one.
+- **The broker itself:** `broker-issued`, for facility services that accept the
+  broker's signed statement of who the caller is.
+- **A credential that a facility token service mints from the broker's
+  statement:** `condor-token` (HTCondor; no user step), `krb5-token` (Kerberos;
+  the user gives a password or keytab once) and `servicex-token` (ServiceX; the
+  user pastes a refresh token once).
 
-- **`type: keycloak-brokered`** — use this when the service is (or can be
-  registered as) an OIDC identity provider. This *does* require configuring
-  the service as an Identity Provider in Keycloak (Settings → Identity
-  Providers), with "Store Tokens" and "Stored Tokens Readable" both on, plus
-  the `read-token` client role from Keycloak's `broker` client granted to
-  callers (see `docs/auth.md`).
+A Rucio backend uses `keycloak-brokered` or `x509`, depending on how Rucio is
+deployed for the experiment
+([Worked example: a rucio-mcp service](adding-a-service.md#worked-example-a-rucio-mcp-service)).
 
-  ```yaml
-  broker:
-    identityProviders:
-      - type: keycloak-brokered
-        alias: my-service-oidc
-        targets: ["my-new-service"]
-        displayName: "My New Service"
-        enables: "Access to my-new-service on your behalf"
-  ```
+## 📋 Identity provider types
 
-- **`type: x509`** — use this when the service's real credential is a VOMS
-  proxy (e.g. ami-mcp). Unlike the two types above, delivery is
-  **service-side redemption, not header injection**: the aggregator injects
-  only an AF Broker Identity Token, and the service redeems the caller's
-  proxy itself via `POST /v1/credentials/x509/redeem` (issue maniaclab/af-mcp-platform#112's wire
-  format — proxy PEM material never transits the aggregator). The service
-  must also be marked `auth_type: x509` in the aggregator service list
-  (Step 1); the broker refuses to start when the entry's `targets` and the
-  `auth_type: x509` services drift in either direction — including when a
-  service has no explicit entry at all, since there is no synthesized
-  fallback. The entry's `serviceUrl` (the voms-token-service base URL) is
-  required, as are the broker signing key
-  (`broker.identityToken.existingSigningKeySecret`) and the shared Vault
-  connection (`broker.oauth21.tokenStore.vault`) — see
-  [Worked example: an x509 backend](adding-a-service.md#worked-example-an-x509-backend-ami-mcp).
+The chart value `broker.identityProviders` becomes the broker's
+`IDENTITY_PROVIDERS` environment variable, a JSON array in which the chart's
+camelCase keys become snake_case (`serviceUrl` → `service_url`). `type`
+selects one of the seven types. An empty list is valid.
+`GET /v1/identities` lists entries in configured order.
 
-  ```yaml
-  broker:
-    identityProviders:
-      - type: x509
-        alias: x509
-        targets: ["my-x509-service"]
-        serviceUrl: "http://voms-token-service.voms-token.svc.cluster.local:8080"
-        voms: "atlas"       # required: the experiment's VOMS attribute set
-        valid: "192:00"     # optional, default "192:00"
-        displayName: "Grid certificate (x509)"
-        enables: "VOMS proxy minting for x509-authenticated services"
-  ```
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `type` | required | The provider type |
+| `alias` | required | The entry's id, also `id` on `GET /v1/identities` |
+| `targets` | `[]` | Names of the `aggregator.services` entries that use the credential |
+| `displayName` | `""` | Label on the portal's Identities page |
+| `enables` | `""` | One line saying what linking enables |
 
-See `docs/identity-providers.md#identity-provider-types` for how the types differ.
+| Type | User step | `link_mechanism` | Broker unlinks | Delivered to the backend as |
+| --- | --- | --- | --- | --- |
+| `keycloak-brokered` | Link the upstream account in Keycloak | `redirect` | No (501) | The stored upstream token, as a bearer token |
+| `oauth21-direct` | Authorize at the backend | `redirect` | Yes | The backend's own OAuth token, as a bearer token |
+| `x509` | Enter the Globus passphrase | `passphrase` | No (501) | A broker identity token; the backend redeems the proxy with it |
+| `broker-issued` | None | `none` | No (501) | A broker identity token, as a bearer token |
+| `condor-token` | None | `none` | No (501) | An HTCondor IDTOKEN, as a bearer token |
+| `krb5-token` | Password or keytab | `credential` | Yes | A broker identity token; the backend redeems the ticket with it |
+| `servicex-token` | Paste a refresh token | `servicex-token` | Yes | A broker identity token; the backend redeems the access token with it |
 
-### Confidential oauth21-direct clients
+"Broker unlinks" refers to `DELETE /v1/identities/link/{alias}`. The 501
+answer tells the user to remove a brokered account in the Keycloak account
+console. What each requires at boot is in [Boot-time checks](#boot-time-checks).
 
-Some authorization servers cannot identify the broker by its CIMD URL
-because they only accept clients registered ahead of time, often as
-confidential clients. JupyterHub is one: every OAuth client is a hub
-service with a fixed `oauth_client_id`, and its token endpoint requires a
-`client_secret`. For these, give the entry its own `clientId` and, if the
-client is confidential, an `existingClientSecretSecret`:
+## Provider types
+
+One section per type, with the how-to for the types that need one.
+
+### 📋 `keycloak-brokered`: Keycloak's stored upstream token
 
 ```yaml
 broker:
-  publicOrigin: "https://mcp.example.org"
+  identityProviders:
+    - type: keycloak-brokered
+      alias: examplevo-oidc        # the identity provider alias in Keycloak
+      targets: ["my-service"]
+      displayName: "ExampleVO IAM"
+      enables: "Access to my-service on your behalf"
+```
+
+- **Fields:** the common ones only. `alias` must equal the identity provider's
+  alias in the Keycloak realm.
+- **Boot:** Keycloak is required
+  ([Deployment Runbook](deployment-runbook.md#keycloak-is-required)). In
+  Keycloak, turn on **Store Tokens** and **Stored Tokens Readable** for the
+  identity provider and grant users the `broker` client's `read-token` role
+  ([Deployment Runbook](deployment-runbook.md#required-keycloak-role-brokers-read-token)).
+- **Link:** the portal starts Keycloak's account-linking action
+  (`kc_action=LINK_IDP`). `link_url` is null.
+- **Credential:** `GET {issuer}/broker/{alias}/token`, called with the user's
+  own access token, returns the stored upstream token. The broker sends it to
+  the backend as a bearer token.
+- **Unlink:** 501, pointing the user at the Keycloak account console.
+
+### 📋 `oauth21-direct`: the broker as an OAuth 2.1 client
+
+```yaml
+broker:
+  publicOrigin: "https://mcp-portal.example.org"
+  oauth21:
+    existingStateKeySecret: "af-mcp-broker-state-key"
   identityProviders:
     - type: oauth21-direct
-      alias: jupyterhub
-      targets: ["jupyterhub_service"]
-      authorizationEndpoint: "https://jupyterhub.example.org/hub/api/oauth2/authorize"
-      tokenEndpoint: "https://jupyterhub.example.org/hub/api/oauth2/token"
-      issuer: "https://jupyterhub.example.org"
-      # JupyterHub scopes are space-separated in the OAuth `scope` param.
-      scope: "servers!user access:servers!user read:users:name!user"
-      clientId: "service-af-mcp-platform"
-      existingClientSecretSecret: "af-mcp-platform-jupyterhub-client"
-      displayName: "JupyterHub"
-      enables: "Launching and driving your JupyterHub servers via af-jupyterhub-mcp"
+      alias: my-service-oauth
+      targets: ["my-oauth-service"]
+      authorizationEndpoint: "https://my-oauth-service.example.org/authorize"
+      tokenEndpoint: "https://my-oauth-service.example.org/token"
+      issuer: "https://my-oauth-service.example.org"
+      displayName: "My OAuth service"
+      enables: "Access to my-oauth-service on your behalf"
 ```
 
-- **`clientId`**: the id the AS registered the broker under. If you leave
-  it out, the broker uses its CIMD URL. If every oauth21-direct entry has
-  its own `clientId`, the CIMD id is never used. Entries with their own
-  `clientId` are also left out of the CIMD document's `redirect_uris`.
-- **`revocationEndpoint`** (optional): the service's RFC 7009 token
-  revocation URL. When set, unlinking also revokes the token upstream; when
-  unset, unlinking deletes only the broker's stored copy.
-- **`existingClientSecretSecret`**: the name of a pre-existing Secret
-  (create it with a SealedSecret; the chart does not create it) whose
-  `client-secret` key holds the client secret. Setting it makes the entry
-  confidential. The chart passes the secret to the broker as the env var
-  `OAUTH21_CLIENT_SECRET_<ALIAS>`, never in `IDENTITY_PROVIDERS`.
-  `<ALIAS>` is the alias uppercased with each non-alphanumeric character
-  replaced by `_`, so `jupyterhub` becomes `OAUTH21_CLIENT_SECRET_JUPYTERHUB`.
-  The broker sends the secret with `client_secret_post` on the code
-  exchange, refresh and revocation calls. It refuses to start if a
-  confidential entry's secret is missing or empty, or if the entry has no
-  `clientId`.
-- **PKCE** is always sent. An AS that ignores it, as JupyterHub does,
-  still works.
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `authorizationEndpoint` | required | The backend's authorization endpoint |
+| `tokenEndpoint` | required | The backend's token endpoint |
+| `issuer` | required | The backend's issuer |
+| `scope` | `openid profile email` | Scope the broker requests |
+| `revocationEndpoint` | unset | RFC 7009 revocation endpoint; set, unlinking also revokes upstream |
+| `clientId` | unset | Client id the backend registered the broker under; unset, the broker's CIMD URL |
+| `existingClientSecretSecret` | unset | Makes the entry confidential (next section) |
 
-On the JupyterHub side, register the broker as a hub service whose
-`api_token` is the same value as the Secret above. JupyterHub uses a
-service's `api_token` as its OAuth client secret.
+- **Boot:** `broker.publicOrigin` (`BROKER_PUBLIC_ORIGIN`) and
+  `broker.oauth21.existingStateKeySecret` (`BROKER_STATE_KEY`; the Secret's
+  `broker-state-key` key holds a Fernet key that encrypts the linking flow's
+  `state`; see the
+  [Deployment Runbook](deployment-runbook.md#6-kubernetes-secrets)) are
+  required. An entry without `clientId` also needs `OAUTH21_CLIENT_ID`, the
+  broker's CIMD URL. Whenever an `oauth21-direct` entry exists, the chart sets
+  it to `https://<ingress.mcpHost>/.well-known/cimd`, so set
+  `ingress.mcpHost` even if every entry has a `clientId`. On failure the
+  broker logs `config.oauth21_invalid` and does not start.
+- **Public origin:** `broker.publicOrigin` is the origin of the portal host
+  (scheme and host, no trailing slash, for example
+  `https://mcp-portal.example.org`). The broker builds every OAuth callback URL
+  from it: the `redirect_uri` it sends to the backend and the `redirect_uris`
+  in its [CIMD](#client-id-metadata-document-cimd). It is a separate setting
+  from `portal.brokerOrigin`, the origin the portal sends `/v1` API requests
+  to, which may be the gateway host; at the reference deployment the two
+  differ.
+- **Register:** the backend must accept
+  `<publicOrigin>/v1/oauth/callback/<alias>` as a redirect URI, either
+  registered directly or read from the broker's
+  [CIMD](#client-id-metadata-document-cimd).
+- **Link:** `link_url` is `/v1/oauth/authorize/<alias>` on the host the
+  `GET /v1/identities` request arrived on. The broker always sends Proof Key
+  for Code Exchange (PKCE).
+- **Storage:** `broker.oauth21.tokenStore.backend`: `in-memory` (one replica,
+  lost on restart) or `vault`.
+- **Unlink:** deletes the stored token, after revoking it upstream when
+  `revocationEndpoint` is set.
+- **Refresh and rejection:** [Token Lifetime and Refresh](#token-lifetime-and-refresh)
+  and [Rejected `oauth21-direct` tokens](#rejected-oauth21-direct-tokens).
 
-```yaml
-jupyterhub:
-  hub:
-    services:
-      af-mcp-platform:
-        oauth_client_id: service-af-mcp-platform
-        oauth_redirect_uri: https://mcp.example.org/v1/oauth/callback/jupyterhub
-        oauth_no_confirm: true
-        oauth_client_allowed_scopes:
-          - servers!user
-          - access:servers!user
-          - read:users:name!user
-```
+### 🔧 Confidential oauth21-direct clients
 
-JupyterHub never issues refresh tokens, and its tokens last 14 days by
-default. The broker serves the linked token until 60 seconds before it
-expires. After that the user re-links from the portal's Identities page.
-JupyterHub has no revocation endpoint either, so unlinking deletes only
-the broker's stored copy, and the token stays valid at the hub until it
-expires. See [Token Lifetime and Refresh](#token-lifetime-and-refresh).
+For an `oauth21-direct` backend that accepts only clients registered in
+advance, so it cannot identify the broker by its CIMD URL. JupyterHub is one:
+every OAuth client is a hub service with a fixed `oauth_client_id`, and its
+token endpoint requires a client secret. The reference deployment links
+JupyterHub this way.
 
-## Identity provider types
+1. Create a Secret whose `client-secret` key holds the client secret, for
+   example as a SealedSecret. The chart does not create it.
+2. Set `clientId` and `existingClientSecretSecret`:
 
-The broker links a user's account to an external identity three ways,
-declared side by side in `Settings.identity_providers` (env
-`IDENTITY_PROVIDERS`, chart `broker.identityProviders`). All authenticate
-the principal via Keycloak first (the chain above) — they differ only in
-*how the backend credential is obtained, stored, and delivered* once that's
-done:
+    ```yaml
+    broker:
+      publicOrigin: "https://mcp-portal.example.org"
+      identityProviders:
+        - type: oauth21-direct
+          alias: jupyterhub
+          targets: ["jupyterhub_service"]
+          authorizationEndpoint: "https://jupyterhub.example.org/hub/api/oauth2/authorize"
+          tokenEndpoint: "https://jupyterhub.example.org/hub/api/oauth2/token"
+          issuer: "https://jupyterhub.example.org"
+          # JupyterHub scopes are space-separated in the OAuth `scope` parameter.
+          scope: "servers!user access:servers!user read:users:name!user"
+          clientId: "service-af-mcp-platform"
+          existingClientSecretSecret: "af-mcp-platform-jupyterhub-client"
+          displayName: "JupyterHub"
+          enables: "Launching and driving your JupyterHub servers"
+    ```
 
-| | `keycloak-brokered` | `oauth21-direct` | `x509` |
-|---|---|---|---|
-| Handled by | `OIDCProvider` | `OAuth21Provider` | `X509Provider` |
-| Backend credential source | Keycloak's stored-broker-token pattern — the user links via `kc_action=LINK_IDP`, Keycloak stores the resulting token internally | The broker itself is an OAuth 2.1 client to the backend's own authorization server (PKCE + CIMD `client_id`, see `docs/identity-providers.md#client-id-metadata-document-cimd`; or, for an AS with a static client registry such as JupyterHub, a per-provider `client_id`, optionally confidential with `client_secret_post` — see [Adding a Service](#confidential-oauth21-direct-clients)) | A VOMS proxy minted from the user's grid certificate — the user enters their Globus passphrase once at the portal; voms-token-service (the entry's required `service_url`) mints and Vault persists (hands-free renewal) |
-| Broker retrieves it via | `GET /realms/<realm>/broker/<alias>/token` | `TokenStore.get(sub, alias)`, refreshing on demand near expiry (a token with no refresh token is served until shortly before expiry, then needs a re-link — see [Token Lifetime and Refresh](#token-lifetime-and-refresh)) | `VaultX509Store.get_proxy(sub)`, re-minting hands-free with the stored passphrase when expired |
-| Credential persistence | Keycloak (broker holds no copy) | The broker's own `TokenStore` (in-memory or Vault-backed — see PR3) | Vault KV-v2 |
-| Delivery to the backend | `Authorization: Bearer` header injected by the aggregator | `Authorization: Bearer` header injected by the aggregator | **Backend-side redemption, not header injection**: the aggregator injects only an AF Broker Identity Token (`aud` = the backend), and the backend redeems the proxy PEM itself via `POST /v1/credentials/x509/redeem` — issue maniaclab/af-mcp-platform#112's "backend calls back" wire format, chosen so proxy material never transits the aggregator |
-| Requires backend to be | An OIDC-compatible IdP Keycloak can broker to | An OAuth 2.1 authorization server (no OIDC discovery needed) | An MCP server that verifies broker JWTs and redeems proxies (ami-mcp's `--auth broker`, via `af-credentials`), marked `auth_type: x509` in `services.yaml` |
-| Portal `link_url` | Always `null` — the portal re-runs its own client-side `startIdpLink()` flow | Full URL to the broker's own `/v1/oauth/authorize/{alias}` | Always `null` — `link_mechanism: "passphrase"`, an in-portal form POSTing the Globus passphrase to `/v1/x509/proxy` |
+3. In JupyterHub, register the broker as a service whose `api_token` equals
+   the Secret's value; JupyterHub uses `api_token` as the OAuth client secret:
 
-Use `keycloak-brokered` when the backend is (or can be registered as) an
-OIDC identity provider Keycloak already understands — this is the path for
-ATLAS IAM (`atlas-oidc`). Use `oauth21-direct` when the backend is an OAuth
-2.1 authorization server in its own right and cannot be made to look like an
-OIDC IdP to Keycloak — at the reference deployment, this is the path for
-JupyterHub. A Rucio backend uses `keycloak-brokered` or `x509`, depending on
-how Rucio is deployed for the experiment; see
-[Worked example: a rucio-mcp service](adding-a-service.md#worked-example-a-rucio-mcp-service).
-Use `x509` for backends whose real credential is a VOMS proxy (ami-mcp) —
-see [Worked example: an x509 backend](adding-a-service.md#worked-example-an-x509-backend-ami-mcp) for the deployed
-configuration.
+    ```yaml
+    jupyterhub:
+      hub:
+        services:
+          af-mcp-platform:
+            oauth_client_id: service-af-mcp-platform
+            oauth_redirect_uri: https://mcp-portal.example.org/v1/oauth/callback/jupyterhub
+            oauth_no_confirm: true
+            oauth_client_allowed_scopes:
+              - servers!user
+              - access:servers!user
+              - read:users:name!user
+    ```
 
-A fourth `identity_providers` type, `broker-issued`, is deliberately **not**
-in the table above: it links nothing, because there is no external identity
-to link. It is the native half of the two-class doctrine below.
+4. Redeploy both.
 
-An `x509` entry carries one extra coupling the other types don't: each of
-its targets must also be marked `auth_type: x509` in `services.yaml` — that
-flag is what drives the aggregator's identity-JWT injection branch and the
-redeem endpoint's audience gate. The broker refuses to start when the two
-drift in either direction (an x509 backend no entry targets, or an entry
-targeting a non-x509 backend) — **there is no synthesized fallback**: every
-`auth_type: x509` backend must be covered by an explicit entry, and every
-entry names its voms-token-service with a required `service_url`. Every
-x509 entry also requires the broker signing key and the Vault connection:
-boot fails naming the affected services when either is missing, the same
-fail-closed reasoning as the broker-issued/condor-token checks (see
-[Federated and facility-native backends](auth.md#federated-and-facility-native-backends)). Multiple x509 entries
-with different voms-token-service URLs/VOs are supported.
+The chart passes the secret as `OAUTH21_CLIENT_SECRET_<ALIAS>`: the alias
+uppercased, each non-alphanumeric character replaced by `_`, here
+`OAUTH21_CLIENT_SECRET_JUPYTERHUB`. It is never part of `IDENTITY_PROVIDERS`.
+The broker sends it with `client_secret_post` on the code exchange, refresh
+and revocation calls. The broker refuses to start when a confidential entry has
+no `clientId` or an empty secret, or when two confidential aliases map to the
+same variable. An entry with its own `clientId` is left out of the CIMD's
+`redirect_uris`.
 
-`GET /v1/identities` surfaces each entry like any other, with `linked`
-probed from `X509Provider.is_linked()` and `proxy_expires_at` from the
-Vault-stored proxy. Every entry also carries `link_mechanism`, which
-tells the portal how a linking flow starts: `"redirect"`
-(keycloak-brokered, oauth21-direct), `"passphrase"` (x509 — there is no URL
-to redirect to, so `link_url` stays null), or `"none"` (the AF-native types
-below, which have no linking step).
+JupyterHub issues no refresh tokens and has no revocation endpoint. Users
+re-link when the token expires, and unlinking deletes only the broker's copy;
+the token stays valid at the hub until it expires.
 
-## Client ID Metadata Document (CIMD)
-
-Some backends act as their own OAuth 2.1 authorization server rather than
-delegating entirely to Keycloak (rucio-mcp is the first). Instead of
-pre-registering the broker as a client via Dynamic Client Registration against
-every such backend, the broker publishes a public, unauthenticated
-`GET /.well-known/cimd` endpoint implementing
-[draft-ietf-oauth-client-id-metadata-document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/):
-a self-describing JSON document whose `client_id` is the URL of the document
-itself. A backend's authorization server fetches this URL directly to learn
-the broker's `redirect_uris` (one per `oauth21-direct` entry in
-`Settings.identity_providers`) and client metadata, with no per-backend
-registration step required.
-
-Every `redirect_uris` entry, and the `redirect_uri` the broker itself sends
-in the authorize/token-exchange calls, is built from
-`Settings.broker_public_origin` (chart `broker.publicOrigin`) — the
-canonical `<scheme>://<host>` the portal SPA is served from, with no
-trailing slash. Neither URL is derived from the incoming request: the same
-broker deployment is reachable through more than one ingress host, and the
-linking flow's nonce cookie is host-only, so a request-relative callback
-would land on whichever host a given request happened to arrive through and
-drop the cookie on the callback leg. `broker_public_origin` is required
-(the broker refuses to start otherwise) whenever `identity_providers`
-contains an `oauth21-direct` entry.
-
-## Identity providers are a single, unified list
-
-`Settings.identity_providers` (env `IDENTITY_PROVIDERS`, chart
-`broker.identityProviders`) is the one config surface for every identity
-provider the broker can link a user's account to. Each entry is a
-discriminated union on `type` (see [Identity provider types](#identity-provider-types)).
-
-An entry's `alias` doubles as the portal-facing id on `GET /v1/identities` —
-there is no separate id-to-alias mapping. `wiring/credentials.py` builds one
-`CredentialProvider` instance per entry, keyed by alias, on
-`BrokerState.identity_providers`, and registers each entry's `targets` with the
-`CredentialRegistry` the same way regardless of provider type — `x509`
-entries included: every backend wired with `auth_type: x509` must be
-covered by an explicit `x509` entry, or the lifespan refuses to start
-(there is no synthesized fallback — see `docs/auth.md`). The identities API
-(`api/identities.py`) iterates this dict — in the same order the entries
-were configured — to build `GET /v1/identities`'s `providers` list.
-
-## Linkage detection is per-provider
-
-Before calling `issue()`, the API layer (`api/credentials.py`) gates on
-`provider.is_linked(principal)` — an abstract method every `CredentialProvider`
-implements against its own storage backend, since linkage state lives in
-whichever system actually holds it and cannot be represented uniformly as a
-JWT claim:
-
-- `OIDCProvider` probes Keycloak's stored-brokered-token endpoint
-  (`GET /realms/<realm>/broker/<alias>/token`) with the principal's own
-  bearer token; HTTP 200 means linked. The result is cached per subject for a
-  short TTL to avoid a Keycloak round-trip on every call.
-- `OAuth21Provider` checks the `TokenStore` for a non-expired stored token
-  for `(principal.sub, alias)`.
-- `ServiceProvider` always reports linked — the broker's own service account
-  is the credential source, so there is no user-side linkage to check.
-
-The service tier's shared token comes from `AF_SERVICE_TOKEN`,
-`AF_SERVICE_TOKEN_FILE`, or a `client_credentials` grant (in that order of
-precedence). `ServiceProvider.issue()` honours `min_remaining_seconds` like
-the per-user providers: a cached token with less than the requested lifetime
-left is refreshed, and a refreshed token that is still shorter is returned
-as is. A `client_credentials` token expires per `expires_in`. A static token
-that is a JWT expires at its `exp` claim (read without verifying the
-signature, since the broker is not its audience); once past it, issuance
-fails with a "has expired" error until the Secret or file is replaced. A
-static token with no readable `exp` (opaque, or a JWT lacking the claim) is
-treated as non-expiring, and the broker logs `service.token.static_no_expiry`
-once at warning level, because it cannot tell when the token stops working.
-
-An unlinked provider surfaces as `404` before `issue()` is ever called, rather
-than as an opaque failure from inside the provider. `GET /v1/identities`'s
-`providers[].linked` is built the same way — by probing `is_linked()` — so it
-reflects Keycloak's (or the OAuth 2.1 `TokenStore`'s) actual state instead of
-a claim that may be absent from the token.
-
-## Configuring broker-issued identity tokens
-
-The token contract lives on the **service** entry (issue #257): the
-`audience` it mints and whether it carries POSIX identity are properties of
-the backend, so they sit next to `name`, not on the provider. The
-`broker-issued` `identity_providers` entry only declares who mints (the
-alias) and which services it serves (`targets`), plus the signing key:
+### 📋 `x509`: VOMS proxies
 
 ```yaml
-aggregator:
-  services:
-    - name: af-jupyterlab-mcp
-      prefix: jlab
-      url: "http://af-jupyterlab-mcp.mcp.svc.cluster.local:80/mcp"
-      transport: http
-      required_permission: manage_jupyter
-      auth_type: bearer
-      # audience omitted ⇒ aud = name (af-jupyterlab-mcp). Set it explicitly to
-      # rename `name` without moving the aud the backend validates — renaming
-      # `name` alone silently re-points the contract and 401s the backend.
-      requires_posix: true      # launches the notebook AS the caller
 broker:
   identityProviders:
-    - type: broker-issued
-      alias: af-native
-      displayName: "AF-native services"
-      targets: ["af-jupyterlab-mcp"]   # must match the service name
-  identityToken:
-    existingSigningKeySecret: af-mcp-identity-token-signing-key
+    - type: x509
+      alias: x509
+      targets: ["my-x509-service"]
+      serviceUrl: "http://voms-token-service.voms-token.svc.cluster.local:8080"
+      voms: "examplevo"
+      valid: "192:00"
+      displayName: "Grid certificate (x509)"
+      enables: "VOMS proxy minting for x509-authenticated services"
 ```
 
-`audience` (the exact `aud` the backend validates) and `requires_posix`
-(stamp the caller's directory-resolved uid/gid/unixname, and 404 if the
-caller has none) are read from the service's `ServiceSpec` at wiring time —
-so every token property of a service is declared in one place. `audience`
-defaults to `name`; **renaming `name` while a backend still expects the old
-`aud` is exactly what 401'd every AF-native backend on 2026-08-26** — set an
-explicit `audience` and the rename is safe.
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `serviceUrl` | required | Base URL of voms-token-service; the broker appends `/v1/mint` |
+| `voms` | required | VOMS attribute set, the experiment's Virtual Organization name |
+| `valid` | `192:00` | Proxy validity as `HH:MM`, sent on every mint |
+| `audience` | `voms-token-service` | The `aud` voms-token-service verifies on the broker's mint call. The token the backend receives carries the service entry's own `audience`, or its `name` when `audience` is unset ([Adding a Service](adding-a-service.md#audience-the-identity-tokens-aud)) |
 
-The Secret must carry the RS256 private key PEM under the key name
-`signing-key.pem`; the chart mounts it read-only and points
-`BROKER_SIGNING_KEY_FILE` at it. **Fail-closed:** any entry that needs
-broker-signed tokens (`broker-issued`, `condor-token`, `krb5-token`,
-`servicex-token`, `x509`) with no signing key configured refuses to boot (a
-startup `RuntimeError` naming the affected services, consistent with the
-`unreachable_permissions`/`ungated_backends` checks) rather than failing at
-first request. Likewise an `auth_type: krb5` or `auth_type: servicex` service
-not targeted by a `krb5-token` / `servicex-token` entry refuses to boot, so
-every service that authenticates with a broker-signed token is guaranteed
-the key at runtime; a broker with none of those entries boots cleanly with the
-feature absent (`/.well-known/jwks.json` answers 503). A service with `requires_posix` whose caller has no POSIX identity
-gets an actionable 404 naming the backend at issue time — the same
-point-of-use requirement as x509's `PosixIdentityRequiredError`.
+- **Boot:** signing key and Vault. Every `auth_type: x509` service must be in
+  an `x509` entry's `targets`, and every target of an `x509` entry must be an
+  `auth_type: x509` service; a mismatch either way stops the broker. More than
+  one `x509` entry, with different `serviceUrl` or `voms`, is allowed. The
+  chart refuses to render an entry without `serviceUrl` or `voms`.
+- **Link:** the user enters the Globus passphrase (`POST /v1/x509/proxy`). With
+  `remember: false` the passphrase is not stored and the link lasts as long as
+  the proxy. `GET /v1/identities` reports `x509_link_mode` (`auto-renew` or
+  `until-expiry`) and `proxy_expires_at`.
+- **Credential:** the aggregator sends the backend an identity token, and the
+  backend redeems the proxy at `POST /v1/credentials/x509/redeem`. Renewal and
+  re-link are in
+  [Authentication](auth.md#x509-proxies-link-renewal-and-re-link); the backend
+  side is in
+  [Worked example: an x509 backend](adding-a-service.md#worked-example-an-x509-backend-ami-mcp).
+- **Unlink:** 501. `DELETE /v1/x509/proxy` clears the stored proxy and keeps the
+  link.
 
-Generate a key for local development (never commit one, never auto-generate
-in production paths — production keys arrive as SealedSecrets like every
-other broker secret):
+### 📋 `broker-issued`: broker-signed identity tokens
 
-```bash
-openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
-  -out /tmp/broker-signing-key.pem
-export BROKER_SIGNING_KEY_FILE=/tmp/broker-signing-key.pem
-```
+- **Fields:** the common ones only. The token's `aud` and its POSIX claims are
+  declared on each target service (`audience`, `requires_posix`), so every
+  token property of a service is in one place.
+- **Boot:** signing key.
+- **Link:** none; always `linked: true`.
+- **Credential:** a short-lived token signed by the broker, sent as a bearer
+  token. For a `requires_posix` service and a caller without a POSIX identity,
+  the broker refuses without calling the backend: 404 on `/v1`, a tool error
+  naming the service on `/mcp`.
 
-## CondorTokenProvider: HTCondor IDTOKENs (issue #169)
+### 🔧 Configuring broker-issued identity tokens
 
-HTCondor IDTOKENS are signed with the pool password — a **symmetric** key
-that can mint tokens for any identity in the pool, so it never leaves
-Condor infrastructure and never enters the broker. `CondorTokenProvider`
-(`credentials/condor.py`) is the second native provider and the identity
-token's first end-to-end use: it mints an AF Broker Identity Token with
-`aud=condor-token-service` and the principal's `uid`/`gid`/`unixname`
-claims, exchanges it at condor-token-service's `POST /v1/token` (which
-runs `condor_token_create -identity <unixname>@example.org` next to
-the pool key), and caches the returned IDTOKEN in the `CredentialCache`
-keyed `(subject, target)` with TTL = the service's `expires_at`. Delivery
-to condor-mcp is the existing aggregator `bearer` branch — no aggregator
-changes.
+For operators enabling a `broker-issued`, `condor-token`, `krb5-token`,
+`servicex-token` or `x509` entry. All of them need the broker's RS256 signing
+key; without it the broker does not start, and the error lists the affected
+services.
 
-Configuration is one `identity_providers` entry of type `condor-token`
-with a required `service_url` (the service's base URL — the provider
-appends `/v1/token`) and an `audience` defaulting to
-`condor-token-service`:
+1. Create a Secret with the private key PEM under the key name
+   `signing-key.pem`, as a SealedSecret. Generate it with
+   `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048`. Never commit
+   a key or generate one automatically in production. For a local broker, see
+   [Testing broker-issued identity tokens locally](local-development.md#testing-broker-issued-identity-tokens-locally).
+
+2. Set `broker.identityToken.existingSigningKeySecret` to its name. The chart
+   mounts it read-only and sets `BROKER_SIGNING_KEY_FILE`.
+3. For a `broker-issued` backend, declare the contract on the service and list
+   it in `targets`:
+
+    ```yaml
+    aggregator:
+      services:
+        - name: af-jupyterlab-mcp
+          prefix: jlab
+          url: "http://af-jupyterlab-mcp.mcp.svc.cluster.local:80/mcp"
+          transport: http
+          required_permission: manage_jupyter
+          auth_type: bearer
+          # audience omitted: aud = name (af-jupyterlab-mcp)
+          requires_posix: true      # stamp uid, gid and unixname
+    broker:
+      identityProviders:
+        - type: broker-issued
+          alias: af-native
+          displayName: "Facility services"
+          targets: ["af-jupyterlab-mcp"]
+      identityToken:
+        existingSigningKeySecret: af-mcp-identity-token-signing-key
+    ```
+
+   `audience` defaults to the service `name`. Before renaming a service whose
+   backend checks the current `aud`, set `audience` to that value; a rename
+   alone changes the `aud`, and the backend answers 401.
+4. Redeploy. `/.well-known/jwks.json` on the MCP host now lists the public key;
+   without a key it answers 503.
+
+Key rotation: [Rotate the signing key](deployment-runbook.md#rotate-the-signing-key).
+
+### 📋 `condor-token`: HTCondor IDTOKENs
 
 ```yaml
 broker:
@@ -392,253 +344,30 @@ broker:
       alias: condor
       displayName: "HTCondor"
       targets: ["condor-mcp"]
-      serviceUrl: http://condor-token-service.af-mcp.svc:8080
+      serviceUrl: "http://condor-token-service.condor-token.svc.cluster.local:8080"
 ```
 
-The same fail-closed rule applies as for `broker-issued`: a
-`condor-token` entry with no signing key configured refuses to boot,
-since the provider cannot mint the identity token it exchanges. POSIX
-identity is required unconditionally (not per-target config — an IDTOKEN
-*is* a unix-account credential): a principal without one gets an
-actionable 404 naming the backend at issue time. Service failures surface
-generically — a 429 passes through with its `Retry-After`; everything
-else (the service rejecting the broker's token, minting failure,
-unreachable) maps to a 502 whose detail never carries the service's
-response body. IDTOKENS are not server-side revocable; `revoke()` drops
-the cache entry and the short lifetime is the actual revocation bound. If
-HTCondor is later configured to trust the broker's JWKS directly
-(SCITOKENS issuer config), only this provider's implementation changes —
-the `CredentialProvider` contract, condor-mcp, and the registry wiring
-are untouched.
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `serviceUrl` | required | Base URL of condor-token-service; the broker appends `/v1/token` |
+| `audience` | `condor-token-service` | The `aud` condor-token-service verifies |
 
-## KrbTokenProvider: CERN Kerberos tickets (issue #274)
+- **Boot:** signing key.
+- **Link:** none; always `linked: true`.
+- **Credential:** the broker sends condor-token-service an identity token with
+  the caller's `uid`, `gid` and `unixname`. The service runs
+  `condor_token_create` beside the pool's symmetric signing key, which never
+  leaves HTCondor's infrastructure, and returns an IDTOKEN. The broker caches
+  it until it expires and sends it as a bearer token.
+- **POSIX identity:** always required. For a caller without one, the broker
+  refuses without calling the backend: 404 on `/v1`, a tool error naming the
+  service on `/mcp`.
+- **Errors:** a 429 passes through with its `Retry-After`; anything else is a
+  502 whose detail never contains the service's response body.
+- **Revocation:** IDTOKENs cannot be revoked at the server; revoking drops the
+  cached token, and the short lifetime bounds its use.
 
-Unlike `CondorTokenProvider` above, krb5-token-service holds no standing
-secret the broker can redeem on its own: the CERN password is a live,
-non-recoverable secret (krb5-token-service runs `kinit` against CERN's
-realm with it) that must be supplied fresh on every mint call, not a
-passphrase that merely unlocks an already-stored credential.
-`KrbTokenProvider` (`credentials/krb5.py`) therefore raises `NeedsUnlockError`
-(pointing at `POST /v1/krb5/ticket`) whenever nothing usable can be
-produced with no user interaction, mirroring `X509Provider`'s
-passphrase-unlock doctrine rather than `CondorTokenProvider`'s
-unconditional `is_linked() -> True`.
-
-`issue()` works through a five-tier fallback before ever raising
-`NeedsUnlockError`. Tiers 1-4 all need **no user interaction**: once a keytab
-is linked (see `POST /v1/krb5/keytab` below), renew and remint can keep
-a linked user's tickets flowing indefinitely without ever prompting for
-a password again:
-
-1. **Cache** — an unexpired ticket already sits in the in-process
-   `CredentialCache`.
-2. **Vault repopulation** — a fresh-enough ticket sits in Vault even
-   though the in-process cache was evicted or the pod restarted; served
-   straight from there with no network call.
-3. **Renew** — the Vault-stored ticket is past its `not_after` but still
-   within its own `renew_until` window: `Krb5TokenServiceClient.renew()`
-   (`POST /v1/renew`) extends it with **no credential at all**.
-4. **Keytab remint** — a keytab was previously linked via
-   `KrbTokenProvider.link_keytab()` (below):
-   `Krb5TokenServiceClient.mint()` with `keytab_b64` mints a fresh ticket
-   with **no live password**. A rejected keytab (e.g. the CERN password
-   backing it was rotated) proactively unlinks the identity and falls
-   through as if no link had ever existed.
-
-Only when none of those four tiers can produce a ticket does `issue()`
-raise `NeedsUnlockError` — tiers 3 and 4 in particular mean a linked user with
-a linked keytab never has to re-enter a password at all, the same
-hands-free renewal story `X509Provider` already has for VOMS proxies.
-Tier 5, the interactive fresh mint, still requires a live username and
-password:
-
-`POST /v1/krb5/ticket` (`KrbTicketRequest` → `KrbTicketMetadata`,
-`api/credentials.py`) accepts optional `username` and `password` (a
-`SecretStr`, never logged or echoed), an optional `target` (defaults to
-the entry's first configured target), and optional
-`lifetime`/`renewable_lifetime` strings forwarded verbatim to
-krb5-token-service. The response carries `target`, `principal`, `realm`,
-`expires_at`, `remaining_seconds`, and `renew_until` (null when the
-ticket isn't renewable) — **`ccache_b64` is deliberately absent**: the
-ticket is cached server-side in the `CredentialCache`, the same
-"credentials never transit to the client" rule x509's proxy metadata
-follows for the PEM.
-
-`username`/`password` are optional so a caller can attempt a hands-free
-mint first: an empty body still runs through `issue()`'s full tier
-fallback, so a linked keytab (tier 4) or a still-renewable ticket (tier
-3) can satisfy the request with **no credential at all**. Only when none
-of tiers 1-4 can produce a ticket does the route map the resulting
-`NeedsUnlockError` onto `409` — `{"error": "krb5_unlock_required",
-"unlock_endpoint": "/v1/krb5/ticket"}` — telling the caller a live
-password is genuinely needed this time. The portal's "Refresh ticket"
-button (`Krb5IdentityCard.vue`) sends the empty-body request first and
-only falls back to its password form on that 409, rather than always
-demanding a password a linked keytab may have made unnecessary.
-
-```jsonc
-// POST /v1/krb5/ticket
-{"username": "gstark", "password": "<cern password>"}
-
-// 201
-{
-  "target": "krb5-token-service",
-  "principal": "gstark@CERN.CH",
-  "realm": "CERN.CH",
-  "expires_at": "2026-09-04T18:00:00+00:00",
-  "remaining_seconds": 36000,
-  "renew_until": "2026-09-11T06:00:00+00:00"
-}
-```
-
-```jsonc
-// POST /v1/krb5/ticket -- hands-free attempt, no credential
-{}
-
-// 409 -- nothing usable without one (tiers 1-4 all missed)
-{
-  "detail": {
-    "error": "krb5_unlock_required",
-    "unlock_endpoint": "/v1/krb5/ticket"
-  }
-}
-```
-
-**The broker cannot mint a keytab itself.** The obvious approach —
-bootstrapping one from the same password a caller just typed, via
-krb5-token-service's `cern-get-keytab`-backed `mint_keytab()` — is
-unreachable from this facility's network: `cern-get-keytab`'s
-`msktutil` backend needs CERN-internal LDAP/AD reachability (to
-`cerndc.cern.ch`, on a port other than the KDC's 88) plus an HTTPS call
-to `lxkerbwin.cern.ch`, and neither host is reachable from here
-(confirmed by testing: the call hangs and hangs until it times out). An SSH-tunnel-through-lxplus
-workaround was investigated and ruled out: lxplus enforces mandatory
-multi-factor SSH (Kerberos plus a registered SSH key plus an
-interactive 2FA prompt), and that interactive step cannot be satisfied
-by an unattended service. Tier 4 above (remint from an already-linked
-keytab) is **unaffected** by any of this: `kinit -kt` only needs the
-CERN KDC on port 88, already open and already used by every other tier.
-
-Instead, `POST /v1/krb5/keytab` (`KrbKeytabLinkRequest` →
-`KrbTicketMetadata`, same response shape as `/krb5/ticket` above) lets
-the user upload a keytab they generated **themselves** — e.g. on
-lxplus, which has no such reachability problem since it runs directly
-on CERN's network. `KrbTokenProvider.link_keytab()`
-(`credentials/krb5.py`) validates the upload by minting a ticket with
-it — the exact same `Krb5TokenServiceClient.mint(..., keytab_b64=...)`
-call tier 4 already uses, so a bad keytab surfaces as the same
-`Krb5TokenBadCredentialError` (400) tier 4's remint already handles —
-and only on success stores it via `Krb5VaultStore.store_link()`, the
-identical link-half schema and tier-4 remint logic the old "remember"
-auto-bootstrap used to populate. Validation happens **before** the
-store, never after: a caller can never end up with a bad keytab
-persisted to Vault.
-
-Whether a keytab is durably linked is exposed separately from plain
-linkage on `GET /v1/identities`'s krb5-token entry:
-`KrbTokenProvider.has_keytab_link()` backs `IdentityProvider.
-krb5_has_keytab`, distinct from `linked` — a caller with nothing more
-than a live cached or still-renewable ticket also reads as `linked`,
-even with no keytab at all. The portal shows a "keytab linked" badge
-only when `krb5_has_keytab` is true.
-
-```jsonc
-// POST /v1/krb5/keytab
-{"username": "gstark", "keytab_b64": "<base64-encoded keytab bytes>"}
-
-// 201 — same KrbTicketMetadata shape as /krb5/ticket
-{
-  "target": "krb5-token-service",
-  "principal": "gstark@CERN.CH",
-  "realm": "CERN.CH",
-  "expires_at": "2026-09-04T18:00:00+00:00",
-  "remaining_seconds": 36000,
-  "renew_until": "2026-09-11T06:00:00+00:00"
-}
-```
-
-Both routes map krb5-token-service failures onto the same HTTP statuses
-(see the table below): 400 bad credential, 403 account error, 422
-invalid request, 429 rate-limited, and 502 for anything else (including
-the broker's own token being rejected by krb5-token-service — see the
-401-folding note below).
-
-`Krb5VaultStore` (`credentials/krb5_vault.py`) persists one KV-v2 record
-per subject and mirrors `VaultX509Store`'s **link half / ticket half**
-split:
-
-- the **link half** — a keytab and its username, written only via
-  `store_link()`, called from `link_keytab()` when the user uploads a
-  keytab they generated themselves. This is the durable, custody-gated
-  piece that makes tier 4 (keytab remint) possible.
-- the **ticket half** — the last-minted ccache and its `not_after` /
-  `renew_until` deadlines, written on *every* successful mint or renewal
-  regardless of whether a keytab is linked. This is what makes tier 3
-  (renew) possible for every linked user, not just ones who've linked a
-  keytab.
-
-Unlike x509's `store_link` (which wipes a stale proxy on re-link, since a
-new passphrase may not be able to re-mint the old one), a krb5 ticket's
-validity has nothing to do with which keytab is currently on file, so
-`Krb5VaultStore.store_link()` never touches the ticket half.
-
-`is_linked()` reports True on the first hit among: a live cached ticket
-for one of the entry's targets, a stored keytab (link half), or a
-still-renewable stored ticket — so a linked identity reads as linked
-even between mints, unlike a bare cached-ticket check which can flip
-`linked: true` → `false` purely because the cache entry expired.
-`GET /v1/identities` marks the entry's `link_mechanism` as `"credential"`
-— a two-field username+password form, distinct from x509's one-field
-`"passphrase"` — so the portal renders the right form shape.
-
-`DELETE /v1/identities/link/{alias}` now has a real `krb5-token` branch:
-it calls `KrbTokenProvider.unlink()`, which deletes the entire Vault
-record (keytab **and** any ticket half) via `Krb5VaultStore.delete()` —
-the same "forget me" scope as `oauth21-direct`'s existing unlink, and
-distinct from `revoke()` (drops only the cached/Vault ticket half,
-leaving a stored keytab in place so the next `issue()` can still remint
-via tier 4). This is a stronger operation than x509 has today: x509 has
-no user-initiated unlink route at all, only the automatic self-unlink
-`X509Provider.renew_from_stored_link()` performs when a stored
-passphrase is rejected — see `api/identities.py`'s `unlink_identity` for
-the comment marking that gap as a deliberate, tracked-separately scope
-decision rather than an oversight.
-
-`Krb5TokenServiceClient.mint()` (`credentials/krb5_service.py`) maps
-krb5-token-service's `POST /v1/mint` responses onto exceptions the
-endpoint turns into HTTP statuses, the same client-actionable-vs-infra
-split `CondorTokenProvider` and `VomsTokenServiceClient` already use:
-
-| krb5-token-service status | Exception | Endpoint status |
-|---|---|---|
-| 400 (wrong username/password) | `Krb5TokenBadCredentialError` | 400 |
-| 403 (account revoked or password expired) | `Krb5TokenAccountError` | 403 |
-| 422 (malformed username/lifetime) | `Krb5TokenInvalidRequestError` | 422 |
-| 429 (rate-limited) | `Krb5TokenRateLimitedError`, `Retry-After` forwarded | 429 |
-| anything else — unreachable, timeout, **401**, 5xx | `Krb5TokenMintError` | 502 |
-
-401 is deliberately folded into the generic 502 rather than surfaced as a
-client-facing 401: it means krb5-token-service rejected the *broker's
-own* AF Broker Identity Token, a broker↔service contract failure the end
-user cannot act on — it must never read as "your CERN password was
-wrong." As with `VomsTokenServiceClient` and `CondorTokenProvider`, the
-service's response body is never logged or relayed verbatim; every
-mapped error carries a fixed, generic message instead.
-
-Configuration is one `identity_providers` entry of type `krb5-token`
-with a required `service_url` (the service's base URL — the provider
-appends `/v1/mint`) and an `audience` defaulting to
-`krb5-token-service`. **Unlike the mint-only version of this section,
-Vault connection settings are now unconditionally required**: a
-`krb5-token` entry always requires its Vault store —
-`service_url` is mandatory on every entry — and since a given entry
-can't declare ahead of time whether any caller will ever link a keytab,
-`Settings._validate_vault_config` (`config.py`) requires
-`vault_addr`/`vault_auth_role` at boot for *any* `krb5-token` entry, not
-only ones a caller actually links a keytab through. A `krb5-token` entry
-with no Vault connection configured refuses to boot, the same fail-closed
-doctrine as a `vault`-backed token store or principal cache with no
-Vault settings:
+### 📋 `krb5-token`: Kerberos tickets
 
 ```yaml
 broker:
@@ -647,77 +376,93 @@ broker:
       alias: krb5
       displayName: "CERN Kerberos ticket"
       enables: "Kerberos-authenticated access"
-      # No downstream aggregator.services consumer is defined yet (issue
-      # #274) -- leave targets empty until one is chosen.
-      targets: []
-      serviceUrl: http://krb5-token-service.invalid
-
-  # Vault connection settings -- shared by every Vault-backed store
-  # (oauth21's token store, the token registry, the principal cache,
-  # x509 service mode, and now any krb5-token entry above), even though
-  # the field lives under oauth21.tokenStore for historical reasons.
-  # Required as soon as ANY krb5-token entry exists, whether or not a
-  # caller ever links a keytab.
-  oauth21:
-    tokenStore:
-      vault:
-        addr: https://vault.example.com
-        authRole: af-mcp-broker
+      targets: ["my-krb5-service"]     # auth_type: krb5 services
+      serviceUrl: "http://krb5-token-service.krb5-token.svc.cluster.local:8080"
 ```
 
-The same fail-closed rule applies as for `broker-issued`/`condor-token`:
-a `krb5-token` entry with no signing key configured refuses to boot,
-since the provider cannot mint the identity token it exchanges with
-krb5-token-service.
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `serviceUrl` | required | Base URL of krb5-token-service; the broker appends `/v1/mint` |
+| `audience` | `krb5-token-service` | The `aud` krb5-token-service verifies on the broker's mint call. The token the backend receives carries the service entry's own `audience`, or its `name` when `audience` is unset ([Adding a Service](adding-a-service.md#audience-the-identity-tokens-aud)) |
 
-How a backend redeems the ticket is in
-[MCP Design Guide](mcp-design.md#redeeming-credentials).
+- **Boot:** signing key and Vault, for every entry. Every `auth_type: krb5`
+  service must be in a `krb5-token` entry's `targets`.
+- **Link:** a username and password, or an uploaded keytab
+  (`link_mechanism: credential`). `krb5_has_keytab` on `GET /v1/identities` is
+  true only when a keytab is stored.
+- **Unlink:** deletes the whole Vault record, keytab and ticket. Revoking a
+  credential deletes only the ticket.
+- **Credential:** the backend redeems the ticket at
+  `POST /v1/credentials/krb5/redeem`, which renews or re-mints without user
+  input before it answers 404
+  ([MCP Design Guide](mcp-design.md#redeeming-credentials)).
 
-The aggregator's `auth_type: "krb5"` dispatch is described in
-[Internals](internals.md#aggregator-credential-dispatch).
+The broker gets a ticket from the first of:
 
+1. its in-process cache;
+2. the ticket stored in Vault;
+3. renewal of the stored ticket inside its `renew_until` window;
+4. a new ticket from the stored keytab (a keytab that krb5-token-service
+   rejects is unlinked);
+5. a new ticket from a username and password the user enters.
 
-## ServiceXProvider: ServiceX access tokens (issue #295)
+Steps 1 to 4 need no user input. Every mint and renewal stores the ticket in
+Vault, so step 3 works without a keytab.
 
-ServiceX has no OAuth 2.1 authorization server to redirect through
-(`oauth21-direct` does not apply here — verified against
-`servicex.servicex_adapter.ServiceXAdapter._get_token`, which does a
-bespoke `POST {backend}/token/refresh` with the refresh token as a bearer
-header, not an RFC 6749 `grant_type=refresh_token` token-endpoint call).
-Its personal refresh token is instead a long-lived secret the user pastes
-in once, closer in shape to x509's Globus passphrase than to any OAuth
-flow — so `ServiceXProvider` (`credentials/servicex.py`) mirrors
-`X509Provider`'s voms-token-service mode: the refresh token is captured via
-`POST /v1/servicex/link` (a Keycloak-authenticated portal form, one
-secret field) and persisted in
-Vault (`VaultServiceXStore`, `credentials/servicex_vault.py`) alongside the
-last-redeemed access token. `issue()` serves the stored access token while
-it has enough remaining validity, else redeems a fresh one via
-`ServiceXTokenServiceClient` (`credentials/servicex_service.py`) — an AF
-Broker Identity Token with `aud=servicex-token-service` (default),
-exchanged at servicex-token-service's `POST /v1/redeem`
-(maniaclab/servicex-token-service) for `{access_token, expires_in}`. A
-rejected refresh token (the service's 400) unlinks the identity — the
-same bad-passphrase-unlinks-and-prompts-a-re-link rule x509's hands-free
-renewal follows — since a stale token is a link problem, not a
-transient-failure problem; every other failure (unreachable, timeout,
-401/403/429/5xx) leaves the link untouched. Unlike x509 there is no POSIX
-identity requirement at all: a ServiceX access token is a pure bearer
-credential, not tied to a unix account.
+`POST /v1/krb5/ticket` accepts optional `username`, `password`, `target`
+(default: the first `krb5-token` target), `lifetime` and
+`renewable_lifetime`. An empty body tries steps 1 to 4 and answers 409 when
+none works, which tells the portal to ask for a password:
 
-When ServiceX rejects a token at link time, the broker cannot tell revoked
-from expired from signed before a ServiceX key rotation. It logs
-`servicex_service.redeem.bad_refresh_token` (WARNING: subject, upstream
-status, `request_id`; never the token or the service's body) and returns
-400 whose `detail` says ServiceX rejected the token, to generate a new one
-and re-link, ending in `(ref: <request_id>)`; the body also carries
-`request_id`. The same id is sent to servicex-token-service as
-`X-Request-ID`, so its audit line can be joined to the broker's.
+```json
+{"detail": {"error": "krb5_unlock_required", "unlock_endpoint": "/v1/krb5/ticket"}}
+```
 
-Configuration is one `identity_providers` entry of type `servicex-token`
-with a required `service_url` (the servicex-token-service deployment's
-base URL — the provider appends `/v1/redeem`) and an `audience` defaulting
-to `servicex-token-service`:
+`POST /v1/krb5/keytab` accepts `username`, `keytab_b64` (base64-encoded
+keytab) and the same optional fields. It mints a ticket with the keytab and
+stores the keytab only when that succeeds.
+
+Both answer 201 with metadata; the ticket stays in the broker:
+
+```json
+{
+  "target": "my-krb5-service",
+  "principal": "<username>@CERN.CH",
+  "realm": "CERN.CH",
+  "expires_at": "2026-09-04T18:00:00+00:00",
+  "remaining_seconds": 36000,
+  "renew_until": "2026-09-11T06:00:00+00:00",
+  "source": "password_mint"
+}
+```
+
+`renew_until` is null when the ticket is not renewable. `source` is one of
+`cache`, `vault`, `renew`, `keytab_remint`, `password_mint`, `keytab_link`.
+
+| krb5-token-service answer | Broker answer |
+| --- | --- |
+| 400: wrong username, password or keytab | 400 |
+| 403: account revoked or password expired | 403 |
+| 422: malformed username or lifetime | 422 |
+| 429: rate-limited | 429 with `Retry-After` |
+| 401, 5xx, timeout, unreachable | 502 |
+
+krb5-token-service answers 401 when it rejects the broker's own identity
+token. The user cannot act on that, so the broker answers 502 rather than
+suggest a wrong password. Every error detail is a fixed message; the service's
+response body is never logged or passed on.
+
+### 📖 Why users upload their own keytab
+
+The broker cannot make a keytab from the password a user types.
+`cern-get-keytab` needs CERN-internal directory servers that are not reachable
+from outside CERN's network, and reaching them through lxplus requires an
+interactive multi-factor login that an unattended service cannot complete. The
+user generates the keytab on lxplus, which is inside CERN's network, and
+uploads it. Using a stored keytab (`kinit -kt`) needs only the CERN Key
+Distribution Center on port 88, which the facility can reach.
+
+### 📋 `servicex-token`: ServiceX access tokens
 
 ```yaml
 broker:
@@ -726,83 +471,153 @@ broker:
       alias: servicex
       displayName: "ServiceX access token"
       targets: ["servicex-mcp"]
-      serviceUrl: http://servicex-token-service.servicex-token.svc:8080
+      serviceUrl: "http://servicex-token-service.servicex-token.svc.cluster.local:8080"
+      externalLoginUrl: "https://servicex.example.org/profile"
 ```
 
-A `servicex-token` entry always requires Vault (same reasoning as
-`krb5-token`: `service_url` is mandatory on every entry, and the refresh
-token it vaults has no in-memory fallback), and always requires the
-broker's signing key (same fail-closed rule as `broker-issued`/
-`condor-token`/`krb5-token` — the provider mints identity tokens both for
-the servicex-token-service redeem call and for the aggregator's mint-and-
-inject delivery below).
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `serviceUrl` | required | Base URL of servicex-token-service; the broker appends `/v1/redeem` |
+| `audience` | `servicex-token-service` | The `aud` servicex-token-service verifies on the broker's redeem call. The token the backend receives carries the service entry's own `audience`, or its `name` when `audience` is unset ([Adding a Service](adding-a-service.md#audience-the-identity-tokens-aud)) |
+| `externalLoginUrl` | unset | Where the portal sends the user to get a ServiceX token; unset hides the link |
 
-How the backend receives and redeems the token is in
-[MCP Design Guide](mcp-design.md#redeeming-credentials).
+ServiceX has no OAuth 2.1 authorization server, so `oauth21-direct` does not
+apply. The user pastes a personal ServiceX refresh token once; the broker
+stores it in Vault and exchanges it, with an identity token, for access
+tokens.
 
----
+- **Boot:** signing key and Vault. Every `auth_type: servicex` service must be
+  in a `servicex-token` entry's `targets`.
+- **Link:** `POST /v1/servicex/link` with `refresh_token` and an optional
+  `target`. The broker redeems once before it stores anything. When ServiceX
+  rejects the token, the broker logs `servicex_service.redeem.bad_refresh_token`
+  at warning level and answers 400: "ServiceX rejected this token. Generate a
+  new token from your ServiceX profile page and re-link. (ref: <request_id>)".
+  The same `request_id` goes to servicex-token-service as `X-Request-ID`. An
+  unavailable service gives a 502.
+- **Later rejection:** a stored refresh token that ServiceX rejects is
+  unlinked, and the portal asks for a new one. Other failures keep the link.
+- **Unlink:** deletes the stored refresh token.
+- **POSIX identity:** not required.
+- **Credential:** the backend redeems the access token at
+  `POST /v1/credentials/servicex/redeem`
+  ([MCP Design Guide](mcp-design.md#redeeming-credentials)).
 
-## Credmon top tokens: credentials on HTCondor worker nodes
+## 📋 Linkage detection is per-provider
 
-When `CREDMON_ENABLED`, the broker also mints long-lived (default 24h) AF
-Broker Identity Tokens with `aud=af-credmon/<kind>` and stores them in
-HTCondor's credd; an AP-side credmon presents them to the existing
-`POST /v1/credentials/<kind>/redeem` endpoints, which map that audience to
-the kind's first configured identity target. The claim set is unchanged
-(identity only, issue #162) -- the kind lives in the audience. The broker
-keeps no copy. See [HTCondor Credmon](credmon.md) for the full chain,
-configuration and AP prerequisites.
+The broker never reads linkage from the caller's token. Each provider checks
+the place its credential lives, before any credential is issued and for
+`providers[].linked` on `GET /v1/identities`. A provider that is not linked
+answers 404 before a credential is requested.
 
-## Token Lifetime and Refresh
+| Type | Linked when |
+| --- | --- |
+| `keycloak-brokered` | Keycloak's stored-token endpoint answers 200 to the user's token; the result is cached per user for 60 seconds. A 403 sets `link_permission_denied` and the portal shows "Access required"; any other answer counts as not linked |
+| `oauth21-direct` | A stored token exists that is not rejected and not expired. Without a refresh token it stops counting 60 seconds before expiry |
+| `x509` | Vault holds the passphrase or a valid proxy. False when the user has no POSIX identity |
+| `broker-issued`, `condor-token` | Always |
+| `krb5-token` | Any of a cached ticket, a stored keytab, a valid stored ticket, or a stored ticket still renewable |
+| `servicex-token` | Vault holds a refresh token |
 
-| Credential type | Typical lifetime | Refresh strategy |
-|---|---|---|
-| AF access token (portal SPA) | 5 minutes | `oidc-client-ts` silent renew via refresh_token grant (see [Portal sign-in](auth.md#portal-sign-in-an-oidc-public-client)) |
-| Broker-issued PAT (most MCP clients) | 90 days by default, or never-expiring by explicit opt-in | Not refreshed — revoke and re-mint (manually, or via [MCP OAuth discovery](auth.md#getting-a-pat-through-mcp-oauth-discovery) again) |
-| ATLAS IAM token (brokered) | 1 hour | Broker re-fetches from Keycloak on cache miss |
-| `oauth21-direct` backend token | Whatever the backend AS's `expires_in` says; e.g. 14 days for JupyterHub's default. **No expiry** when the response omits `expires_in` (Indico, GitHub OAuth Apps): the token is treated as valid until a backend rejects it | With a refresh token: `refresh_token` grant once under 5 minutes (or the caller's `min_remaining_seconds`) remain. **Without one** (JupyterHub never issues them): served as-is until 60 seconds before expiry, after which the account shows as unlinked and the user re-links from the portal's Identities page. A token with no expiry is never refreshed. In every case, a backend answering HTTP 401 marks the token rejected (see below) |
-| x509 VOMS proxy | 12–192 hours (configurable) | Hands-free re-mint with the Vault-stored passphrase when the stored proxy expires |
+## 📋 Boot-time checks
 
-The `CredentialCache` stores each credential with its `expires_at` timestamp.
-A background janitor coroutine sweeps the cache every 60 seconds and evicts
-expired entries, triggering a fresh mint on the next request.
+The broker refuses to start, naming the problem, when:
+
+| Condition | Fix |
+| --- | --- |
+| An `oauth21-direct` entry exists and `BROKER_PUBLIC_ORIGIN` or `BROKER_STATE_KEY` is empty | Set `broker.publicOrigin` and `broker.oauth21.existingStateKeySecret` |
+| An `oauth21-direct` entry has no `clientId` and `OAUTH21_CLIENT_ID` is empty | Outside the chart only; the chart always sets it from `ingress.mcpHost` |
+| A confidential `oauth21-direct` entry has no `clientId` or an empty secret, or two confidential aliases map to the same `OAUTH21_CLIENT_SECRET_<ALIAS>` | Fix the entry, or rename an alias |
+| An `x509`, `krb5-token` or `servicex-token` entry exists and `VAULT_ADDR`, `VAULT_AUTH_ROLE` or `VAULT_KV_ROOT` is empty | Set `broker.oauth21.tokenStore.vault.addr`, `broker.oauth21.tokenStore.vault.authRole` and `broker.vault.kvRoot` ([Deployment Runbook](deployment-runbook.md#3-vault-or-openbao)) |
+| A `broker-issued`, `condor-token`, `krb5-token`, `servicex-token` or `x509` entry exists and `BROKER_SIGNING_KEY_FILE` is not set | [Configuring broker-issued identity tokens](#configuring-broker-issued-identity-tokens) |
+| An `auth_type: x509` service is in no `x509` entry's `targets`, or an `x509` entry targets a service that is not `auth_type: x509` | Make `targets` and `auth_type` agree |
+| An `auth_type: krb5` or `auth_type: servicex` service is in no `krb5-token` or `servicex-token` entry's `targets` | Add the service to an entry of the matching type |
+
+The `oauth21-direct` checks log `config.oauth21_invalid` and the Vault checks
+log `config.vault_invalid`. The chart itself refuses to render an `x509` entry
+without `serviceUrl` or `voms`. Without any entry that needs the signing key,
+the broker starts without one and `/.well-known/jwks.json` answers 503.
+
+## 📋 Client ID Metadata Document (CIMD)
+
+`GET /.well-known/cimd` serves the broker's Client ID Metadata Document
+([draft-ietf-oauth-client-id-metadata-document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/)),
+unauthenticated. An `oauth21-direct` backend's authorization server fetches it
+to identify the broker, so the broker needs no registration step per backend.
+
+| Field | Value |
+| --- | --- |
+| `client_id` | The URL the document was fetched from |
+| `client_name` | `broker.cimd.clientName`; broker default `AF MCP Broker` |
+| `redirect_uris` | `<publicOrigin>/v1/oauth/callback/<alias>` for each `oauth21-direct` entry without `clientId` |
+| `token_endpoint_auth_method` | `none` |
+| `grant_types` | `authorization_code`, `refresh_token` |
+| `response_types` | `code` |
+| `scope` | `openid profile email` |
+
+Every callback URL, in this document and in the `redirect_uri` the broker
+sends, is built from `broker.publicOrigin`
+([`oauth21-direct`](#oauth21-direct-the-broker-as-an-oauth-21-client)), never
+from the incoming request. The broker is reachable through more than one
+ingress host, and the callback URL has to be the same on every request so
+that it matches what the backend has registered.
+
+## 📋 Token Lifetime and Refresh
+
+| Credential | Lifetime | Refresh |
+| --- | --- | --- |
+| Portal access token | Keycloak realm setting (5 minutes at the reference deployment) | Silent renewal in the portal ([Authentication](auth.md#portal-sign-in-an-oidc-public-client)) |
+| Personal access token | 90 days by default, or no expiry by explicit choice | Not refreshed: revoke and create a new one ([Authentication](auth.md#personal-access-tokens)) |
+| `keycloak-brokered` upstream token | Upstream provider setting (1 hour for the reference deployment's IAM tokens) | Fetched from Keycloak again when the cached copy is missing or expired |
+| `oauth21-direct` token | The backend's `expires_in` (14 days by default for JupyterHub); no expiry when the backend omits `expires_in` | With a refresh token: a `refresh_token` grant once under 5 minutes, or the caller's requested minimum, remain. Without one: served until 60 seconds before expiry, then the user re-links. A token with no expiry is never refreshed |
+| `x509` proxy | `valid` (default `192:00`) | Minted again with the stored passphrase when it expires |
+| Broker identity token | `broker.identityToken.ttlSeconds` (default 600 seconds) | Minted again when under 300 seconds remain |
+| `krb5-token` ticket | Set by krb5-token-service and the Kerberos realm | Renewed, or minted from the keytab, without user input |
+
+Issued credentials are cached in the broker's process with their expiry. A
+background task removes expired entries every 60 seconds, and the next request
+mints a fresh one.
 
 ### Rejected `oauth21-direct` tokens
 
-When an MCP server answers HTTP 401 to a request carrying an injected
-`oauth21-direct` token, on `tools/list`, `tools/call` or the portal's
-per-service tool listing, the broker reacts in one of three ways (issue #344):
+When a backend answers HTTP 401 to a request carrying an `oauth21-direct`
+token, on `tools/list`, `tools/call` or the portal's per-service tool list:
 
-- **The token has a refresh token** (Rucio): the broker refreshes once, since
-  the AS may still honor the refresh token, and the user does nothing. The
-  refreshed token is flagged `refreshed_after_rejection`. If it also gets a
-  401, it is rejected (below), so a backend that rejects every token never
-  causes a refresh loop. A routine refresh or a re-link clears the flag.
-- **No refresh token** (Indico, JupyterHub), **the AS refuses the refresh**,
-  or **the refreshed token also gets a 401**: the broker records
-  `rejected_at` on the stored credential. From then on `is_linked()` is false
-  and `issue()` answers 401 with a re-link hint, but the credential is still
-  stored, so `is_rejected()` is true. The broker keeps the rejected token and
-  never re-links on the user's behalf, because the AS may need the user's
-  consent again. Re-linking from the portal's Identities page replaces the
-  token and drops `rejected_at`.
-- **The AS can't be reached during that refresh** (network error or 5xx):
-  the broker leaves the credential as it was and logs
-  `oauth21.mark_rejected.refresh_failed`. The next 401 tries again. An AS
+- **With a refresh token,** the broker refreshes once, since the authorization
+  server may still accept the refresh token; the user does nothing. A 401 for
+  the refreshed token rejects it, so there is no refresh loop.
+- **Without a refresh token, when the token endpoint refuses the refresh
+  (400 or 401), or after a second 401,** the broker marks the token rejected:
+  `linked` is false and `rejected` is true on `GET /v1/identities`, and a call
+  answers 401 with a hint to re-link. The broker does not re-link for the
+  user, because the authorization server may need the user's consent again.
+  A re-link replaces the token.
+- **When the token endpoint cannot be reached during the refresh, or answers
+  with another error such as a 5xx,** the broker keeps the token as it was and
+  logs `oauth21.mark_rejected.refresh_failed`. The next 401 tries again, so an
   outage never forces a re-link.
 
-A 401 only counts against the token that was actually sent, so a late 401
-for a token that has since been refreshed or re-linked is ignored. A request
-that got a 401 is never replayed, because a tool call may have side effects.
-When the 401 lands on the listing that runs ahead of a tool call, the call
-itself already uses the refreshed token. That's because a listing that
-failed this way is not negative-cached like other listing failures, so the
-next listing tries again.
+A 401 counts only against the token that was sent; a late 401 for a token
+already refreshed or replaced is ignored. A request that got a 401 is never
+replayed, because a tool call may have side effects. For a user whose token is
+already rejected, tool listing does not contact the backend. The service's
+status reads "Your linked credential was rejected. Re-link your identity.",
+followed by where to find the provider to re-link, and that result is cached
+for 30 seconds, so tools can take that long to reappear after a re-link.
 
-A caller whose credential is already rejected gets no listing request at
-all, because `is_linked()` is false: the listing raises `NotLinkedForListingError`
-with `rejected` set, which is recorded as `unauthorized` for that caller (not
-`not_linked`) and, for the portal's per-service tool listing, reported with
-the same "credential was rejected, re-link" status. Like any other
-turned-away listing it is negative-cached for 30 s, so tools can take that
-long to reappear after a re-link (issue #355).
+The broker sees a rejection only when the backend answers with HTTP status
+401. A backend that reports a bad token as a tool error inside a 200 response
+never triggers any of this
+([MCP Design Guide](mcp-design.md#backends-must-reject-a-bad-bearer-with-http-401)).
+
+## 📋 Credmon top tokens
+
+With `broker.credmon.enabled`, the broker also stores long-lived identity
+tokens in HTCondor's credd, one per user and kind (`x509`, `krb5`,
+`servicex`). A credmon on the access point redeems them at
+`POST /v1/credentials/<kind>/redeem`, which serves the first configured target
+of that kind. When Vault or a required credmon setting is missing, the broker
+logs `config.credmon_invalid` and refuses to start; it also refuses to start
+without a signing key (`BROKER_SIGNING_KEY_FILE`), because credmon top tokens
+are broker identity tokens. Setup and prerequisites
+are in [HTCondor Credmon](credmon.md).
