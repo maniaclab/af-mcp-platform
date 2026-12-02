@@ -266,6 +266,8 @@ report one `status` per service for the caller: `available`, `link_required`,
 (`service_status.py`) from data it already holds: the caller's permissions,
 whether the caller's credential provider reports a link, and the last
 classified `tools/list` failure. It makes no request to the backend for it.
+What a user does about each status is in
+[Connecting a Client](connecting-a-client.md#service-status-in-the-catalog).
 
 A failed listing is recorded with a reason, and the reason decides whose
 status it changes:
@@ -307,7 +309,8 @@ different status on each until each replica has seen a listing.
 ### 📋 Rate-limit responses
 
 Every rate limit on `/v1` answers with the same 429: a `Retry-After` header in
-whole seconds and this body.
+whole seconds and this body. What a user does about a rate-limit error is in
+[Connecting a Client](connecting-a-client.md#your-rate-limits).
 
 ```json
 {
@@ -637,7 +640,9 @@ All four must hold; a workaround counts as a failure.
 
 The platform's terms are mapped onto the Elwood glossary of its parent
 collaboration, so that readers who work with that collaboration can translate
-between the two.
+between the two. The glossary has no public page yet; the closest public
+description is MANIACLab's
+[agentic projects](https://maniaclab.uchicago.edu/projects/#agentic).
 
 | Platform term | Elwood term | Note |
 |---|---|---|
