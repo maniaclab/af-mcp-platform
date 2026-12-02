@@ -317,7 +317,8 @@ every call.
 `tools/list` is bounded by one broker-wide deadline per service,
 `MCP_LIST_TIMEOUT_SECONDS` (default 10 seconds), which covers the whole
 listing attempt including any credential the broker obtains for it. The chart
-does not set this variable, so the default applies. A service that has not
+does not set this variable, so the default applies unless you set it through
+`broker.env`. A service that has not
 answered in time is left out of that `tools/list` (the other services' tools
 are returned), logged as `aggregator.service_list_failed` with
 `reason: unavailable`, and shown as `unavailable` in the catalog until a
