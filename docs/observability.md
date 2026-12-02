@@ -1,349 +1,315 @@
 # Observability
 
-How to operate and use the broker's metering, usage accounting, metrics,
-and tracing. This page is the how-to half; the design — why the pipeline
-is asynchronous, what the cardinality policy forbids and why, how spans
-join audit lines — lives in
-[Architecture § Audit](architecture.md#audit-metering-and-tracing) and its
-[Distributed tracing subsection](architecture.md#distributed-tracing-opentelemetry),
-and is not repeated here.
+This page is for operators. It lists what the broker measures and records
+for each tool call, the settings of the usage store, the Prometheus metrics,
+the OpenTelemetry (OTel) signals and how to export them, and the names and
+fields of the audit line and the other log lines. The design behind them
+(why metering is asynchronous, why no metric carries a user, how spans join
+audit lines) is in
+[Architecture: Audit, metering and tracing](architecture.md#audit-metering-and-tracing).
+Users read their own usage as described in
+[Connecting a Client: Your usage](connecting-a-client.md#your-usage).
 
-The one contract everything below hangs off: **metering is best-effort;
-audit records are authoritative.** Four surfaces divide the work:
+## 📋 What gets measured per tool call
 
-- **Prometheus metrics** — aggregate facility health, never per-user
-  (see the [cardinality policy](architecture.md#audit-metering-and-tracing)).
-- **Audit log** — the per-user source of truth: one structured JSON line
-  per tool invocation, identity attached, behind access control.
-- **Usage store** — queryable per-user aggregates derived from audit
-  records, served back to each user by `GET /v1/usage`.
-- **Traces** — opt-in OpenTelemetry emission; off by default, and the
-  broker is an emitter only (no trace backend is shipped or assumed).
-
-## What gets measured per tool call
-
-The metering worker fills these measurements into each success/error audit
-record (and the usage store accumulates them):
+The metering worker adds these fields to each `success` and `error` audit
+record, and the usage store sums them:
 
 | Field | What it is |
 |---|---|
-| `duration_ms` | Wall time of the downstream tool call — credential resolution plus the backend call itself. |
-| `result_bytes` | Wire size of the whole tool result: the **sum** of the per-content-type bytes in `result_content` below. |
-| `result_tokens_est` | An **estimate** of what the result costs the LLM client's context: the sum of the per-content-type token estimates below. `null` when token estimation is off (see below). |
-| `result_content` | The breakdown behind those two totals, keyed by MCP content type (see below). |
+| `duration_ms` | Wall time of the downstream tool call: credential resolution plus the backend call. |
+| `result_bytes` | Wire size of the whole tool result: the sum of the per-content-type bytes in `result_content`. |
+| `result_tokens_est` | An estimate of what the result adds to the LLM client's context: the sum of the per-content-type token estimates. `null` when token estimation is off. |
+| `result_content` | The breakdown behind the two totals, keyed by MCP content type. |
 
-#### Per-content-type breakdown
+`result_content` maps a content type to `{blocks, bytes, tokens_est}`. The key
+is the MCP block's own `type` (`text`, `image`, `audio`, `resource`,
+`resource_link`, and any other) plus `structured` for the result's
+`structuredContent`. The set is open: a new MCP content type appears as a new
+key with no schema change. A block type the broker does not recognize is
+measured under its own type string (bytes are its serialized JSON, tokens 0)
+and logged once per call as `measure.unknown_content_type`.
 
-`result_content` maps a content type to `{blocks, bytes, tokens_est}`. The
-key is the MCP block's own `type` (`text`, `image`, `audio`, `resource`,
-`resource_link`, …) plus `structured` for the result's `structuredContent`.
-It is an open set: a new MCP content type shows up as a new key, with no
-schema change anywhere. A block type the broker does not recognize is still
-measured under its own type string (bytes = its serialized JSON, tokens 0) and
-logged once per call as `measure.unknown_content_type` — never dropped.
-
-- **Bytes** are wire size as sent: text is its UTF-8 length; base64 payloads
-  (image and audio `data`, a blob resource's `blob`) are counted at their
-  **base64** length; a `resource_link` or unknown block is its serialized JSON.
-- **Tokens** come from a per-type rule table
-  (`broker/src/af_mcp_broker/audit/measure.py`, `_TOKEN_RULES`; a new rule is
-  one entry); the rules are in
+- **Bytes** are the wire size as sent: text is its UTF-8 length; base64
+  payloads (image and audio `data`, a blob resource's `blob`) count at their
+  base64 length; a `resource_link` or an unknown block is its serialized JSON.
+- **Tokens** follow the rules in
   [How token counts are estimated](#how-token-counts-are-estimated). An empty
-  `TOKEN_ESTIMATE_ENCODING` string disables token estimation: every
-  `tokens_est` is then 0 and `result_tokens_est` is `null`, byte measurement
-  is unaffected. Image dimensions are read from the PNG/JPEG/GIF/WebP header;
-  an unreadable image is logged (`measure.image_dimensions_unreadable`).
-  The broker reports token counts only and attaches no monetary figure to
-  them.
+  `TOKEN_ESTIMATE_ENCODING` turns token estimation off; the chart has no value
+  for it, so set it through `broker.env`. An image
+  whose dimensions cannot be read is logged as
+  `measure.image_dimensions_unreadable`.
 
-A record whose measurement failed (or that arrived via the queue-overflow
-inline fallback) is still written and still counts as a call — its
-measurement fields are just `null`, contributing 0 to usage sums. Nothing
-is ever dropped.
+A record whose measurement failed, or that was written by the queue-overflow
+fallback, is still written and still counts as a call. Its measurement fields
+are `null` and add 0 to usage sums.
 
-**Error-rate step change to expect as backends adopt `isError`**
-(`maniaclab/af-mcp-platform#238` A.2): the broker already audits a result
-that sets `isError` as `outcome=error` / `error_class=tool_reported`
-(fixed in `9034858`) — a call that "failed" only in plain text, with no
-`isError`, was silently counted as a success before that fix, and still
-is for any backend that hasn't adopted the convention yet (see
-[MCP Design Guide](mcp-design.md#e1-report-tool-failures-with-iserror-true)). Expect a
-visible step up in a given backend's error rate the day it starts
-setting `isError` correctly; that's the fix finally seeing what was
-always failing, not a new regression to chase.
+## 📋 How token counts are estimated
 
-## How token counts are estimated
-
-Every token figure the broker reports (`result_tokens_est` in usage, `af_usage`,
-OTel and the portal's Usage page) is an **estimate** of what a tool result adds
-to the LLM client's context. It is not provider-reported usage, and it covers
-only tool results: prompts and the model's own output are invisible to the
-broker. The portal shows these rules in a tooltip next to its token figures.
+Every token figure the broker reports (`result_tokens_est` in usage,
+`af_usage`, OTel, and the portal's Usage page) is an estimate of what a tool
+result adds to the LLM client's context. It is not usage reported by a model
+provider, and it covers only tool results: the broker cannot see prompts or
+the model's own output. The broker attaches no monetary figure to it. The
+portal shows these rules in a tooltip next to its token figures.
 
 | Content | Tokens |
 |---|---|
 | Text (and the text of an embedded `resource`) | Counted with [tiktoken](https://github.com/openai/tiktoken) using the `o200k_base` encoding (`TOKEN_ESTIMATE_ENCODING`). |
 | Image | One token per 28x28 px patch: `ceil(width/28) x ceil(height/28)`, after downscaling to the high-resolution tier's limits: 2,576 px long edge and at most 4,784 tokens per image. A 640x480 image is 23 x 18 = 414 tokens. An image whose size cannot be read is charged the 4,784 maximum, never 0. |
 | Audio, binary blob resources, resource links, unknown types | Bytes are recorded; tokens are 0, because the model does not consume them as tokens. |
-| Structured content | Counted (as text) only when the result has no text block, since backends commonly mirror one into the other. |
+| Structured content | Counted (as text) only when the result has no text block, since backends commonly put the same data in both. |
 
-**Why the high-resolution tier.** Claude's image cost depends on the model:
-standard-resolution models cap an image at 1,568 px and 1,568 tokens, newer
-models at 2,576 px and 4,784 tokens
-([Vision](https://platform.claude.com/docs/en/build-with-claude/vision)). The
-broker sits between many clients and cannot know which model any of them runs,
-so it assumes the high-resolution tier. That errs toward overestimating: a
-standard-tier model would count less for large images. Small images (the
-640x480 example) cost the same on both tiers. The assumption is the single
-constant `ASSUMED_TIER` in `broker/src/af_mcp_broker/audit/image_tokens.py`.
+The image rule follows the vision limits of Anthropic's Claude models; models
+from other providers count images differently. It assumes Claude's
+high-resolution tier, and this is not a setting. A standard-resolution model
+limits an image to 1,568 px and 1,568 tokens, so for a large image the
+estimate can be higher than what such a model counts; the 640x480 example costs
+the same on both tiers. The reason is in
+[Why the token estimate assumes the high-resolution tier](#why-the-token-estimate-assumes-the-high-resolution-tier).
 
-`broker/tests/unit/test_token_explainer_docs.py` fails if these numbers and the
-portal tooltip (`portal/src/lib/tokenExplainer.ts`) drift from the code.
+When token estimation is off (an empty `TOKEN_ESTIMATE_ENCODING`), every
+`tokens_est` is 0, `result_tokens_est` is `null`, and only bytes are counted.
 
-Users query their own usage with `GET /v1/usage` or `af_usage`; see
-[Connecting a Client](connecting-a-client.md#your-usage).
+## Usage store
 
-## Operator: the usage store
+The usage store holds the per-user aggregates behind `GET /v1/usage`,
+`af_usage` and the portal's Usage page; the audit log stays authoritative.
 
-`USAGE_STORE_BACKEND` (chart: `broker.usage.backend`) selects where the
-aggregates behind `GET /v1/usage` live:
+### 📋 Usage store settings
 
-- **`in_memory`** (default) — single-replica, lost on restart. Fine for
-  dev and small facilities that treat usage as a convenience view; the
-  audit log stays authoritative either way.
-- **`postgres`** — persists one raw event row per tool-call audit record
-  via asyncpg. Postgres itself is BYO: the chart only consumes an existing
-  instance, it does not deploy one.
+| Setting | Chart value | Default | Meaning |
+|---|---|---|---|
+| `USAGE_STORE_BACKEND` | `broker.usage.backend` | `in_memory` (chart: `in-memory`) | `in_memory`: one replica, lost on restart. `postgres`: one raw row per tool-call audit record, through asyncpg. |
+| `USAGE_POSTGRES_DSN` | `broker.usage.postgres.existingSecret.name`, `.key` | key `uri` | The asyncpg DSN, read from that Secret key. Required for `postgres`. |
+| none | `broker.usage.postgres.networkPolicy.podSelector`, `.namespace`, `.port` | port `5432` | The Postgres pods for the broker's NetworkPolicy egress rule. `networkPolicy.enabled` defaults to `true`, and then the chart refuses to render a `postgres` backend without `podSelector`. |
+| `USAGE_BATCH_MAX` | `broker.usage.batchMax` | `100` | Write a batch as soon as this many records are buffered. |
+| `USAGE_BATCH_INTERVAL_MS` | `broker.usage.batchIntervalMs` | `1000` | Write a batch once its oldest record has waited this long, even if the batch is not full. |
+| `USAGE_RETENTION_DAYS` | `broker.usage.retentionDays` | `365` | Postgres only: raw rows older than this many UTC days are rolled up and deleted. The broker accepts `0` (keep raw rows, run no job), but the chart accepts only 1 or more, so `0` is not available through the chart. |
+| `USAGE_ROLLUP_INTERVAL_SECONDS` | `broker.usage.rollupIntervalSeconds` | `3600` | How often each replica attempts the rollup job. |
 
-### Batched usage writes
-
-The metering worker does not write each usage record as it arrives: it
-buffers them and hands the store one batch (`UsageStore.record_many`; the
-Postgres store runs a single `executemany` of the idempotent insert), so
-the database sees one round trip per batch instead of one per tool call.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `USAGE_BATCH_MAX` (chart: `broker.usage.batchMax`) | `100` | Flush as soon as this many records are buffered. |
-| `USAGE_BATCH_INTERVAL_MS` (chart: `broker.usage.batchIntervalMs`) | `1000` | Flush once the oldest buffered record has waited this long, even if the batch is not full. |
-
-Both must be at least 1. Remaining records are also flushed when the
-broker shuts down gracefully, and the audit line for a record is always
-written before the record is buffered.
-
-- **Crash trade-off.** Buffered rows live only in memory, so a hard crash
-  (SIGKILL, OOM) can lose up to `USAGE_BATCH_INTERVAL_MS` worth of usage
-  rows (at most `USAGE_BATCH_MAX` records). Their audit lines were already
-  written, so the audit log stays complete and the rows can be rebuilt
-  from it.
-- **Failed batches.** A batch that fails to write is logged as
-  `usage.record_batch_failed` (with `batch_size` and the `audit_ids`) and
-  counted on `af_mcp_metering_worker_errors_total` once per record, the
-  same unit a failed single insert used. The Postgres batch is
-  all-or-nothing, so one rejected row fails every row in its batch; the
-  logged `audit_ids` identify exactly which rows to rebuild. Nothing about
-  a failure reaches the tool call or the audit write.
-- **Unbatched paths.** The queue-overflow fallback and the inline path
-  used when no pipeline is running still write each record immediately.
-- **Fresher reads.** `GET /v1/usage` can lag a call by up to the interval.
-
-### Token and trace columns
-
-Each raw row also carries `token_id` (the calling PAT's public `lookup_id`;
-`NULL` for a session JWT) and `trace_id` (the OTel trace; `NULL` when the
-call was not traced), and both are `NULL` on rows written before the columns
-existed. They let you join
-usage to a token or to a trace from SQL. The columns are added at startup by
-an idempotent `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`; they are not
-indexed, because nothing reads by them yet and an index adds write load.
-
-### Retention and daily rollup (Postgres)
-
-Raw rows would otherwise accumulate forever. The broker folds raw rows older
-than the retention window into `af_mcp_usage_daily`, keyed `(day,
-subject, service, method, outcome)` with the summed calls, duration,
-bytes and tokens, and deletes them in the same statement. The per-content-type
-rows are folded in that same statement into `af_mcp_usage_daily_content`,
-keyed `(day, subject, service, method, outcome, content_type)`, before
-the delete cascades them away.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `USAGE_RETENTION_DAYS` (chart: `broker.usage.retentionDays`) | `365` | Raw rows older than this many UTC days are rolled up and deleted. `0` keeps raw rows forever and runs no job. |
-| `USAGE_ROLLUP_INTERVAL_SECONDS` (chart: `broker.usage.rollupIntervalSeconds`) | `3600` | How often each replica attempts the job. |
-
-- **Reads do not change.** `GET /v1/usage` and `af_usage` sum raw rows and
-  rollup rows, so a window answers the same before and after a row moves.
-  What ages out is per-call detail (`audit_id`, `token_id`, `trace_id`);
-  the audit log keeps that.
-- **One replica at a time.** Every replica runs the loop; a Postgres
-  advisory lock (`pg_try_advisory_xact_lock`) lets one proceed and the rest
-  skip until the next interval. The lock lives in the database the job
-  works on, so it needs no second dependency, is released if the replica
-  dies, and is not weakened by the optional shared-state store's in-memory
-  fallback. Correctness does not depend on it: the `DELETE ... RETURNING`
-  that feeds the rollup is a single statement, so two racing replicas would
-  still count each row once.
-- **First run.** The first pass on a large existing table moves everything
-  older than the window in one statement; expect a one-time burst of
-  Postgres work.
-- **Window edges.** The raw-row window is a plain range on `ts`, so the
-  `ts` indexes are used (wrapping `ts` in `(ts AT TIME ZONE 'UTC')::date`
-  would force a full index scan).
-
-Deploying Postgres with Crunchy PGO is in
+The batch settings must be at least 1. The chart consumes an existing
+Postgres; it does not deploy one. Deploying one with Crunchy PGO is in
 [Deployment Runbook: Postgres via Crunchy PGO](deployment-runbook.md#postgres-via-crunchy-pgo).
 
-### Schema
+**Batched writes.** The metering worker buffers usage records and hands the
+store one batch (the Postgres store runs one `executemany` of an idempotent
+insert), so the database sees one round trip per batch. The audit line of a
+record is always written before the record is buffered, and the buffer is
+written on graceful shutdown.
 
-Four idempotent tables: `af_mcp_usage_events` (raw rows), keyed by
-`audit_id` (primary key) with indexes on `(subject, ts)` and `ts`,
-`af_mcp_usage_event_content` (one child row per content type of an event:
-`audit_id` → `af_mcp_usage_events ON DELETE CASCADE`, `content_type`,
-`blocks`, `bytes`, `tokens_est`, primary key `(audit_id, content_type)`),
-`af_mcp_usage_daily` (the rollup, see
-[Retention and daily rollup](#retention-and-daily-rollup-postgres)) and
-`af_mcp_usage_daily_content` (its per-content-type counterpart). The parent's
-`result_bytes` / `result_tokens_est` are the totals over its children, and
-`content_type` is an open set, so a new MCP content type or token rule needs
-no schema change. Parent and children are written in one transaction. Inserts use
-`ON CONFLICT (audit_id) DO NOTHING`, so redelivery of the same record —
-which best-effort metering permits — is safe by construction. The DDL is
-`CREATE ... IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS` and runs at broker
-startup (replicas racing each other are fine); there is deliberately **no
-migration framework** yet — idempotent DDL does not justify one. Raw
-rows are bounded by the retention window described above.
+- A hard crash (SIGKILL, OOM) can lose the buffered rows: at most
+  `USAGE_BATCH_MAX` records, or `USAGE_BATCH_INTERVAL_MS` of usage. Their
+  audit lines were already written, so the rows can be rebuilt from the audit
+  log.
+- A batch that fails to write is logged as `usage.record_batch_failed` with
+  `batch_size` and the `audit_ids`, and counted on
+  `af_mcp_metering_worker_errors_total` once per record. A Postgres batch is
+  all-or-nothing, so one rejected row fails the whole batch; the logged
+  `audit_ids` name the rows to rebuild. A failed write never affects the tool
+  call or the audit write.
+- The queue-overflow fallback, and the inline path used when no pipeline is
+  running, write each record at once.
+- `GET /v1/usage` can lag a call by up to `USAGE_BATCH_INTERVAL_MS`.
 
-## Operator: metrics
+**Retention and daily rollup (Postgres).** The broker moves raw rows older
+than the retention window into `af_mcp_usage_daily`, keyed `(day, subject,
+service, method, outcome)` with summed calls, duration, bytes and tokens, and
+deletes them in the same statement. Their per-content-type rows go into
+`af_mcp_usage_daily_content`, keyed the same plus `content_type`.
 
-Prometheus metrics are served on a dedicated port (9090, `METRICS_PORT`)
-so the chart's NetworkPolicy can allow scraping without opening the API
-port; the API port has no `/metrics`. Beyond the generic HTTP metrics
-from `prometheus-fastapi-instrumentator`, the broker defines these
-(`broker/src/af_mcp_broker/metrics.py`):
+- `GET /v1/usage` and `af_usage` sum raw and rollup rows, so a window returns
+  the same totals before and after a row moves. What ages out is per-call
+  detail (`audit_id`, `token_id`, `trace_id`); the audit log keeps it.
+- Every replica runs the job; a Postgres advisory lock
+  (`pg_try_advisory_xact_lock`) lets one proceed and the rest skip until the
+  next interval. The `DELETE ... RETURNING` that feeds the rollup is one
+  statement, so two replicas that both ran would still count each row once.
+- The first run on a large table moves every row older than the window in one
+  statement; expect one burst of Postgres work.
+
+### 📋 Usage store schema
+
+The broker creates four tables at startup with idempotent DDL
+(`CREATE ... IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`); replicas that start
+together are safe, and there is no migration framework. The DSN's role must be
+able to create tables in its schema, or startup fails
+([Deployment Runbook: Postgres via Crunchy PGO](deployment-runbook.md#postgres-via-crunchy-pgo)).
+
+| Table | Key | Contents |
+|---|---|---|
+| `af_mcp_usage_events` | `audit_id` | One raw row per call: `request_id`, `subject`, `service`, `method`, `action_type`, `outcome`, `ts`, `duration_ms`, `result_bytes`, `result_tokens_est`, `token_id`, `trace_id`. Indexed on `(subject, ts)` and `ts`. |
+| `af_mcp_usage_event_content` | `(audit_id, content_type)` | One row per content type of a raw row: `blocks`, `bytes`, `tokens_est`. Deleted with its parent (`ON DELETE CASCADE`). |
+| `af_mcp_usage_daily` | `(day, subject, service, method, outcome)` | The daily rollup. |
+| `af_mcp_usage_daily_content` | `(day, subject, service, method, outcome, content_type)` | The per-content-type daily rollup. |
+
+- A parent row's `result_bytes` and `result_tokens_est` are the totals over its
+  content rows; parent and content rows are written in one transaction.
+- Inserts use `ON CONFLICT (audit_id) DO NOTHING`, so a record delivered twice
+  is stored once.
+- `token_id` is the calling PAT's `lookup_id` (`NULL` for a session JWT) and
+  `trace_id` the OTel trace (`NULL` when the call was not traced). Use them to
+  join usage to a token or a trace in SQL. They are not indexed.
+
+### 📋 Platform-wide usage summary
+
+`GET /v1/admin/usage/summary` returns the number of distinct accounts
+(Keycloak subjects) with recorded tool calls and the calls per service, with no
+per-user data, so the response can be copied into a report. The response
+carries no date and every window ends today (UTC), so record the date of the
+query with a copied figure. The route requires membership of the admin group
+(`ADMIN_GROUP`, chart `broker.adminGroup`); the default is empty, and then no
+caller is an admin and the route answers 403 to everyone. Prometheus cannot
+answer this question, because no metric carries a subject. The response is
+`{"windows": [...]}`:
+
+| Field | Meaning |
+|---|---|
+| `windows` | One entry per trailing window: 7, 30 and 90 UTC calendar days (today included), plus `USAGE_RETENTION_DAYS` when it is not 0 and not one of those. |
+| `days` | The window length. |
+| `active_subjects` | Distinct subjects with at least one recorded tool call in the window. |
+| `calls_by_service` | Recorded calls (success and error) per service; a service with no calls is absent. |
+
+Counts come from the usage store, raw and rollup rows together, so they cover
+calls recorded since the store was created; the `in_memory` store loses them on
+restart. Denied calls are not usage and are not counted.
+
+## 📋 Prometheus metrics
+
+Prometheus metrics are served on a dedicated port, 9090 (`METRICS_PORT`), so
+the chart's NetworkPolicy can allow scraping without opening the API port; the
+API port has no `/metrics`. The chart values involved are
+`networkPolicy.ingress.broker.sources` (the default allows the `monitoring`
+namespace on 9090), `serviceMonitor.enabled` (a Prometheus Operator
+ServiceMonitor) and `prometheusRule.enabled` (the alert below). Besides the
+generic HTTP metrics from `prometheus-fastapi-instrumentator`, the broker
+defines these in `broker/src/af_mcp_broker/metrics.py`:
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `af_mcp_tool_invocations_total` | counter | `service`, `tool`, `action_type` | Tool invocations attempted via `/mcp`, once per call regardless of outcome. |
-| `af_mcp_tool_invocations_denied_total` | counter | `service`, `action_type` | Invocations denied by authorization for a known service. |
-| `af_mcp_tool_duration_seconds` | histogram | `service`, `tool`, `action_type`, `outcome` | Wall time of the downstream call (credential resolution + backend call); buckets sized up to 300 s for calls that mint credentials via ephemeral k8s Jobs. `outcome` is the audit record's value, `success` or `error`; denied and rate-limited calls never execute, so they are not observed (see their own counters). |
-| `af_mcp_tool_invocation_errors_total` | counter | `service`, `error_class` | Calls whose audit record has `outcome=error`, by the audit record's `error_class` (`transient_connection`, `backend_error`, `tool_reported`). Error rate per service: `sum by (service) (rate(af_mcp_tool_invocation_errors_total[5m])) / sum by (service) (rate(af_mcp_tool_invocations_total[5m]))`. |
-| `af_mcp_tool_invocations_rate_limited_total` | counter | `service`, `action_type` | Tool calls refused by a `rate_limits` rule in `policy.yaml` (see [auth](auth.md#tool-rate-limits)). Also counted in `tool_invocations_total`. |
-| `af_mcp_tool_invocations_unmapped_total` | counter | *(none)* | Tool names matching no registered service prefix (client-supplied, so never a label). |
-| `af_mcp_metering_queue_overflow_total` | counter | *(none)* | Records that found the metering queue full and were written inline without measurement — nothing dropped, but tool calls are paying for audit I/O again. |
-| `af_mcp_metering_queue_depth` | gauge | *(none)* | Records currently waiting in the metering queue. |
-| `af_mcp_metering_queue_delay_seconds` | gauge | *(none)* | Time-in-queue of the most recently dequeued item; rising means the worker is falling behind. |
-| `af_mcp_metering_worker_processed_total` | counter | *(none)* | Records fully processed by the metering worker (measured or not). |
-| `af_mcp_metering_worker_errors_total` | counter | *(none)* | Measurement or audit-write failures in the pipeline — the record is still written unmeasured where possible. Also counts usage-store write failures, once per record (every record of a failed batch). |
-| `af_mcp_metering_records_missing_measurements_total` | counter | *(none)* | Success-path records written without measurements despite a result being present (overflow fallback + measurement failure). |
-| `af_mcp_credential_cache_hits_total` / `..._misses_total` | counter | `target` | Credential cache lookups that did / did not find a valid cached credential. |
-| `af_mcp_x509_proxy_mints_total` | counter | *(none)* | Successful x509/VOMS proxy mints. |
-| `af_mcp_broker_identity_tokens_issued_total` | counter | `target` | AF Broker Identity Tokens actually minted (cache hits not counted). |
-| `af_mcp_condor_tokens_issued_total` | counter | `target` | HTCondor IDTOKENs actually obtained from condor-token-service (cache hits not counted). |
-| `af_mcp_krb5_tickets_issued_total` | counter | `target` | Kerberos tickets actually obtained from krb5-token-service (cache hits not counted). |
-| `af_mcp_annotation_policy_mismatches_total` | counter | `service`, `tool` | A tool's declared `read_only_hint` disagreed with `policy.yaml`'s resolved `action_type` (issue #238 B.8's "forward + lint" decision — visibility only, `policy.yaml` stays authoritative for enforcement). Incremented once per newly observed disagreement; see `GET /v1/admin/annotation-mismatches` for the current set. |
-| `af_mcp_tool_mapping_drift_total` | counter | `service`, `kind` | Tools where a service's dict-form `required_permission` and its backend's advertised tools disagree (issue #330). `kind` is `unmapped` (advertised, no key and no `__default__`, so implicitly disabled), `stale` (a mapped key the backend does not advertise, typically after a rename) or `unroutable` (advertised without the service's prefix by an `apply_namespace: false` backend, for any `required_permission` form). Incremented once per newly observed tool; see `GET /v1/admin/tool-mapping-drift` for the current set. |
-| `af_mcp_service_tools_advertised` | gauge | `service` | Tools the service's backend advertised on its last successful upstream `tools/list` (after `exclude_tools`). |
-| `af_mcp_service_tools_routable` | gauge | `service` | Of those, the tools that carry the service's prefix and so can be routed. `routable == 0` with `advertised > 0` means callers see none of the service's tools; the chart's optional `prometheusRule` alerts on it (`AfMcpServiceNoRoutableTools`). See [Adding a Service](adding-a-service.md). |
-| `af_mcp_service_tools_unmapped` | gauge | `service` | Routable tools implicitly disabled by a dict-form `required_permission` (no key, no `__default__`), as of the last observed listing — the current-state counterpart of `af_mcp_tool_mapping_drift_total{kind="unmapped"}`. |
+| `af_mcp_tool_invocations_total` | counter | `service`, `tool`, `action_type` | Tool calls attempted through `/mcp`, once per call whatever the outcome. |
+| `af_mcp_tool_invocations_denied_total` | counter | `service`, `action_type` | Calls denied by authorization for a known service. |
+| `af_mcp_tool_invocations_rate_limited_total` | counter | `service`, `action_type` | Calls refused by a `rate_limits` rule in `policy.yaml` ([Authentication: Tool rate limits](auth.md#tool-rate-limits)). Also counted in `af_mcp_tool_invocations_total`. |
+| `af_mcp_tool_invocations_unmapped_total` | counter | none | Tool names that match no registered service prefix. The name comes from the client, so it is never a label. |
+| `af_mcp_tool_duration_seconds` | histogram | `service`, `tool`, `action_type`, `outcome` | Wall time of the downstream call (credential resolution plus backend call). Buckets reach 300 s, for calls that mint credentials through Kubernetes Jobs. `outcome` is `success` or `error`; denied and rate-limited calls never run and are not observed. |
+| `af_mcp_tool_invocation_errors_total` | counter | `service`, `error_class` | Calls whose audit record has `outcome=error`, by `error_class`: `tool_reported` (the result set `isError: true`), `transient_connection` (the connection to the backend failed) or `backend_error` (any other exception). |
+| `af_mcp_metering_queue_overflow_total` | counter | none | Records that found the metering queue full and were written in the request without measurement. |
+| `af_mcp_metering_queue_depth` | gauge | none | Records waiting in the metering queue. |
+| `af_mcp_metering_queue_delay_seconds` | gauge | none | Time in the queue of the most recently dequeued record. |
+| `af_mcp_metering_worker_processed_total` | counter | none | Records the metering worker finished, measured or not. |
+| `af_mcp_metering_worker_errors_total` | counter | none | Measurement, audit-write and usage-store write failures in the pipeline, once per record (every record of a failed batch). |
+| `af_mcp_metering_records_missing_measurements_total` | counter | none | Records with a result that were written without measurements (overflow fallback or a failed measurement). |
+| `af_mcp_credential_cache_hits_total`, `af_mcp_credential_cache_misses_total` | counter | `target` | Credential cache lookups that did, or did not, find a valid cached credential. |
+| `af_mcp_x509_proxy_mints_total` | counter | none | Successful x509/VOMS proxy mints. |
+| `af_mcp_broker_identity_tokens_issued_total` | counter | `target` | Broker identity tokens minted; cache hits are not counted. |
+| `af_mcp_condor_tokens_issued_total` | counter | `target` | HTCondor IDTOKENs obtained from condor-token-service; cache hits are not counted. |
+| `af_mcp_krb5_tickets_issued_total` | counter | `target` | Kerberos tickets obtained from krb5-token-service; cache hits are not counted. |
+| `af_mcp_maintenance_store_unavailable_total` | counter | none | Requests let through because the maintenance-mode store could not be reached. The gate fails open, so a nonzero rate means maintenance mode is not being enforced. |
+| `af_mcp_annotation_policy_mismatches_total` | counter | `service`, `tool` | A tool's `read_only_hint` disagreed with the `action_type` that `policy.yaml` resolves; `policy.yaml` still decides. Counted once per newly observed disagreement; `GET /v1/admin/annotation-mismatches` lists the current set. |
+| `af_mcp_tool_mapping_drift_total` | counter | `service`, `kind` | Tools where a dict-form `required_permission` and the backend's advertised tools disagree. `kind` is `unmapped` (advertised, no key and no `__default__`, so disabled), `stale` (a mapped key the backend does not advertise) or `unroutable` (advertised without the service's prefix by an `apply_namespace: false` backend). Counted once per newly observed tool; `GET /v1/admin/tool-mapping-drift` lists the current set. |
+| `af_mcp_service_tools_advertised` | gauge | `service` | Tools the backend advertised on its last successful upstream `tools/list`, after `exclude_tools`. |
+| `af_mcp_service_tools_routable` | gauge | `service` | Of those, the tools that carry the service's prefix and can be routed. `0` with `advertised > 0` means callers see none of the service's tools; the chart's optional `prometheusRule` alerts on it (`AfMcpServiceNoRoutableTools`). See [Adding a Service](adding-a-service.md). |
+| `af_mcp_service_tools_unmapped` | gauge | `service` | Routable tools disabled by a dict-form `required_permission` with no key and no `__default__`, as of the last listing. |
+| `af_mcp_credmon_sync_runs_total` | counter | `outcome`, `trigger` | Credmon sync cycles this replica attempted. `outcome` is `success`, `partial`, `failed` or `skipped_lease`; `trigger` is `timer` or `manual`. See [Credmon](credmon.md). |
+| `af_mcp_credmon_sync_last_success_timestamp_seconds` | gauge | none | Unix time this replica last finished a `success` or `partial` cycle. Alert on the maximum across replicas; the chart's `broker.credmon.prometheusRule.enabled` adds such an alert. |
+| `af_mcp_credmon_sync_credentials_total` | counter | `kind`, `outcome` | Per-user sync outcomes by credential kind (`x509`, `krb5`, `servicex`) and `outcome` (`stored`, `failed`, `not_linked`, `no_posix`). |
+| `af_mcp_credmon_sync_duration_seconds` | histogram | none | Duration of the credmon sync cycles this replica ran. |
 
-The six `af_mcp_metering_*` metrics are the pipeline's health signal, and
-three of them are also its scaling trigger: a rising
-`metering_queue_depth`, `metering_queue_delay_seconds`, or
-`metering_queue_overflow_total` is the empirical signal to move metering
-off the in-process queue onto a distributed backend. The seam already
-exists — `MeteringBackend` in `metering.py`, selected by
-`METERING_BACKEND` (chart: `broker.metering.backend`) — but only
-`in_process` and the synchronous `inline` (tests, local dev) are implemented
-today (the broker fails closed on any other value); a future taskiq-style transport is one new backend entry, not a
-redesign.
+Error rate per service:
 
-Cardinality policy in one sentence: no metric above ever carries a
-per-user label (or a raw token, jti, request ID, or tool argument) —
-per-identity questions are answered from the audit log, and the full
-reasoning is the module docstring of
-`broker/src/af_mcp_broker/metrics.py`.
+```text
+sum by (service) (rate(af_mcp_tool_invocation_errors_total[5m]))
+  / sum by (service) (rate(af_mcp_tool_invocations_total[5m]))
+```
 
-### Which signal carries what
+A backend that reports a failure only in text, without `isError: true`, is
+recorded as `outcome=success`. When such a backend starts setting `isError`
+([MCP Design Guide: E1](mcp-design.md#e1-report-tool-failures-with-iserror-true)),
+its error rate rises: the calls failed before and are now counted.
 
-Each signal has a cardinality budget, and identity only appears where the
-signal is access-controlled and unbounded by design:
+The `af_mcp_metering_*` metrics show the health of the metering pipeline. A
+rising `af_mcp_metering_queue_depth`, `af_mcp_metering_queue_delay_seconds` or
+`af_mcp_metering_queue_overflow_total` means the worker is falling behind and
+tool calls are again paying for audit writes. `METERING_BACKEND` (chart:
+`broker.metering.backend`) selects the transport: `in_process` (default; chart:
+`in-process`) or `inline`; the broker refuses to start with any other value.
+
+No metric carries a per-user label, a raw token, a `jti`, a request ID or a
+tool argument; per-user questions are answered from the audit log.
+
+## 📋 Which signal carries what
 
 | Signal | Carries identity | Attributes | Cardinality |
 |---|---|---|---|
-| Prometheus metrics (`:9090`) | No | `service`, `tool`, `action_type`, `outcome`, `error_class`, `target` (per metric) | Bounded by `services.yaml` / `policy.yaml` |
-| OTel metrics (OTLP) | No | `service`, `method`, `action_type`, `outcome`; plus `content_type` on the two size counters | Same bound; `content_type` is MCP's small type set, unknown types become `other` |
-| Audit log (JSON lines) | Yes: `subject`, `token_id`, `request_id`, `audit_id`, `trace_id` | One record per tool call | Unbounded by design; authoritative, behind access control |
-| OTel usage events (OTLP logs, opt-in) | Yes: `subject`, `token_id`, `audit_id`, `trace_id` | `service`, `method`, `outcome`, `duration_ms`, `result_bytes`, `result_tokens_est`, and `result_content.<type>.{blocks,bytes,tokens_est}`; never arguments or results | One per tool call; access control is the log backend's |
-| Spans (OTLP, sampled) | Yes: `user.id` | Identity, outcome and timing; never arguments or results | Sampled; joins to the audit log by `trace_id` |
+| Prometheus metrics (port 9090) | No | `service`, `tool`, `action_type`, `outcome`, `error_class`, `target` (per metric) | Bounded by `services.yaml` and `policy.yaml` |
+| OTel metrics (OTLP) | No | `service`, `method`, `action_type`, `outcome`; plus `content_type` on the two size counters | Same bound; `content_type` is MCP's small type set, other types become `other` |
+| Audit log (JSON lines) | Yes: `subject`, `token_id`, `request_id`, `audit_id`, `trace_id` | One record per tool call | Unbounded; authoritative, behind access control |
+| OTel usage events (OTLP logs, opt-in) | Yes: `subject`, `token_id`, `audit_id`, `trace_id` | See [OTel usage events](#otel-usage-events); never arguments or results | One per tool call; access control is the log backend's |
+| Spans (OTLP, sampled) | Yes: `user.id` | Identity, outcome and timing; never arguments or results | Sampled; joins the audit log by `trace_id` |
 
-Rule of thumb: a question about *a user* is answered from the audit log
-(or a trace); a question about *the facility* is answered from metrics.
+A question about a user is answered from the audit log (or a trace); a
+question about the facility is answered from metrics.
 
-## Operator: OTLP transport shared by every signal
+## OpenTelemetry
 
-Traces, OTel metrics and OTel usage events export to one collector,
-configured once under `broker.otlp`; `broker.tracing.enabled`,
-`broker.metrics.otlp.enabled` and `broker.usageEvents.otlp.enabled` are
-only the per-signal switches. With every signal off, nothing OTel is
-rendered.
+The broker can export traces, OTel metrics and per-call usage events over
+OTLP/HTTP to a collector you run; all three are off by default, and the broker
+ships no collector or backend.
 
-```yaml
-broker:
-  otlp:
-    endpoint: "http://otel-collector.observability.svc:4318"
-    headers:
-      existingSecret: { name: otlp-collector-auth, key: headers }
-```
+### 🔧 Export OpenTelemetry signals
 
-- `endpoint` renders `OTEL_EXPORTER_OTLP_ENDPOINT` once, whenever any
-  signal is enabled, and is **transport only**: it switches nothing on.
-  It is required when any signal is enabled (the chart refuses to render
-  otherwise, and the broker refuses to start with an enabled signal and no
-  endpoint, naming the signal's setting). Each signal appends its own
-  `/v1/<signal>` path.
-- Each signal has its own switch: `TRACING_ENABLED` (chart
-  `broker.tracing.enabled`), `OTEL_METRICS_ENABLED` (chart
-  `broker.metrics.otlp.enabled`) and `USAGE_EVENTS_OTLP_ENABLED` (chart
-  `broker.usageEvents.otlp.enabled`). Enabling one does not enable the others.
-- `headers` renders `OTEL_EXPORTER_OTLP_HEADERS` (`k1=v1,k2=v2`) for every
-  signal. `existingSecret` holds the whole string behind a `secretKeyRef`,
-  so credentials never sit in values; `value` is a literal for non-secret
-  headers such as an MLflow `x-mlflow-experiment-id=3`. Set at most one.
-- The chart's NetworkPolicy allows egress to `endpoint` while any signal is
-  enabled, like every other URL in the values
-  ([Adding a Service, Step 4](adding-a-service.md#step-4-declare-the-pods-behind-the-service-for-the-networkpolicy)).
-  An in-cluster collector needs the `<service>.<namespace>.svc` host form and
-  a `networkPolicy.egress.endpoints.<host>.podSelector` naming its pods.
-- Upgrading from `broker.tracing.endpoint`: see
-  [Deployment Runbook: Upgrades](deployment-runbook.md#upgrades).
+1. Set the collector once under `broker.otlp`. The chart renders `endpoint` as
+   `OTEL_EXPORTER_OTLP_ENDPOINT`, and each signal appends its own
+   `/v1/<signal>` path.
 
-## Operator: OTel metrics (OTLP)
+   ```yaml
+   broker:
+     otlp:
+       endpoint: "http://otel-collector.observability.svc:4318"
+       headers:
+         existingSecret: { name: otlp-collector-auth, key: headers }
+   ```
 
-OTel metrics are **off by default** and the broker is an emitter only.
-Prometheus on `:9090` is unchanged and is all a facility without an OTel
-collector needs; turn this on to feed your own dashboards from a collector.
-In the chart:
+   `headers` renders `OTEL_EXPORTER_OTLP_HEADERS` (`k1=v1,k2=v2`) for every
+   signal. `existingSecret` takes the whole string from a Secret, so
+   credentials never sit in values; `value` is a literal for non-secret
+   headers, such as `x-mlflow-experiment-id=3`. Set at most one of the two.
 
-```yaml
-broker:
-  otlp:                      # shared collector, see "OTLP transport" below
-    endpoint: "http://otel-collector.observability.svc:4318"
-  metrics:
-    otlp:
-      enabled: true
-```
+2. Turn on each signal you want. The endpoint is transport only: it turns
+   nothing on, and one signal does not turn on another.
 
-- `broker.metrics.otlp.enabled` renders `OTEL_METRICS_ENABLED`. Unset,
-  nothing is installed and recording is a no-op.
-- The collector is shared with tracing through `broker.otlp` (see
-  [OTLP transport](#operator-otlp-transport-shared-by-every-signal)): the
-  endpoint, headers, timeout and TLS come from the standard
-  `OTEL_EXPORTER_OTLP_*` variables, which the SDK exporter reads natively
-  (appending `/v1/metrics`). Enabling metrics does not enable tracing:
-  the endpoint is transport only.
-- An unreachable collector never fails startup or a tool call; export
-  failures are the periodic reader's background problem.
+   ```yaml
+   broker:
+     tracing:
+       enabled: true        # TRACING_ENABLED
+       sampleRatio: ""      # empty keeps every trace
+     metrics:
+       otlp:
+         enabled: true      # OTEL_METRICS_ENABLED
+     usageEvents:
+       otlp:
+         enabled: true      # USAGE_EVENTS_OTLP_ENABLED
+   ```
+
+3. For an in-cluster collector, use the `<service>.<namespace>.svc` host form
+   and add a `networkPolicy.egress.endpoints.<host>.podSelector` naming its
+   pods. While any signal is on, the chart's NetworkPolicy allows egress to
+   `endpoint`, as for every other URL in the values
+   ([Adding a Service, Step 4](adding-a-service.md#step-4-declare-the-pods-behind-the-service-for-the-networkpolicy)).
+
+4. Restrict access to the backends that receive spans and usage events. Both
+   carry the caller's identity (`user.id` on spans; `subject` and `token_id` on
+   events), so they hold per-user data. Tool arguments and results are never
+   included.
+
+With a signal on and no endpoint, the chart refuses to render
+(`broker.otlp.endpoint is required when broker.tracing.enabled,
+broker.metrics.otlp.enabled or broker.usageEvents.otlp.enabled is true`), and
+the broker refuses to start with an error naming the signal's setting. An
+unreachable collector never fails startup or a tool call; export runs in the
+background.
+
+### 📋 OTel metric instruments
 
 | Metric | Type | Unit | Meaning |
 |---|---|---|---|
@@ -354,149 +320,93 @@ broker:
 | `af_mcp.tool.result_tokens_est` | counter | `{token}` | Estimated tokens of those results, per `content_type`. |
 
 Every instrument carries exactly `service`, `method`, `action_type` and
-`outcome`, and no other attribute — except that the two size counters also
-carry `content_type`, bounded by MCP's type set (`text`, `structured`,
-`image`, `audio`, `resource`, `resource_link`); any other type a backend
-sends is labelled `other` here (Postgres and the audit log keep the real
-string): a test fails if any metric gains a user,
-token, jti or request-id attribute. Like usage accounting, these cover
-success and error calls only; denied and unmapped calls never reach the
-metering worker.
+`outcome`. The two size counters also carry `content_type`: one of `text`,
+`structured`, `image`, `audio`, `resource`, `resource_link`, or `other` for any
+other type (the usage store and the audit log keep the real string). These
+cover `success` and `error` calls only; denied and unmapped calls never reach
+the metering worker.
 
-## Operator: per-call usage as OTel log events (opt-in)
+### 📋 OTel usage events
 
-To receive every tool call's usage record over OTLP (for example into Loki
-or ClickHouse), alongside the usage store that backs `/v1/usage`,
-`af_usage` and the portal:
+With usage events on, the broker emits one OTel log record with event name
+`af_mcp.usage` for each usage record, beside the usage store. The attributes
+are exactly `audit_id`, `trace_id`, `subject`, `token_id`, `service`, `method`,
+`outcome`, `duration_ms`, `result_bytes` and `result_tokens_est`; a measured
+call also carries `result_content.<content_type>.blocks`, `.bytes` and
+`.tokens_est` for each content type, with the real type string. Unset values
+(no token for a session JWT, no trace, nothing measured) are omitted.
 
-```yaml
-broker:
-  otlp:
-    endpoint: "http://otel-collector.observability.svc:4318"   # shared collector
-  usageEvents:
-    otlp:
-      enabled: true
-```
+- Emission wraps the usage store, so every record path (batched, overflow,
+  inline) emits, and it adds no Postgres load.
+- The emitter only enqueues onto the SDK's batch processor, which exports on
+  its own thread and drops records when full. Events are emitted even when the
+  Postgres write fails.
+- Delivery is at least once: a record delivered twice to the store is emitted
+  twice, so receivers deduplicate on `audit_id`.
+- The usage store and the audit log stay authoritative.
 
-- `broker.usageEvents.otlp.enabled` renders `USAGE_EVENTS_OTLP_ENABLED`,
-  off by default; off, the usage store is not wrapped and nothing changes.
-- The collector is shared with tracing and OTel metrics through `broker.otlp`
-  (same endpoint, headers and NetworkPolicy egress rule). Enabling this
-  does not enable tracing: the endpoint is transport only.
-- One log record (event name `af_mcp.usage`) is emitted for each usage
-  record the store records, with exactly these attributes: `audit_id`,
-  `trace_id`, `subject`, `token_id`, `service`, `method`, `outcome`,
-  `duration_ms`, `result_bytes`, `result_tokens_est`; a measured call also
-  carries `result_content.<content_type>.blocks`, `.bytes` and `.tokens_est`
-  for each content type of the result (the real type string). Unset optional
-  values (no token for a session JWT, no trace when untraced, nothing
-  measured) are omitted. Tool arguments and results are never included.
-- Postgres stays authoritative and the audit log stays authoritative
-  overall. Emission is a wrapper around the usage store, so every record
-  path (batched, overflow, inline) is covered with no second call site, and
-  it adds no Postgres load.
-- A collector outage or overflow never affects a tool call or the Postgres
-  write: the emitter only enqueues onto the SDK's batch processor, which
-  exports on its own thread and drops on overflow. Delivery is
-  at-least-once (a record redelivered to the store is emitted again), so
-  receivers dedupe on `audit_id`. Events are emitted even when the Postgres
-  write fails; the two sinks are independent.
-- These records carry the caller's identity, so the receiving log backend
-  holds per-user data and needs its own access control (out of scope for
-  the broker, as for traces).
+### 📋 Trace spans and sampling
 
-## Operator: enabling trace emission
+| Setting | Chart value | Meaning |
+|---|---|---|
+| `TRACING_ENABLED` | `broker.tracing.enabled` | Off: no tracer provider is installed and every OTel call, FastMCP's spans included, does nothing, even when `OTEL_EXPORTER_OTLP_ENDPOINT` is set for another signal. |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | `broker.tracing.sampleRatio` | A head-sampling ratio in `[0, 1]`, rendered as `parentbased_traceidratio` with that ratio. Empty means the SDK default, `parentbased_always_on`: every trace. |
 
-Tracing is **off by default** and the broker is an emitter only — point
-it at any OTLP/HTTP collector (Grafana Tempo, Jaeger, an OTel Collector,
-…). In the chart:
-
-```yaml
-broker:
-  otlp:
-    endpoint: "http://otel-collector.observability.svc:4318"   # see OTLP transport
-  tracing:
-    enabled: true
-    sampleRatio: ""          # empty = keep every trace
-```
-
-- `broker.tracing.enabled` renders `TRACING_ENABLED`, the broker's on/off
-  switch for tracing: off, no tracer provider is installed and every OTel
-  call — fastmcp's native spans included — no-ops, even if
-  `OTEL_EXPORTER_OTLP_ENDPOINT` is set for another signal.
-  `broker.otlp.endpoint` renders as `OTEL_EXPORTER_OTLP_ENDPOINT` — the
-  standard OTel env var, which the SDK's exporter reads natively (appending
-  the `/v1/traces` signal path itself); it is transport only.
-- `sampleRatio` (a head-sampling ratio in `[0, 1]`) renders as
-  `OTEL_TRACES_SAMPLER=parentbased_traceidratio` plus
-  `OTEL_TRACES_SAMPLER_ARG=<ratio>`; empty means the SDK default
-  `parentbased_always_on` — every trace, fine at tool-call volumes.
-
-An unreachable collector never fails startup or a tool call — export
-failures are the batch exporter's background problem.
-
-**Access-control the trace backend.** Spans carry `user.id` (the
-principal's Keycloak subject) on every tool-call span — that is the point
-of the trace ↔ audit join — so whatever backend receives them holds
-per-user data and needs real access control. Concretely at this facility:
-Grafana allows anonymous viewers, so do not expose a trace datasource
-there unfiltered. Tool arguments and results never become span attributes
-(see [payload privacy](architecture.md#distributed-tracing-opentelemetry)),
-which bounds the damage but does not excuse an open trace UI.
-
+Each tool-call span carries `user.id`, the caller's Keycloak subject. Every
+audit record carries the span's `trace_id` (32 hex characters, `null` when
+tracing is off): given a trace ID from a user's report or from the collector,
+the audit log's `trace_id` field finds the calls and their measurements, which
+are never on spans. The span attributes are listed in
+[Architecture: Distributed tracing](architecture.md#distributed-tracing-opentelemetry).
 Users join their own traces to the broker's as described in
-[Connecting a Client](connecting-a-client.md#join-your-own-traces).
+[Connecting a Client: Join your own traces](connecting-a-client.md#join-your-own-traces).
 
-Every `AuditRecord` also carries the span's `trace_id` (32-hex, `null`
-when tracing is off). That is the join key for operators: given a trace
-ID from a user's report (or a trace found in the collector), the audit
-log's `trace_id` field finds the exact invocations — and their
-measurements, which live only in the audit log and usage store, never on
-spans.
+## Logs
 
-## Audit log line shape
+Every line a broker pod writes is one JSON object; query on the event names and
+fields below, which change only with a release note.
 
-Audit records are emitted through structlog, so an audit line has the same
+### 📋 Audit log line shape
+
+Audit records are written through structlog, so an audit line has the same
 shape as every other broker log line. Each is one JSON object with
 `event: "audit"`:
 
 | Field | Meaning |
 |---|---|
-| `timestamp` | ISO 8601 UTC time the line was **written**. |
+| `timestamp` | ISO 8601 UTC time the line was written. |
 | `level` | Always `info`. |
 | `logger` | `af_mcp_broker.audit.logger`. |
-| `recorded_at` | ISO 8601 UTC time the record was **created**; for a record the metering worker wrote later, earlier than `timestamp`. |
-| `request_id`, `subject` | The request's id and the caller (for an admin action, the actor). A queued tool-call record carries the request that submitted it. The request's id is on every record, so the audit, `http.request.*` and usage lines of one call share one id. A token's identifier is never put here: `jti` carries a broker identity token's id on credential-release records and `token_id` a PAT's `lookup_id`. |
-| everything else | The `AuditRecord` fields: `audit_id`, `subject`, `uid`, `permission`, `permission_grant`, `target`, `action`, `action_type`, `args_summary`, `outcome`, `error`, and the metering and attribution fields above. |
+| `recorded_at` | ISO 8601 UTC time the record was created; earlier than `timestamp` for a record the metering worker wrote later. |
+| `request_id`, `subject` | The request's id and the caller (for an admin action, the actor). A queued tool-call record carries the request that submitted it, so the audit, `http.request.*` and usage lines of one call share one id. |
+| everything else | The `AuditRecord` fields: `audit_id`, `uid`, `permission`, `permission_grant`, `target`, `action`, `action_type`, `args_summary`, `outcome`, `error`, `error_class`, `token_id`, `jti`, `trace_id`, and the measurements in [What gets measured per tool call](#what-gets-measured-per-tool-call). |
 
-Where the lines go: `AUDIT_LOG_FILE` is `-` (stdout, the default) or a file
-path opened for appending. Either way the line is written through the audit
-handler, never through the root handler, so the audit destination does not
-change what other log lines look like. The stdout destination resolves
-`sys.stdout` at each write rather than holding the stream it saw at startup.
+`AUDIT_LOG_FILE` is `-` (stdout, the default) or a file path opened for
+appending. The chart has no value for it: set it through `broker.env`, and
+mount a writable volume for a file path. Either way the line is written
+through the audit handler, not the root handler, so the audit destination does
+not change other log lines.
 
-Audit writes fail loudly. A failure to write a line raises to the code that
-produced the record: the denial path, the inline fallback (no pipeline
-running, or a full metering queue) and the credential and token endpoints
-all surface it to the request. The metering worker has no caller to raise
-to, so it logs `metering.audit_write_failed` at `error` level with the
-traceback and the lost record's `audit_id`, `subject`, `target`,
-`action` and `outcome`, increments `af_mcp_metering_worker_errors_total`, and
-keeps processing the queue.
+A failure to write an audit line raises to the code that produced the record:
+the denial path, the inline fallback (no pipeline running, or a full metering
+queue) and the credential and token endpoints all return it to the request.
+The metering worker has no caller to raise to, so it logs
+`metering.audit_write_failed` at `error` with the traceback and the lost
+record's `audit_id`, `subject`, `target`, `action` and `outcome`, increments
+`af_mcp_metering_worker_errors_total`, and continues.
 
-Admin state changes are audited like tool calls: toggling maintenance mode
-writes a `maintenance_enable` or `maintenance_disable` record (caller,
-enabled or disabled, the reason given) and logs `maintenance.mode_changed`
-at `info`. A toggle that loses the compare-and-set race changed nothing and
-writes neither.
+Turning maintenance mode on or off writes a `maintenance_enable` or
+`maintenance_disable` record (caller, new state, reason) and logs
+`maintenance.mode_changed` at `info`. A request that loses the compare-and-set
+race changed nothing and writes neither.
 
-## Log event names and fields
+### 📋 Log event names and fields
 
-Every broker log line is one JSON object whose `event` is a dotted
-`component.action` name (`jwks.fetch_failed`, `token_registry.minted`,
-`http.request.finished`). Lines of the audit log keep `event` `audit`. A name
-ending in `failed` is logged at `warning` or above. Query on these names and
-fields; they change only with a release note.
+Every broker log line's `event` is a dotted `component.action` name
+(`jwks.fetch_failed`, `token_registry.minted`, `http.request.finished`); audit
+lines keep `event` `audit`. A name ending in `failed` is logged at `warning` or
+above. The same field names appear in audit records, usage rows and `/v1`
+error bodies.
 
 | Field | Meaning |
 |---|---|
@@ -504,182 +414,182 @@ fields; they change only with a release note.
 | `target` | A credential target (the service or identity a credential is for). |
 | `service` | A backend service name. |
 | `reason` | Short machine-readable cause. |
-| `error` | The exception message, `str(exc)`. A `.exception(...)` line carries the traceback, which holds the message, and does not repeat it as `error`: an exception is reported once. |
+| `error` | The exception message, `str(exc)`. A `.exception(...)` line carries the traceback, which holds the message, and does not repeat it as `error`. |
 | `detail` | A human-readable explanation. |
 | `status_code`, `upstream_status` | The HTTP status the broker answered, and the status a dependency (token service, backend) answered. |
 | `duration_ms`, `exc_type` | Elapsed milliseconds; exception class name. |
-| `request_id` | The request's id (see [Following one call end to end](#following-one-call-end-to-end)). The same name in audit records, usage rows, `/v1` error bodies and the `X-Request-ID` header. |
+| `request_id` | The request's id; see [Following one call end to end](#following-one-call-end-to-end). |
 | `jti`, `token_id` | A broker identity token's id (RFC 7519 `jti`), and a PAT's `lookup_id`. Never in `request_id`. |
-| `audit_id`, `lookup_id` | The audit record's id; a personal access token's lookup id. |
+| `audit_id` | The audit record's id. |
+| `lookup_id` | A personal access token's lookup id on token lines such as `token_registry.minted`, `token_registry.deleted` and `mcp_oauth.pat_minted`. Audit records and usage rows carry the same value as `token_id`. |
 | `uid`, `unixname` | POSIX identity. |
-| `claimed_subject` | A `sub` read from a token whose signature was not verified (`jwt.expired`, `jwt.audience_mismatch`). Caller-controlled, so never in `subject`. |
+| `claimed_subject` | A `sub` read from a token whose signature was not verified (`jwt.expired`, `jwt.audience_mismatch`). The caller controls it, so it is never in `subject`. |
 
-Tokens, passphrases, passwords, keytabs, proxies and request or response
-bodies are never logged. A certificate DN is logged only at `debug` (`x509.proxy_dn`).
+Never logged: tokens (JWT, PAT, access, refresh), passphrases, passwords,
+keytabs, proxies, private keys, `Authorization` and cookie headers, request or
+response bodies, query strings, and tool argument values. Personal data (a
+certificate DN, an email) appears only on `debug` lines, such as
+`x509.proxy_dn`.
 
-## HTTP request lines
+### 📋 HTTP request lines
 
-Every request except the kubelet probes (`/v1/healthz`, `/v1/readyz`) logs
-exactly one `http.request.received` and one `http.request.finished` line,
-both under one `request_id`. A `/mcp` request is logged by
-`AsgiAuthMiddleware` and a `/v1` request by the FastAPI request middleware;
-neither logs the other's requests.
+Every request except the kubelet probes (`/v1/healthz`, `/v1/readyz`) logs one
+`http.request.received` and one `http.request.finished` line under one
+`request_id`, on `/mcp` and on `/v1`.
 
 | Field | On | Meaning |
 |---|---|---|
-| `method`, `path` | `received`, `finished` | HTTP method and path. Never the query string, which may carry secrets. On `finished` each matched path parameter is shown as `{name}` (`/v1/admin/tokens/{lookup_id}`) so lines group by endpoint. |
-| `status_code`, `duration_ms`, `exc_type` | `finished` | Response status (`500` when an exception escaped before any response was sent; `null` when the client disconnected first), wall time since `received`, and the exception class if one escaped. A request that raised logs `finished` at `error`; every other request logs it at `info`. |
-| `subject` | `finished` | The caller, once known. `received` never has it: it logs before identity resolves. Backend credential redeems (`/v1/credentials/*/redeem`) authenticate with a broker-issued token, and their `subject` is that token's `sub`. |
-| `parent_request_id` | `finished` | Only on a backend credential redeem whose token was minted for a tool call: that call's `request_id`, so the redeem's request lines join to the call. The redeem's own id stays in `request_id`. Absent on every other request. |
+| `method`, `path` | `received`, `finished` | HTTP method and path, never the query string. On `finished` each matched path parameter is shown as `{name}` (`/v1/admin/tokens/{lookup_id}`), so lines group by endpoint. |
+| `status_code`, `duration_ms`, `exc_type` | `finished` | Response status (`500` when an exception escaped before a response was sent; `null` when the client disconnected first), wall time since `received`, and the class of an escaped exception. A request that raised logs `finished` at `error`; others at `info`. |
+| `subject` | `finished` | The caller, once known. A backend credential redeem (`/v1/credentials/*/redeem`) carries the `sub` of the broker-issued token it presented. |
+| `parent_request_id` | `finished` | Only on a backend credential redeem whose token was minted for a tool call: that call's `request_id`. |
+| `client_request_id` | both, `/mcp` only | The `X-Request-ID` the client sent, truncated to 128 characters, on every line of the request. It is never used as the broker's id and never forwarded. |
 
-## Process and portal log lines
-
-Every line a broker pod writes is a JSON object. That includes uvicorn's own
-lifecycle lines (`Started server process`, `Waiting for application startup.`,
-`Application startup complete.`, `Uvicorn running on ...`, and the shutdown
-counterparts), which are `event` lines on logger `uvicorn.error` at `info`.
-uvicorn configures its loggers before the broker's code is imported, so the
-image starts it with `--log-config
-broker/src/af_mcp_broker/uvicorn_log_config.json` (`Containerfile.broker`), and
-`python -m af_mcp_broker` (the `af-mcp-broker` script) loads the same file.
-`pixi run -e dev broker` does not pass it and keeps uvicorn's plain-text lines
-(see [Local development](local-development.md#uvicorn-lifecycle-lines)).
-`uvicorn.access` stays at `warning`: the `http.request.received` /
-`http.request.finished` lines carry the method, path, status and duration of
-every request, with the request id.
-
-The portal's nginx writes its standard access log. Two sources of lines with
-no signal are left out of it: a successful kubelet probe (user agent
-`kube-probe/*` answered 2xx or 3xx; a failing probe is still logged), and the
-`[error] open() failed` line for the favicon the portal does not ship (the
-request still answers 404 and is access-logged).
-
-## Following one call end to end
-
-Every `/v1` and `/mcp` request gets a broker-generated `request_id`; a
-client cannot choose it. An `X-Request-ID` the client sent is logged on the
-request as `client_request_id` (truncated to 128 characters) so the client
-can find its call, and is never forwarded.
-
-| Where | Field | Value |
-|---|---|---|
-| Broker request lines (`http.request.received`/`finished`), every other broker line of the request | `request_id` | The request's id. `subject` names the caller once known. |
-| Audit record | `request_id` | The same id. `audit_id` is unique to the record. |
-| Usage row (`af_mcp_usage_events`) | `request_id` | The same id, joined to the audit line by `request_id` or `audit_id`. |
-| Backend MCP server | `X-Request-ID` request header | The same id, on every HTTP request the broker makes to the backend for that call. A backend that logs the header shares the id with the broker. |
-| Token services (servicex, voms, krb5, condor) | `X-Request-ID` request header | The same id. |
-| Broker identity token minted for the call | `rid` claim | The same id (see [Auth § AF Broker Identity Token](auth.md)). |
-| Credential release when the backend redeems (`krb5_ticket_release`, x509 and servicex equivalents) | `parent_request_id` | The `rid` of the token, so the release joins to the tool call. |
-| Same credential-release line | `request_id`, `jti` | The redeem request's own id, and the token's `jti` (RFC 7519). These identify the redeem and the token, not the tool call. |
-
-To follow one call, take its `request_id` (from a 5xx or error body, an
-audit line, or a client-side `X-Request-ID` found through `client_request_id`):
-
-1. `request_id=<id>` finds the request lines, the audit record and any
-   other broker line of the call.
-2. `request_id=<id>` in the usage store finds its usage row.
-3. `parent_request_id=<id>` finds every credential release the backend
-   redeemed for it. One tool call can produce several, one per backend HTTP
-   request that redeems; each is a real release and has its own `audit_id`.
-4. The backend's logs, where it logs `X-Request-ID`, carry the same id.
-
-`trace_id` joins the same lines to a trace when tracing is on. The W3C
-`traceparent` rides inside the MCP request's `_meta`, not an HTTP header, so
-it and `X-Request-ID` do not interact. 5xx bodies carry `request_id`, as
-does the ServiceX link rejection (400); other 4xx bodies do not.
-
-## `/v1` error responses in the log
+### 📋 `/v1` error responses in the log
 
 Each error response from `/v1` logs one `http.exception` line with
 `status_code`, `detail` and `path`. A 5xx logs at `error`, so an alert on
-error-level lines sees a `/v1` outage; a 4xx (authentication, validation,
-rate limit, conflict) logs at `info`, because it is the caller's request being
-refused as designed, not a broker failure.
+error-level lines sees a `/v1` outage; a 4xx (authentication, validation, rate
+limit, conflict) logs at `info`. 5xx bodies carry `request_id`, as does the
+ServiceX link rejection (400); other 4xx bodies do not.
 
-## Why the broker meters usage itself
+### 📋 Process and portal log lines
 
-The question of using [MLflow](https://mlflow.org/) as the metering system came up in an alignment
-review in 2026, and the decision was that it would not be. The broker meters
-usage on its own, for these reasons:
+uvicorn's lifecycle lines (`Started server process`,
+`Application startup complete.`, `Uvicorn running on ...`, and their shutdown
+counterparts) are JSON `event` lines on logger `uvicorn.error` at `info`. The
+image starts uvicorn with `--log-config
+broker/src/af_mcp_broker/uvicorn_log_config.json` (`Containerfile.broker`), and
+`python -m af_mcp_broker` loads the same file. `pixi run -e dev broker` does
+not, and keeps uvicorn's plain-text lines
+([Local development](local-development.md#uvicorn-lifecycle-lines)).
+`uvicorn.access` stays at `warning`; the `http.request.*` lines cover every
+request.
 
-- **The audit log is authoritative.** Each tool invocation produces one
-  structured audit record with identity attached, written at the point where
-  authorization is decided. The usage store, `GET /v1/usage`, the `af_usage`
-  method and the portal usage page are all derived from those records and are
-  best-effort ([Observability](observability.md)).
-- **The broker sits at the trust boundary.** It sees every call, including
-  denied and rate-limited ones, and it knows the caller's identity from the
-  validated token and the directory, not from anything the client reports.
-  Telemetry sent by an agent-side library is client-reported, so it can be
-  missing, partial or wrong. It is useful, but it cannot be the record of what
-  a user was allowed to do.
-- **What is measured differs.** The broker measures the size of each tool
-  result (per content type: text, images, …) and a token estimate of it (`result_bytes`, `result_tokens_est`, `result_content`).
-  It cannot see the user's prompts or model output, so it does not report LLM
-  spend. An agent-side tracer sees the model calls but not the broker's
-  authorization decisions.
-- **Dependency direction.** The audit and usage path works with no tracking
-  server deployed. MLflow's OTLP trace ingest requires the server to run with
-  a SQL-based backend store
-  ([ingest docs](https://mlflow.org/docs/latest/genai/tracing/opentelemetry/ingest/)),
-  so making MLflow the record would tie each tool-call record to an external
-  service's availability.
+The portal's nginx writes its standard access log, without two kinds of line:
+a successful kubelet probe (user agent `kube-probe/*` answered 2xx or 3xx; a
+failing probe is still logged), and the `[error] open() failed` line for the
+favicon the portal does not ship (the request is still answered 404 and
+access-logged).
 
-MLflow is therefore a place to *view* broker traces next to agent-side traces,
-not a place the broker's records live.
+### 🔧 Finding rate-limit refusals
 
-## Why `subject` and `request_id`
-
-One name per concept across logs, audit records, usage rows and `/v1` bodies,
-so one query finds a user or a request on every surface:
-
-- **`subject`** is the OAuth/OIDC `sub` claim: [RFC 7519 section
-  4.1.2](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.2) ("subject"),
-  the claim the broker already reads it from. Audit and usage called it
-  `principal_sub`.
-- **`request_id`** is the request's identifier. Elastic Common Schema defines
-  `http.request.id` as "a unique identifier for each HTTP request to
-  correlate logs between clients and servers in transactions", carried in a
-  header "such as `X-Request-ID` or `X-Correlation-ID`"
-  ([ECS HTTP fields](https://www.elastic.co/guide/en/ecs/current/ecs-http.html)).
-  OpenTelemetry's semantic conventions have no request-id attribute (only
-  `http.request.header.<key>`, so the header would be
-  `http.request.header.x-request-id`); `trace_id` is the separate trace join.
-  The broker's header is `X-Request-ID`, the backend guidance in
-  [MCP design](mcp-design.md) tells backends to log it as `request_id`, and
-  the audit field and the usage column were already `request_id`; only the
-  broker's own log lines and `/v1` error bodies said `correlation_id`.
-- **`jti`** is the JWT ID ([RFC 7519 section
-  4.1.7](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.7)), a token's
-  identifier. A credential-release record names its redeem request in
-  `request_id` and the broker identity token in `jti`.
-- **`uid`** is the user's POSIX uid, the name every log line that carries it
-  already used (with `unixname`). The audit field was `principal_uid`.
-- **`permission_grant`** is a PAT's permission scope, the name the token API
-  (`/v1/tokens`), the token registry and the principal use. The audit field was
-  `principal_permission_grant`.
-
-The renames are listed under
-[Deployment Runbook: Renamed log and audit fields](deployment-runbook.md#renamed-log-and-audit-fields).
-
-## Finding rate-limit refusals
-
-Every 429, on `/v1` and on `/mcp`, also logs one `rate_limit.exceeded` line at
-`info`, so a single search (`event=rate_limit.exceeded`) lists every lockout
-and rate-limit refusal. On `/v1` it comes beside the generic `http.exception`
-line; on `/mcp` it is the only line for the refusal besides the audit record.
+Search `event=rate_limit.exceeded`. Every 429, on `/v1` and on `/mcp`, logs one
+such line at `info`. On `/v1` it comes beside the `http.exception` line; on
+`/mcp` it and the audit record are the only lines for the refusal.
 
 | Field | Value |
 |---|---|
 | `subject` | The caller, or `null` when no identity was bound yet. |
-| `limiter` | Which limiter refused: `x509_unlock` (too many failed passphrase attempts), `pat_mint` (PAT mint budget), `krb5_service` (krb5-token-service answered 429), `credential_service` (a credential service such as condor-token-service answered 429), `tool_rate_limit` (a `rate_limits` rule in `policy.yaml`). |
-| `rule` | For `tool_rate_limit`, the exceeded rule as `<limit>/<window_seconds>s`. `null` for a limiter with one budget. |
+| `limiter` | `x509_unlock` (too many failed passphrase attempts), `pat_mint` (PAT mint budget), `krb5_service` (krb5-token-service answered 429), `credential_service` (another credential service, such as condor-token-service, answered 429), `tool_rate_limit` (a `rate_limits` rule in `policy.yaml`). |
+| `rule` | For `tool_rate_limit`, the exceeded rule as `<limit>/<window_seconds>s`; `null` otherwise. |
 | `retry_after_seconds` | The wait returned to the caller, the same value as the `Retry-After` header. |
 
-## See also
+### 🔧 Following one call end to end
 
-- [Architecture § Audit](architecture.md#audit-metering-and-tracing) — the metering
-  pipeline's design, the cardinality policy, and the tracing subsection
-  this page operationalizes.
-- [Connecting a Client](connecting-a-client.md) — getting the bearer
-  token the `curl` and Python examples above need.
+Every `/v1` and `/mcp` request gets a `request_id` that the broker generates; a
+client cannot choose it. The same id appears here:
+
+| Where | Field | Value |
+|---|---|---|
+| Broker request lines and every other broker line of the request | `request_id` | The request's id. |
+| Audit record | `request_id` | The same id; `audit_id` is unique to the record. |
+| Usage row (`af_mcp_usage_events`) | `request_id` | The same id. |
+| Backend MCP server | `X-Request-ID` request header | The same id, on every HTTP request the broker makes to the backend for the call. |
+| Token services (servicex, voms, krb5, condor) | `X-Request-ID` request header | The same id. |
+| Broker identity token minted for the call | `rid` claim | The same id ([MCP Design Guide: The token format](mcp-design.md#the-token-format-an-internal-protocol)). |
+| Credential release when the backend redeems (`krb5_ticket_release`, and the x509 and servicex equivalents) | `parent_request_id` | The token's `rid`, so the release joins the tool call. The same line's `request_id` and `jti` identify the redeem request and the token. |
+
+1. Get the call's `request_id`: from a 5xx or error body, from an audit line,
+   or from the client's own `X-Request-ID` through `client_request_id`.
+2. Search `request_id=<id>` in the broker logs: the request lines, the audit
+   record and every other broker line of the call.
+3. Query `request_id = '<id>'` in `af_mcp_usage_events` for its usage row.
+4. Search `parent_request_id=<id>` for each credential release the backend
+   redeemed for the call. One call can produce several, one per backend HTTP
+   request that redeems, each with its own `audit_id`.
+5. Search the backend's logs for the id, where the backend logs `X-Request-ID`
+   ([MCP Design Guide: L1](mcp-design.md#l1-log-the-brokers-request-id)).
+
+When tracing is on, `trace_id` joins the same lines to a trace. The W3C
+`traceparent` travels in the MCP request's `_meta`, not in an HTTP header, so
+it and `X-Request-ID` do not interact
+([MCP Design Guide: L4](mcp-design.md#l4-emit-opentelemetry-spans-where-they-help)).
+
+## Design notes
+
+### 📖 Why the broker meters usage itself
+
+The broker does not use an external tracking server such as
+[MLflow](https://mlflow.org/) as its metering system:
+
+- **The audit log is authoritative.** Each call produces one audit record with
+  identity attached, written where authorization is decided. The usage store,
+  `GET /v1/usage`, `af_usage` and the portal's Usage page are derived from
+  those records.
+- **The broker sits at the trust boundary.** It sees every call, denied and
+  rate-limited ones included, and knows the caller from the validated token and
+  the directory. Telemetry from an agent-side library is reported by the
+  client, so it can be missing, partial or wrong; it cannot be the record of
+  what a user was allowed to do.
+- **What is measured differs.** The broker measures tool results; it cannot see
+  prompts or model output, so it does not report LLM spend. An agent-side
+  tracer sees the model calls but not the broker's authorization decisions.
+- **Dependency direction.** The audit and usage path works with no tracking
+  server. MLflow's OTLP trace ingest needs a SQL-based backend store
+  ([ingest docs](https://mlflow.org/docs/latest/genai/tracing/opentelemetry/ingest/)),
+  so making it the record would tie every tool-call record to an external
+  service.
+
+MLflow can still receive the broker's traces through the OTLP export above, to
+show them next to agent-side traces.
+
+### 📖 Why the token estimate assumes the high-resolution tier
+
+The image rule uses the vision limits that Anthropic publishes for Claude
+models; models from other providers count images differently, so the image
+figure is an estimate for Claude. Claude's image cost depends on the model:
+standard-resolution models limit an image to 1,568 px and 1,568 tokens, newer
+models to 2,576 px and 4,784 tokens
+([Vision](https://platform.claude.com/docs/en/build-with-claude/vision)). The
+broker serves many clients and cannot know which model each one runs, so it
+assumes the high-resolution tier. For a large image, the estimate is then
+higher than what a standard-resolution model counts, rather than lower than
+what a high-resolution model counts.
+
+### 📖 Why `subject` and `request_id`
+
+One name per concept across logs, audit records, usage rows and `/v1` bodies
+lets one query find a user or a request on every surface:
+
+- **`subject`** is the OIDC `sub` claim
+  ([RFC 7519 section 4.1.2](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.2)),
+  the claim the broker reads it from.
+- **`request_id`** is the request's identifier. Elastic Common Schema defines
+  `http.request.id` as "a unique identifier for each HTTP request to correlate
+  logs between clients and servers in transactions", carried in a header "such
+  as `X-Request-ID` or `X-Correlation-ID`"
+  ([ECS HTTP fields](https://www.elastic.co/guide/en/ecs/current/ecs-http.html)).
+  OpenTelemetry's semantic conventions have no request-id attribute;
+  `trace_id` is the separate trace join. The broker's header is `X-Request-ID`,
+  and the [MCP Design Guide](mcp-design.md#l1-log-the-brokers-request-id)
+  tells backends to log it as `request_id`.
+- **`jti`** is the JWT ID
+  ([RFC 7519 section 4.1.7](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.7)),
+  a token's identifier. A credential-release record names its redeem request in
+  `request_id` and the broker identity token in `jti`.
+- **`uid`** is the user's POSIX uid, with `unixname`.
+- **`permission_grant`** is a PAT's permission scope, the name the token API
+  (`/v1/tokens`) uses.
+
+Fields renamed in earlier releases are listed in
+[Deployment Runbook: Renamed log and audit fields](deployment-runbook.md#renamed-log-and-audit-fields).
+
+## 📋 See also
+
+- [Architecture: Audit, metering and tracing](architecture.md#audit-metering-and-tracing):
+  the design of the metering pipeline, the cardinality policy and tracing.
+- [Connecting a Client: Your usage](connecting-a-client.md#your-usage): what
+  users see of their own usage.
+- [Credmon](credmon.md): the credmon sync that the `af_mcp_credmon_sync_*`
+  metrics describe.

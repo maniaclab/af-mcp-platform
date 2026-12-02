@@ -7,6 +7,7 @@ Fails when an image-tier constant or the default text encoding changes without
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -16,13 +17,15 @@ from af_mcp_broker.config import Settings
 from af_mcp_broker.usage.summary import TOKEN_ESTIMATE_CAVEAT
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
-_HEADING = "## How token counts are estimated"
+# The section's heading text, whether or not a Diataxis marker precedes it.
+_HEADING = re.compile(r"^## (?:\S+ )?How token counts are estimated$", re.MULTILINE)
 
 
 def _doc_section() -> str:
     text = (_REPO_ROOT / "docs" / "observability.md").read_text()
-    assert _HEADING in text
-    section = text.split(_HEADING, 1)[1]
+    match = _HEADING.search(text)
+    assert match is not None
+    section = text[match.end() :]
     return section.split("\n## ", 1)[0]
 
 
