@@ -253,7 +253,7 @@ broker:
   # sync.
   cimd:
     # Human-readable `client_name` published in the CIMD document; empty
-    # publishes none.
+    # keeps the broker's default, "AF MCP Broker".
     clientName: ""
 
   # Canonical origin (scheme + host, no trailing slash, e.g.
@@ -278,7 +278,7 @@ broker:
   # Identity providers — one entry per identity provider the broker can link
   # a user's account to, either Keycloak's stored-broker-token pattern
   # (type: keycloak-brokered, e.g. a VO IAM) or the broker acting as a
-  # direct OAuth 2.1 client (type: oauth21-direct, e.g. rucio-mcp). `alias`
+  # direct OAuth 2.1 client (type: oauth21-direct, e.g. JupyterHub). `alias`
   # doubles as the portal-facing id on GET /v1/identities. Empty default —
   # no AF-specific providers in the public chart.
   #
@@ -292,17 +292,17 @@ broker:
   #   enables: "VOMS proxy generation and grid certificate credential brokering"
   #   targets: ["rucio"]
   # - type: oauth21-direct
-  #   alias: rucio-mcp-examplevo
-  #   targets: ["rucio-mcp-examplevo"]
-  #   authorizationEndpoint: "https://rucio-mcp.example/authorize"
-  #   tokenEndpoint: "https://rucio-mcp.example/token"
+  #   alias: example-service
+  #   targets: ["example_service"]
+  #   authorizationEndpoint: "https://service.example/authorize"
+  #   tokenEndpoint: "https://service.example/token"
   #   # Optional RFC 7009 revocation endpoint; unset skips the upstream call
   #   # on unlink and only deletes the locally stored token.
-  #   revocationEndpoint: "https://rucio-mcp.example/revoke"
-  #   issuer: "https://rucio-mcp.example"
+  #   revocationEndpoint: "https://service.example/revoke"
+  #   issuer: "https://service.example"
   #   scope: "openid profile email"
-  #   displayName: "Rucio (ExampleVO)"
-  #   enables: "ExampleVO Rucio operations via rucio-mcp"
+  #   displayName: "Example service"
+  #   enables: "Access to the example service on your behalf"
   # # An oauth21-direct AS with a static client registry (e.g. JupyterHub)
   # # instead of CIMD: `clientId` is the id it registered the broker under
   # # (omit it to identify by the broker's CIMD URL). Setting
