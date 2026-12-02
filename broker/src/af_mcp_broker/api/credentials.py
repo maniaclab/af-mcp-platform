@@ -176,9 +176,11 @@ class KrbTicketRedeemResponse(BaseModel):
     valid AF Broker Identity Token whose ``aud`` is a configured krb5
     target -- the krb5 analogue of ``ProxyRedeemResponse`` (issue #112's
     "backend calls back" wire format, mirrored here for
-    ``af_credentials.krb5``). Read-only: this is whatever
-    ``KrbTokenProvider.peek_ticket`` finds already cached or Vault-stored --
-    the route never mints or renews.
+    ``af_credentials.krb5``). It carries whatever
+    ``KrbTokenProvider.peek_ticket`` finds already cached or Vault-stored, or,
+    when that finds nothing, what the route's credential-free
+    ``renew_or_remint()`` fallback produces; the route never prompts for a
+    password.
     """
 
     model_config = ConfigDict(frozen=True)
