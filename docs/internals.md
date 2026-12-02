@@ -416,3 +416,29 @@ logs `rate_limits.shared_state_unavailable` and returns the rules with
 `usage_available` false. The limits themselves still apply: enforcement
 falls back to per-replica counting, so the visible count is deliberately not
 that partial one.
+
+## The x509 unlock limit
+
+How the broker enforces the limit on failed x509 unlocks. Why the limit
+exists and its settings are in
+[Architecture](architecture.md#credentials-and-the-unlock-limit); the 429
+response shape is under
+[Rate-limit responses](architecture.md#rate-limit-responses).
+
+`X509Provider` (`credentials/x509.py`) calls
+`CredentialCache.check_unlock_rate_limit()` before it sends a passphrase to
+voms-token-service, so a locked-out uid never reaches the service. When the
+service rejects the passphrase (`VomsServiceBadPassphraseError`), the provider
+calls `record_failed_unlock()`; that is the only call site, so a
+voms-token-service failure of any other kind never counts. Both methods raise
+`UnlockRateLimitError` once the uid's counter exceeds
+`credential_unlock_max_failures` inside the window: with the default of 5, the
+fifth failure is still allowed and the sixth attempt is refused.
+`CredentialCache.get()` never raises it; a miss only returns `None`.
+
+The counter is a window in the shared state store, keyed by uid
+(`unlock_failures_key`), so the budget holds across replicas. The error's
+`retry_after_seconds` is the time left on that window (its TTL in the store).
+A global handler in `app.py` (`@app.exception_handler(UnlockRateLimitError)`)
+maps the error to `429 Too Many Requests` with that value in the `Retry-After`
+header and the response body, so it never reaches a client as a bare `500`.
