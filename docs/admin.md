@@ -1,281 +1,330 @@
 # Admin Capabilities
 
-## Overview
+This page is for operators of a gateway deployment. It covers the admin group
+(what it unlocks and how to configure it), the admin tools for finding a user
+and cutting one off, and maintenance mode. How the broker identifies a caller
+and resolves their groups is in [Authentication](auth.md); every chart value
+is listed in the [Values Reference](values-reference.md). For what the platform
+does and who it serves, read the [Overview](overview.md) instead.
 
-A small set of broker surfaces are gated behind membership in one Keycloak
-group rather than the permission model `policy.yaml` drives everything else
-through: `is_admin()` (`authorization/base.py`) is a separate axis from
-`group_permissions` — "can this principal manage the platform" is a
-different question from "can this principal call this tool," and
-maintenance mode (below) needs the same check to bypass an otherwise
-universal gate, which doesn't fit the permission model.
+## 📖 Why admin access is one group
 
-This page covers what that admin group unlocks and how to configure it, and
-the one admin-only feature with real operational weight: maintenance mode.
+Most authorization in the broker answers "may this caller use this tool?":
+`policy.yaml` maps groups to permissions, and each service names the
+permission it requires. Admin access answers a different question, "may this
+caller manage the platform?", so it does not go through `policy.yaml`. It is
+membership in one Keycloak group, checked by `is_admin()` in
+`authorization/base.py`. Maintenance mode needs the same check: admins pass a
+gate that refuses every other caller, and a permission in `policy.yaml` cannot
+express an exemption from a gate.
 
-## Configuring the admin group
+The check is all or nothing. A member of the admin group can use every admin
+route, and no admin route can be granted to a narrower group. Issue #546
+tracks platform roles, which would grant named permissions for each admin
+route to groups, in the way `policy.yaml` grants service permissions.
 
-Set `broker.adminGroup` in the chart values to the name (or path, if
-`broker.groupFullPath`/`PRINCIPAL_DIRECTORY_GROUP_FULL_PATH` is enabled) of
-a Keycloak group in your realm, e.g.:
+## 🔧 Configure the admin group
 
-```yaml
-broker:
-  adminGroup: "af-admins"
-```
+1. In Keycloak, create the group, or choose an existing one, and add each
+   admin as a direct member. Membership of a subgroup does not count, because
+   the broker's directory reports only direct memberships.
+2. Set `broker.adminGroup` to the group as the broker sees it: the bare name
+   by default, or the full path when `broker.groupFullPath` is `true`. The
+   comparison is exact and case-sensitive.
 
-This renders as the broker's `ADMIN_GROUP` env var (`Settings.admin_group`).
-The empty string — the default — means no admin surface is reachable by
-anyone: fail closed, with no magic default group name. Membership is
-resolved the same way every other group membership is: live, on every
-request, from `PrincipalDirectory` via the principal cache — there is no
-token claim to configure and no separate mapper. Adding or removing someone
-from this Keycloak group takes effect on their next request once the
-principal cache refreshes, the same as any other group-derived permission.
+   ```yaml
+   broker:
+     adminGroup: "platform-admins"
+   ```
 
-## What the admin group gates
+   The chart renders the value as the broker's `ADMIN_GROUP` environment
+   variable.
+3. If `broker.accessGroups` is set, make sure each admin also holds one of
+   those groups. Platform membership is checked before the admin check, and a
+   caller outside it is refused with 403 everywhere; see
+   [Platform membership](auth.md#platform-membership-access_groups).
+4. Deploy, then sign in to the portal as an admin. The navigation shows an
+   **Admin** link when `GET /v1/identities` reports `is_admin: true`.
 
-These surfaces check `is_admin()` (directly, or via the `require_admin`
-FastAPI dependency):
+The default, an empty string, means that nobody is an admin and every admin
+route answers 403. Set the group before you rely on maintenance mode; see
+[Recover when no one is an admin](#recover-when-no-one-is-an-admin).
 
-- **The portal's Admin page** (`/admin/`). The nav item itself is hidden
-  client-side until `GET /v1/identities` reports `is_admin: true` for the
-  caller — this is a static build with no per-request server auth state, so
-  the real enforcement is server-side on the API calls the page makes, not
-  the nav visibility. The page hosts both the usage-by-subject view below
-  and the maintenance-mode toggle described next.
-- **Usage for other subjects.** `GET /v1/usage` is normally scoped to the
-  caller's own `principal.subject`; passing `?subject=<other>` is rejected
-  with 403 unless the caller is in the admin group, in which case it
-  returns that subject's usage instead. The portal's Admin page picks the
-  subject with the user search below.
-- **Finding a user.** `GET /v1/admin/users?search=<text>&limit=<n>` (default
-  20, at most 50) searches the users the platform has seen: those with
-  recorded usage in the trailing 365 days, never the whole Keycloak realm. A
-  token that was minted but never used creates no usage, so it does not make
-  its owner appear in the picker. The
-  match is a server-side, case-insensitive substring over username (the POSIX
-  unix name when the user has one, else the Keycloak username), email, display
-  name and subject; rows come back most recently seen first with `subject`,
-  `username`, `email`, `display_name`, `last_seen` and `pat_count` (active
-  tokens), plus `more` (more users matched than `limit`) and `partial` (see
-  below). An empty `search` lists the most recently seen users. The portal's
-  user picker (the Admin page's usage view) calls it as you type and never loads
-  a user list.
-- **`POST /v1/admin/maintenance`** — see below.
-- **Token revocation.** `GET /v1/admin/tokens` and `DELETE /v1/admin/tokens`
-  (all of one subject's tokens) or `DELETE /v1/admin/tokens/{lookup_id}` —
-  see [Cutting off a user](#cutting-off-a-user).
-- **Service diagnostics.** `GET /v1/admin/annotation-mismatches`,
-  `GET /v1/admin/tool-mapping-drift`, and `GET /v1/admin/credmon` with
-  `POST /v1/admin/credmon/sync` (see [HTCondor Credmon](credmon.md#operating-it)).
+Membership is read from the directory on each request, through the principal
+cache, never from a token claim, so no Keycloak mapper is needed. Adding or
+removing an admin takes effect within one principal-cache refresh
+(`PRINCIPAL_CACHE_REFRESH_SECONDS`, default 45 seconds; the chart sets no
+value for it, so the default applies); see
+[Authorization is an attribute of the principal](auth.md#authorization-is-an-attribute-of-the-principal-not-the-token).
 
-### How the user search scales
+## 📋 What the admin group gates
 
-The token registry is not a second source of users: it can only be enumerated
-by a Vault LIST of every principal and has no last-activity time, and a PAT only
-matters once it has been used, which creates a usage row.
+Each route below takes a Keycloak access token (`/v1` does not accept
+personal access tokens, PATs) and answers 403 with
+`This action requires membership in the admin group.` to a caller outside
+the admin group.
 
-Matching on a name or email needs each seen user's Keycloak profile. The
-broker fetches profiles lazily with the same service account as the rest of the
-directory (`GET /users/{id}`, one call per user, no group listing) and caches
-them per replica for an hour. A search walks the seen users most recent first
-and stops once it has `limit + 1` matches, so it asks Keycloak only for as many
-users as it takes to fill a page. At most 200 profiles are fetched per
-search, 10 at a time; when that budget is spent before the search finishes the
-rest are matched on subject id alone and the response has `partial: true` (the
-portal says the directory is still warming up). Over ~1000 seen users the cost
-is one cold fill of that cache per replica per hour, spread over the first few
-searches, not a per-request fan-out. A user the directory no longer knows
-stays searchable by subject, with empty username, email and display name.
-
-The display name is built from the Keycloak user fields (or custom user
-attributes) in the chart value `broker.admin.userDisplayName.attributes`
-(`ADMIN_USER_DISPLAY_NAME_ATTRIBUTES`; default `[firstName, lastName]`, joined
-with spaces) and falls back to the username.
-
-## Cutting off a user
-
-Disable the user in Keycloak (**Enabled = off**). Within one principal-cache
-refresh window (default ~45s, `PRINCIPAL_CACHE_REFRESH_SECONDS`) the broker
-refuses both their JWTs and their PATs with a 401, with no per-token
-cleanup; re-enabling restores access at the next refresh. The refusal is
-logged as `principal_cache.principal_rejected` with `reason=disabled`. The
-refusal is recorded in the principal-cache backend, so a restart or another
-replica does not let the user back in during a Keycloak outage (no operator
-action or Vault policy change is required). Their
-PATs remain in the token registry (not revoked) until revoked or expired;
-the Admin page's **User tokens** panel finds the user with the same search
-as above, lists their tokens, and revokes one or all of the active ones (each
-behind a confirmation) through `/v1/admin/tokens`, described in
-[Admin revocation](#admin-revocation-issue-336).
-See "Authorization is an attribute of the principal, not the token" in
-[auth.md](auth.md). This does not revoke credentials already minted for
-backend services.
-
-### Admin revocation (issue #336)
-
-An operator who needs to cut off another user's PATs uses endpoints gated on
-`ADMIN_GROUP` (`require_admin`) instead of editing Vault by hand:
-
-| Endpoint | Effect |
+| Route | Purpose |
 | --- | --- |
-| `GET /v1/admin/tokens?subject=<sub>` | List the principal's PATs: name, `lookup_id`, created / last-used / expiry, revoked state. |
-| `DELETE /v1/admin/tokens/{lookup_id}` | Revoke one PAT; the owner is resolved from the lookup index, so no owner check applies. |
-| `DELETE /v1/admin/tokens?subject=<sub>` | Revoke every active PAT of the principal in one CAS write. Already-revoked and expired tokens are left as they are. |
+| `GET /v1/usage?subject=<subject>` | Another user's usage. Without `subject`, every caller sees only their own usage. |
+| `GET /v1/admin/users` | Search the users the platform has seen; see [User search](#user-search). |
+| `GET /v1/admin/tokens`, `DELETE /v1/admin/tokens`, `DELETE /v1/admin/tokens/{lookup_id}` | List and revoke another user's PATs; see [Admin token revocation](#admin-token-revocation). |
+| `GET /v1/admin/usage/summary` | Distinct active accounts and calls per service over trailing windows, with no per-user data. Fields: [Platform-wide usage summary](observability.md#platform-wide-usage-summary). |
+| `POST /v1/admin/maintenance` | Turn maintenance mode on or off; see [Maintenance mode](#maintenance-mode). `GET /v1/admin/maintenance` needs no credential. |
+| `GET /v1/admin/annotation-mismatches` | Tools whose declared [`readOnlyHint` annotation](mcp-design.md#a1-declare-annotations-on-every-tool) disagrees with the action type that `policy.yaml` resolves. |
+| `GET /v1/admin/tool-mapping-drift` | Tools where a service's dict-form `required_permission` and the tools its backend advertises disagree; see [Tool-mapping drift](adding-a-service.md#tool-mapping-drift). |
+| `GET /v1/admin/credmon`, `POST /v1/admin/credmon/sync` | HTCondor credmon sync status, and a sync run on demand; see [HTCondor Credmon](credmon.md#operating-it). |
 
-The portal's Admin page drives these from its **User tokens** panel. Finding the `subject` to pass is `GET /v1/admin/users?search=<text>` (see
-[admin.md](admin.md)). `subject` is required on the collection routes. Each revoked token emits a
-`token.revoked` audit event, the same event an owner's own revoke emits,
-with the admin as the actor (`subject`) and the owner in `args_summary`
-as `subject=`. Revocation sets `revoked_at` on the record, so it takes effect
-on the owner's next request. There is no admin delete of a row; clearing
-revoked rows is the owner's housekeeping (step 4 above).
+The portal's Admin page (`/admin/`) calls these routes. Its panels are
+**Usage across users**, **User tokens**, **Maintenance mode**, **Annotation
+mismatches**, **Tool mapping drift** and **HTCondor credmon sync**. The portal
+is a static site, so hiding the **Admin** link from non-admins protects
+nothing; the broker checks the admin group on every API call the page makes.
+
+### User search
+
+`GET /v1/admin/users?search=<text>&limit=<n>` searches the users with recorded
+usage in the trailing 365 days, never the whole Keycloak realm. A PAT that was
+created but never used records no usage, so it does not make its owner
+appear.
+
+| Parameter | Meaning |
+| --- | --- |
+| `search` | Case-insensitive substring matched against username, email, display name and subject; at most 200 characters. Empty lists the most recently seen users. |
+| `limit` | Rows to return, 1 to 50; default 20. |
+
+The response has `users` (most recently seen first), `more` (more users
+matched than `limit`) and `partial` (some users could not be checked against
+their Keycloak profile, so a name or email match may be missing; searching
+again shortly fills the gap). Each row has:
+
+| Field | Meaning |
+| --- | --- |
+| `subject` | The Keycloak `sub`. |
+| `username` | The POSIX unix name when the user has one, else the Keycloak username. |
+| `email` | The Keycloak email. |
+| `display_name` | The Keycloak user fields or attributes named in `broker.admin.userDisplayName.attributes` (`ADMIN_USER_DISPLAY_NAME_ATTRIBUTES`; default `[firstName, lastName]`), joined with spaces; the username when none is set. |
+| `last_seen` | The user's most recent recorded usage. |
+| `pat_count` | The user's PATs that are neither revoked nor expired. |
+
+A user that Keycloak no longer knows stays searchable by subject, with empty
+`username`, `email` and `display_name`. The portal's user picker sends each
+search to this route as you type; when `partial` is true it shows "User
+details are still loading, so some matches may be missing. Search again in a
+moment."
+
+## 📖 How the user search stays bounded
+
+The usage store holds only Keycloak subjects, so a match on a name or an email
+needs each user's Keycloak profile. The broker fetches profiles only when a
+search needs them, one `GET /users/{id}` per user with the directory's service
+account and no group lookup, and caches them in each replica for one hour.
+
+A search walks the seen users from the most recently seen and stops at
+`limit + 1` matches, so it fetches only as many profiles as it takes to fill
+one page. It fetches at most 200 profiles per search, 10 at a time. When that
+budget runs out, the remaining users are matched on their subject alone and
+the response has `partial: true`. The result is one fill of the profile cache
+per replica per hour, spread over the first searches, instead of a Keycloak
+call for every user on every search. A failed lookup is not cached, so the
+next search retries it.
+
+The token registry is not a second source of users. It can be listed only by
+a Vault LIST of every principal, it records no last activity, and a PAT that
+has been used has already created a usage row.
+
+## 🔧 Cut off a user
+
+To stop one user's access to the platform at once:
+
+1. Disable the user in Keycloak (**Enabled** off). Within one principal-cache
+   refresh (default 45 seconds) the broker refuses both their Keycloak tokens
+   and their PATs with 401, and logs `principal_cache.principal_rejected`
+   with `reason=disabled`. Enabling the user again restores access at the
+   next refresh. How the refusal survives restarts and Keycloak outages is in
+   "Disabled and deleted users" under
+   [Authorization is an attribute of the principal](auth.md#authorization-is-an-attribute-of-the-principal-not-the-token).
+2. Revoke the user's PATs, so that enabling the account later does not bring
+   them back. In the portal, open **Admin**, find the user in **User tokens**,
+   and revoke one token or all active ones; each revocation asks for
+   confirmation. Without the portal:
+
+   ```bash
+   read -s -p "Keycloak access token: " ADMIN_TOKEN
+   export ADMIN_TOKEN
+
+   # Find the user's subject
+   curl -sS -G "https://mcp.example.org/v1/admin/users" \
+     -H "Authorization: Bearer $ADMIN_TOKEN" \
+     --data-urlencode "search=jdoe"
+
+   # Revoke every active PAT of that subject
+   curl -sS -G -X DELETE "https://mcp.example.org/v1/admin/tokens" \
+     -H "Authorization: Bearer $ADMIN_TOKEN" \
+     --data-urlencode "subject=<subject>"
+   ```
+
+Neither step revokes credentials that the broker already gave to backend
+services; those stay valid until they expire.
+
+## 📋 Admin token revocation
+
+The routes an admin uses to list and revoke another user's PATs. `subject` is
+the user's Keycloak `sub`, which [User search](#user-search) returns.
+
+| Route | Effect | Response |
+| --- | --- | --- |
+| `GET /v1/admin/tokens?subject=<subject>` | Lists the user's PATs, including revoked and expired ones, without their values. | A list of `lookup_id`, `name`, `note`, `created_at`, `expires_at`, `revoked_at`, `last_used_at`, `permission_grant`. |
+| `DELETE /v1/admin/tokens/{lookup_id}` | Revokes one PAT of any user; the owner is found from the token's lookup index. | `{"lookup_id": ..., "revoked": true}`; 404 `Unknown token`. |
+| `DELETE /v1/admin/tokens?subject=<subject>` | Revokes every active PAT of the user. Revoked and expired PATs are left as they are. | `{"subject": ..., "revoked": [<lookup_id>, ...]}`. |
+
+`subject` is required on the two routes without a `lookup_id`. Revocation sets
+`revoked_at` on the token, so the owner's next request with it is refused.
+Each revoked token writes a `token.revoked` audit record, the same event an
+owner's own revocation writes, with the admin as `subject` and
+`lookup_id=<id> subject=<owner> by_admin=true` in `args_summary`. An admin
+cannot delete a token's row; the owner clears revoked rows with
+`DELETE /v1/tokens/{lookup_id}/record` (see
+[Token endpoints](connecting-a-client.md#token-endpoints)).
 
 ## Maintenance mode
 
-Maintenance mode is a single broker-wide on/off flag. While enabled, every
-non-admin caller is refused on both `/v1` and `/mcp` with a 503 ("The
-broker is in maintenance mode." plus the configured reason, if any);
-callers in the admin group pass through untouched on both surfaces.
-Two routes are deliberately never gated by it regardless of who's calling:
-the `/v1` health probes (Kubernetes liveness/readiness must keep passing
-during a deliberate maintenance window, or the platform restarts pods
-exactly when it shouldn't) and `GET /v1/admin/maintenance` itself (the
-portal needs to be able to show a maintenance banner to a visitor who is
-currently blocked by it on everything else).
+Maintenance mode refuses every caller outside the admin group, for a planned
+maintenance window.
 
-### Propagation delay across replicas
+### 📋 What maintenance mode does
 
-Each replica caches the maintenance flag in-process for
-`MAINTENANCE_MODE_CACHE_TTL_SECONDS` (chart value
-`broker.maintenanceMode.cacheTtlSeconds`, default 5; `0` disables the cache)
-so the check on every request does not become one Postgres or Vault read per
-request. The replica that handles `POST /v1/admin/maintenance` sees the
-change immediately; every other replica sees it within the TTL. Enabling
-maintenance mode therefore lets non-admin requests through on other replicas
-for up to that many seconds, and disabling it keeps them blocked for up to
-that long. The cache applies to the `vault` and `postgres` backends only; the
-`in_memory` backend reads a field and is not cached. Store errors are never
-cached, so the fail-open behaviour below is unchanged.
+- **Scope.** One flag for the whole broker. While it is on, every caller
+  outside the admin group gets 503 on `/v1` and `/mcp`, with the detail
+  `The broker is in maintenance mode.`, followed by
+  `Reason: <reason>` when a reason was given. Admins pass on both surfaces.
+- **Routes it does not gate.** The health probes, so that Kubernetes does not
+  restart pods during the window; every `/v1/admin/` route; and the routes
+  that take no Keycloak token (MCP OAuth discovery, the `oauth21-direct`
+  callback and the backend credential redeem routes). The
+  [`/v1` endpoints](architecture.md#v1-endpoints) table marks each one.
+- **Status route.** `GET /v1/admin/maintenance` needs no credential and
+  returns `enabled`, `reason`, `enabled_by` (the admin's Keycloak subject),
+  `enabled_at` (Unix time in seconds), `enabled_by_unixname` and
+  `enabled_by_email`. If the store cannot be read, it reports maintenance mode
+  as off.
+- **Portal banner.** Every portal visitor, signed in or not, sees
+  "Maintenance mode is enabled: <reason>" while it is on, or "Maintenance
+  mode is enabled." when no reason was given, read from the status route.
+- **Public text.** Anyone who can reach the broker can read the reason and
+  the enabling admin's subject, unix name and email. Write the reason as a
+  public status message: no secrets, internal hostnames or incident details.
 
-### The fail-open limitation — read this before toggling maintenance mode for an incident
+### 🔧 Toggle maintenance mode
 
-**Maintenance mode fails OPEN for non-admins if the backing store itself is
-unreachable.** `check_not_maintenance` (`maintenance.py`) checks whether the
-caller is an admin *before* it reads the store, specifically so an admin
-can still get through to fix things during a store outage. But that means
-if the store itself can't be reached — a Vault or Postgres outage — a
-non-admin caller is let straight through too, exactly as if maintenance
-mode were disabled, rather than being blocked. The failure is logged (ERROR
-level, with a traceback) and counted
-(`metrics.maintenance_store_unavailable_total`) so it's visible to
-operators, but the caller is never blocked by it.
+In the portal, open **Admin** and go to **Maintenance mode**. Type the
+**Message shown to users**, enable it (the portal asks for confirmation), and
+disable it when the work is done.
 
-The practical consequence: **do not rely on maintenance mode as an
-incident-containment control** — "lock everyone out right now because
-something is actively wrong" — if the maintenance store could plausibly
-share that incident's blast radius. The same outage or attack that
-motivated locking the platform down could also be what takes out
-Vault/Postgres, which would silently defeat the lockdown for exactly the
-population it was meant to stop. Maintenance mode is a planned-maintenance
-convenience feature — "give me a clean window to run a migration without
-users hitting a half-upgraded broker" — not an incident-response kill
-switch. If you need the latter, it has to live somewhere upstream of the
-broker (an ingress-level block, a network policy, or similar) that doesn't
-share fate with the broker's own dependencies.
-
-### Don't combine an empty `admin_group` with maintenance mode
-
-If `broker.adminGroup` is ever unset or misconfigured (empty is the
-fail-closed default — see above) *while* maintenance mode is enabled, every
-principal is a non-admin, so `is_admin()` is `False` for everyone —
-including whoever meant to be the admin. `POST /v1/admin/maintenance` then
-403s unconditionally (there is no bypass), so the API alone can't turn
-maintenance mode back off. `GET /v1/admin/maintenance` stays reachable (it
-requires no auth), so you can at least confirm it's stuck on.
-
-The recovery path is still simple: `admin_group` is a `Settings` field
-(`ADMIN_GROUP` env var, `broker.adminGroup` chart value), not something
-stored in the maintenance-mode backend — restoring it to a correct group
-name and redeploying fixes `is_admin()` for everyone immediately, regardless
-of whether the maintenance-mode backend is in-memory, Vault, or Postgres.
-Direct manipulation of the maintenance store itself is only needed if chart
-or `kubectl` access is *also* unavailable.
-
-### Toggling it
-
-The portal's Admin page has a maintenance-mode section (status, reason,
-who/when it was last enabled, and enable/disable controls) for an admin who
-just wants to click a button. Every visitor, admin or not, also sees a
-banner across the top of the portal whenever maintenance mode is on — it's
-fetched from `GET /v1/admin/maintenance` with no authentication at all, so
-it renders even for someone whose session has expired or who was never
-logged in, which is the population it exists to inform.
-
-To toggle it without the portal, enable or disable it directly against the
-API:
+Without the portal, send a Keycloak access token of an admin (a PAT is not
+accepted on `/v1`):
 
 ```bash
-read -s -p "Bearer token: " MCP_BEARER_TOKEN
-export MCP_BEARER_TOKEN
+read -s -p "Keycloak access token: " ADMIN_TOKEN
+export ADMIN_TOKEN
 
 # Enable, with a reason
 curl -sS -X POST "https://mcp.example.org/v1/admin/maintenance" \
-  -H "Authorization: Bearer $MCP_BEARER_TOKEN" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"enabled": true, "reason": "Scheduled Postgres upgrade, back by 14:00 UTC"}'
+  -d '{"enabled": true, "reason": "Scheduled database upgrade, back by 14:00 UTC"}'
 
 # Disable
 curl -sS -X POST "https://mcp.example.org/v1/admin/maintenance" \
-  -H "Authorization: Bearer $MCP_BEARER_TOKEN" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"enabled": false}'
 ```
 
-`POST` requires admin-group membership (403 otherwise); `enabled_by` and
-`enabled_at` are always stamped server-side from the caller's own principal
-and the current time, never taken from the request body, so an admin can't
-misattribute a toggle to someone else. Disabling clears `reason`,
-`enabled_by`, and `enabled_at` back to null, rather than leaving a stale
-reason sitting around unauthenticated (see below) until the next toggle
-happens to overwrite it. On the Vault backend, a concurrent write from
-another admin can lose the compare-and-set race; that surfaces as a 409
-Conflict, and the caller should re-check `GET /v1/admin/maintenance` and
-retry.
+- A caller outside the admin group gets 403.
+- The broker sets `enabled_by` and `enabled_at` from the caller and the
+  current time; the request body cannot set them. Disabling clears `reason`,
+  `enabled_by` and `enabled_at`.
+- With the `vault` backend, two admins writing at once can conflict. The
+  loser gets 409 `Another admin changed maintenance mode at the same time.
+  Re-check GET /v1/admin/maintenance and retry.`
+- Each change writes a `maintenance_enable` or `maintenance_disable` audit
+  record and logs `maintenance.mode_changed`; see
+  [Audit log line shape](observability.md#audit-log-line-shape).
+- Other replicas apply the change within
+  `broker.maintenanceMode.cacheTtlSeconds`; see
+  [Propagation across replicas](#propagation-across-replicas).
+- If the maintenance store cannot be read, non-admins are let through; see
+  [Why maintenance mode fails open](#why-maintenance-mode-fails-open).
 
-**`reason` is broadcast with zero authentication.** `GET
-/v1/admin/maintenance` requires no credential of any kind — anyone who can
-reach the broker at all gets `reason` (and `enabled_by`, a Keycloak
-subject) back verbatim. Whatever you type into `reason` should be treated
-like a public status-page message: never put secrets, internal hostnames,
-incident details, or anything else you wouldn't post publicly into it.
+To check that maintenance mode is on, wait `cacheTtlSeconds`, then confirm
+that `GET /v1/admin/maintenance` returns `"enabled": true` and that a request
+from a user outside the admin group gets 503. If such requests still succeed,
+check `af_mcp_maintenance_store_unavailable_total`.
 
-### Backend choice
+### 📖 Propagation across replicas
 
-`broker.maintenanceMode.backend` selects which `MaintenanceModeStore`
-implementation holds the flag, and it must be visible to every broker
-replica consistently — a flag flipped on one pod is useless if the others
-keep admitting requests:
+The gate reads the flag on every request from a non-admin, so each replica
+caches it in memory for `broker.maintenanceMode.cacheTtlSeconds`
+(`MAINTENANCE_MODE_CACHE_TTL_SECONDS`, default 5; `0` turns the cache off).
+Without the cache, every request would read Vault or Postgres. The replica
+that handles the `POST` clears its cache and applies the change at once; every
+other replica applies it within the cache time. After you enable maintenance
+mode, other replicas can admit non-admin requests for up to that many seconds,
+and after you disable it, they can refuse them for as long. The `in-memory`
+backend is not cached, because it is already in memory. A failed store read is
+never cached.
 
-- **`in-memory`** (the default) is process-local and single-replica: the
-  flag is lost on restart, and in a multi-replica deployment only the pod
-  that handled the `POST` ever sees the change — the broker warns at
-  startup (never fails) when this is selected alongside `replicaCount > 1`.
-  This is the same in-memory/single-replica tradeoff the principal cache,
-  token registry, and usage store all make with their own backend
-  selections; it is fine for local dev or a single-replica deployment, but
-  not for a real multi-replica facility.
-- **`vault`** persists to the same Vault/OpenBao instance the other
-  Vault-backed stores use, under `{broker.vault.kvRoot}/maintenance-mode`, so it never
-  collides with them under the same KV mount. Concurrent writes are
-  compare-and-set; a lost race surfaces as the 409 described above rather than silently applying
-  last-writer-wins.
-- **`postgres`** persists to a single-row table (`af_mcp_maintenance_mode`)
-  via asyncpg. `broker.maintenanceMode.postgres.existingSecret` points at a
-  secret carrying the DSN (rendered as `MAINTENANCE_MODE_POSTGRES_DSN`); if
-  left unset, it falls back to reusing `broker.usage.postgres`'s DSN (both
-  point at the same database by default) rather than forcing a second
-  secret — set it explicitly only if maintenance mode should use a
-  genuinely different database than the usage store. Postgres writes are
-  last-writer-wins, not compare-and-set.
+The flag must be in a store that every replica reads. With more than one
+replica, use the `vault` or `postgres` backend; the
+[Vault or OpenBao](deployment-runbook.md#3-vault-or-openbao) step of the
+runbook sets this up.
+
+### 📖 Why maintenance mode fails open
+
+Maintenance mode lets non-admins through when its store cannot be read.
+
+The gate checks whether the caller is an admin before it reads the store, so
+an admin can still reach the broker to repair it during a Vault or Postgres
+outage. For a non-admin, the gate must then read the store. If that read
+fails, the broker lets the request through, as if maintenance mode were off,
+rather than refusing every non-admin request because an auxiliary store is
+down. It logs `maintenance.store_unavailable` at `error` with a traceback and
+counts the request in `af_mcp_maintenance_store_unavailable_total` (see
+[Prometheus metrics](observability.md#prometheus-metrics)).
+
+The consequence: maintenance mode is for planned work, such as a database
+migration that users must not interrupt. Do not use it to lock users out
+during an incident in which Vault or Postgres could also fail, because the
+same failure would let every non-admin back in. To block access during an
+incident, use a control in front of the broker that does not depend on the
+broker's stores, such as an ingress rule or a network policy.
+
+### 🔧 Recover when no one is an admin
+
+If `broker.adminGroup` is empty or names the wrong group while maintenance
+mode is on, nobody is an admin. Every `POST /v1/admin/maintenance` answers 403,
+so the API cannot turn maintenance mode off.
+
+1. Confirm the state with `GET /v1/admin/maintenance`, which needs no
+   credential.
+2. Set `broker.adminGroup` to the correct group and deploy. The value is a
+   setting of the broker, not part of the maintenance store, so this works
+   with every backend.
+3. Turn maintenance mode off as an admin, as in
+   [Toggle maintenance mode](#toggle-maintenance-mode).
+
+Edit the maintenance store directly only if you cannot change the chart
+values either.
+
+### 📋 Maintenance-mode backends
+
+`broker.maintenanceMode.backend` (`MAINTENANCE_MODE_BACKEND`) selects where the
+flag is stored. The value keys are in the
+[Values Reference](values-reference.md).
+
+| Backend | Where the flag is | Concurrent writes | Notes |
+| --- | --- | --- | --- |
+| `in-memory` (default; `in_memory` is also accepted) | The broker process | Not applicable | Lost on restart, and seen only by the replica that handled the `POST`. The chart default `broker.replicaCount` is 2, so default values give a toggle that reaches only one of two replicas; the broker then logs `maintenance.in_memory_multi_replica` at `warning` at startup and starts anyway. Use it only with one replica or for local development. |
+| `vault` | `{broker.vault.kvRoot}/maintenance-mode`, in the Vault or OpenBao instance of the other Vault-backed stores | Compare-and-set; a lost race returns 409 | |
+| `postgres` | The single-row table `af_mcp_maintenance_mode`, created at startup | Last writer wins | The connection string (DSN) comes from the Secret in `broker.maintenanceMode.postgres.existingSecret` (`MAINTENANCE_MODE_POSTGRES_DSN`), or, when that is unset, from the usage store's DSN, which requires `broker.usage.backend: postgres` with `broker.usage.postgres.existingSecret.name` set; otherwise the chart refuses to render. A separate database needs its own egress rule; see [Postgres](deployment-runbook.md#4-postgres-optional). |
