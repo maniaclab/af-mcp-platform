@@ -1,484 +1,313 @@
 # Architecture
 
-## Overview
+The design of the gateway: what it guarantees, how a tool call passes through
+it, and what follows for the people who run it and build for it. The page is
+for operators and for developers of the Model Context Protocol (MCP) servers
+behind the gateway. Operators will want the sections on authorization,
+replicas and the portal host; MCP server developers, the request path (with
+what each `auth_type` delivers to a backend) and catalog status. Facility users
+connecting a client start at [Connecting a Client](connecting-a-client.md);
+readers without a computing background, at the [Overview](overview.md).
 
-The AF MCP Platform sits between LLM clients (Claude, Gemini, or any MCP-capable
-client) and a growing set of ATLAS/AF backend services. Its job is to
-ensure that method calls (MCP "tool" calls) are authenticated, authorized, and
-executed with the right per-user credentials — without ever handing raw secrets
-to the LLM or requiring backends to implement their own auth plumbing.
+Related pages: [Authentication](auth.md) (sign-in and credential paths),
+[Identity Providers](identity-providers.md), [Observability](observability.md)
+(metrics, logs, tracing settings), [Internals](internals.md) (the broker's code
+structure), the [MCP Design Guide](mcp-design.md) and
+[Adding a Service](adding-a-service.md).
 
-Two distinct client identities authenticate against the same Keycloak realm,
-then hit the broker the same way, but end up with different credential shapes:
+## 📖 What the gateway guarantees
 
-```mermaid
-flowchart TD
-    portal["mcp-portal<br>(portal SPA; Code+PKCE)"]
-    mcpclients["MCP-client identities<br>(Claude Desktop, Claude Code, et al. —<br>bootstrap a broker-issued PAT instead)"]
-    keycloak["AF Keycloak OIDC<br>(operator-configured realm) issues an aud=mcp-gateway token"]
-    oauth["Broker's own /v1/oauth/authorize, which itself logs in against the same Keycloak realm on the client's behalf, then mints a PAT (mcp_pat_…)"]
-    bearer["Bearer sent directly by the client — a raw Keycloak JWT for the portal, a broker-issued PAT for most MCP clients"]
-    portal --> keycloak
-    mcpclients --> oauth
-    keycloak --> bearer
-    oauth --> bearer
-```
+For both operators and MCP server developers. The gateway sits between large
+language model (LLM) clients and the facility's backend MCP servers. Its
+design follows from four guarantees:
 
-For how MCP clients bootstrap that PAT, see
-[Getting a PAT through MCP OAuth discovery](auth.md#getting-a-pat-through-mcp-oauth-discovery).
+- **A client never holds a backend credential.** The broker obtains the
+  caller's credential and attaches it to the request it sends to the backend.
+  The client's own bearer is never forwarded, and the credentials the backend
+  redeems itself (x509 proxies, Kerberos tickets, ServiceX tokens) never pass
+  through the aggregator.
+- **The broker checks every request itself.** No proxy in front of the broker
+  validates tokens. Every caller (the portal, an MCP client, a script)
+  presents its own bearer, and the broker validates it on `/v1` and on `/mcp`
+  ([Authentication](auth.md#how-a-caller-is-identified)).
+- **A token says who the caller is, never what they may do.** Groups and
+  POSIX (Portable Operating System Interface) identity come from Keycloak's
+  directory through a short-lived cache (refreshed every
+  `PRINCIPAL_CACHE_REFRESH_SECONDS`, default 45), so a group change takes
+  effect within one refresh and needs no new token
+  ([why](auth.md#authorization-is-an-attribute-of-the-principal-not-the-token)).
+- **A misconfiguration stops the broker instead of weakening it.** The
+  broker refuses to start on a missing or empty policy or services file, a
+  missing signing key, an x509 entry that does not match the services, a
+  service with no access gate, a `required_permission` that is neither
+  built in nor declared in `custom_permissions` or that no group grants, or
+  more than one replica without a shared store (unless the operator opts
+  in).
 
-```mermaid
-flowchart TD
-    client["LLM client / Portal SPA"]
-    aggregator["FastMCP Aggregator (mounted at /mcp)"]
-    identity["IdentityMiddleware"]
-    authz["EntitlementMiddleware (tools/list) /<br>AuthorizationMiddleware (tools/call)"]
-    factory["client_factory"]
-    backend["Backend MCP server<br>(rucio-mcp, ami-mcp, condor-mcp, …)"]
-    client -->|"Authorization: Bearer #lt;aud=mcp-gateway token#gt;"| aggregator
-    aggregator --> identity
-    identity --> authz
-    authz --> factory
-    factory --> backend
-    backend -.->|"result / error<br>(back up the chain)"| client
-```
+Keycloak is the only supported identity provider today.
 
-- **IdentityMiddleware** validates the Bearer itself, same
-  `identity.get_principal()` /v1 uses; no ForwardAuth proxy in this path —
-  see [Authentication](auth.md).
-- **EntitlementMiddleware** (tools/list) / **AuthorizationMiddleware**
-  (tools/call): permission check in-process against the same functions
-  `POST /v1/authorize` calls; AuthorizationMiddleware also writes the audit
-  record for every call.
-- **client_factory**: for `auth_type="bearer"` backends, mints the caller's
-  credential in-process via the same provider code `POST /v1/credential` calls
-  (rucio token, x509 proxy, IAM token, …).
+## 📖 Trust tiers
 
-No ForwardAuth proxy sits in front of any host or path — `ingress-portal.yaml`
-serves every portal page (public and authenticated alike) from a single `/`
-catch-all, and `/v1/*`/`/mcp/*` on either host (`ingress-mcp.yaml` for
-mcpHost, `ingress-portal-api.yaml` for portalHost) carry no gate of their
-own. The portal SPA enforces its own client-side OIDC login
-(`portal/src/lib/auth.ts`). Every caller obtains its own `aud=mcp-gateway`
-token and presents it directly; the broker's validator is identical
-regardless of which client identity issued the token. See
-[docs/auth.md](auth.md) for the full design record.
+For operators and MCP server developers. The platform classifies components in
+three trust tiers, taken from the parent collaboration's vocabulary (see the
+[glossary](#elwood-vocabulary)):
 
-### `/mcp` transport mode and replica safety (issue #128)
+- **user-tier**: acts only with per-user credentials; the lowest privilege.
+- **service-tier**: acts on shared infrastructure; needs a runbook, a policy
+  and a named reviewer.
+- **infrastructure-tier**: holds platform-wide secrets or can change the
+  platform; the highest governance requirement.
 
-MCP streamable-HTTP sessions are **in-process state**: the session a
-client's `initialize` creates lives only in the memory of whichever broker
-pod handled it. At `replicaCount: 1` that's a non-issue; at
-`replicaCount > 1` it matters, because the chart's ingress load-balances
-each request independently with no session pinning by default.
-
-- **Stateless (`broker.mcpStatelessHttp: true`, the default)** — every
-  request is fully self-contained; the server never consults or requires
-  cross-request session state, so any replica can serve any request with
-  no affinity infrastructure. Progress/log notifications emitted *during*
-  a tool call are still delivered on that call's own response stream
-  (verified against fastmcp 3.4.4). What's lost is the standalone GET SSE
-  stream used for messages *outside* an active call —
-  `notifications/tools/list_changed` and any future server-initiated
-  sampling/elicitation request.
-- **Stateful (`broker.mcpStatelessHttp: false`)** — required only if a
-  backend/feature needs that standalone stream. Safe at `replicaCount > 1`
-  *only* with session-affinity in front of the ingress, e.g.:
-  ```yaml
-  nginx.ingress.kubernetes.io/upstream-hash-by: "$binary_remote_addr"
-  ```
-  Hashing on `$http_mcp_session_id` instead does **not** work: `initialize`
-  carries no session header, so it hashes an empty value onto an arbitrary
-  pod, and that pod's newly-minted session id may itself hash to a
-  *different* pod for the client's next request. Client-IP hashing needs
-  the ingress to see the real client IP (real-IP/forwarded-headers
-  configuration, or every client behind the same NAT egress lands on one
-  pod) but needs no client cooperation, unlike cookie affinity. A shared
-  session store (Redis/etc.) is not a viable alternative: the SDK session
-  holds a live `anyio` task group and open memory streams, not
-  serializable state.
-- Running a stateful aggregator at `replicaCount > 1` without that
-  affinity in place produces exactly the failure issue maniaclab/af-mcp-platform#128 describes: a
-  session's later request lands on a replica that never created it, which
-  terminates it — surfacing as an intermittent `McpError: Session
-  terminated` that no single-replica test will ever catch. The broker
-  cannot see whether affinity is configured upstream, so it can only warn
-  (`mcp.stateful_multi_replica` in the broker logs) rather than refuse to
-  start; the chart's `NOTES.txt` warns at install/upgrade time for the
-  same combination.
-
-### Replica consistency and the shared state store
-
-The broker runs more than one replica (`broker.replicaCount`, default 2),
-and some of its state lives in process memory. Where that state only makes
-sense as one value for the whole deployment, a per-replica copy is wrong, not
-merely stale: a brute-force limiter whose budget multiplies with the replica
-count is not a limiter. The broker therefore has a small shared state layer
-(`shared_state.py`, a `SharedState` ABC) with two backends:
-
-- `in_memory` (default): process-local. Correct for exactly one replica.
-- `redis`: any server speaking the redis protocol, reached through an
-  operator-supplied `redis://` or `rediss://` URL. [Redis](https://redis.io)
-  is the recommended store; [Valkey](https://valkey.io), Dragonfly and KeyDB
-  also work. The chart does not deploy a store, the same as it does not deploy
-  Postgres. The state is small, short-lived counters and caches, so it is
-  deliberately kept out of Postgres and Vault.
-
-**Scaling is safe by construction.** Running more than one replica with no
-shared store must be an explicit choice, not a silent degradation:
-
-- The chart refuses to render (`fail`) when `broker.replicaCount > 1` and
-  neither `broker.sharedState.url` nor `broker.sharedState.existingSecret.name`
-  is set, unless `broker.sharedState.allowPerReplicaState: true`.
-- The broker refuses to start (`Settings` validation) when
-  `MCP_REPLICA_COUNT > 1` and `SHARED_STATE_URL` is empty, unless
-  `ALLOW_PER_REPLICA_STATE=true`. The chart sets `MCP_REPLICA_COUNT` itself;
-  non-chart deployments set it by hand. With the escape hatch the broker logs
-  `shared_state.per_replica_state` at startup and the chart's `NOTES.txt` prints a warning.
-- Upgrading an existing multi-replica release that has no store yet therefore
-  needs either a store or `allowPerReplicaState: true` in its values *before*
-  the upgrade.
-
-Operator setup:
-
-```yaml
-broker:
-  replicaCount: 2
-  sharedState:
-    # redis:// or rediss://. Put a URL with a password in a Secret instead:
-    #   existingSecret: {name: broker-shared-state, key: url}
-    url: "rediss://redis.cache.svc:6379/0"
-    # NetworkPolicy egress to the store (when networkPolicy.enabled):
-    networkPolicy:
-      namespace: cache
-      podSelector: {app.kubernetes.io/name: redis}
-      # cidr: 203.0.113.0/24   # instead of selectors, for a managed instance
-      port: 6379
-```
-
-Every key and pub/sub channel the broker uses on the store starts with
-`broker.sharedState.keyPrefix` (env `SHARED_STATE_KEY_PREFIX`). The chart
-defaults it to `<release name>:`, so two releases can share one store without
-seeing each other's counters or cache invalidations. A redis database number
-in the URL does not isolate them: pub/sub ignores it. Changing the prefix on a
-running release drops the state held under the old prefix once. That state is
-short-lived (rate-limit windows, PAT mint windows, authorization codes, lint
-tables), so the effect is a reset of those counters and a brief reset of the
-cross-replica cache invalidation, not data loss.
-
-Outside the chart set `SHARED_STATE_URL` (and `MCP_REPLICA_COUNT`) directly,
-and `SHARED_STATE_KEY_PREFIX` to something unique per release (default
-`af-mcp:`).
-
-Per-replica state in the broker, what happens at more than one replica
-without a store, and what each item does when the store is down. "Phase"
-is the order in which items move onto the store; phases 1 to 4 are
-implemented today and "(done)" marks the ones that have.
-
-| Item | Location | Effect at N > 1 without a store | Consistency need | Store down | Phase |
-|---|---|---|---|---|---|
-| Unlock brute-force limiter (5 failures / 15 min per uid) | `credentials/cache.py`, `CredentialCache` | Budget multiplied by N (security-relevant) | Strong: one counter per uid, atomic increment | Falls back to a per-replica limit and logs `credential_cache.shared_state_unavailable`; never fails open, never blocks unlock | 1 (done) |
-| Per-tool call rate limits (`rate_limits` in `policy.yaml`) | `authorization/rate_limit.py`, `AuthorizationMiddleware` | Budget multiplied by N | Strong: one counter per rule and subject, atomic increment | Falls back to a per-replica count and logs `tool_rate_limit.shared_state_unavailable`; never fails open, never refuses every call | 1 (done) |
-| PAT mint rate window (10 mints / hour per subject) | `api/tokens.py`, `TokenRegistry` | Mint cap multiplied by N | Strong: one counter per subject, atomic increment. Soft anti-abuse cap, not a security boundary | Falls back to a per-replica count and logs `token_registry.shared_state_unavailable`; never refuses every mint | 2 (done) |
-| Per-(subject, service) tools/list cache and 30 s negative cache | `mcp/aggregator.py`, `mcp/cache_invalidation.py` | Invalidate-on-link/revoke reaches only the replica that handled it | Eventual: the drop is published to every replica (pub/sub), so staleness is the delivery delay, not the TTL | Fails open: the local drop still happens, the broadcast failure is logged as `list_cache_invalidation.shared_state_unavailable`, and other replicas fall back to TTL-only staleness. A replica that resubscribes after an outage drops every cached listing, since it may have missed messages | 3 (done) |
-| Caller list-failure records | `service_registry.py` (`_caller_list_failures`) | Status differs by replica until each re-lists | Eventual: cleared with the listing entries by the same invalidation, otherwise refreshed by each replica's own listings | Fail open | 3 (done, via the invalidation above) |
-| Admin lint tables (annotation mismatches, tool-mapping drift; #332) | `lint_observations.py`, `mcp/middleware/entitlement_mw.py`, `api/admin.py` | Each replica reports only what it has observed | Eventual: one record per service in the store, written whenever a caller lists that service's tools, so any replica answers the same | Falls back to what this replica observed and logs `lint_observations.shared_state_unavailable`; never reports a service observed that no one listed | 4 (done) |
-| MCP OAuth authorization codes | `mcp_auth_codes.py` | Codes are self-contained (Fernet, `BROKER_STATE_KEY`), so any replica opens them; the single-use marker is per replica, so a replay on another replica succeeds | Strong, single use: one `mcp_auth_code:<id>` counter per code | Redemption is refused with `invalid_grant` (fail closed); the code is not consumed, so the client retries or restarts the flow | 1 (done) |
-| Revocation, credentials, principal cache, credmon lease | Vault | Already shared | n/a | n/a | n/a |
-| Usage, maintenance mode | Postgres | Already shared | n/a | n/a | n/a |
-
-Cache invalidation failure policy: link and revoke drop the handling
-replica's cached listings first, synchronously, then publish
-`{origin, subject, target}` on one pub/sub channel of the store; every other
-replica drops the same entries on receipt, and a replica ignores its own
-message. A per-subject generation counter that readers check before serving a
-cached entry would also work, but it puts a store round trip, bounded only by
-the 2 s socket timeout while the store is down, in front of every `tools/list`
-and every `tools/call` that carries arguments. Pub/sub keeps that path local:
-the store is touched by a background subscriber and by the rare link and
-revoke events only. Delivery is at-most-once, so a replica resubscribing after
-an outage drops *all* cached listings (`list_cache_invalidation.resubscribed`)
-rather than trusting that it missed nothing.
-
-Lint observation record: the admin tables read one `lint-observation:<service>`
-value per service (JSON: findings and a wall-clock `observed_at`) that every
-listing writes, rather than each replica's in-process state, which now only
-dedupes the log line and metric. Writes happen when the findings change and
-at most every 5 minutes otherwise, and the value expires after 24 hours
-without a refresh. `GET /v1/admin/annotation-mismatches` and
-`/v1/admin/tool-mapping-drift` list every configured service with its
-`last_observed`; `null` means no observation is on record, and the portal
-then says "not yet observed since <time>" instead of "no mismatches", which an
-empty table alone cannot distinguish. A service that lists no tools in a
-listing (unreachable backend, caller with no linked credential) is not
-recorded as observed.
-
-Limiter failure policy (the unlock limiter and the tool rate limits, both
-through `FallbackSharedState` in `shared_state.py`): when the store is
-unreachable the limiter counts per replica instead. That is exactly the
-behaviour without a store, so an outage never makes the limiter weaker than
-the operator already accepted by being unable to reach it, and it never turns
-a store outage into a loss of x509 unlock or of every tool call for every
-user. Caches always fail open: a stale or
-missing entry costs one extra backend call, never correctness.
-
-MCP authorization code failure policy: the opposite of the limiter. A
-per-replica fallback would let a replayed code redeem once on each replica,
-and RFC 6749 section 4.1.2 requires a code to be single use, so when the
-store is unreachable `/v1/oauth/token` answers `invalid_grant` and logs
-`mcp_oauth.token_refused_shared_state_unavailable`. The bootstrap is a
-one-shot the client can restart, so refusing costs one retry.
-
----
-
-## Elwood vocabulary alignment
-
-This platform predates the Elwood v5 glossary used across the parent
-collaboration; this section maps the platform's terms onto it. In Elwood
-terms the broker is the **Gateway / Orchestration-Platform boundary**, not a
-Service; each registered MCP server is a **Service**; the tools a Service
-exposes are **Methods**.
-
-| Platform term | Elwood v5 term | Note |
-|---|---|---|
-| service (registry entry, `services.yaml`) | Service | A packaged interface to one backend system — an MCP server. |
-| tool (MCP wire term) | Method | "tool" remains correct in code and on the MCP wire; it is what the MCP protocol calls a Method. |
-| permission (permission string, `policy.yaml` / `GET /v1/permissions`) | **no Elwood equivalent — NOT an Elwood Capability** | An Elwood Capability is a named agent role owning Services. The platform's permission strings were called "capabilities" before the rename; "permission" is now the term everywhere. |
-| broker | Gateway / Orchestration-Platform boundary | The user-facing entry point; the multi-agent orchestration layer sits above this platform. |
-| LLM client | Reasoning Engine + Agent (client side) | "Agent" (Elwood) is the running implementation of a Capability — never a generic word for LLM clients. |
-
-**Things still called "capability"** — the platform's permission strings
-used to be a third sense of this word, but are renamed to **permission**,
-resolving that collision. What remains:
-
-1. **An Elwood Capability** — a named agent role that owns Services.
-2. **The VOMS FQAN `/Capability=NULL` field** — fixed WLCG grid vocabulary
-   that appears in x509/VOMS proxy log lines, unrelated to the above.
-
-In these docs, "permission" means the platform's permission strings;
-"capability" only ever means one of the two senses above (or the MCP
-protocol's own client capabilities).
-
----
-
-## Trust tiers
-
-Elwood v5 / Shannon defines three trust tiers. Each deployed app's tier is
-declared alongside its deployment manifests in the GitOps repo;
-this section declares the platform's own posture.
-
-- **user-tier** — lowest privilege: acts only with per-user credentials.
-- **service-tier** — interacts with shared infrastructure; requires a
-  runbook, a policy, and a named reviewer.
-- **infrastructure-tier** — holds platform-wide secrets or can modify the
-  platform; the highest governance bar.
+A registered service declares its tier with `trust_tier` in `services.yaml`
+([MCP Design Guide, P3](mcp-design.md#p3-declare-a-trust_tier)), and the MCP
+`instructions` tell the agent to take more care with service-tier and
+infrastructure-tier services.
 
 ### The broker is infrastructure-tier
 
-The broker holds the AF Broker Identity Token signing key
-(`broker.identityToken.existingSigningKeySecret`) and the Vault access
-behind the token store (`broker.oauth21.tokenStore`), where every linked
-user's brokered credentials are persisted — together, the ability to obtain
-a credential for any linked user. It also runs a standing Keycloak
-directory-read client (`broker.keycloakAdmin`, realm-management
-`view-users` + `query-groups` only). That is why its governance bar is the
-strictest in the platform: fail-closed startup (a missing signing key,
-unmatched x509 wiring, or a service left with no gate at all refuses to
-start rather than degrading), authority never carried in a token
-(broker-issued JWTs are identity assertions, nothing more — see
-[docs/auth.md](auth.md)), and every secret delivered as an
-externally-created SealedSecret the chart never mints itself.
+The broker holds the signing key for broker identity tokens
+(`broker.identityToken.existingSigningKeySecret`) and access to the
+Vault-backed stores that keep linked users' credentials: x509 proxies and
+passphrases, Kerberos keytabs, ServiceX tokens and, when its `backend` is
+`vault`, the OAuth 2.1 token store (`broker.oauth21.tokenStore`). Together
+these can obtain a credential for any linked user. It also runs a Keycloak
+directory client (`broker.keycloakAdmin`) with the `view-users` and
+`query-groups` roles only. Its posture follows from that:
+
+- It fails closed at startup
+  ([What the gateway guarantees](#what-the-gateway-guarantees)).
+- No token carries authority: a broker-issued JSON Web Token (JWT) asserts
+  who the caller is, nothing more ([Authentication](auth.md)).
+- Every secret comes from an existing Kubernetes Secret that the operator
+  creates; the chart never creates one.
 
 ### Per-mode tiers differ
 
-The broker's effective privilege depends on configuration:
+What the broker can do depends on configuration:
 
-- **x509 minting.** Proxy minting is delegated to voms-token-service (the
-  `serviceUrl` of each `x509` `identityProviders` entry), so the broker pod
-  mounts no user homes and holds no Kubernetes RBAC: only voms-token-service
-  reads users' `~/.globus` directories.
-- **Credential execution model** (`ExecutionModel` in
-  `broker/src/af_mcp_broker/credentials/base.py`). `DELEGATED` providers
-  forward a per-user credential — user-tier posture. `ON_BEHALF` providers
-  act with a facility service credential on the user's behalf —
-  service-tier posture, which is why an ON_BEHALF provider must always
-  write an audit record (`CredentialProvider.issue`).
-- **Registered services.** Each service's tier is declared where it is
-  deployed (the GitOps repo, per above). On the platform side, a service's
-  registry entry expresses its posture through `auth_type` (what credential
-  the aggregator injects) and `required_permission` (who may call it).
-  `required_permission: __none__` — open to any authenticated user — is
-  only appropriate for user-tier read-only services.
+- **x509 minting** is delegated to voms-token-service (the `serviceUrl` of
+  each `x509` entry in `broker.identityProviders`). The broker pod mounts no
+  user home directories and holds no Kubernetes role-based access control
+  (RBAC) permissions; only voms-token-service reads users' `~/.globus`.
+- **Execution model.** A `DELEGATED` provider has user-tier posture; an
+  `ON_BEHALF` provider, which uses a facility credential, has service-tier
+  posture and always writes an audit record.
+- **Registered services** express their posture through `auth_type` (which
+  credential reaches them) and `required_permission` (who may call them).
+  `required_permission: __none__` suits only user-tier, read-only services.
 
----
+## 📖 How a tool call travels through the gateway
 
-The import layers and the startup builders are described in
-[Internals](internals.md#import-layers).
+This section is for both operators and MCP server developers. The broker is
+one FastAPI process that serves two surfaces: the MCP aggregator at `/mcp`,
+which LLM clients talk to, and the `/v1` HTTP API, which the portal and
+scripts use. A caller presents a JWT or a personal access token (PAT) that
+the broker issued. An LLM client never holds a backend credential: the broker
+validates the caller, checks what they may do, obtains the per-user
+credential and attaches it to the request it sends to the backend.
 
-## The Four Broker Subsystems
+```mermaid
+flowchart TD
+    client["MCP client<br>(Authorization: Bearer JWT or PAT)"]
+    auth["AsgiAuthMiddleware<br>validates the bearer, resolves groups,<br>checks platform membership"]
+    maint["AsgiMaintenanceMiddleware<br>maintenance mode gate"]
+    ident["IdentityMiddleware<br>hands the principal to the MCP pipeline"]
+    ent["EntitlementMiddleware<br>tools/list: hides tools the caller may not call"]
+    authz["AuthorizationMiddleware<br>tools/call: permission, rate limits,<br>audit record, trace span"]
+    schema["OutputSchemaMiddleware<br>checks the result against the output schema"]
+    factory["client_factory<br>one branch per auth_type"]
+    backend["Backend MCP server"]
+    client --> auth
+    auth -->|"401 invalid bearer<br>403 not a platform member<br>503 directory unavailable"| client
+    auth --> maint
+    maint -->|"503 for non-admins"| client
+    maint --> ident --> ent --> authz --> schema --> factory --> backend
+    backend -.->|"result"| client
+```
 
-### 1. Identity
+1. The client sends `tools/call` to `/mcp` with its own bearer: a JWT from
+   Keycloak with the audience set in `broker.oidc.audience` (default
+   `mcp-gateway`), or a PAT (prefix `mcp_pat_`).
+2. `AsgiAuthMiddleware` validates the bearer itself; no proxy in front of the
+   broker checks tokens. It resolves the caller's groups and Portable
+   Operating System Interface (POSIX) identity from Keycloak's directory, not
+   from token claims, and refuses a caller outside `ACCESS_GROUPS` with 403.
+   [Authentication](auth.md#how-a-caller-is-identified) explains this step.
+   It runs at the HTTP layer, before the MCP session handling, because only
+   there can it still answer with an HTTP status: a 401 with
+   `WWW-Authenticate` is what starts a client's OAuth discovery.
+3. `AsgiMaintenanceMiddleware` answers 503 to every caller except admins
+   while maintenance mode is on. It needs the principal, so it runs after the
+   identity check.
+4. `AuthorizationMiddleware` maps the tool name to a service by its prefix,
+   checks the caller's permissions against the service's
+   `required_permission`, applies the `rate_limits` rules of `policy.yaml`,
+   opens the trace span and, for every outcome, writes the audit record. A
+   denied call ends here as an MCP error and never reaches the credential
+   step. On `tools/list`, `EntitlementMiddleware` does the same permission
+   filtering, so a caller sees only the tools they may call.
+5. `client_factory` (`mcp/aggregator.py`) builds the connection to the
+   backend. What it attaches depends on the service's `auth_type`:
 
-Extracts and validates the AF principal from the incoming request.
+   | `auth_type` | What the backend receives |
+   |---|---|
+   | `none` | No `Authorization` header. |
+   | `bearer` (default) | The credential the service's identity provider issues, as `Authorization: Bearer`: for example a brokered identity and access management (IAM) token, an OAuth 2.1 access token, or a broker-signed identity token (`broker-issued` provider). |
+   | `x509`, `krb5`, `servicex` | A broker-signed identity token as `Authorization: Bearer`. The backend then redeems the real credential (VOMS proxy, Kerberos ticket, ServiceX token) server-side at `POST /v1/credentials/x509/redeem`, `/v1/credentials/krb5/redeem` or `/v1/credentials/servicex/redeem`; that credential never passes through the aggregator. |
 
-- Validates the caller's Keycloak-issued JWT directly (`HTTPBearer` +
-  `keycloak_dependency` in `api/auth.py`) — there's no ForwardAuth proxy
-  forwarding it; every caller (portal SPA, Claude Desktop, `curl`) presents
-  its own Bearer. See [docs/auth.md](auth.md) for the per-client-identity breakdown.
-- Resolves the POSIX `uid` / `gid` for the principal (needed for x509
-  minting, which voms-token-service performs as that user).
-- Produces a `Principal` dataclass that flows through the rest of the call.
+   A broker-signed identity token's `aud` is the service's `audience` in
+   `services.yaml`, or its `name` when `audience` is unset; the backend
+   verifies it against the broker's `/.well-known/jwks.json`.
+   [What a backend receives and may trust](mcp-design.md#what-a-backend-receives-and-may-trust)
+   describes it from the backend's side. A caller who has not linked the
+   identity the service needs gets a "not linked" error that points to the
+   portal, and the service's tools are not listed for them. The caller's own
+   inbound bearer is never forwarded.
+6. The backend's result returns through the aggregator. The aggregator
+   validates its structured content against the tool's output schema from
+   its cached listing; a violation fails the call with
+   `Invalid structured content returned by tool <name>: …` and is audited as
+   `error`. A result the backend itself marks `isError` is relayed without
+   validation. With a cached listing a call costs the backend one
+   `tools/call`; a cold or expired listing adds one `tools/list`.
 
-### 2. Authorization
+The credential paths differ by backend, and the difference matters:
+Keycloak's token exchange mints tokens that only facility-internal services
+accept, so a credential for an external ATLAS service (Rucio, PanDA, AMI)
+comes from Keycloak's stored brokered token, which requires the user to have
+linked their CERN account; x509 proxies are minted by voms-token-service and
+stored in Vault. [How credentials reach backends](auth.md#how-credentials-reach-backends)
+explains each path.
 
-Answers: "is this principal allowed to call this tool?"
+## Surfaces
 
-- Policy is declarative YAML (`policy.yaml`) — no code change needed to add a
-  permission.
-- Each backend target's required permission is declared by
-  `required_permission` in `services.yaml` (e.g., rucio requires `read_data`,
-  condor-mcp requires `submit_jobs`) — services.yaml is the sole source of truth
-  for that mapping; `policy.yaml` doesn't enumerate targets. It's optional:
-  omit it and the credential layer becomes the gate instead (the broker
-  refuses to start if that would leave the backend with no gate at all), or
-  set it to `__none__` to explicitly open the backend to any authenticated
-  user. See `docs/adding-a-service.md` for the full model.
-- A principal's permissions come from their Keycloak group memberships via
-  `group_permissions` in `policy.yaml` (shipped in the chart's policy
-  ConfigMap). Every credential type resolves those groups from Keycloak's
-  Admin REST API via the `PrincipalDirectory`/principal cache, not from a
-  JWT claim — see
-  [docs/auth.md#authorization-is-an-attribute-of-the-principal-not-the-token](auth.md#authorization-is-an-attribute-of-the-principal-not-the-token).
-- Authorization failures are logged with structured fields (uid, tool, permission)
-  and return HTTP 403 to the aggregator.
-- The gateway's own methods (`af_whoami`, `af_list_identities`,
-  `af_list_mcp_servers`, `af_link_identity`, `af_usage`, `af_search_tools`, `af_rate_limits`) take this exact
-  same path: the registry always self-registers a builtin `gateway_service` service
-  (prefix `af`, `required_permission: __none__` — issue maniaclab/af-mcp-platform#240, replacing
-  issue maniaclab/af-mcp-platform#153's name-based middleware bypass), so they are
-  entitlement-checked, audited, and metered like every other method while
-  staying available to any authenticated principal, permissions or not —
-  they are the bootstrap methods an unlinked, zero-permission caller needs.
-  The one builtin difference is dispatch: the aggregator serves them from
-  its own local tools, so no credential is minted and nothing is forwarded.
-  `gateway_service` appears in `/v1/catalog` and `af_list_mcp_servers` like any
-  other service; `services.yaml` can neither define nor unregister it.
+What the broker exposes to clients, the portal and backends.
 
-#### Dual enforcement: technical gate + model-facing policy
+### 📖 `/v1` is the platform boundary
 
-Enforcement on this platform is dual (Elwood v5 re-review, finding #6), and the
-two layers do different jobs:
+This section is for operators and for anyone who calls the broker directly.
+The `/v1` HTTP API is the contract the gateway offers; the aggregator, the
+backends and the credential providers behind it are implementation that can
+be replaced. The aggregator does not call `/v1` over HTTP: its middleware
+calls the same in-process functions as the `/v1` route bodies, so
+`POST /v1/authorize` and the permission check on `/mcp` cannot give different
+answers, and `POST /v1/credential` and `client_factory` mint credentials the
+same way.
 
-- **Technical gate (authoritative).** The permission check above — declared by
-  `required_permission` in `services.yaml`, resolved from the principal's
-  groups — is what actually stops an unauthorized call. It returns HTTP 403 to
-  the aggregator regardless of what any client or model wants. This layer is
-  unchanged by the model-facing layer and remains the sole access-control
-  boundary.
-- **Model-facing policy (guidance).** The aggregator also exposes policy text
-  the LLM agent itself reads and reasons over, surfaced in the MCP `initialize`
-  response as the server's `instructions`. It has two parts, composed in
-  `mcp/instructions.py`: a **platform preamble** (this is a credential-brokering
-  gateway; a denial is a policy decision, not a transient error — do not retry
-  a denied call; a missing-credential failure should route the user to
-  `af_link_identity`/the portal, not a retry) and a **per-service policy
-  section** built from each service's `agent_policy` field (`ServiceSpec.agent_policy`,
-  set in `services.yaml`). Each `agent_policy` is 1–3 sentences of model-facing
-  guidance — for example, that Rucio read queries are safe but creating or
-  deleting *rules* changes real data placement and should be confirmed with the
-  user first.
+`/v1` accepts only identity-provider JWTs. PATs are accepted on `/mcp` only,
+by design, so a PAT cannot mint further PATs or change the caller's linked
+identities. A script that needs `/v1` signs in to Keycloak, as the portal
+does.
 
-The model-facing layer is **guidance the agent reasons over, not an access-control
-boundary** — a capable-but-adversarial model can ignore it, and the technical
-gate is what still stops the call. Its purpose is to make a *cooperative* agent
-behave well: not retry a denial, route the user to link an identity, and confirm
-before mutating real facility state. `agent_policy` is therefore distinct both
-from `description` (user-facing catalog UX shown in the portal) and from
-`policy.yaml`/`required_permission` (the technical gate). See
-`maniaclab/af-mcp-platform#253` for the related `trust_tier` declaration the
-preamble also references.
+### 📋 `/v1` endpoints
 
-### 3. Credentialing
+All routes are under the broker's host, for example
+`https://mcp.example.org/v1/…`. Unless the table says otherwise, a route
+takes a Keycloak JWT with the audience set in `broker.oidc.audience` and is
+refused with 503 to non-admins while maintenance mode is on. The table marks
+the routes that the maintenance gate does not apply to.
 
-Fetches or mints the per-user credential required by the backend, given an
-authorized principal.
-
-Two axes define the provider matrix:
-
-| | **Short-lived mint** | **Stored brokered token** |
+| Route | Purpose | Documented in |
 |---|---|---|
-| **IAM-based** | — | `GET /realms/<realm>/broker/<alias>/token` → ATLAS IAM token |
-| **x509/VOMS** | voms-token-service `POST /v1/mint` (passphrase supplied at link time), result stored in Vault | The Vault-stored proxy, renewed hands-free with the stored passphrase |
+| `GET /v1/identities` | The caller's identity, linked accounts and linkable providers | [Identity Providers](identity-providers.md) |
+| `DELETE /v1/identities/link/{provider}` | Unlink an identity. The broker unlinks `oauth21-direct`, `krb5-token` and `servicex-token` itself; `keycloak-brokered` and `x509` answer 501 | [Identity Providers](identity-providers.md) |
+| `GET /v1/permissions` | The caller's granted permissions | |
+| `GET /v1/entitlements` | The group-to-permission table | |
+| `POST /v1/authorize` | Check one entitlement | |
+| `GET /v1/catalog` | The services visible to the caller, each with a per-caller status | [Catalog status and listing failures](#catalog-status-and-listing-failures) |
+| `GET /v1/catalog/{service}/tools` | One service's tools as the caller would see them on `/mcp` | |
+| `GET /v1/rate-limits` | The tool rate limits, the caller's usage and the tools each covers | [Authentication](auth.md#tool-rate-limits) |
+| `GET /v1/usage` | The caller's own usage | [Observability](observability.md) |
+| `POST /v1/credential`, `DELETE /v1/credential` | Issue (or return a cached) credential for a target; discard cached credentials | |
+| `POST /v1/x509/proxy`, `GET /v1/x509/proxy/status`, `DELETE /v1/x509/proxy`, `GET /v1/x509/preflight` | Link and unlock an x509 identity, check it, revoke it, check readiness | [Authentication](auth.md#x509-proxies-link-renewal-and-re-link) |
+| `POST /v1/krb5/keytab`, `POST /v1/krb5/ticket` | Store a Kerberos keytab; mint a ticket | [Identity Providers](identity-providers.md) |
+| `POST /v1/servicex/link` | Link a ServiceX token | [Identity Providers](identity-providers.md) |
+| `/v1/tokens` | Mint, list, revoke and delete PATs | [Connecting a Client](connecting-a-client.md) |
+| `/v1/admin/…` | Admin API; admin group only. Not maintenance-gated | [Admin](admin.md) |
+| `GET /v1/oauth/authorize`, `GET /v1/oauth/keycloak-login/callback`, `POST /v1/oauth/token` | MCP OAuth discovery: how an MCP client obtains a PAT. The callback is the redirect URI registered on the Keycloak login client. No bearer; not maintenance-gated | [Authentication](auth.md#getting-a-pat-through-mcp-oauth-discovery) |
+| `GET /v1/oauth/authorize/{alias}` | Start linking an `oauth21-direct` identity (browser redirect) | [Identity Providers](identity-providers.md) |
+| `GET /v1/oauth/callback/{alias}` | The backend's redirect back after an `oauth21-direct` link. No bearer; not maintenance-gated | [Identity Providers](identity-providers.md) |
+| `POST /v1/credentials/{x509,krb5,servicex}/redeem` | Backend-facing: release the caller's credential to the backend named in `aud`. Takes the broker-signed identity token, never a Keycloak token. Not maintenance-gated | [MCP Design Guide](mcp-design.md#redeeming-credentials) |
+| `GET /v1/healthz` | Liveness probe. No bearer; not maintenance-gated | |
+| `GET /v1/readyz` | Readiness probe; fails only when the Keycloak JSON Web Key Set (JWKS) cannot be fetched. No bearer; not maintenance-gated | |
 
-The `CredentialCache` (in-process, async-safe) stores minted credentials keyed by
-`(subject, target)` for their lifetime, avoiding redundant minting. See
-`spikes/credential-isolation/` for the concurrency validation.
+The broker also serves discovery documents under `/.well-known/`
+(`oauth-protected-resource`, `oauth-protected-resource/mcp`,
+`oauth-authorization-server`, `jwks.json`, `cimd`). Prometheus metrics are not
+on the API port; they are served on the metrics port (9090, `METRICS_PORT`).
 
-Important: Keycloak Standard Token Exchange (V2) is internal-to-AF only. It
-**cannot** mint a token that `atlas-auth.cern.ch` will accept. Use the stored
-brokered token path via `GET /realms/<realm>/broker/<alias>/token` for any
-credential that must be accepted by external ATLAS services (Rucio, PanDA, AMI).
+### 📋 Reserved paths on the portal host
 
-CIMD, the identity-provider list and per-provider linkage detection are
-described in [Identity Providers](identity-providers.md).
+For operators and portal contributors. The portal host
+(`ingress.portalHost`, for example `mcp-portal.example.org`) serves the static
+portal build from `ingress-portal.yaml`'s `/` rule. A second Ingress on the
+same host, `ingress-portal-api.yaml`, sends these paths to the broker, and the
+longest prefix wins:
 
-#### Passphrase-unlock rate limiting
+- `/v1` and `/mcp`;
+- `/.well-known/oauth-protected-resource`,
+  `/.well-known/oauth-protected-resource/mcp`,
+  `/.well-known/oauth-authorization-server`, `/.well-known/jwks.json` and
+  `/.well-known/cimd`.
 
-`~/.globus` is readable by anyone colocated on the same NFS-mounted home
-directory, so a passphrase is the only thing standing between a local
-attacker and a user's x509 proxy. `CredentialCache` (`credentials/cache.py`)
-counts actual failed unlock attempts — a bad passphrase or a minting-backend
-failure, recorded via `record_failed_unlock()` — per uid and raises
-`UnlockRateLimitError` once a threshold is exceeded within a fixed window, to
-slow brute-force guessing. `X509Provider` calls
-`cache.check_unlock_rate_limit()` before sending a passphrase to
-voms-token-service, so a locked-out uid never reaches the service
-(`x509.py`).
+Neither Ingress has an authentication gate; the broker validates every bearer,
+and the portal signs users in itself ([Portal sign-in](auth.md#portal-sign-in-an-oidc-public-client)).
+The portal's pages are `/`, `/callback/`, `/catalog/`, `/identities/`,
+`/entitlements/`, `/tokens/`, `/usage/`, `/admin/`, `/overview/` and
+`/design/` (`portal/src/pages/`). A new page must not start with a reserved
+path: the broker would receive its requests.
 
-The counters live in the shared state store, so the budget is per uid across
-all replicas rather than per replica; see
-[Replica consistency](#replica-consistency-and-the-shared-state-store).
+### 📋 Catalog status and listing failures
 
-Plain cache misses from `CredentialCache.get()` — "nothing cached yet, no
-passphrase given" — do **not** count against this budget. That used to be a
-single combined bucket (any cache miss counted the same as a bad passphrase
-attempt), but it made the ordinary `NeedsUnlockError` probe an MCP client makes
-before ever prompting for a passphrase indistinguishable from an attack: a
-handful of routine retries could burn through the whole budget and lock the
-user out of their own next (correct) unlock attempt — including the very
-`POST /v1/x509/proxy` call that would have succeeded, since it also goes
-through `get()` first (issue maniaclab/af-mcp-platform#93).
+For operators reading the portal catalog and MCP server developers debugging
+why their tools do not appear. `GET /v1/catalog` and `af_list_mcp_servers`
+report one `status` per service for the caller: `available`, `link_required`,
+`permission_required` or `unavailable`. The broker computes it
+(`service_status.py`) from data it already holds: the caller's permissions,
+whether the caller's credential provider reports a link, and the last
+classified `tools/list` failure. It makes no request to the backend for it.
 
-The threshold and window are configurable via `Settings`:
+A failed listing is recorded with a reason, and the reason decides whose
+status it changes:
 
-| Env var | Settings field | Default |
-|---|---|---|
-| `CREDENTIAL_UNLOCK_MAX_FAILURES` | `credential_unlock_max_failures` | 5 attempts |
-| `CREDENTIAL_UNLOCK_WINDOW_SECONDS` | `credential_unlock_window_seconds` | 900s (15 min) |
+| Reason | Describes | Recorded against | Catalog status |
+|---|---|---|---|
+| `unavailable` | The backend: down, no answer within `MCP_LIST_TIMEOUT_SECONDS` (default 10), an unexplained 401, or a reply the broker cannot parse | The service, for every caller | `unavailable` |
+| `unauthorized` | One caller's credential, which the backend rejected, or a stored `oauth21-direct` credential already marked rejected (no request is sent) | That caller and service | `link_required`, `link_state: "rejected"` (not used for `oauth21-direct`; see below) |
+| `not_linked` | One caller with no credential for the service. For `bearer`, `x509`, `krb5` and `servicex` services the listing is skipped without minting a credential or contacting the backend. Logged at INFO | That caller and service | `link_required`, `link_state: "not_linked"` |
+| `not_entitled` | One caller who holds none of the permissions the service can require. Every credentialed service skips the listing. Logged at INFO; not a prompt to link | Not recorded | `permission_required`; a direct call gets the permission denial |
 
-The limit is the number of failures tolerated per window: with the default of 5, the
-fifth failed unlock is still allowed to pass and the sixth is refused (the counter
-must *exceed* the limit). `check_unlock_rate_limit()` therefore passes at exactly
-the limit.
+Every entry carries `docs_url`; a `permission_required` entry also carries
+`granting_groups`, the groups that would grant access.
 
-Five attempts is generous enough to tolerate a mistyped passphrase but tight
-enough to slow a brute-force guesser; fifteen minutes roughly matches how
-often a browser session's token refresh forces re-authentication anyway.
-Both must be >= 1 — `Settings` rejects zero or negative values, since either
-would silently disable the limit.
+An `oauth21-direct` credential that a backend rejected with 401 is marked
+rejected ([Rejected `oauth21-direct` tokens](identity-providers.md#rejected-oauth21-direct-tokens)).
+That provider refreshes or rejects its credential itself, so its stored state
+alone decides the status: `link_state: "rejected"` while it is rejected, and
+back to normal as soon as it is refreshed or linked again, whatever the
+caller's `unauthorized` record says.
 
-On trip, `UnlockRateLimitError` propagates out of `X509Provider.mint()` (via
-`check_unlock_rate_limit()`/`record_failed_unlock()`) — never out of
-`CredentialCache.get()`, which only ever returns `None` on a miss. A global
-handler in `app.py`
-(`@app.exception_handler(UnlockRateLimitError)`) maps it to `429 Too Many Requests`
-with a `Retry-After` header, so it never reaches a client as a bare `500`.
-`retry_after_seconds` on the exception is computed at the raise site as
-`max(0, window_start + credential_unlock_window_seconds - now)` — the time
-left before the uid's fixed window closes — and the handler mirrors it into
-both the `Retry-After` header (seconds, per RFC 7231 §7.1.3) and the response
-body, so HTTP clients that honor the header and the portal (which wants a
-wall-clock timestamp to render a countdown) are both served:
+A backend that answers a request with HTTP 200 and a body that is not JSON
+(an undecoded gzip body, an HTML page from a proxy) fails the request when the
+response arrives. The broker logs `aggregator.backend_invalid_response` with
+the service, status code and content type, never the body; a listing records
+`unavailable`, and a `tools/call` returns an error naming the service.
+
+A successful listing clears the caller's own record and the service-wide one,
+never another caller's. Listings are cached per caller and service, a failed
+one for 30 seconds. Linking or revoking a credential through the broker drops
+that caller's cached listing and own record at once, so the next `tools/list`
+reaches the backend ([Internals](internals.md#when-a-new-link-shows-up-in-toolslist)).
+A `keycloak-brokered` link happens in Keycloak, which the broker does not see,
+so it waits out the 30 seconds. Caller records are held in process memory, at
+most 4096 (the least recently recorded is dropped first), and each replica
+keeps its own: a caller whose requests reach different replicas can see a
+different status on each until each replica has seen a listing.
+
+### 📋 Rate-limit responses
+
+Every rate limit on `/v1` answers with the same 429: a `Retry-After` header in
+whole seconds and this body.
 
 ```json
 {
@@ -488,332 +317,336 @@ wall-clock timestamp to render a countdown) are both served:
 }
 ```
 
-Every `/v1` 429 has this one shape: the `Retry-After` header in whole seconds
-and a JSON body of `detail`, `retry_after_seconds` and `retry_at`. The
-failed-unlock limit above, the per-hour PAT mint cap (`POST /v1/tokens`), the
-credential services' own limits (HTCondor on `/v1/credential`, krb5 on
-`/v1/krb5/ticket` and `/v1/krb5/keytab`) all raise `RateLimitedHTTPException`
-(`api/errors.py`). A backend that answers 429 without a usable
-`Retry-After` (absent, or the HTTP-date form) is reported with a 60 s default
-(`retry_after.py`). On `/mcp`, a `rate_limits` refusal and the same credential
-429 put the wait in the tool error message as
-`Retry-After: N seconds; retry_at: <timestamp>.`. Each of these 429s, on both
-surfaces, also logs one `rate_limit.exceeded` event with the subject, the
-limiter and the wait (see [Observability](observability.md#finding-rate-limit-refusals)).
-
-How the Vault-backed stores share one transport is described in
-[Internals](internals.md#vault-storage-layering).
-
-### 4. Audit
-
-Structured log (structlog + JSON) of every tool invocation, including:
-- principal uid and Keycloak subject
-- tool name and backend
-- authorization decision (allow / deny) and permission checked
-- credential provider used
-- response status and latency
-- request ID (propagated in `X-Request-ID` header)
-- calling token (`token_id`): the PAT's public `lookup_id`, `null` for
-  session JWTs — `subject` identifies the user across all their
-  tokens, this identifies the specific token, so a leaked PAT's calls can
-  be isolated and that one token revoked (never any secret material)
-- resolved VOMS nickname (`nickname`): on x509 proxy-release records, the
-  CERN/Rucio account the released proxy authenticates as — the grid identity
-  the credential is usable as, distinct from the AF principal in
-  `subject`/`uid`; `null` on every non-x509 record and for a
-  proxy whose VOMS attributes carry no nickname (issue maniaclab/af-mcp-platform#199)
-
-Every tool invocation means every one: calls to the gateway's own `af_*`
-methods are audited and metered too, as service `gateway_service` (the builtin
-service entry — issue maniaclab/af-mcp-platform#240; they previously bypassed audit entirely). One
-deliberately accepted side effect: `af_usage` meters itself, so each call
-to it appears in the very usage data it reports.
-
-Success and error records reach the log through the metering pipeline
-(`metering.py`): the hot path enqueues `(record, result)` and returns,
-and a background worker measures the result (`result_bytes`,
-`result_tokens_est`, and the per-content-type breakdown `result_content`) and
-writes the line — a tool call never waits on
-measurement or audit I/O. DENIED and UNMAPPED records stay synchronous
-inline: they are security-relevant and have nothing to measure. Metering is
-best-effort; audit records are authoritative. The transport behind the
-pipeline is a config-selected backend (`METERING_BACKEND`): `in_process` (the
-queue and worker) or `inline` (measure and write in the tool call itself, for
-tests and local dev); the broker fails closed on any other value. The lifespan
-builds the backend over the usage store it feeds and passes it to the
-authorization middleware; nothing is installed process-wide, and an audit
-write that fails inline raises to the caller.
-
-Prometheus metrics expose per-tool latency histograms and error counters,
-served as `/metrics` on a dedicated port (9090, `METRICS_PORT`) so the
-chart's NetworkPolicy can allow Prometheus scraping without opening the API
-port. The API port does not serve `/metrics`.
-
-`metrics.py` defines the broker's custom counters (beyond the generic HTTP
-metrics `prometheus-fastapi-instrumentator` already provides) once, against
-`prometheus_client`'s default registry, so the same `start_http_server()`
-call above serves them without extra wiring:
-
-| Metric | Labels | Incremented in |
+| Limiter | Where | Limit |
 |---|---|---|
-| `af_mcp_tool_invocations_total` | `backend`, `tool`, `action_type` | `mcp/middleware/authorization_mw.py`, next to `write_audit()` |
-| `af_mcp_tool_invocations_denied_total` | `backend`, `action_type` | same, denials only |
-| `af_mcp_tool_invocations_unmapped_total` | *(none)* | same, when a tool name matches no registered backend prefix |
-| `af_mcp_credential_cache_hits_total` / `..._misses_total` | `target` | `credentials/cache.py`'s `CredentialCache.get()` |
-| `af_mcp_x509_proxy_mints_total` | *(none)* | `credentials/x509.py`'s `X509Provider._store_minted_proxy()` |
+| Failed x509 unlocks | `POST /v1/x509/proxy`, credential issue | `CREDENTIAL_UNLOCK_MAX_FAILURES` per `CREDENTIAL_UNLOCK_WINDOW_SECONDS`, per uid |
+| PAT minting | `POST /v1/tokens` | 10 per hour per subject |
+| HTCondor token service | `POST /v1/credential` | The service's own limit, passed on |
+| Kerberos token service | `POST /v1/krb5/ticket`, `POST /v1/krb5/keytab` | The service's own limit, passed on |
+| Tool rate limits | `/mcp` `tools/call` | The `rate_limits` rules in `policy.yaml` ([Authentication](auth.md#tool-rate-limits)) |
 
-Cardinality policy: no metric above carries a user identifier (username,
-unixname, subject, or otherwise) — ever. `identity` was on an early draft of
-`af_mcp_tool_invocations_total` and `username` on the mint counter, but both
-were dropped: the audit log above already records every invocation with the
-caller's identity attached, at full fidelity and behind access control,
-while these Prometheus series are long-retained and broadly readable via
-Grafana. A per-user label here would duplicate the audit log at worse
-fidelity while adding storage cost and a privacy surface, so per-identity
-questions are answered from the audit log, not from these counters.
-`backend`, `action_type`, and `target` are drawn from operator-configured
-`services.yaml`/`policy.yaml`; `tool` is bounded by a service's own fixed
-schema. A tool name that matches no backend is client-supplied and
-unbounded, so it is never used as a label — see `metrics.py`'s module
-docstring for the full reasoning, and avoid adding a raw token, jti, or
-request ID as a label on any future metric for the same reason.
+A backend service that answers 429 without a usable `Retry-After` (missing, or
+in the HTTP-date form) is reported with 60 seconds. On `/mcp` the wait is in
+the tool error text as `Retry-After: N seconds; retry_at: <timestamp>.`. Each
+refusal logs one `rate_limit.exceeded` event
+([Observability](observability.md#finding-rate-limit-refusals)).
 
-#### Distributed tracing (OpenTelemetry)
+## 📖 Authorization: the technical gate and the model-facing policy
 
-The broker can emit OpenTelemetry traces (`tracing.py`) — it is an
-**emitter only**: no trace backend is shipped or assumed. Tracing is
-env-gated and off by default: set `TRACING_ENABLED` and
-`OTEL_EXPORTER_OTLP_ENDPOINT` (chart: `broker.tracing.enabled` with
-`broker.otlp.endpoint`) to point span export at any OTLP/HTTP
-collector (Grafana Tempo, Jaeger, an OTel Collector, …); the endpoint is
-transport only and does not enable tracing by itself. With tracing off,
-no SDK tracer provider is installed and every OTel API call — the
-broker's own spans and fastmcp's native ones alike — no-ops at zero
-overhead. Export failures are the batch exporter's background problem: an
-unreachable collector never fails startup or a tool call. Sampling uses the
-standard `OTEL_TRACES_SAMPLER`/`OTEL_TRACES_SAMPLER_ARG` env vars (chart:
-`broker.tracing.sampleRatio`); the default is `parentbased_always_on`
-(keep every trace), fine at tool-call volumes.
+This section is for operators writing `policy.yaml` and `services.yaml`, and
+for MCP server developers deciding what their service declares. The chart
+renders `policy.yaml` from `entitlements` (`group_permissions`,
+`custom_permissions`, `target_action_types`, `rate_limits`) and
+`services.yaml` from `aggregator.services`. Two layers act on every call, and
+they do different jobs.
 
-Every tool call gets a `tools/call <name>` server span opened by
-`AuthorizationMiddleware` — on **all** outcome paths, denied and unmapped
-included — carrying identity, authorization, and outcome attributes:
-`user.id` (the principal's subject), `af.service`, `af.permission`,
-`af.action_type`, and `af.outcome` (`success` / `denied` / `rate_limited` / `error`; the
-error path also records the exception and sets span status ERROR).
-fastmcp's own `tools/call` span nests underneath as a child, itself
-wrapping a client-side span fastmcp v4 added around each proxied backend
-call (`ProxyTool.run`'s `client_span`, plus one in `call_tool_mcp`) — one
-more nesting layer than fastmcp 3.4.4 produced. Same trace either way;
-nothing keyed on `trace_id` is affected, but a dashboard keyed on exact
-span counts/structure will need updating after the fastmcp v4 migration
-(`maniaclab/af-mcp-platform#238`).
+**The technical gate** decides. Each service declares in `services.yaml` the
+permission its tools require (`required_permission`); `services.yaml` is the
+only place that mapping lives. A caller's permissions come from their
+Keycloak groups through `group_permissions` in `policy.yaml`, and the broker
+resolves the groups from Keycloak's directory, never from a token claim
+([why](auth.md#authorization-is-an-attribute-of-the-principal-not-the-token)).
+`required_permission` is optional: without it the credential layer is the
+gate, and the broker refuses to start if that would leave a service with no
+gate at all; `__none__` opens a service to every authenticated caller. A
+refused call returns an error to the client whatever the client or model
+intends. [Adding a Service](adding-a-service.md#required_permission-who-may-call-the-tools)
+lists the forms `required_permission` takes.
 
-**The trace ↔ audit join.** Spans carry identity/outcome/timing;
-measurements (`result_bytes`, `result_tokens_est`, `result_content`) stay in the audit log —
-they are computed by the metering worker *after* the response returns, so
-they can never be span attributes. Every `AuditRecord` instead carries the
-span's `trace_id` (32-hex, `null` when tracing is off), captured at record
-construction — so a trace in the collector, its audit lines, and the usage
-aggregates derived from them all join on one key.
+**The model-facing policy** guides. The aggregator returns text in the MCP
+`initialize` response (`instructions`) that the LLM agent reads: a platform
+preamble (a denial is a policy decision, not a transient error, so do not
+retry it; a missing credential means the user must link an identity) and one
+paragraph per service from its `agent_policy` in `services.yaml`. A model can
+ignore this text; the technical gate still stops the call. Its purpose is to
+make a cooperative agent behave well, for example to confirm with the user
+before it changes real facility state. `agent_policy` is separate from
+`description` (catalog text for people) and from `required_permission` (the
+gate). [MCP Design Guide, P2](mcp-design.md#p2-write-an-agent_policy-for-the-service)
+says how to write one.
 
-**Payload privacy.** Tool arguments and results never become span
-attributes (`gen_ai.tool.call.arguments`/`gen_ai.tool.call.result` stay
-off) — the same keys-only posture as the audit log's `args_summary`.
+The gateway's own methods (`af_whoami`, `af_list_identities`,
+`af_list_mcp_servers`, `af_link_identity`, `af_usage`, `af_search_tools`,
+`af_rate_limits`) pass through the same gate. The registry always registers a
+builtin service, `gateway_service`, with the prefix `af` and
+`required_permission: __none__`, so these methods are authorized, audited and
+metered like any other while staying available to a caller with no
+permissions: they are what an unlinked new user needs first. The aggregator
+serves them itself, so no credential is minted and nothing is forwarded.
+`gateway_service` appears in `/v1/catalog` like any other service;
+`services.yaml` can neither define nor remove it.
 
-**How a user traces their own agent.** A client that traces itself sends a
-W3C `traceparent` inside the MCP request's `_meta` (SEP-414); the broker
-parses it as a *remote parent*, so the broker's spans join the client's
-trace. Propagation invariant (see `authorization_mw.py` /
-`aggregator.py`): inbound trace context is only ever parsed, never
-forwarded verbatim; outbound context toward backend MCP servers is
-broker-generated, injected by fastmcp's client into the outbound request's
-`_meta` — never into HTTP headers, preserving the aggregator's
-no-header-forwarding invariant. A backend MCP server that itself emits OTel
-spans therefore continues the same trace. `/v1` requests get standard HTTP
-server spans via FastAPI instrumentation (health probes excluded); `/mcp`
-is deliberately excluded from HTTP instrumentation so an HTTP-level span
-cannot shadow the client's `_meta` traceparent.
+## 📖 Credentials and the unlock limit
 
----
+This section is for operators. Each identity-provider entry in
+`broker.identityProviders` has a credential provider that issues the
+credential its services need; the entry types and how each detects a link are
+in [Identity Providers](identity-providers.md). The broker caches issued
+credentials in process, keyed by `(subject, target)`, for their lifetime.
 
-## The `/v1` Broker Contract
+Providers have one of two execution models (`ExecutionModel` in
+`credentials/base.py`). A `DELEGATED` provider passes on the user's own
+credential. An `ON_BEHALF` provider acts with a facility service credential on
+the user's behalf, so it always writes an audit record when it issues one.
 
-The FastAPI `/v1` HTTP API is the **platform boundary**. Anything behind it
-(aggregator, backends, credential providers) is an implementation detail.
-Anything in front of it (LLM clients, the portal SPA) sees only this
-surface — and presents its own bearer token directly; no ForwardAuth proxy
-is in this path (see [docs/auth.md](auth.md)).
+An x509 link is protected by a passphrase, and the passphrase is what stands
+between a person who can read a user's `~/.globus` and that user's proxy. The
+broker therefore limits failed unlock attempts per POSIX uid. Only a wrong
+passphrase counts; a failure of voms-token-service does not. A wrong
+passphrase opens a window of `CREDENTIAL_UNLOCK_WINDOW_SECONDS` (default
+900); within it the broker accepts up to `CREDENTIAL_UNLOCK_MAX_FAILURES`
+failures (default 5) and refuses the next attempt with 429 until the window
+closes, before the
+passphrase reaches voms-token-service. Five tolerates a mistyped passphrase
+and slows a guesser; fifteen minutes is close to how often a browser session
+re-authenticates anyway. Both settings must be at least 1, because zero would
+disable the limit. A plain cache miss ("nothing cached, no passphrase given")
+does not count: a client checking whether an unlock is needed must not use up
+the user's budget. The counters live in the shared state store, so the budget
+holds across replicas ([Replica consistency](#replica-consistency-and-the-shared-state-store)).
 
-Key endpoints:
+## 📖 Audit, metering and tracing
 
-| Method | Path | Purpose |
-|---|---|---|
-| `GET` | `/v1/identities` | Caller identity, linked accounts, linkable providers |
-| `GET` | `/v1/permissions` | Caller's granted permissions |
-| `POST` | `/v1/authorize` | Check one entitlement (the aggregator calls the same in-process function rather than this route) |
-| `GET` | `/v1/catalog` | Services visible to the caller, each with a per-caller `status`; `link_required` services carry `link_state` (`not_linked` or `rejected`, a linked credential the service refused), `null` for every other status; every entry carries `docs_url`, and `permission_required` entries carry `granting_groups` (see [Adding a Service](adding-a-service.md#docs_url-linking-to-where-the-service-is-described)) |
-| `POST` | `/v1/credential` | Issue or return a cached credential for a target |
-| `POST` | `/v1/x509/proxy` | Mint and cache a VOMS proxy (passphrase unlock) |
-| `GET` | `/v1/x509/proxy/status` | Proxy cache status |
-| `GET` | `/v1/healthz` | Liveness probe |
-| `GET` | `/v1/readyz` | Readiness probe (gated on JWKS reachability only; services_count is reported informationally) |
+This section explains the design that [Observability](observability.md)
+configures and queries; it is for operators, and for MCP server developers
+who want their own spans to join the broker's. The field list of an audit line,
+the metrics table and the tracing settings are on that page.
 
-Tool execution itself flows through the MCP mount (`/mcp`); the aggregator's
-middleware pipeline authorizes and mints credentials by calling the same
-in-process functions the `/v1/authorize` and `/v1/credential` route bodies
-call, rather than looping back over HTTP to them — see
-`mcp/middleware/authorization_mw.py` and `mcp/aggregator.py`'s
-`client_factory`. Prometheus metrics are served on the dedicated metrics
-port (9090), not under `/v1`.
+**One audit record per call, at the point of decision.**
+`AuthorizationMiddleware` writes one structured record for every tool call,
+whatever the outcome (`success`, `denied`, `rate_limited`, `error`), including
+calls to the gateway's own `af_*` methods. It sits where authorization is
+decided, so it sees denied calls and knows the caller from the validated
+bearer and the directory, not from anything the client reports. The record
+carries the calling token's `token_id` (a PAT's public `lookup_id`, `null` for
+a JWT), so the calls of one leaked PAT can be found and that token revoked.
+`af_usage` is metered too, so each call to it appears in the usage it reports.
 
-All requests require a valid AF bearer token. External callers can also hit
-`/v1` directly (useful for scripting and debugging) — the `/v1` route bodies
-remain the canonical authorization/credential logic either way.
+**Audit is authoritative; metering is best-effort.** Measuring a result
+(`result_bytes`, `result_tokens_est`, the per-content-type `result_content`)
+costs time, so a successful or failed call puts its record and result on a
+queue and returns; a background worker measures the result and writes the
+line. A tool call never waits on measurement or audit input/output. Denied and
+unmapped calls are written at once, in the request: they are
+security-relevant and have nothing to measure. The transport is selected by
+`METERING_BACKEND`: `in_process` (the queue and worker) or `inline` (measure
+and write in the call, available for tests and local development; the
+default is `in_process`); the broker refuses to start with any other value. A
+different transport, if the queue becomes the limit, is one new backend, not a
+redesign.
 
-### Catalog status and listing failures
+**No metric carries a user.** Prometheus series are kept long and are readable
+by anyone with dashboard access; the audit log already holds every call with
+the caller's identity, behind access control. A per-user label would repeat
+the audit log less precisely while adding storage cost and a privacy risk, so
+per-user questions are answered from the audit log. Metric labels come from
+`services.yaml` and `policy.yaml` (`service`, `action_type`, `target`) or from
+a service's fixed tool set (`tool`). A tool name that matches no service comes
+from the client and has no bound, so it is never a label; a raw token, `jti`
+or request ID never is either. The module docstring of `metrics.py` has the
+full reasoning.
 
-`GET /v1/catalog` (and `af_list_mcp_servers`) report a per-caller `status`
-for each service, derived by `service_status` (`service_status.py`) from
-data the broker already holds: the caller's permissions, whether their
-credential provider `is_linked()`, and the most recent classified
-`tools/list` failure the aggregator observed
-(`ServiceRegistry.recent_list_failure`). No upstream probe is made.
+### Distributed tracing (OpenTelemetry)
 
-A listing failure is recorded with a reason, and the reason decides whose
-status it can change:
+**Traces join the audit log.** When tracing is on, `AuthorizationMiddleware`
+opens a `tools/call <name>` server span on every outcome path, with `user.id`
+(the subject), `af.service`, `af.permission`, `af.action_type` and
+`af.outcome`. Measurements are not span attributes, because the worker
+computes them after the response has left; instead every audit record carries
+the span's `trace_id` (`null` when tracing is off), so a trace, its audit
+lines and the usage derived from them join on one key. Tool arguments and
+results never become span attributes, the same rule the audit log's
+`args_summary` follows (argument names, no values). The broker only emits
+spans; it ships no trace backend.
 
-| Reason | Describes | Recorded against | Catalog status |
+**A user's own trace continues through the broker.** A client that traces
+itself sends a W3C `traceparent` in the MCP request's `_meta`. The broker
+reads it as the remote parent of its span and never forwards it unchanged; the
+context it sends to the backend is its own, in the outbound request's `_meta`,
+never in an HTTP header, so a backend that emits spans continues the same
+trace. When FastMCP telemetry is off (`FASTMCP_TELEMETRY_MODE=off`), the
+broker adds no trace keys and a caller's own `traceparent` reaches the backend
+unchanged. The caller's other `_meta` keys (a progress token, application
+metadata) always reach the backend unchanged, so a backend must not trust
+them ([What a backend receives and may trust](mcp-design.md#what-a-backend-receives-and-may-trust)).
+`/v1` requests get HTTP server spans (health probes excluded); `/mcp` is
+excluded from HTTP instrumentation so that an HTTP-level span cannot replace
+the client's `_meta` parent.
+
+## Running more than one replica
+
+These sections are for operators who run more than one broker replica,
+which the chart does by default (`broker.replicaCount: 2`).
+
+### 📖 `/mcp` transport mode and replica safety
+
+An MCP streamable-HTTP session is state in the memory of the broker replica
+that created it, and the chart's ingress balances each request separately,
+with no session affinity by default. Protocol sessions belong to MCP revisions
+before 2026-07-28; that revision removed them, so stateless is also the
+protocol's default ([MCP Design Guide, X1](mcp-design.md#x1-serve-streamable-http-statelessly)).
+
+- **Stateless (`broker.mcpStatelessHttp: true`, the default).** Every request
+  stands alone, so any replica can serve any request. Progress and log
+  notifications sent during a tool call still arrive on that call's response
+  stream. What is lost is the separate server-to-client stream (the
+  standalone `GET`), which carries `notifications/tools/list_changed` and any
+  request the server starts itself, such as sampling or elicitation.
+- **Stateful (`broker.mcpStatelessHttp: false`).** Needed only if a feature
+  requires that stream. With more than one replica it is safe only with
+  session affinity in front of the ingress, for example with ingress-nginx:
+
+  ```yaml
+  nginx.ingress.kubernetes.io/upstream-hash-by: "$binary_remote_addr"
+  ```
+
+  Hashing on `$http_mcp_session_id` does not work: `initialize` carries no
+  session header, so it lands on any replica, and the session id that replica
+  creates can hash to a different replica for the next request. Client-IP
+  hashing needs the ingress to see the real client IP (all clients behind one
+  network address translation (NAT) address land on one replica) but needs
+  nothing from the client. A shared session store is not an option: a session
+  of the MCP software development kit (SDK) holds running tasks and open
+  streams, not data that can be stored.
+
+Without affinity, a stateful broker with more than one replica fails
+intermittently with `McpError: Session terminated` when a request reaches a
+replica that did not create the session; a single-replica test never shows
+this. The broker cannot see whether affinity exists, so it logs
+`mcp.stateful_multi_replica` at startup instead of refusing to start, and the
+chart's install notes print a warning.
+
+### 📖 Replica consistency and the shared state store
+
+Some broker state lives in process memory. Where that state has to be one
+value for the whole deployment, a copy per replica is wrong, not just late: a
+brute-force limiter whose budget grows with the number of replicas does not
+limit. The broker therefore keeps that state in a shared state store
+(`shared_state.py`) with two backends:
+
+- `in_memory` (the default): in the process; correct for exactly one replica.
+- `redis`: any server that speaks the Redis protocol, at a `redis://` or
+  `rediss://` URL. Redis is recommended; Valkey, Dragonfly and KeyDB also
+  work. The chart does not deploy one. The state is small, short-lived
+  counters and caches, so it is kept out of Postgres and Vault.
+
+More than one replica without a store must be an explicit choice. The chart
+refuses to render when `broker.replicaCount` is above 1 and neither
+`broker.sharedState.url` nor `broker.sharedState.existingSecret.name` is set,
+unless `broker.sharedState.allowPerReplicaState: true`. The broker refuses to
+start when `MCP_REPLICA_COUNT` is above 1 and `SHARED_STATE_URL` is empty,
+unless `ALLOW_PER_REPLICA_STATE=true`; with that setting it logs
+`shared_state.per_replica_state` at startup. The chart sets
+`MCP_REPLICA_COUNT` itself. Setting up the store is step 5 of the
+[Deployment Runbook](deployment-runbook.md#5-redis-needed-for-more-than-one-replica).
+
+Every key and channel the broker uses on the store starts with
+`broker.sharedState.keyPrefix` (`SHARED_STATE_KEY_PREFIX`; the chart defaults
+it to `<release name>:`, the broker to `af-mcp:`), so two releases can share
+one store. A Redis database number in the URL does not separate them, because
+publish/subscribe ignores it. Changing the prefix on a running release resets
+the short-lived state once: rate-limit windows, PAT mint windows,
+authorization codes and lint tables. No data is lost.
+
+**When the store is unreachable** the broker treats each kind of state
+differently:
+
+- **Limiters count per replica.** The unlock limiter, the tool rate limits
+  and the PAT mint cap fall back to a count in each replica, which is the
+  behaviour without a store. An outage never makes a limiter weaker than
+  running without a store, and never blocks every unlock or every tool call.
+- **Caches fail open.** A stale or missing entry costs one extra backend
+  call, never a wrong answer.
+- **MCP authorization codes fail closed.** A code must be used only once
+  (RFC 6749, section 4.1.2), and a count per replica would let a copied code
+  succeed once on each replica. `/v1/oauth/token` answers `invalid_grant` and
+  logs `mcp_oauth.token_refused_shared_state_unavailable`; the client starts
+  the sign-in again.
+
+**Cache invalidation across replicas.** Linking or revoking a credential
+drops the cached listings on the replica that handled it, then publishes
+`{origin, subject, target}` on one publish/subscribe channel; every other
+replica drops the same entries. A counter that every reader checks would also
+work, but it would put a store round trip (up to the 2-second socket timeout
+during an outage) in front of every `tools/list` and every `tools/call` with
+arguments; publish/subscribe touches the store only on the rare link and
+revoke events. Delivery is at most once, so a replica that subscribes again
+after an outage drops all its cached listings
+(`list_cache_invalidation.resubscribed`) rather than assume it missed
+nothing.
+
+**Admin lint tables.** `GET /v1/admin/annotation-mismatches` and
+`GET /v1/admin/tool-mapping-drift` read one record per service from the
+store, written when a caller lists that service's tools (when the findings
+change, and at most every 5 minutes otherwise; it expires after 24 hours
+without a refresh), so every replica answers the same. Each service carries
+`last_observed`; `null` means no observation is on record, and the portal
+says "not yet observed" instead of showing an empty table. A listing that
+returns no tools (backend unreachable, caller not linked) does not count as an
+observation.
+
+### 📋 Per-replica state
+
+| Item | Location | Without a store, at more than one replica | Store unreachable |
 |---|---|---|---|
-| `unavailable` | the backend (down, not answering within the listing deadline `MCP_LIST_TIMEOUT_SECONDS`, an unexplained 401, or a reply the broker cannot parse) | the service, seen by every caller | `unavailable` |
-| `unauthorized` | one caller's credential, which the backend rejected, or a stored `oauth21` credential already marked rejected (no request is sent for it) | that caller and service only | `link_required` ("re-link"), `link_state: "rejected"`; not used for an `oauth21` credential, see below |
-| `not_linked` | one caller, who has no credential for the service; logged at INFO. A credentialed service's (`bearer`, `x509`, `krb5`, `servicex`) tools are listed only for a caller who has linked the credential, so for an unlinked caller the listing is skipped without minting a credential or contacting the backend | that caller and service only | `link_required` ("link") |
-| `not_entitled` | one caller, who holds none of the permissions the service can require; logged at INFO. Every credentialed service (`bearer`, `x509`, `krb5`, `servicex`) skips the listing without minting a credential or contacting the backend, since the caller's tools are hidden anyway (a bare request to a backend that needs a credential would only be logged as a 401). It is not a prompt to link an identity. Not recorded, so the catalog shows `permission_required`, and a direct call is refused by the per-tool permission check | no one | `permission_required` |
+| Failed x509 unlocks (per uid) | `credentials/cache.py` | Budget multiplied by the replica count | Counts per replica; logs `credential_cache.shared_state_unavailable` |
+| Tool rate limits (`rate_limits` in `policy.yaml`) | `authorization/rate_limit.py`, `mcp/middleware/authorization_mw.py` | Budget multiplied by the replica count | Counts per replica; logs `tool_rate_limit.shared_state_unavailable` |
+| PAT mint cap (10 per hour per subject) | `token_registry.py` | Cap multiplied by the replica count | Counts per replica; logs `token_registry.shared_state_unavailable` |
+| Per-(subject, service) `tools/list` cache, 30-second negative cache | `mcp/aggregator.py`, `mcp/cache_invalidation.py` | A link or revoke clears only the replica that handled it | Local drop still happens; logs `list_cache_invalidation.shared_state_unavailable`; other replicas wait for the time-to-live |
+| Caller listing-failure records | `service_registry.py` | Status differs by replica until each lists again | Cleared with the listing cache; fails open |
+| Admin lint tables | `lint_observations.py` | Each replica reports only what it observed | Reports this replica's observations; logs `lint_observations.shared_state_unavailable` |
+| MCP OAuth authorization codes | `mcp_auth_codes.py` | A code used once on one replica can be used again on another | Redemption refused with `invalid_grant`; the code is not used up |
+| PATs and their revocation (`broker.tokenRegistry`), principal cache (`broker.principalCache`), `oauth21-direct` tokens (`broker.oauth21.tokenStore`) | Vault with `backend: vault`; in process by default | Each replica keeps its own copy unless the store's `backend` is `vault` | — |
+| Usage (`broker.usage`), maintenance mode (`broker.maintenanceMode`) | Postgres (maintenance mode: Postgres or Vault) when configured; in process by default | Each replica keeps its own copy unless configured | — |
+| x509, Kerberos and ServiceX credentials, credmon lease | Vault (required by those features) | Shared | — |
 
-`link_required` carries a `link_state` saying why: `not_linked` when
-`provider.is_linked()` is false, `rejected` when the caller linked and the
-backend refused the credential. An `oauth21` credential that a backend 401
-marked rejected (`rejected_at`, see
-[Rejected `oauth21-direct` tokens](identity-providers.md#rejected-oauth21-direct-tokens))
-also fails `is_linked()`, so `service_status` asks
-`provider.is_rejected()` to report it as `rejected` rather than `not_linked`.
-Because that provider refreshes or rejects the credential itself
-(`tracks_rejection`), its stored state alone decides: the caller's
-`unauthorized` record is not consulted, and a refreshed or re-linked
-credential stops reading as rejected immediately.
+The shared state store holds none of the last three rows, and the check that
+refuses more than one replica without a shared store does not look at them.
+At the chart defaults each of those stores is in process, so a PAT works only
+on the replica that minted it and a maintenance toggle reaches only one
+replica. Step 3 of the
+[Deployment Runbook](deployment-runbook.md#3-vault-or-openbao) says which
+stores to move to Vault or Postgres for more than one replica.
 
-A backend that answers a JSON-RPC request with HTTP 200 and something that is
-not a JSON document (an undecoded gzip body, an HTML page from a proxy) fails
-the request as soon as the response arrives (`BackendInvalidResponseError`, raised
-from an httpx2 response hook in `mcp/aggregator.py`). It logs
-`aggregator.backend_invalid_response` with the service, status code, content
-type and what was wrong, never the body; a listing records `unavailable`, and a
-`tools/call` returns an error naming the service and saying it returned an
-invalid response.
+## 📖 Replacing the embedded aggregator
 
-A successful listing by a caller clears that caller's own record and the
-service-wide one, never another caller's. Listings are cached per caller and
-service (a failed one for 30 seconds), so a caller's cached listing and own
-caller-specific record (never the service-wide one) are also dropped the moment a credential for that service is linked
-(OAuth 2.1 callback, ServiceX link, Kerberos keytab/ticket, x509 proxy mint)
-or revoked, and the next `tools/list` reaches the backend; see
-[docs/auth.md](internals.md#when-a-new-link-shows-up-in-toolslist). A
-`keycloak-brokered` link is made in Keycloak, which the broker does not
-observe, so that type still waits out the 30 seconds. Caller-specific records are held
-in process memory, capped at 4096 entries (least recently recorded evicted
-first); each replica keeps its own, so a caller whose requests land on
-different replicas can see the status differ until each replica has
-observed their listing.
+For operators and contributors weighing the aggregator. The broker embeds
+FastMCP as a library and serves both the MCP protocol and credential brokering
+in one process, which is the simplest design that is correct. If that has to
+change, there are two further steps, and the `/v1` contract stays the same in
+each:
 
-### Reserved paths on the portal host
+1. **Embedded FastMCP** (today): one process.
+2. **FastMCP as a sidecar**: a separate container in the same pod that talks
+   to the broker over loopback, if the aggregator needs to scale on its own.
+3. **[agentgateway](https://agentgateway.dev/)**, an open-source MCP gateway,
+   in place of the FastMCP aggregator, with the broker unchanged.
 
-The portal host (the chart's `portalHost`, e.g. `mcp-portal.example.org`
-in the examples here) is a static Astro build; its API
-client fetches `/v1/*` same-origin. A dedicated `ingress-portal-api.yaml`
-Ingress object (same host, no oauth2-proxy annotations) routes `/v1` and
-`/mcp` to the broker Service, ahead of `ingress-portal.yaml`'s `/`
-catch-all via nginx's longest-prefix matching — see
-[docs/auth.md](auth.md#portal-sign-in-an-oidc-public-client). Current portal page
-routes: `/`, `/callback/`, `/catalog/`, `/identities/`, `/status/`.
+agentgateway qualifies only if it has an `ext_authz` or `ext_proc` hook (or an
+equal interceptor) that:
 
-**New portal pages MUST NOT use the `/v1/` or `/mcp/` prefixes** — those are
-reserved for the broker on both hosts and would be silently shadowed. A
-future `tokens` page, for example, belongs at `/tokens/`, not `/mcp-tokens/`
-or anything else starting with a reserved prefix.
+1. runs on every `tools/call`;
+2. receives the tool name, the tool arguments and the caller's identity;
+3. can block the call before the backend receives it; and
+4. can inject a credential into the outbound request (for example set
+   `Authorization`) without the LLM client ever seeing it.
 
----
+All four must hold; a workaround counts as a failure.
 
-## Aggregation Extraction Path
+## 📋 Elwood vocabulary
 
-The current design embeds FastMCP as a library inside the broker process. This is
-the simplest correct thing. The extraction path if it becomes necessary:
+The platform's terms are mapped onto the Elwood glossary of its parent
+collaboration, so that readers who work with that collaboration can translate
+between the two.
 
-1. **Embedded FastMCP** (current) — FastMCP runs in-process, broker handles both
-   MCP protocol and credential brokering.
-2. **Standalone FastMCP sidecar** — FastMCP runs as a separate container in the
-   same pod, talking to the broker via loopback. Useful if FastMCP needs
-   independent scaling.
-3. **agentgateway** — if it meets the acceptance test below, agentgateway
-   can replace the FastMCP aggregator while the broker remains unchanged. The
-   `/v1` contract is invariant.
+| Platform term | Elwood term | Note |
+|---|---|---|
+| service (an entry in `services.yaml`) | Service | A packaged interface to one backend system: an MCP server. |
+| tool | Method | "Tool" stays correct in code and on the MCP wire. |
+| permission (`policy.yaml`, `GET /v1/permissions`) | no equivalent | Not an Elwood Capability. |
+| broker | Gateway / Orchestration-Platform boundary | The user-facing entry point; multi-agent orchestration sits above the platform. |
+| LLM client | Reasoning Engine and Agent (client side) | In Elwood, "Agent" is the running implementation of a Capability. |
 
-[agentgateway](https://agentgateway.dev/) is an open-source MCP proxy/gateway
-that can multiplex many MCP backends behind a single endpoint. It qualifies
-if and only if it satisfies **all** of the following:
-
-> **Does agentgateway expose an `ext_authz` / `ext_proc` hook (or equivalent
-> interceptor mechanism) that:**
-> 1. fires on every `tools/call` invocation,
-> 2. receives the tool name, tool arguments, and calling identity (principal),
-> 3. can **block** the call (return an error to the client) before the backend
->    receives it, and
-> 4. supports **server-side credential injection** — i.e., the hook or a
->    downstream filter can modify the outbound request to the backend
->    (e.g., add/replace an Authorization header) without the LLM client ever
->    seeing the credential?
-
-All four conditions must be met. A "maybe with a workaround" is a **Fail**.
-
----
-
-## Full Data Flow for a Tool Call
-
-1. LLM sends `tools/call` MCP message over HTTPS to the broker's MCP host
-   (the chart's `mcpHost`, e.g. `mcp.example.org` in the
-   examples here), with its own Bearer — a raw `aud=mcp-gateway` Keycloak JWT,
-   or (most MCP clients) a broker-issued PAT (see [docs/auth.md](auth.md)
-   for how each client identity obtains one).
-2. `IdentityMiddleware` validates the Bearer directly (no ForwardAuth proxy
-   in this path), the same way `identity.get_principal()` does for `/v1`,
-   and resolves the `Principal`.
-3. `AuthorizationMiddleware` maps the tool name to a backend by prefix and
-   checks `principal`'s permissions against that backend's
-   `required_permission`, in-process against the same function
-   `POST /v1/authorize` calls. Deny → a clean MCP error, audited as
-   `"denied"`, and the call never reaches credential resolution.
-4. `mcp/aggregator.py`'s `client_factory` resolves the caller's credential
-   for `auth_type: "bearer"` backends, in-process against the same provider
-   code `POST /v1/credential` calls — cache hit or a fresh mint (token
-   exchange or x509 mint Job) either way. A caller who has not linked the
-   credential gets the "not linked" error here, and the backend's tools are
-   not listed for them in the first place. `auth_type: "none"` backends skip
-   this step; `auth_type: "x509"` backends get an AF Broker Identity Token
-   (`aud` = the backend) minted locally by the broker's own signing key, and
-   redeem the caller's VOMS proxy server-side via
-   `POST /v1/credentials/x509/redeem` (issue maniaclab/af-mcp-platform#112).
-5. The aggregator forwards the call to the target backend MCP server with
-   the minted credential injected as `Authorization: Bearer <token>` — the
-   caller's own inbound bearer is never forwarded.
-6. The backend's response streams back through the aggregator to the LLM
-   client. The aggregator forwards the call without the backend client
-   re-listing the backend's tools, then validates the result's structured
-   content against the tool's output schema taken from its cached listing
-   (compiled once per schema). A violation fails the call with the SDK's
-   `Invalid structured content returned by tool ...` text and is audited as
-   `error`. With a cached listing a call costs the backend one `tools/call`
-   (plus the connection handshake); a cold or expired listing costs one extra
-   `tools/list`, after which calls are back to one request. A tool-reported
-   `isError` result is relayed unvalidated.
-7. `AuthorizationMiddleware` writes a structured audit log line
-   (`outcome: "success"`/`"denied"`/`"rate_limited"`/`"error"`) and updates Prometheus
-   counters exactly once per call, regardless of outcome.
+In these documents "capability" means only an Elwood Capability (a named agent
+role that owns Services), the `/Capability=NULL` field of a VOMS attribute,
+or an MCP client capability.
