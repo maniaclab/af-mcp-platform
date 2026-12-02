@@ -97,8 +97,8 @@ class CredentialCache:
     across multiple event loops.
 
     Rate-limiting: *max_failed_unlocks* / *unlock_window_seconds* bound how
-    many actual failed unlock attempts (bad passphrase, or a minting-backend
-    failure) a single uid may accrue before ``UnlockRateLimitError`` is raised —
+    many actual failed unlock attempts (a wrong passphrase; a minting-backend
+    failure does not count) a single uid may accrue before ``UnlockRateLimitError`` is raised —
     see ``record_failed_unlock`` and ``check_unlock_rate_limit``. Plain cache
     misses from ``get()`` do not count against this budget — see ``get()``'s
     docstring. Production wiring reads these from
@@ -434,8 +434,8 @@ class CredentialCache:
         """Increment the failed-unlock counter for *uid* and raise ``UnlockRateLimitError`` when exceeded.
 
         Callers invoke this only for an unlock attempt that actually failed
-        (bad passphrase, or a minting-backend failure) — plain cache misses
-        (see ``get()``) do not consume this budget.
+        because the passphrase was wrong — a minting-backend failure and plain
+        cache misses (see ``get()``) do not consume this budget.
         """
         key = unlock_failures_key(uid)
         window = await self._shared_state.incr_window(key, self._unlock_window_seconds)
