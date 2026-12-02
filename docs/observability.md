@@ -4,7 +4,7 @@ How to operate and use the broker's metering, usage accounting, metrics,
 and tracing. This page is the how-to half; the design — why the pipeline
 is asynchronous, what the cardinality policy forbids and why, how spans
 join audit lines — lives in
-[Architecture § Audit](architecture.md#4-audit) and its
+[Architecture § Audit](architecture.md#audit-metering-and-tracing) and its
 [Distributed tracing subsection](architecture.md#distributed-tracing-opentelemetry),
 and is not repeated here.
 
@@ -12,7 +12,7 @@ The one contract everything below hangs off: **metering is best-effort;
 audit records are authoritative.** Four surfaces divide the work:
 
 - **Prometheus metrics** — aggregate facility health, never per-user
-  (see the [cardinality policy](architecture.md#4-audit)).
+  (see the [cardinality policy](architecture.md#audit-metering-and-tracing)).
 - **Audit log** — the per-user source of truth: one structured JSON line
   per tool invocation, identity attached, behind access control.
 - **Usage store** — queryable per-user aggregates derived from audit
@@ -678,7 +678,7 @@ line; on `/mcp` it is the only line for the refusal besides the audit record.
 
 ## See also
 
-- [Architecture § Audit](architecture.md#4-audit) — the metering
+- [Architecture § Audit](architecture.md#audit-metering-and-tracing) — the metering
   pipeline's design, the cardinality policy, and the tracing subsection
   this page operationalizes.
 - [Connecting a Client](connecting-a-client.md) — getting the bearer

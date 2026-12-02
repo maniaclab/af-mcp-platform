@@ -41,8 +41,8 @@ flowchart TD
     broker --> more["…<br>(Nth service — no code change)"]
 ```
 
-See [Architecture](architecture.md) for the full breakdown of the four
-broker subsystems and the `/v1` contract, and
+See [Architecture](architecture.md) for what the gateway guarantees, the
+path of a tool call and the `/v1` contract, and
 [Authentication](auth.md) for the credential-chain details.
 
 ## What this documentation covers
@@ -86,9 +86,9 @@ call its tools.
 
 **How it works.** You want the design behind the gateway.
 
-- [Architecture](architecture.md) — the four broker subsystems (Identity,
-  Authorization, Credential, Audit) and the `/v1` HTTP contract that is the
-  platform boundary.
+- [Architecture](architecture.md) — what the gateway guarantees, how a tool
+  call travels through it, the `/v1` HTTP contract that is the platform
+  boundary, and running more than one broker replica.
 - [Authentication](auth.md) — the full credential chain: AF Keycloak, the
   broker's own bearer-token validation, ATLAS IAM brokered tokens, and
   x509/VOMS proxy minting.
