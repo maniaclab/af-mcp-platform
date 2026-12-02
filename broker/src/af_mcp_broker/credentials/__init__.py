@@ -26,7 +26,6 @@ from af_mcp_broker.credentials.oauth21 import (
     TokenStore,
 )
 from af_mcp_broker.credentials.oidc import OIDCProvider
-from af_mcp_broker.credentials.service import ServiceProvider
 from af_mcp_broker.credentials.servicex import ServiceXProvider
 from af_mcp_broker.credentials.servicex_service import (
     ServiceXTokenServiceClient,
@@ -66,7 +65,6 @@ __all__ = [
     "KrbTokenProvider",
     "OAuth21Provider",
     "OIDCProvider",
-    "ServiceProvider",
     "ServiceXProvider",
     "ServiceXTokenServiceClient",
     "StoredOAuthCredential",

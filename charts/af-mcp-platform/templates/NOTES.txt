@@ -26,15 +26,6 @@ Next steps:
    POST /v1/identities/link on the broker):
    https://{{ .Values.ingress.portalHost }}/identities
 
-2. Verify the service token secret is in place:
-{{- if .Values.broker.existingServiceTokenSecret }}
-   Secret {{ .Values.broker.existingServiceTokenSecret | quote }} expected in namespace {{ .Release.Namespace }}.
-{{- else }}
-   WARNING: broker.existingServiceTokenSecret is not set.
-   Create a SealedSecret providing key `af-service-token` and set
-   broker.existingServiceTokenSecret in your values overlay.
-{{- end }}
-
 {{- if and (not .Values.broker.mcpStatelessHttp) (gt (.Values.broker.replicaCount | int) 1) }}
 
    WARNING: broker.mcpStatelessHttp is false with broker.replicaCount > 1.
@@ -54,11 +45,11 @@ Next steps:
    instance; Valkey also works) to remove this warning. See docs/architecture.md.
 {{- end }}
 
-3. Check broker health:
+2. Check broker health:
    kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/component=broker
 
-4. View logs:
+3. View logs:
    kubectl -n {{ .Release.Namespace }} logs -l app.kubernetes.io/component=broker -f
 
-5. Run Helm tests:
+4. Run Helm tests:
    helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
