@@ -671,9 +671,10 @@ broker:
       # store. CAVEAT: unlike broker.usage.postgres, there is no
       # maintenanceMode.postgres.networkPolicy sub-block -- the broker's
       # NetworkPolicy egress rule for postgres is wired only off
-      # broker.usage.postgres.networkPolicy. A separate-database setup here is
-      # unreachable when networkPolicy.enabled=true (only the DSN-fallback case,
-      # which shares usage's already-open egress rule, is fully supported).
+      # broker.usage.postgres.networkPolicy. With networkPolicy.enabled=true a
+      # separate database here needs its own egress rule under
+      # networkPolicy.egress.extraEgress; the DSN-fallback case shares usage's
+      # already-open egress rule and needs nothing more.
       existingSecret:
         name: ""
         key: "uri"
