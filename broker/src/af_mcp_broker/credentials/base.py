@@ -34,7 +34,6 @@ class CredentialKind(StrEnum):
 
 class ExecutionModel(StrEnum):
     DELEGATED = "delegated"
-    ON_BEHALF = "on_behalf"
 
 
 @dataclass(frozen=True)
@@ -47,7 +46,7 @@ class IssuedCredential:
     raw key material or passphrase.
     """
 
-    cred_class: str  # "oidc_native" | "service_account" | "user_x509"
+    cred_class: str  # "oidc_native" | "user_x509" | ... (each provider's cred_class)
     target: str
     kind: CredentialKind
     # epoch seconds (UTC); None when the issuing AS reported no expiry
@@ -56,7 +55,6 @@ class IssuedCredential:
     # Illustrative payload shape per kind (documentation, not code):
     # bearer: {"access_token": ..., "token_type": "Bearer"}  # noqa: ERA001
     # x509 (proxy_redeem): {"proxy_handle": ..., "delivery": "redeem"}
-    # service:{"access_token": ..., "on_behalf_of": ..., "token_type": "Bearer"}  # noqa: ERA001
     # krb5_ccache: {"ccache_b64": ..., "principal": ..., "realm": ..., "renew_until": float | None}  # noqa: ERA001
     # servicex_access_token_redeem: {"delivery": "redeem"}  # noqa: ERA001
     payload: dict
@@ -119,7 +117,6 @@ class CredentialProvider(ABC):
         Implementations must:
         - Check the cache before hitting any external service.
         - NEVER log or persist passphrases, private keys, or refresh tokens.
-        - For ON_BEHALF providers, always write an audit record.
         """
 
     async def revoke(self, principal: Principal, target: str) -> None:  # noqa: B027
