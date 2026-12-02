@@ -140,7 +140,7 @@ class OAuth21DirectProviderConfig(BaseModel):
 
 
 class BrokerIssuedProviderConfig(BaseModel):
-    """An AF-native credential source: the broker itself signs short-TTL identity-assertion JWTs (``BrokerIssuedProvider``, issue #162) — no linking, no external identity system, the broker is authoritative. See docs/auth.md's "AF Broker Identity Token" section.
+    """An AF-native credential source: the broker itself signs short-TTL identity-assertion JWTs (``BrokerIssuedProvider``, issue #162) — no linking, no external identity system, the broker is authoritative. See docs/auth.md's "Federated and facility-native backends" section.
 
     Carries no per-target token options: the ``aud`` and POSIX requirement of
     each target's token are declared on the *service* (``ServiceSpec.audience``

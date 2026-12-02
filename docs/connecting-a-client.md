@@ -54,7 +54,7 @@ There are two ways to get the client's credential:
 
 - **OAuth discovery (recommended).** OAuth is the standard browser sign-in
   that lets an application act for you. A client that supports
-  [MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)
+  [MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
   needs only the gateway address. On its first request the gateway answers
   "401 Unauthorized" and describes its own sign-in endpoints; the client opens
   your browser at your facility's login page and stores the result itself.

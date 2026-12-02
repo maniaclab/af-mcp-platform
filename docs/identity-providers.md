@@ -210,7 +210,7 @@ entry names its voms-token-service with a required `service_url`. Every
 x509 entry also requires the broker signing key and the Vault connection:
 boot fails naming the affected services when either is missing, the same
 fail-closed reasoning as the broker-issued/condor-token checks (see
-[AF Broker Identity Token](auth.md#af-broker-identity-token-issue-162)). Multiple x509 entries
+[Federated and facility-native backends](auth.md#federated-and-facility-native-backends)). Multiple x509 entries
 with different voms-token-service URLs/VOs are supported.
 
 `GET /v1/identities` surfaces each entry like any other, with `linked`
@@ -757,8 +757,8 @@ configuration and AP prerequisites.
 
 | Credential type | Typical lifetime | Refresh strategy |
 |---|---|---|
-| AF access token (portal SPA) | 5 minutes | `oidc-client-ts` silent renew via refresh_token grant (see [Portal auth](auth.md#portal-auth-oidc-public-client)) |
-| Broker-issued PAT (most MCP clients) | 90 days by default, or never-expiring by explicit opt-in | Not refreshed — revoke and re-mint (manually, or via [MCP OAuth discovery](auth.md#mcp-oauth-discovery-pat-bootstrap-issue-140) again) |
+| AF access token (portal SPA) | 5 minutes | `oidc-client-ts` silent renew via refresh_token grant (see [Portal sign-in](auth.md#portal-sign-in-an-oidc-public-client)) |
+| Broker-issued PAT (most MCP clients) | 90 days by default, or never-expiring by explicit opt-in | Not refreshed — revoke and re-mint (manually, or via [MCP OAuth discovery](auth.md#getting-a-pat-through-mcp-oauth-discovery) again) |
 | ATLAS IAM token (brokered) | 1 hour | Broker re-fetches from Keycloak on cache miss |
 | `oauth21-direct` backend token | Whatever the backend AS's `expires_in` says; e.g. 14 days for JupyterHub's default. **No expiry** when the response omits `expires_in` (Indico, GitHub OAuth Apps): the token is treated as valid until a backend rejects it | With a refresh token: `refresh_token` grant once under 5 minutes (or the caller's `min_remaining_seconds`) remain. **Without one** (JupyterHub never issues them): served as-is until 60 seconds before expiry, after which the account shows as unlinked and the user re-links from the portal's Identities page. A token with no expiry is never refreshed. In every case, a backend answering HTTP 401 marks the token rejected (see below) |
 | x509 VOMS proxy | 12–192 hours (configurable) | Hands-free re-mint with the Vault-stored passphrase when the stored proxy expires |

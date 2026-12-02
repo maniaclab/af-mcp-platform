@@ -189,7 +189,7 @@ async def get_authorization_server_metadata(
 # verify broker-signed identity assertions locally with a standard library --
 # and services like HTCondor can trust the broker as a token issuer directly
 # via their native token auth, with no Keycloak in the path. See
-# docs/auth.md's "AF Broker Identity Token" section.
+# docs/mcp-design.md's "What a backend receives and may trust" section.
 # ---------------------------------------------------------------------------
 
 

@@ -112,7 +112,8 @@ def build_broker_token_issuer(settings: Settings) -> BrokerTokenIssuer | None:
                 f"{describe_broker_token_entries(needing_signing_key)}. "
                 "Mount the RS256 signing key (chart: broker.identityToken."
                 "existingSigningKeySecret) or remove the entries "
-                "-- see docs/auth.md's 'AF Broker Identity Token' section."
+                "-- see docs/identity-providers.md's 'Configuring broker-issued "
+                "identity tokens' section."
             )
             raise RuntimeError(msg)
     return broker_token_issuer

@@ -384,9 +384,11 @@ broker:
   # jupyter-mcp — verify these tokens against the broker's own JWKS at
   # https://<ingress.mcpHost>/.well-known/jwks.json; no Keycloak is in this
   # path. Required (the broker refuses to start otherwise) whenever
-  # identityProviders has a broker-issued entry. See docs/auth.md's
-  # "AF Broker Identity Token" section for the token format and the key
-  # rotation procedure.
+  # identityProviders has a broker-issued entry. See docs/mcp-design.md's
+  # "What a backend receives and may trust" section for the token format, and
+  # docs/identity-providers.md's "Configuring broker-issued identity tokens"
+  # section for the entry that uses the key. Rotating the key is "Rotate the
+  # signing key" in docs/deployment-runbook.md.
   identityToken:
     # Name of a pre-existing Secret providing the RS256 private key PEM.
     # The Secret must contain a key named `signing-key.pem` (generate with

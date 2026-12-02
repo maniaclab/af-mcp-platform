@@ -25,7 +25,7 @@ flowchart TD
 ```
 
 For how MCP clients bootstrap that PAT, see
-[MCP OAuth discovery + PAT bootstrap (issue #140)](auth.md#mcp-oauth-discovery-pat-bootstrap-issue-140).
+[Getting a PAT through MCP OAuth discovery](auth.md#getting-a-pat-through-mcp-oauth-discovery).
 
 ```mermaid
 flowchart TD
@@ -733,7 +733,7 @@ client fetches `/v1/*` same-origin. A dedicated `ingress-portal-api.yaml`
 Ingress object (same host, no oauth2-proxy annotations) routes `/v1` and
 `/mcp` to the broker Service, ahead of `ingress-portal.yaml`'s `/`
 catch-all via nginx's longest-prefix matching — see
-[docs/auth.md](auth.md#portal-auth-oidc-public-client). Current portal page
+[docs/auth.md](auth.md#portal-sign-in-an-oidc-public-client). Current portal page
 routes: `/`, `/callback/`, `/catalog/`, `/identities/`, `/status/`.
 
 **New portal pages MUST NOT use the `/v1/` or `/mcp/` prefixes** — those are

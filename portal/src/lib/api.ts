@@ -806,7 +806,7 @@ export async function linkServiceXToken(
 
 // ---------------------------------------------------------------------------
 // Tokens — POST/GET/DELETE /v1/tokens. Mints a broker-issued identity PAT
-// (issue #144 step 2a) -- see docs/auth.md's "Programmatic client bootstrap"
+// (issue #144 step 2a) -- see docs/auth.md's "Personal access tokens"
 // section. Unlike the RFC 8693 token-exchange design (issue #24/#115),
 // rows carry `lookup_id` (not `jti`) and `created_at` (not `issued_at`),
 // `expires_at` is nullable (a never-expiring PAT), and `last_used_at` is

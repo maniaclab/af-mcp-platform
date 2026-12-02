@@ -1,7 +1,7 @@
 """The AF Broker Identity Token (issue #162): the internal credential format for AF-native backends.
 
-Two classes of backends exist (see docs/auth.md's "AF Broker Identity
-Token" section). External identity systems (Rucio, ATLAS IAM) are
+Two classes of backends exist (see docs/auth.md's "Federated and
+facility-native backends" section). External identity systems (Rucio, ATLAS IAM) are
 federation problems -- account linking plus a federated credential, the
 existing OIDCProvider/OAuth21Provider/X509Provider set. AF-native services
 (condor-token-service, future jupyter-mcp, ...) are the opposite: AF is the

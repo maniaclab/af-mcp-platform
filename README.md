@@ -41,7 +41,7 @@ Example `~/.config/claude/claude_desktop_config.json`:
 }
 ```
 
-Most clients need nothing else configured: the first request 401s, the client discovers the broker's own OAuth endpoints, and a browser window opens to log in — Claude Desktop and Claude Code both work this way today. If your client can't do that browser-based flow (no browser to open, or it predates the MCP OAuth spec), mint a static Bearer token at `mcp-portal.example.org/tokens` and add it as an `Authorization` header instead — see [docs/auth.md](docs/auth.md#programmatic-client-bootstrap).
+Most clients need nothing else configured: the first request 401s, the client discovers the broker's own OAuth endpoints, and a browser window opens to log in — Claude Desktop and Claude Code both work this way today. If your client can't do that browser-based flow (no browser to open, or it predates the MCP OAuth spec), mint a static Bearer token at `mcp-portal.example.org/tokens` and add it as an `Authorization` header instead — see [docs/connecting-a-client.md](docs/connecting-a-client.md#personal-access-tokens).
 
 ### How authentication works
 
@@ -49,7 +49,7 @@ Every caller — the portal SPA in your browser, or an MCP client like Claude De
 
 - The broker's `HTTPBearer` dependency validates every request directly against that realm's JWKS — it's the sole validator, on both the MCP host and the portal host (`mcp.example.org` / `mcp-portal.example.org` in the examples). There's no ForwardAuth proxy in the `/v1` or `/mcp` path, or the portal's HTML, on either host — the portal SPA enforces its own client-side OIDC login.
 - Once validated, the broker resolves your POSIX identity and brokers per-user credentials (ATLAS IAM token, x509/VOMS proxy) to whichever backend the tool call targets. **Your MCP client never sees those brokered credentials.**
-- Most clients bootstrap their own bearer token via OAuth discovery against the broker's own `/v1/oauth/authorize`/`/v1/oauth/token` endpoints — see [docs/auth.md](docs/auth.md#mcp-oauth-discovery-pat-bootstrap-issue-140). A client that can't do that flow mints a static PAT from the portal's `/tokens` page instead — see [docs/auth.md](docs/auth.md#programmatic-client-bootstrap).
+- Most clients bootstrap their own bearer token via OAuth discovery against the broker's own `/v1/oauth/authorize`/`/v1/oauth/token` endpoints — see [docs/connecting-a-client.md](docs/connecting-a-client.md#how-your-client-signs-in). A client that can't do that flow mints a static PAT from the portal's `/tokens` page instead — see [docs/connecting-a-client.md](docs/connecting-a-client.md#personal-access-tokens).
 
 For the full credential chain — Keycloak, the broker's token validation, brokered ATLAS IAM tokens, and x509 proxy minting — see [docs/auth.md](docs/auth.md).
 
