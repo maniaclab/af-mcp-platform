@@ -89,9 +89,8 @@ What the broker can do depends on configuration:
   each `x509` entry in `broker.identityProviders`). The broker pod mounts no
   user home directories and holds no Kubernetes role-based access control
   (RBAC) permissions; only voms-token-service reads users' `~/.globus`.
-- **Execution model.** A `DELEGATED` provider has user-tier posture; an
-  `ON_BEHALF` provider, which uses a facility credential, has service-tier
-  posture and always writes an audit record.
+- **Execution model.** Every credential provider is `DELEGATED`: it passes on
+  the user's own credential, so it has user-tier posture.
 - **Registered services** express their posture through `auth_type` (which
   credential reaches them) and `required_permission` (who may call them).
   `required_permission: __none__` suits only user-tier, read-only services.
@@ -387,10 +386,8 @@ credential its services need; the entry types and how each detects a link are
 in [Identity Providers](identity-providers.md). The broker caches issued
 credentials in process, keyed by `(subject, target)`, for their lifetime.
 
-Providers have one of two execution models (`ExecutionModel` in
-`credentials/base.py`). A `DELEGATED` provider passes on the user's own
-credential. An `ON_BEHALF` provider acts with a facility service credential on
-the user's behalf, so it always writes an audit record when it issues one.
+Every provider has the `DELEGATED` execution model (`ExecutionModel` in
+`credentials/base.py`): it passes on the user's own credential.
 
 An x509 link is protected by a passphrase, and the passphrase is what stands
 between a person who can read a user's `~/.globus` and that user's proxy. The

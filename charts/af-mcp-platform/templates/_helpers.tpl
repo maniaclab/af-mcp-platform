@@ -631,13 +631,6 @@ selector is "vault". The gate is af-mcp-platform.needsVault.
 - name: VAULT_KV_ROOT
   value: {{ required "broker.vault.kvRoot is required when a Vault-backed store is configured" .Values.broker.vault.kvRoot | quote }}
 {{- end }}
-{{- if .Values.broker.existingServiceTokenSecret }}
-- name: AF_SERVICE_TOKEN
-  valueFrom:
-    secretKeyRef:
-      name: {{ .Values.broker.existingServiceTokenSecret | quote }}
-      key: af-service-token
-{{- end }}
 # Keycloak admin service account (issue #144) -- resolves every
 # authenticated request's current groups/uid/gid/unixname via the Admin REST
 # API. Required: values.schema.json enforces both keys, and the broker

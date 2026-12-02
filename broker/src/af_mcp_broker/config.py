@@ -959,9 +959,8 @@ class Settings(BaseSettings):
     # BrokerIssuedProvider mints for AF-native backends (identityProviders
     # type "broker-issued"). Filesystem path to the private key PEM,
     # mounted from a Secret in the chart (broker.identityToken.
-    # existingSigningKeySecret) -- same "secret material comes from a
-    # mounted file, never an inline env value" shape as
-    # AF_SERVICE_TOKEN_FILE. Empty means the feature is unconfigured: valid
+    # existingSigningKeySecret): secret material comes from a mounted
+    # file, never an inline env value. Empty means the feature is unconfigured: valid
     # for local dev, but app.py's lifespan refuses to start when a
     # broker-issued identityProviders entry exists without it (fail-closed,
     # like the unreachable_permissions/ungated_services checks).

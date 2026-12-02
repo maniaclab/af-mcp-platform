@@ -49,12 +49,12 @@ implementation, backed by Keycloak's Admin REST API:
 
 Both endpoints require an admin-scoped access token; this class obtains one
 via the `client_credentials` grant against the same OIDC token endpoint
-`identity.py`/`credentials/service.py` use, authenticated as
+`identity.py` uses, authenticated as
 ``settings.keycloak_admin_client_id``/``keycloak_admin_client_secret`` -- a
 confidential client granted the realm-management roles `view-users` and
 `query-groups` (the narrowest roles satisfying the two calls above; see
 docs/auth.md). The admin token is cached in-process and refreshed before
-expiry, mirroring `credentials/service.py`'s `ServiceProvider._get_service_token`.
+expiry.
 """
 
 from __future__ import annotations
@@ -76,8 +76,8 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-# Refresh the admin token this many seconds before it expires -- same margin
-# ServiceProvider uses for its own client_credentials-sourced token.
+# Refresh the admin token this many seconds before it expires, so a request
+# never presents a token that lapses while Keycloak is serving it.
 _ADMIN_TOKEN_REFRESH_BUFFER_SECONDS = 60
 
 

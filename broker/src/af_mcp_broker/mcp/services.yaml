@@ -49,15 +49,15 @@ services:
     url: "http://atlasopenmagic-mcp.mcp.svc.cluster.local/mcp"
     transport: http
     required_permission: read_metadata
-    # Fronts external ATLAS Open Data with an AF service credential (on_behalf)
-    # — shared infrastructure acted on with a facility credential.
+    # Fronts external ATLAS Open Data, a shared facility-run service; it holds
+    # no per-user credential, so it is not user-tier.
     trust_tier: service-tier
     display_name: ATLAS Open Data
     description: Metadata and access helpers for ATLAS Open Data releases.
     agent_policy: >-
       Read-only metadata and access helpers for public Open Data — safe to
       call without confirmation.
-    # ServiceProvider: on_behalf with AF service credential.
+    # Public data: the broker forwards no credential.
     auth_type: none
 
   - name: af-jupyterlab-mcp
