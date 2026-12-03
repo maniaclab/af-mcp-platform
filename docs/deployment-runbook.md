@@ -851,7 +851,7 @@ With a bearer token for any user of the realm (see [Connecting a Client](connect
 ```bash
 read -s -p "Bearer token: " MCP_BEARER_TOKEN
 export MCP_BEARER_TOKEN
-E2E_BROKER_URL=https://mcp.af.example.org pixi run -e dev test-e2e
+E2E_BROKER_URL=https://mcp.af.example.org pixi run test-e2e
 ```
 
 Run it from a checkout of this repository with [pixi](https://pixi.sh)
@@ -861,7 +861,7 @@ service has two possible causes: no group of the user grants the permission the
 service requires, or the service needs an identity the user has not linked
 (check `af_list_identities` or the portal's Identities page). Then prove the
 broker reaches a real backend by naming one of its read-only tools that takes
-no arguments: `E2E_TOOL=<prefix>_<tool> E2E_BROKER_URL=... pixi run -e dev test-e2e`
+no arguments: `E2E_TOOL=<prefix>_<tool> E2E_BROKER_URL=... pixi run test-e2e`
 (the reference deployment uses `rucio_whoami`). See
 [Testing](testing.md#the-e2e-tier).
 
