@@ -16,6 +16,7 @@ import {
   fetchPermissions,
   fetchDashboardSummary,
   fetchIdentities,
+  fetchAdminMaintenanceStatus,
   fetchMaintenanceStatus,
   fetchOAuth21AuthorizeUrl,
   fetchProxyStatus,
@@ -1357,6 +1358,26 @@ describe('fetchMaintenanceStatus()', () => {
     // getBrokerOrigin() network-failure test.
     globalThis.fetch = vi.fn().mockRejectedValue(new Error('network down'));
     await expect(fetchMaintenanceStatus()).rejects.toThrow('network down');
+  });
+});
+
+describe('fetchAdminMaintenanceStatus()', () => {
+  it('GETs /admin/maintenance with a Bearer and returns who enabled it', async () => {
+    // Only an admin's bearer gets the enabled_by* fields back non-null.
+    const body = {
+      enabled: true,
+      reason: 'upgrade',
+      enabled_by: 'sub-1',
+      enabled_at: 123.4,
+      enabled_by_unixname: 'gstark',
+      enabled_by_email: 'gstark@example.org',
+    };
+    globalThis.fetch = mockJson(200, body);
+    await expect(fetchAdminMaintenanceStatus()).resolves.toEqual(body);
+    const [url, init] = vi.mocked(globalThis.fetch).mock.calls[0] as [string, RequestInit];
+    expect(url).toContain('/admin/maintenance');
+    expect(init.method ?? 'GET').toBe('GET');
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer test-token');
   });
 });
 

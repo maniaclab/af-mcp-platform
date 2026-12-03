@@ -4,7 +4,7 @@
  * current status, and enable/disable with a confirmation for enabling.
  */
 import { onMounted, ref } from 'vue';
-import { fetchMaintenanceStatus, SessionExpiredError, setMaintenanceStatus } from '../lib/api';
+import { fetchAdminMaintenanceStatus, SessionExpiredError, setMaintenanceStatus } from '../lib/api';
 import type { MaintenanceStatus } from '../lib/api';
 import { maintenanceErrorMessage } from '../lib/maintenanceBanner';
 import { formatEpochSeconds, formatRelative } from '../lib/relativeTime';
@@ -22,10 +22,11 @@ function enabledByLabel(status: MaintenanceStatus): string {
 const maintenanceState = useLoadState();
 
 // ── Maintenance mode ────────────────────────────────────────────────────
-// GET is unauthenticated (see fetchMaintenanceStatus's docstring), so its
-// load never sees AccessDeniedError/SessionExpiredError -- only a generic
-// fetch failure. The POST (setMaintenanceStatus) DOES require a real Bearer,
-// so its own errors are handled separately below.
+// GET goes out with the admin's Bearer (fetchAdminMaintenanceStatus): the
+// broker answers it without one, but names who enabled maintenance mode
+// only to an admin. Its load errors are AsyncState's. The POST
+// (setMaintenanceStatus) requires a real Bearer too; its own errors are
+// handled separately below.
 const maintenanceStatus = ref<MaintenanceStatus | null>(null);
 const maintenanceReason = ref('');
 const maintenanceSaving = ref(false);
@@ -80,7 +81,7 @@ async function disableMaintenance(): Promise<void> {
 
 onMounted(() => {
   void maintenanceState.run(async () => {
-    maintenanceStatus.value = await fetchMaintenanceStatus();
+    maintenanceStatus.value = await fetchAdminMaintenanceStatus();
   }, 'Could not load maintenance status.');
 });
 </script>
