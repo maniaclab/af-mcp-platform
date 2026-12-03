@@ -8,7 +8,7 @@
 Connects with an MCP client, lists the tools, and reports the checklist items
 that can be read off the wire. Item IDs match docs/mcp-design.md.
 Items that need the source or the deployment (E3, E4, B2, B3, X3-X5, U1, U2,
-U4, U5, P2-P5, G1, I1, T1) are not checked here.
+U4, U5, U7, U8, L1-L4, P2-P5, G1, I1, T1) are not checked here.
 
 Usage:
     # Streamable HTTP server; token read from the environment, never argv

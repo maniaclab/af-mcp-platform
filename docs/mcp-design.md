@@ -1,7 +1,9 @@
 # MCP Design Guide
 
-This is the checklist a backend MCP server is held to before it sits behind
-the AF MCP platform. The platform does nothing special for a backend: a server
+This page is for developers of MCP (Model Context Protocol) servers. It is the
+checklist a backend MCP server is held to before it sits behind the AF
+(analysis facility) MCP platform; [Overview](overview.md) describes the
+platform itself. The platform does nothing special for a backend: a server
 fits if it follows the MCP specification and the conventions below. The broker
 forwards what the backend advertises verbatim, so the quality of every tool
 description, schema and error message is set at the source, and every agent
@@ -13,7 +15,14 @@ to change. See [Auditing with the skill](#auditing-with-the-skill). Wiring a
 server into a deployment (the `services.yaml` side) is a separate, config-only
 procedure covered by [Adding a Service](adding-a-service.md).
 
-## Spec revision
+The specification items follow the MCP specification. The platform items and
+most of the agent-facing ones come from operating the reference deployment.
+The talk
+[The Facility Is the Context](https://kratsg.github.io/2026-10-01-htcondor-eu/)
+presents the agent-facing lessons, with the evidence in its research notes
+([`mcp-design-talk.md`](https://github.com/kratsg/2026-10-01-htcondor-eu/blob/main/mcp-design-talk.md)).
+
+## 📋 Spec revision
 
 The guide is written against MCP specification revision **2026-07-28**
 ([specification](https://modelcontextprotocol.io/specification/2026-07-28)).
@@ -22,18 +31,7 @@ That is the latest protocol version of the `mcp` SDK the broker pins
 is `2026-07-28`). Section links below point at that revision. Where a rule
 exists only because of this platform and not the spec, the item says so.
 
-## Sources
-
-The spec items follow the MCP specification. The platform items and most of the
-agent-facing ones come from operating the reference deployment: the
-maniaclab/af-mcp-platform#216 audit and the production incidents cited in
-individual items, and Giordon Stark's HTCondor Workshop talk
-[The Facility Is the Context](https://kratsg.github.io/2026-10-01-htcondor-eu/)
-(2026-10-01), whose lessons are folded into the items below with the evidence
-in its research notes
-([`mcp-design-talk.md`](https://github.com/kratsg/2026-10-01-htcondor-eu/blob/main/mcp-design-talk.md)).
-
-## How to read the checklist
+## 📋 How to read the checklist
 
 Each item has an ID, a level, and four parts.
 
@@ -80,10 +78,11 @@ Each item has an ID, a level, and four parts.
 | [U1](#u1-trust-only-the-broker-identity-token) | MUST | Authenticate callers with the broker identity token only |
 | [U2](#u2-validate-signature-issuer-audience-and-expiry) | MUST | Check signature, `iss`, `aud` and `exp`; reject any other `aud` |
 | [U3](#u3-never-accept-raw-user-credentials-as-tool-arguments) | MUST | No credentials in tool arguments or results |
-| [U4](#u4-redeem-credentials-through-the-broker) | MUST | Fetch x509/krb5 credentials from the broker's redeem routes |
+| [U4](#u4-redeem-credentials-through-the-broker) | MUST | Fetch x509, krb5 and ServiceX credentials from the broker's redeem routes |
 | [U5](#u5-take-no-authorization-decision-from-the-token) | MUST | Read no permissions or groups from the token |
 | [U6](#u6-identity-is-ambient-never-an-argument) | MUST | No tool takes a username or owner; derive it from the verified identity |
 | [U7](#u7-cache-the-broker-jwks) | SHOULD | Cache the broker JWKS with a TTL; refetch early only on an unknown `kid` |
+| [U8](#u8-treat-_meta-as-caller-supplied) | MUST | Take no identity or authorization from a request's `_meta` |
 | [L1](#l1-log-the-brokers-request-id) | SHOULD | Log `X-Request-ID` as `request_id` on every line of the request |
 | [L2](#l2-write-structured-json-logs-with-the-standard-fields) | SHOULD | One JSON object per line with `timestamp`, `level`, `logger`, `event`, `request_id`, `subject`, `tool`, `duration_ms`, `outcome` |
 | [L3](#l3-write-no-access-log-line-for-health-probes) | SHOULD | No access-log line for a successful health or readiness probe; failures stay |
@@ -98,7 +97,7 @@ Each item has an ID, a level, and four parts.
 
 ---
 
-## Scope
+## 📋 Scope
 
 ### G1: Build a server only where it fits
 
@@ -120,30 +119,40 @@ Each item has an ID, a level, and four parts.
   the caller to do next.
 - **Spec.** Platform-specific.
 - **In this repo.** The talk's "When is an MCP server appropriate?" slide. The
-  brokered x509 and krb5 redeem routes (U4) exist so that no tool has to return
-  a proxy or ticket.
+  brokered x509, krb5 and ServiceX redeem routes (U4) exist so that no tool has
+  to return a proxy, ticket or token.
 
 ---
 
-## Tools
+## 📋 Tools
 
 ### N1: Tool names are prefixed, stable `verb_noun` identifiers
 
 **MUST.**
 
-- **Rule.** Name each tool `<prefix>_<verb_noun>` (`rucio_list_dids`,
-  `jhub_create_jupyter_server`). Use only letters, digits, `_`, `-` and `.`,
-  stay under 128 characters, and treat names as case-sensitive. Do not rename a
-  published tool without changing the deployment in the same release.
+- **Rule.** Callers see each tool as `<prefix>_<verb_noun>` (`rucio_list_dids`,
+  `jhub_create_jupyter_server`). With the default `apply_namespace: true` the
+  backend advertises the bare `verb_noun` and the aggregator adds the prefix;
+  with `apply_namespace: false` the backend advertises the prefixed name itself
+  (P1). Use only letters, digits, `_`, `-` and `.`, stay at or under 128
+  characters, and treat names as case-sensitive. Do not rename a published tool
+  without changing the deployment in the same release.
 - **Why.** The broker routes, authorizes and audits a call from the name's
-  prefix. A tool without the prefix belongs to no service: callers never see
-  it, and the backend still looks healthy. A backend-side rename took every
-  tool of a service away from every caller twice (`atlas_opensearch_*` to
-  `aos_*`) while the backend answered `tools/list` without error.
-- **Verify.** List tools with an MCP client and check every name against
-  `^<prefix>_[a-z][a-z0-9_]*$`. The skill's `audit_tools.py --prefix <prefix>`
-  does this. On a deployed gateway, `GET /v1/admin/tool-mapping-drift` lists
-  unroutable names.
+  prefix. With `apply_namespace: false`, a tool advertised without the prefix
+  belongs to no service: callers never see it, and the backend still looks
+  healthy. A rename on the backend side alone
+  removes every tool of the service from every caller, while the backend still
+  answers `tools/list` without error.
+- **Verify.** List tools with an MCP client and check each advertised name: the
+  `verb_noun` part matches `^[a-z][a-z0-9_]*$` (this platform's convention,
+  stricter than the specification's character set), and with
+  `apply_namespace: false` the name also starts with `<prefix>_`. The skill's
+  `audit_tools.py` checks the character set and length; pass
+  `--prefix <prefix>` only for an `apply_namespace: false` backend, because the
+  script then expects every name to start with the prefix. On a deployed
+  gateway, the admin-only `GET /v1/admin/tool-mapping-drift` lists unroutable
+  names; it answers only members of the group set in `broker.adminGroup`, and
+  the default, an empty group, admits nobody.
 - **Spec.** [Tool names](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#tool-names)
   (length and character set are SHOULD there; the prefix is a platform rule, see P1).
 - **In this repo.** [Adding a Service](adding-a-service.md#apply_namespace-tool-naming)
@@ -168,8 +177,7 @@ Each item has an ID, a level, and four parts.
   functionality" ([Tool](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#tool)).
   The one-line-first rule is a platform convention.
 - **In this repo.** `af_whoami` in `broker/src/af_mcp_broker/mcp/diagnostics.py`
-  leads with its summary ahead of its usage notes. maniaclab/af-mcp-platform#216
-  recorded the frictions that came from skipping this.
+  leads with its summary ahead of its usage notes.
 
 ### N3: Descriptions say when to call the tool and what it needs
 
@@ -181,8 +189,7 @@ Each item has an ID, a level, and four parts.
   Call out the quirks of the domain the model cannot infer. In condor-mcp,
   `$(...)` in a job's `arguments` is expanded by HTCondor's submit parser before
   the shell sees it, and a system path as `executable` needs
-  `transfer_executable = False`; each cost a failed submission until the
-  description said so.
+  `transfer_executable = False`. Neither can be inferred from the schema.
 - **Why.** An agent that guesses burns a diagnostic call or several.
 - **Verify.** Reading. Mechanical proxy: descriptions with a single line and
   more than two parameters are flagged.
@@ -202,12 +209,12 @@ Each item has an ID, a level, and four parts.
   server should say why, or offer a smaller default set.
 - **Why.** Every tool's name, description and schema sits in the model's context
   for the whole session, and a long list makes the right tool harder to pick.
-  Fewer tools with sharper boundaries beat many overlapping ones. The reference
-  fleet runs from 4 (filesystem, read-only) to 45 (rucio) tools per backend.
+  Fewer tools with sharper boundaries beat many overlapping ones.
 - **Verify.** Mechanical lead: `audit_tools.py` reports a tool count above 60.
   Reading for overlapping tools and for UI-only tools.
 - **Spec.** Platform-specific.
-- **In this repo.** rucio-mcp's 9f4caed split. The gateway lists only the tools a
+- **In this repo.** rucio-mcp's replica tools, one per DID type. The gateway
+  lists only the tools a
   caller may use, so a backend's surface is also bounded by `required_permission`
   and `exclude_tools`.
 
@@ -260,11 +267,7 @@ Each item has an ID, a level, and four parts.
 - **Spec.** [Output schema](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#output-schema),
   [Structured content](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#structured-content).
 - **In this repo.** All seven `gateway_service` tools declare one
-  (`broker/src/af_mcp_broker/mcp/diagnostics.py`). As of 2026-11-12 all six
-  fleet backends (rucio-mcp, ami-mcp, af-jupyterlab-mcp, af-filesystem-mcp,
-  servicex-mcp, and condor via golang-htcondor `webapi/mcpserver`) implement
-  `outputSchema` (closing audit on maniaclab/af-mcp-platform#216). That audit
-  confirmed the mechanism in each repo, not every tool.
+  (`broker/src/af_mcp_broker/mcp/diagnostics.py`).
 
 ### O2: Send a text block with the same information as `structuredContent`
 
@@ -280,10 +283,9 @@ Each item has an ID, a level, and four parts.
   has to be complete on its own. The broker measures what a call puts in the
   model's context as the text blocks, falling back to the JSON of
   `structuredContent` only when there are none, because backends commonly mirror
-  one into the other (counting both double-counted every typed tool,
-  `c1c9518`). A server that returns only prose gives the platform nothing to
-  type-check or compose: the markdown-only fleet was the cost behind the
-  `outputSchema` convention (`35591cf`).
+  one into the other and counting both would count every typed tool twice. A
+  server that returns only prose gives the platform nothing to type-check or
+  compose.
 - **Verify.** With `--call`, a tool that declares an `outputSchema` returns
   `structuredContent` and a non-empty text block. A text block identical to the
   JSON is conformant, not a finding.
@@ -319,16 +321,16 @@ Each item has an ID, a level, and four parts.
   dataset names, paths) verbatim, so that one tool's output is another's input.
   End a result with the follow-up tools to call when there is an obvious next
   step (E2).
-- **Why.** An existing API is not an agent interface. Raw AMI rows were a
-  hundred fields per dataset, cross-sections in nanobarn with no hint, and
-  duplicate rows, multiplied by every dataset in the answer. The model cannot
+- **Why.** An existing API is not an agent interface. A raw AMI row has about
+  a hundred fields per dataset, cross-sections in nanobarn with no unit hint,
+  and duplicate rows, multiplied by every dataset in the answer. The model cannot
   silently mix units it was never told differ, and it reads a hundred columns no
   better than fifteen.
 - **Verify.** Mechanical lead: with `--call`, a result record with more than 30
   fields is reported. Reading for units, duplicates and identifiers.
 - **Spec.** Platform-specific.
-- **In this repo.** ami-mcp's curation commit 901f339 ("optimize MCP tools for LLM
-  usefulness"); rucio-mcp's DIDs are returned in the form the next tool accepts.
+- **In this repo.** ami-mcp's dataset tools return curated fields; rucio-mcp's
+  DIDs are returned in the form the next tool accepts.
 
 ### A1: Declare annotations on every tool
 
@@ -342,19 +344,18 @@ Each item has an ID, a level, and four parts.
   speculatively and which need confirmation, without guessing from the name.
 - **Verify.** Mechanical: `annotations.readOnlyHint` is present on every
   listed tool. On a deployed gateway, a disagreement between a backend's
-  `readOnlyHint` and `policy.yaml`'s action type shows at
+  `readOnlyHint` and `policy.yaml`'s action type shows at the admin-only
   `GET /v1/admin/annotation-mismatches` and in the
   `af_mcp_annotation_policy_mismatches_total` counter.
 - **Spec.** [ToolAnnotations](https://modelcontextprotocol.io/specification/2026-07-28/schema#toolannotations).
   The spec treats annotations as untrusted hints from the server.
 - **In this repo.** The broker forwards annotations verbatim and lints them
-  against `policy.yaml` (maniaclab/af-mcp-platform#238 B.8). A disagreement does
+  against `policy.yaml`. A disagreement does
   not block anything: the gateway never takes an authorization decision from a
   backend's annotation, and `required_permission` stays authoritative. The seven
   `gateway_service` tools are all read-only, including `af_link_identity`, which
   returns a portal link but mutates nothing. golang-htcondor keeps the table in
-  `webapi/mcpserver/annotations.go`. All six backends implement annotations as
-  of 2026-11-12.
+  `webapi/mcpserver/annotations.go`.
 
 ### A2: State destructive, idempotent and open-world hints for writes
 
@@ -368,14 +369,14 @@ Each item has an ID, a level, and four parts.
   `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: true`, the
   most cautious reading. Stating them lets a client confirm only what needs it.
 - **Verify.** Mechanical: every tool with `readOnlyHint` false sets the other
-  two explicitly.
+  three explicitly.
 - **Spec.** [ToolAnnotations](https://modelcontextprotocol.io/specification/2026-07-28/schema#toolannotations).
 - **In this repo.** `title` is set on the `gateway_service` tools
   (`broker/src/af_mcp_broker/mcp/diagnostics.py`).
 
 ---
 
-## Errors
+## 📋 Errors
 
 ### E1: Report tool failures with `isError: true`
 
@@ -385,9 +386,9 @@ Each item has an ID, a level, and four parts.
   raise your SDK's tool-error exception, which does the same). Do not return an
   error-shaped string as ordinary text.
 - **Why.** A failure reported only in prose is indistinguishable from success to
-  anything that reads the wire result. The broker's audit counted such calls as
-  successes until it was fixed (`9034858`); only results with `isError` are
-  audited `outcome=error` with `error_class=tool_reported`. A backend that
+  anything that reads the wire result. The broker's audit records a call as
+  `outcome=error` with `error_class=tool_reported` only when the result has
+  `isError`; a failure reported in prose is audited as a success. A backend that
   adopts this will show a step up in its error rate in dashboards the day it
   ships. That is the fix working.
 - **Verify.** Call a tool with an input that must fail (a missing DID, an
@@ -395,8 +396,7 @@ Each item has an ID, a level, and four parts.
   reports it.
 - **Spec.** [Error handling](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#error-handling),
   [CallToolResult.isError](https://modelcontextprotocol.io/specification/2026-07-28/schema#calltoolresult-iserror).
-- **In this repo.** `docs/observability.md` describes the audit side. All six
-  fleet backends implement `isError` as of 2026-11-12.
+- **In this repo.** [Observability](observability.md) describes the audit side.
 
 ### E2: Error and empty results name the next step
 
@@ -411,7 +411,7 @@ Each item has an ID, a level, and four parts.
   why an authorization check failed) in the server log. Give each error a stable
   category so that monitoring can chart which tools confuse the agent.
 - **Why.** The model guesses otherwise, and usually spends a diagnostic call
-  or several. This was the root of the frictions in maniaclab/af-mcp-platform#216.
+  or several.
 - **Verify.** Reading. Mechanical proxy: with `--call` on a failing input, the
   error text is not empty and does not contain a Python traceback or a Go panic
   trace. The same call reports a credential-shaped string in any result (U3).
@@ -440,10 +440,9 @@ Each item has an ID, a level, and four parts.
   failures as `error_class=transient_connection`
   (`broker/src/af_mcp_broker/backend_errors.py`), scoped to connect failures,
   mid-exchange socket errors and closed connections. An HTTP 5xx or a read
-  timeout on an established connection stays `backend_error`. As of 2026-11-12
-  only ami-mcp retries transient errors automatically (a bounded retry,
-  kratsg/ami-mcp#27). rucio-mcp and servicex-mcp classify the error and hint at
-  a retry. filesystem, jupyterlab and condor do neither.
+  timeout on an established connection stays `backend_error`. ami-mcp is an
+  example of a bounded automatic retry; rucio-mcp and servicex-mcp classify the
+  error and hint at a retry.
 
 ### E4: Use protocol errors only for protocol problems
 
@@ -465,7 +464,7 @@ Each item has an ID, a level, and four parts.
 
 ---
 
-## Output size and long calls
+## 📋 Output size and long calls
 
 ### B1: Bound every result and paginate listings
 
@@ -495,12 +494,11 @@ Each item has an ID, a level, and four parts.
   specified.
 - **In this repo.** ServiceX's facility-wide transform listing is the
   reference case: `GET /servicex/transformation` returns every user's full
-  records with no pagination, about 1.5 GB per call (ssl-hep/ServiceX#1634).
-  Until that is fixed upstream, the reference deployment excludes the tool at
-  the gateway (see P4), and servicex-mcp runs `--read-only` by design. golang-htcondor clamps every listing to a
-  maximum in `webapi/mcpserver/tool_limits.go` and appends a truncation note.
-  rucio-mcp's `paginate_iter` pages the upstream iterator, after a version that
-  paginated the output but still fetched the whole container per page.
+  records with no pagination, so the reference deployment excludes the tool
+  that wraps it at the gateway (see P4). golang-htcondor clamps every listing
+  to a maximum in `webapi/mcpserver/tool_limits.go` and appends a truncation
+  note. rucio-mcp's `paginate_iter` pages the upstream iterator, not only the
+  output.
 
 ### B2: Report progress and honour cancellation on long calls
 
@@ -544,12 +542,12 @@ Each item has an ID, a level, and four parts.
   than the bound and checks the excess waits or is refused.
 - **Spec.** Platform-specific.
 - **In this repo.** af-filesystem-mcp's per-user semaphore protects other tenants'
-  NFS latency; krb5-token-service's rate limiter protects CERN's lockout counter,
-  not itself.
+  NFS latency; krb5-token-service's rate limiter protects the upstream Kerberos
+  service's account-lockout counter, not itself.
 
 ---
 
-## Transport
+## 📋 Transport
 
 ### X1: Serve streamable HTTP statelessly
 
@@ -558,9 +556,10 @@ Each item has an ID, a level, and four parts.
 - **Rule.** Expose the MCP endpoint over streamable HTTP and make every request
   self-contained. The gateway reaches backends over streamable HTTP only: the
   deprecated HTTP+SSE transport (replaced by streamable HTTP in spec revision
-  2025-03-26) is refused at broker startup (#389), so a server that exposes only
-  a legacy `/sse` endpoint does not fit. Do not rely on a session id, on the `initialize` call having
-  reached this process, or on state held between calls in process memory. A
+  2025-03-26) is refused at broker startup, so a server that exposes only a
+  legacy `/sse` endpoint does not fit. Do not rely on a session id, on the
+  `initialize` call having reached this process, or on state held between
+  calls in process memory. A
   cache of per-caller data (a client, a result) is keyed by the verified
   identity, never by a session or connection alone.
   Where a feature needs state across calls (a transform, a server), return an
@@ -572,22 +571,24 @@ Each item has an ID, a level, and four parts.
   (`broker.mcpStatelessHttp: true`), and its chart load-balances requests across
   replicas with no session pinning. A backend that keeps per-connection state
   fails when consecutive calls reach different replicas, or when a proxy opens a
-  fresh connection per call: the SDK default (stateful) with two replicas gave
-  cross-replica "Session terminated" and 404s until `stateless_http=True`
-  (af-filesystem-mcp `149b63d`, af-jupyterlab-mcp `92ff9cc`, platform #128). A
-  session-keyed client cache once risked serving one user's client to another.
+  fresh connection per call: with the SDK's stateful default and two replicas,
+  a call that reaches the other replica fails with "Session terminated" or
+  HTTP 404. A client cache keyed by session can serve one user's client to
+  another.
   The MCP 2026-07-28 revision removed protocol sessions, so stateless is also
-  the spec's default. The standalone GET SSE stream named next is a different thing
-  from the legacy transport: it is an SSE response stream inside streamable HTTP.
-  In stateless mode that stream is not available, so `notifications/tools/list_changed` and server-initiated sampling
-  or elicitation do not reach the client. A backend that needs them cannot be
+  the spec's default. The standalone GET SSE stream named next is a different
+  thing from the legacy transport: it is an SSE response stream inside
+  streamable HTTP. In stateless mode that stream is not available, so
+  `notifications/tools/list_changed` and server-initiated sampling or
+  elicitation do not reach the client. A backend that needs them cannot be
   onboarded as it is; redesign the feature around an explicit handle.
 - **Verify.** Run the server with the transport's stateless option (for the
   Python SDKs, `stateless_http=True`), or run two replicas, then send a bare
   `tools/call` with `curl` without a prior `initialize` or session header and
-  confirm it succeeds. `audit_tools.py --url ... --check-stateless` sends that
-  request and reports a non-200 answer. With `--url`, the audit also reports an
-  endpoint that speaks only the legacy HTTP+SSE transport. Reading for
+  confirm it succeeds. `audit_tools.py --url ... --check-stateless` sends a
+  bare `tools/list` in the same way and reports a non-200 answer. With `--url`,
+  the audit also reports an endpoint that speaks only the legacy HTTP+SSE
+  transport. Reading for
   module-level dicts keyed by session or connection, and for a legacy SSE app
   (`sse_app()`, `transport="sse"`, a `/sse` route, mcp-go `NewSSEServer`).
 - **Spec.** [Transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports),
@@ -596,8 +597,8 @@ Each item has an ID, a level, and four parts.
   [Stateful tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#stateful-tools):
   at this revision the protocol has no session, so a server cannot rely on
   implicit per-connection state.
-- **In this repo.** `docs/architecture.md` ("`/mcp` transport mode and replica
-  safety", issue #128) and `broker.mcpStatelessHttp` in
+- **In this repo.** [Architecture](architecture.md) ("`/mcp` transport mode
+  and replica safety") and `broker.mcpStatelessHttp` in
   `charts/af-mcp-platform/values.yaml`. The broker warns at startup on a stateful
   aggregator with more than one replica (`broker/src/af_mcp_broker/app.py`).
 
@@ -612,11 +613,11 @@ Each item has an ID, a level, and four parts.
   a 401. A rejection hidden in a 200 keeps the broker serving the token, and the
   caller's catalog entry never shows `link_state: "rejected"`.
 - **Verify.** Send a `tools/list` with `Authorization: Bearer invalid` and
-  check the status code is 401. `audit_tools.py --url ... --token invalid`
-  reports the status.
+  check the status code is 401. `audit_tools.py --url ... --check-401` sends
+  that request and reports the status.
 - **Spec.** [Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#error-handling)
   (error handling).
-- **In this repo.** [Backends must reject a bad bearer with HTTP 401](#backends-must-reject-a-bad-bearer-with-http-401)
+- **In this repo.** [Why a backend must answer a bad bearer with HTTP 401](#why-a-backend-must-answer-a-bad-bearer-with-http-401)
   and [Rejected `oauth21-direct` tokens](identity-providers.md#rejected-oauth21-direct-tokens).
   af-jupyterhub-mcp's `HubTokenVerifier` is the worked example.
 
@@ -628,16 +629,16 @@ Each item has an ID, a level, and four parts.
   nothing but the broker identity token, and does not call the downstream service
   or depend on the caller's linked credentials. The list does not vary with
   hidden state.
-- **Why.** The gateway has to enumerate a backend's tools before any user call,
-  and some backends demanded per-user authentication just to list, so the gateway
-  minted a credential for the listing. Fixing that naively poisoned a schema cache
-  shared with other callers (#121). A backend that is down should disappear from
+- **Why.** The gateway has to enumerate a backend's tools before any user call.
+  A backend that needs a per-user credential just to list makes the gateway mint
+  one for the listing, and a tool list that depends on the caller cannot be
+  shared safely between callers. A backend that is down should disappear from
   the list at the gateway, not fail inside `tools/list`.
 - **Verify.** Stop the downstream service and call `tools/list` with a valid
   broker token: it must still return the full list.
 - **Spec.** [Listing tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#listing-tools).
 - **In this repo.** The aggregator's per-(user, service) tool-list cache and its
-  handling of an unavailable backend (`docs/architecture.md`, #121, #323).
+  handling of an unavailable backend ([Architecture](architecture.md)).
 
 ### X4: Design for the least capable client
 
@@ -648,17 +649,16 @@ Each item has an ID, a level, and four parts.
   or bearer auth, with no behaviour that depends on one client or provider. Do
   not add a fallback that only one client needs, and remove one when a different
   client breaks on it.
-- **Why.** Clients differ: one had no OAuth discovery, so personal access tokens
-  were added; another choked on an OAuth metadata fallback, which was deleted. A
-  design that needs a particular client does not travel across providers or
-  facilities.
+- **Why.** Clients differ: some have no OAuth discovery, and a fallback added
+  for one client can break another. A design that needs a particular client
+  does not travel across providers or facilities.
 - **Verify.** Run the audit script, then connect with at least one client other
   than the one you developed against and list and call a tool.
 - **Spec.** [Transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports),
   [Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization).
-- **In this repo.** The root OAuth-metadata fallback was removed after it
-  produced a phantom issuer for non-first sites (`89e66cf`); PATs exist for
-  clients without OAuth discovery.
+- **In this repo.** The gateway issues personal access tokens for clients
+  without OAuth discovery, and serves no client-specific OAuth metadata
+  fallback.
 
 ### X5: Treat downstream endpoints as changing
 
@@ -668,11 +668,10 @@ Each item has an ID, a level, and four parts.
   downstream address after a connection failure rather than pinning the one
   found at startup, or fail the readiness probe so the orchestrator restarts the
   pod. Readiness reflects the server's own health, never the upstream's.
-- **Why.** condor-mcp resolved its schedd address once and kept it. When the
-  schedd restarted on a new socket, every call failed until the pod was
-  restarted, because its refresh loop logged the new address and kept the old
-  one (bbockelm/golang-htcondor#308). An upstream outage that fails readiness
-  takes the whole backend, including calls that still work, out of rotation.
+- **Why.** A server that resolves a downstream address once, at startup, fails
+  every call after the downstream restarts on a new address, until its pod is
+  restarted. An upstream outage that fails readiness takes the whole backend,
+  including calls that still work, out of rotation.
 - **Verify.** Restart the downstream service under a running server and check the
   next call succeeds without a pod restart.
 - **Spec.** Platform-specific.
@@ -681,7 +680,180 @@ Each item has an ID, a level, and four parts.
 
 ---
 
-## Authentication and credentials
+## What a backend receives and may trust
+
+What the broker sends an AF-native backend, how the backend verifies it,
+and how it redeems a credential through the broker.
+
+### 📋 The token format — an internal protocol
+
+Broker-issued JWTs are **identity assertions, nothing more** (in the style of
+SPIFFE: one documented format that every AF-native backend consumes). RS256,
+signed by the broker's own key. Lifetime: `BROKER_TOKEN_TTL_SECONDS` (chart
+`broker.identityToken.ttlSeconds`), default 600 s. The broker accepts any value
+of at least 1 s; keep it above 300 s, the minimum remaining lifetime the
+credential cache requires before it serves a cached token, or every call mints
+a new token.
+
+| Claim      | Required | Value |
+|------------|----------|-------|
+| `iss`      | yes      | The broker issuer URL — `BROKER_TOKEN_ISSUER`. The chart sets it to `broker.identityToken.issuer`, or `https://<ingress.mcpHost>` when that is empty and the ingress is enabled (the broker itself falls back to `BROKER_PUBLIC_ORIGIN`, which the chart never relies on). Consumers verify `iss` against the origin serving `/.well-known/jwks.json`, the MCP host. |
+| `sub`      | yes      | The principal's subject (Keycloak `sub`) |
+| `aud`      | yes      | The service's `effective_audience` — its `ServiceSpec.audience` if set, else its `name` — consumers **MUST reject** tokens whose `aud` is not exactly themselves |
+| `exp` / `iat` | yes   | Mint time and mint time + TTL |
+| `jti`      | yes      | Unique per token (uuid4) |
+| `rid`      | optional | The `request_id` of the client request the token was minted for (tool calls and tool listings). A request identifier, not an authorization claim: the redeem call a backend later makes with this token is logged with it as `parent_request_id`. Verifiers may ignore it |
+| `uid` / `gid` / `unixname` | optional | POSIX identity from the directory-backed `Principal` (the same source x509 minting uses — never a token claim), included **only** for services that set `requires_posix` |
+
+**Deliberately absent: permissions, groups, or any authorization claim.**
+Authorization is an attribute of the principal, decided per-call by the
+broker's entitlement check (see
+[Authorization is an attribute of the principal, not the token](auth.md#authorization-is-an-attribute-of-the-principal-not-the-token)
+and U5). A backend uses the token to answer "who is this and did the broker
+send them", nothing else.
+
+Consumers verify against the broker's JWKS at
+`GET /.well-known/jwks.json` (public, unauthenticated, served next to the
+other well-known documents and routed by the same ingress) with any
+standard JWT library: select the key by the token header's `kid`, then
+check signature, `iss`, `aud`, and `exp`. `kid` is the RFC 7638 JWK
+thumbprint of the key, so it is stable across replicas and restarts with
+no coordination. This also lets services like HTCondor trust the broker as
+a token issuer directly via their native token auth (SCITOKENS issuer
+config) — no Keycloak in the path.
+
+For example,
+[condor-token-service](https://github.com/maniaclab/condor-token-service)
+verifies `aud=condor-token-service` against this JWKS.
+
+### 📋 Headers and `_meta` a backend receives
+
+Besides the MCP message itself (for a call, the tool name and its arguments)
+and the headers of the streamable HTTP transport, a request from the gateway to
+a backend carries the items below. No HTTP header of the client's request,
+including its `Authorization` and `traceparent`, is forwarded.
+
+| Item | Set by | Content |
+|------|--------|---------|
+| `Authorization: Bearer` | the broker | Depends on the service's `auth_type`. `x509`, `krb5`, `servicex`: a broker identity token for this service, which the backend redeems ([Redeeming credentials](#redeeming-credentials)). `bearer` (the default): the credential the broker minted for the service's target — a broker identity token for an AF-native backend, or a token the broker holds or obtains for the caller at an external system (never the client's own bearer). `none`: no `Authorization` header. |
+| `X-Request-ID` | the broker | The broker's own `request_id` for the client request. It replaces any value set earlier, so it is never the client's (L1). |
+| `_meta.traceparent`, `_meta.tracestate` | the broker, or the client | The broker's span when it traces the call. When it does not, the client's values, unchanged (L4). |
+| every other `_meta` key | the client | Forwarded verbatim (for example `progressToken`). Only the keys that describe the client's own connection are dropped: protocol version, client information and client capabilities (U8). |
+
+Only the token is an authentication input, and only after the checks in U2.
+
+### 📖 Why a backend must answer a bad bearer with HTTP 401
+
+The broker learns that an `oauth21-direct` token was revoked only when the
+MCP server it was sent to answers **HTTP 401**. A rejection reported as a tool
+error inside a 200 response is invisible to the broker, which then keeps
+serving the token. So a backend verifies the bearer at the transport, before
+any tool runs (X2): for example, it passes a `token_verifier` that checks the
+token against the authorization server, the way af-jupyterhub-mcp's
+`HubTokenVerifier` checks `/hub/api/user`.
+
+This matters most for an authorization server whose tokens never expire and
+that issues no refresh token, such as Indico or a GitHub OAuth App. Its token
+response leaves out `expires_in`, and the broker serves the token until a
+backend rejects it. The caller's catalog entry then reads `link_required` with
+`link_state: "rejected"` until they re-link. See
+[Rejected `oauth21-direct` tokens](identity-providers.md#rejected-oauth21-direct-tokens).
+
+### 📋 Redeeming credentials
+
+A backend with `auth_type` `x509`, `krb5` or `servicex` receives a broker
+identity token, not the credential. It pulls the credential from the broker
+with that token. The three routes share one contract
+(`broker/src/af_mcp_broker/api/credentials.py`):
+
+- They are on the backend-facing router, not the Keycloak-gated one. The
+  bearer is the broker identity token the backend received or, when credmon is
+  enabled, a credmon top token ([The AP credmon](#the-ap-credmon)); never a
+  Keycloak token.
+- The token's `aud` (the service's `effective_audience`) must map to a
+  configured target of that kind. The map is by audience, so a service whose
+  `audience` differs from its target name still resolves. A credmon top token's
+  `aud` is `af-credmon/<kind>`, which maps to the first configured target of
+  that kind.
+- Every release, and every refusal for a wrong audience, writes an audit record
+  that names the subject and target and never the credential. The redeem's log
+  lines carry the minting call's id as `parent_request_id` (from the token's
+  `rid`).
+- A credential is released once per request, over in-cluster TLS, to an
+  authenticated backend target only. It is the one deliberate exception to
+  "credentials never leave the broker". The backend keeps it for one call (U4).
+
+| Route | Releases | Response fields | Audit action |
+|-------|----------|-----------------|--------------|
+| `POST /v1/credentials/x509/redeem` | The caller's VOMS proxy, minted by voms-token-service and stored in Vault | `pem`, `dn`, `voms_attributes`, `expires_at`, `remaining_seconds`, `nickname` | `x509_proxy_release` |
+| `POST /v1/credentials/krb5/redeem` | The caller's Kerberos ticket, served at zero freshness margin: a ticket that has not yet expired is released | `ccache_b64`, `principal`, `realm`, `expires_at`, `remaining_seconds`, `renew_until` (null when not renewable) | `krb5_ticket_release` |
+| `POST /v1/credentials/servicex/redeem` | The caller's ServiceX access token, from Vault while valid, otherwise redeemed from the stored refresh token | `access_token`, `expires_at`, `remaining_seconds` | `servicex_token_release` |
+
+Responses a backend must handle:
+
+| Status | Meaning |
+|--------|---------|
+| 401 | No bearer, or the broker identity token is invalid or expired. |
+| 403 | The token's `aud` is not a configured target of this kind (all three routes). A credmon top token gets 403 when credmon is not enabled. |
+| 404 | The broker holds no credential to release for this caller; the detail says how the user links or renews it. |
+| 422 | x509 only: voms-token-service rejected the automatic renewal of an expired proxy; the detail is relayed from it. |
+| 502 | The broker could not renew or redeem the credential upstream (all three routes); retry later. |
+| 503 | The broker has no identity-token signing key configured. |
+
+### 🔧 Example: the ami-mcp side of an x509 backend
+
+Run ami-mcp in broker mode (its `broker` extra) against a service entry with
+`auth_type: x509`, as in
+[Worked example: an x509 backend (ami-mcp)](adding-a-service.md#worked-example-an-x509-backend-ami-mcp):
+
+```bash
+ami-mcp serve --transport http --auth broker \
+    --broker-url   https://mcp.example.org \
+    --audience     ami \
+    --host 0.0.0.0 --port 8000
+```
+
+(`--broker-jwks-url` defaults to `BROKER_URL/.well-known/jwks.json`,
+`--broker-issuer` to `BROKER_URL` — override if the issuer URL the broker
+stamps differs from the URL ami-mcp reaches it at in-cluster.)
+
+- Needs `af-credentials[mcp]` installed (the `broker` extra of ami-mcp).
+- Holds NO credential of its own: no `X509_USER_PROXY`, no homes mount.
+  `X509_CERT_DIR` is still required for pyAMI's TLS verification of
+  atlas-ami.cern.ch (ship the grid CA bundle, e.g. conda-forge
+  `ca-policy-lcg`).
+- NetworkPolicy: ami-mcp needs egress to the broker (redeem + JWKS) and to
+  atlas-ami.cern.ch:443; the broker's egress to ami-mcp is generated from the
+  service `url` (declare the pods under `networkPolicy.egress.endpoints.<host>`,
+  with `targetPort` when the Service port differs from the pod port).
+
+### 📋 The AP credmon
+
+The credmon is a long-running daemon on an HTCondor access point (AP), not
+part of this repository; [Credmon](credmon.md) covers deploying it. Its
+contract with the broker:
+
+- the `.top` file holds a credmon top token: a broker identity token with
+  `aud` `af-credmon/<kind>`. The audience prefix is the environment variable
+  `CREDMON_AUDIENCE_PREFIX` (default `af-credmon/`); the chart has no key for
+  it, so a chart install uses the default.
+  The redeem routes accept it only when `broker.credmon.enabled` is true, and
+  map it to the first configured target of that kind; otherwise the redeem
+  answers 403;
+- scan `<creddir>/*/<prefix>*.top`; the kind is the filename minus the
+  prefix and `.top`;
+- read `access_token` from the `.top` JSON and call
+  `POST <broker>/v1/credentials/<kind>/redeem` with it as the Bearer token,
+  the same contract `af_credentials.ProxyClient` implements;
+- write `<creddir>/<user>/<prefix><kind>.use` atomically (temp file in the
+  same directory, mode 0400, root-owned, rename) before it expires;
+- on a 404 (identity no longer linked), remove the stale `.use`;
+- primary mode: write `<creddir>/pid`, rescan on SIGHUP, touch
+  `CREDMON_COMPLETE` after each scan. Poll-only mode: touch neither.
+
+---
+
+## 📋 Authentication and credentials
 
 The platform's trust boundary: the broker authenticates the human, checks
 authorization, and either forwards a credential for an external system or
@@ -723,15 +895,15 @@ is this and did the broker send them", and nothing else. The full design is in
   server's audience.
 - **Why.** Without the `aud` check, a token minted for one backend is accepted
   by another. The `aud` is the service's `audience` field in `services.yaml`,
-  which defaults to `name`. Renaming a service without setting `audience` 401'd
-  every AF-native backend on 2026-08-26.
+  which defaults to `name`. Renaming a service without setting `audience`
+  changes the `aud`, and every backend that checks it then rejects the token.
 - **Verify.** Present a validly signed token with a different `aud` and confirm
-  401 or 403. Present an expired one and confirm the same.
+  HTTP 401. Present an expired one and confirm the same.
 - **Spec.** [Token handling](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#token-handling)
   and [Token requirements](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#token-requirements)
   (a server MUST validate that a token was issued for it).
-- **In this repo.** The claim table is in [The token format](#the-token-format-an-internal-protocol).
-  The token TTL is `BROKER_TOKEN_TTL_SECONDS`, 600 s by default.
+- **In this repo.** The claim table and the token lifetime setting are in
+  [The token format](#the-token-format-an-internal-protocol).
 
 ### U3: Never accept raw user credentials as tool arguments
 
@@ -748,18 +920,20 @@ is this and did the broker send them", and nothing else. The full design is in
 - **Spec.** [Security considerations](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#security-considerations)
   and [Token handling](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#token-handling).
 - **In this repo.** Users link credentials through the portal or
-  `af_link_identity`, which returns a link and takes no secret. A token-returning
-  argument was deleted as soon as brokered execution made possessing the token
-  unnecessary (`4ea435f`): brokered execution beats redacted disclosure.
+  `af_link_identity`, which returns a link and takes no secret. A tool that acts
+  with the credential on the caller's behalf (brokered execution) is preferred
+  to one that returns the credential, even redacted.
 
 ### U4: Redeem credentials through the broker
 
 **MUST.**
 
 - **Rule.** A backend that needs a grid or Kerberos credential on the caller's
-  behalf calls back to the broker with its identity token: `POST
-  /v1/credentials/x509/redeem` for a VOMS proxy, `POST
-  /v1/credentials/krb5/redeem` for a ticket. Hold the result for the one call,
+  behalf calls back to the broker with its identity token:
+  `POST /v1/credentials/x509/redeem` for a VOMS proxy,
+  `POST /v1/credentials/krb5/redeem` for a Kerberos ticket, and
+  `POST /v1/credentials/servicex/redeem` for a ServiceX access token. Hold the
+  result for the one call,
   in a per-call temporary file, and delete it when the call finishes. Do not
   persist it or log it. A server holds no secrets of its own; long-lived
   secrets live in a vault behind the broker, and each root secret has one
@@ -770,11 +944,13 @@ is this and did the broker send them", and nothing else. The full design is in
   once per request.
 - **Verify.** Reading for any other credential source (environment variables,
   files in the user's home, shared service accounts). A test that the temporary
-  file is deleted after a successful call and after a failed one. A deployment's audit log
-  shows `x509_proxy_release` and `krb5_ticket_release` events for each call.
+  file is deleted after a successful call and after a failed one. A
+  deployment's audit log shows an `x509_proxy_release`, `krb5_ticket_release`
+  or `servicex_token_release` record for each redeem.
 - **Spec.** Platform-specific.
-- **In this repo.** `docs/auth.md` (the x509 redeem flow), [Redeeming
-  credentials](#redeeming-credentials), `broker/src/af_mcp_broker/api/credentials.py`. ami-mcp is the
+- **In this repo.** [Authentication](auth.md) (the x509 redeem flow),
+  [Redeeming credentials](#redeeming-credentials),
+  `broker/src/af_mcp_broker/api/credentials.py`. ami-mcp is the
   example: its `BrokerProxyClientFactory` (`src/ami_mcp/auth/broker.py`)
   redeems per call.
 
@@ -812,9 +988,9 @@ is this and did the broker send them", and nothing else. The full design is in
   `uid`, `gid` or `unixname` are reported. Reading for any parameter that selects
   whose data a tool touches.
 - **Spec.** Platform-specific.
-- **In this repo.** `create_jupyter_server` in af-jupyterlab-mcp takes no owner and
-  reads it from `get_broker_claims`; af-filesystem-mcp runs a setuid subprocess
-  so the kernel enforces it. A resource name that is not the caller (a Rucio
+- **In this repo.** `create_jupyter_server` in af-jupyterhub-mcp takes no owner:
+  the server belongs to the user the verified token names. af-filesystem-mcp
+  runs a setuid subprocess so the kernel enforces it. A resource name that is not the caller (a Rucio
   `account` on a read) is a case for the reader to confirm, not an automatic
   pass.
 
@@ -830,8 +1006,7 @@ is this and did the broker send them", and nothing else. The full design is in
   fetch, and keep serving the keys already held when a refetch fails.
 - **Why.** A verifier that fetches the key set per request adds a round trip to
   every call and makes verification depend on the broker's public endpoint being
-  up. Production showed one backend fetching the JWKS about 8,700 times a day.
-  The `kid` is the RFC 7638 thumbprint of the key, stable across replicas and
+  up. The `kid` is the RFC 7638 thumbprint of the key, stable across replicas and
   restarts, so a cache entry stays right until the broker rotates its key.
 - **Verify.** Send several valid requests and count the fetches of the JWKS URL
   (the broker's access log, or a stub endpoint): one. Send a token with an
@@ -842,164 +1017,37 @@ is this and did the broker send them", and nothing else. The full design is in
   (`skills/af-mcp-builder/references/example-server/shelf_mcp/auth.py`). The
   token format is in [The token format](#the-token-format-an-internal-protocol).
 
----
+### U8: Treat `_meta` as caller-supplied
 
-## What a backend receives and may trust
+**MUST.**
 
-What the broker sends an AF-native backend, how the backend verifies it,
-and how it redeems a credential through the broker.
-
-### The token format — an internal protocol
-
-Broker-issued JWTs are **identity assertions, nothing more** (SPIFFE-style:
-documented once, every AF-native backend consumes the same format; future
-backends — slurm-mcp, k8s-mcp, cvmfs-mcp — never invent a new
-authentication story). RS256, signed by the broker's own key, TTL
-`BROKER_TOKEN_TTL_SECONDS` (default 600 s — deliberately 2× the credential
-cache's 300 s min-remaining floor, so cached tokens are actually servable;
-a TTL at or below that floor makes every call a fresh mint).
-
-| Claim      | Required | Value |
-|------------|----------|-------|
-| `iss`      | yes      | The broker issuer URL — `BROKER_TOKEN_ISSUER`. The chart sets it to `broker.identityToken.issuer`, or `https://<ingress.mcpHost>` when that is empty and the ingress is enabled (the broker itself falls back to `BROKER_PUBLIC_ORIGIN`, which the chart never relies on). Consumers verify `iss` against the origin serving `/.well-known/jwks.json`, the MCP host. |
-| `sub`      | yes      | The principal's subject (Keycloak `sub`) |
-| `aud`      | yes      | The service's `effective_audience` — its `ServiceSpec.audience` if set, else its `name` (issue #257) — consumers **MUST reject** tokens whose `aud` is not exactly themselves |
-| `exp` / `iat` | yes   | Mint time and mint time + TTL |
-| `jti`      | yes      | Unique per token (uuid4) |
-| `rid`      | optional | The `request_id` of the client request the token was minted for (tool calls and tool listings). A request identifier, not an authorization claim: the redeem call a backend later makes with this token is logged with it as `parent_request_id`. Verifiers may ignore it |
-| `uid` / `gid` / `unixname` | optional | POSIX identity from the directory-backed `Principal` (the same source x509 minting uses — never a token claim), included **only** for services that set `requires_posix` |
-
-**Deliberately absent: permissions, groups, or any authorization claim.**
-Authorization is an attribute of the principal, decided per-call by the
-broker's entitlement check — it must never migrate into tokens (see
-[Authorization is an attribute of the principal, not the token](auth.md#authorization-is-an-attribute-of-the-principal-not-the-token); the
-same reasoning). If a backend is ever written to test `token.permissions`,
-this design has failed. Backends use the token to answer "who is this and
-did the broker send them," nothing else.
-
-Consumers verify against the broker's JWKS at
-`GET /.well-known/jwks.json` (public, unauthenticated, served next to the
-other well-known documents and routed by the same ingress) with any
-standard JWT library: select the key by the token header's `kid`, then
-check signature, `iss`, `aud`, and `exp`. `kid` is the RFC 7638 JWK
-thumbprint of the key, so it is stable across replicas and restarts with
-no coordination. This also lets services like HTCondor trust the broker as
-a token issuer directly via their native token auth (SCITOKENS issuer
-config) — no Keycloak in the path.
-
-**First consumer: condor-token-service**
-([maniaclab/condor-token-service](https://github.com/maniaclab/condor-token-service)),
-verifying `aud=condor-token-service` against this JWKS.
-
-### Backends must reject a bad bearer with HTTP 401
-
-The broker learns that an `oauth21-direct` token was revoked only when the
-MCP server it was sent to answers **HTTP 401**. Verify the bearer at the
-transport, before any tool runs: pass a `token_verifier` that checks the
-token against the AS, the way af-jupyterhub-mcp's `HubTokenVerifier` checks
-`/hub/api/user`. A rejection reported as a tool error inside a 200 response
-is invisible to the broker, which then keeps serving the token.
-
-This matters most for an AS whose tokens never expire and that issues no
-refresh token, such as Indico or a GitHub OAuth App. Its token response
-leaves out `expires_in`, and the broker serves the token until a backend
-rejects it. The caller's catalog entry then reads `link_required` with
-`link_state: "rejected"` until they re-link. See
-[Rejected `oauth21-direct` tokens](identity-providers.md#rejected-oauth21-direct-tokens).
-
-### Redeeming credentials
-
-**Redeeming the ticket: `POST /v1/credentials/krb5/redeem`.** Mirrors
-`redeem_x509_proxy` exactly in shape (`api/credentials.py`): mounted on
-the same `backend_router` as `POST /v1/credentials/x509/redeem` (not the
-Keycloak-gated router), authenticated by an AF Broker Identity Token in
-the `Authorization` header rather than a Keycloak JWT, and requiring its
-`aud` to map to a configured krb5 target via `BrokerState.krb5_audiences`
-— an `effective_audience -> target` reverse map, the same shape as
-`x509_audiences` (issue #257's audience/target split applies here too,
-since the token's `aud` is the service's `effective_audience`, which can
-differ from the krb5 target name the ticket/provider are keyed under).
-An `aud` that doesn't map to any krb5 target 403s and writes a
-`krb5_ticket_release` audit record with `outcome="denied"` — the same
-audit scope x509's redeem writes on its own audience-mismatch path.
-
-Once the audience
-resolves to a target, it calls `KrbTokenProvider.peek_ticket(subject,
-target, min_remaining_seconds=0)`: whatever is already cached in-process
-or Vault-stored, at **zero** freshness margin — not `issue()`'s
-300-second "plenty of runway" default. A
-300-second buffer here would silently 404 tickets that are still
-genuinely usable for tens of minutes; using `issue()`'s default was
-exactly this route's own shipped bug, and 0 is the fix.
-
-On success, it writes a second `krb5_ticket_release` audit record
-(`outcome="success"`, `args_summary` naming the released principal and
-target — never the ccache itself) and returns `KrbTicketRedeemResponse`:
-`ccache_b64`, `principal`, `realm`, `expires_at`, `remaining_seconds`,
-and `renew_until` (null when the ticket isn't renewable). This is the
-krb5 analogue of `ProxyRedeemResponse` — the same deliberate, audited
-exception to "credentials never transit to the client" that x509's PEM
-redeem makes, scoped identically: authenticated backend targets only,
-over in-cluster TLS, one release per request.
-
-**ServiceX.** Delivery to a backend is the same redeem-pull pattern x509/krb5 use for
-a backend that needs the raw credential material itself (not header
-injection): the aggregator's `mcp/aggregator.py` carries a `servicex`
-branch identical in shape to the existing `x509`/`krb5` ones — mint an AF
-Broker Identity Token (`aud` = the service's `effective_audience`) and
-inject it as `Authorization: Bearer`, mint-and-inject only. The backend
-(servicex-mcp, in a future broker-mode client factory — not yet built, see
-maniaclab/servicex-mcp#2) redeems the actual access token itself via
-`POST /v1/credentials/servicex/redeem`; no access token material ever
-transits the aggregator. `resolve_list_time_credential` folds `"servicex"`
-into the same `auth_type in ("x509", "krb5", "servicex")` best-effort
-list-time branch, for the same reason: never call `provider.issue()` from
-an unauthenticated tool listing.
-
-### Example: the ami-mcp side of an x509 backend
-
-Run ami-mcp ≥0.3.0 in broker mode:
-
-```
-ami-mcp serve --transport http --auth broker \
-    --broker-url   https://mcp.example.org \
-    --audience     ami \
-    --host 0.0.0.0 --port 8000
-```
-
-(`--broker-jwks-url` defaults to `BROKER_URL/.well-known/jwks.json`,
-`--broker-issuer` to `BROKER_URL` — override if the issuer URL the broker
-stamps differs from the URL ami-mcp reaches it at in-cluster.)
-
-- Needs `af-credentials[mcp]` installed (the `broker` extra of ami-mcp).
-- Holds NO credential of its own: no `X509_USER_PROXY`, no homes mount.
-  `X509_CERT_DIR` is still required for pyAMI's TLS verification of
-  atlas-ami.cern.ch (ship the grid CA bundle, e.g. conda-forge
-  `ca-policy-lcg`).
-- NetworkPolicy: ami-mcp needs egress to the broker (redeem + JWKS) and to
-  atlas-ami.cern.ch:443; the broker's egress to ami-mcp is generated from the
-  service `url` (declare the pods under `networkPolicy.egress.endpoints.<host>`,
-  with `targetPort` when the Service port differs from the pod port).
-
-### The AP credmon
-
-The credmon is a long-running daemon on the AP (not part of this
-repository). Its contract:
-
-- scan `<creddir>/*/<prefix>*.top`; the kind is the filename minus the
-  prefix and `.top`;
-- read `access_token` from the `.top` JSON and call
-  `POST <broker>/v1/credentials/<kind>/redeem` with it as the Bearer token --
-  the same contract `af_credentials.ProxyClient` already implements;
-- write `<creddir>/<user>/<prefix><kind>.use` atomically (temp file in the
-  same directory, mode 0400, root-owned, rename) before it expires;
-- on a 404 (identity no longer linked), remove the stale `.use`;
-- primary mode: write `<creddir>/pid`, rescan on SIGHUP, touch
-  `CREDMON_COMPLETE` after each scan. Poll-only mode: touch neither.
+- **Rule.** Take no identity, authorization or audit decision from the
+  `_meta` object of a request. Every key in it may have been set by the client,
+  including `traceparent` and `tracestate`. The caller's identity comes only
+  from the verified bearer token (U1, U2), and the request id only from the
+  `X-Request-ID` header (L1). Read `_meta` only for what the specification
+  defines it for, such as a `progressToken` (B2) or trace context (L4).
+- **Why.** The gateway forwards the client's request `_meta` to the backend
+  verbatim. It drops only the keys that describe the client's own connection
+  (protocol version, client information, client capabilities), and replaces
+  `traceparent` and `tracestate` only when it is tracing the call itself. A
+  key such as `user` or `groups` in `_meta` is whatever the client wrote there,
+  and the gateway does not check it.
+- **Verify.** Reading for every read of the request's `_meta` (in Python,
+  `ctx.request_context.meta`; in fastmcp, `Context` metadata). Then send a
+  `tools/call` with `_meta` set to `{"user": "someone-else"}` and confirm the
+  tool acts as the token's `sub`.
+- **Spec.** Platform-specific. The specification defines
+  [`_meta`](https://modelcontextprotocol.io/specification/2026-07-28/basic#_meta)
+  as metadata attached to a message and does not authenticate it.
+- **In this repo.** The forwarding is fastmcp's proxy behaviour, which the
+  aggregator uses unchanged (`broker/src/af_mcp_broker/mcp/aggregator.py`).
+  [Headers and `_meta` a backend receives](#headers-and-_meta-a-backend-receives)
+  lists everything the gateway sends.
 
 ---
 
-## Observability
+## 📋 Observability
 
 What a backend writes to its own log so that one tool call can be followed from
 the client through the broker to the backend. The requirement differs by who
@@ -1095,8 +1143,10 @@ Distributed tracing is never a deployment requirement for a backend.
 
 - **Rule.** A backend operated with the platform can emit a span per tool call.
   Continue the caller's trace: when the request's `_meta` carries a W3C
-  `traceparent` (the broker puts it there, not in an HTTP header, when it
-  traces), use it as the remote parent. Configure export with the standard
+  `traceparent`, use it as the remote parent. When the broker traces the call,
+  it puts its own span there (never in an HTTP header); when it does not, the
+  value is the client's (U8), which is still a sound parent for a span and is
+  never an identity. Configure export with the standard
   `OTEL_*` variables (`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`) and
   leave tracing off when they are unset. Do not put tool arguments or results in
   span attributes. A backend that does none of this is conformant.
@@ -1118,7 +1168,7 @@ Distributed tracing is never a deployment requirement for a backend.
 
 ---
 
-## Platform integration
+## 📋 Platform integration
 
 These items are properties of the service's registry entry or of how the
 backend is run. They are config, not protocol, but they are checked in the same
@@ -1188,7 +1238,7 @@ audit because a backend that cannot meet them cannot be registered.
 - **Spec.** Platform-specific.
 - **In this repo.** `docs/architecture.md`, "Trust tiers". The declaration in
   `services.yaml` is posture only; the authoritative per-deployment assignment
-  lives with each app's manifests in the GitOps repo.
+  lives in the deployment's own configuration.
 
 ### P4: Hide infrastructure tools with `exclude_tools`
 
@@ -1221,14 +1271,14 @@ audit because a backend that cannot meet them cannot be registered.
 - **Verify.** Start the server in read-only mode and check that every listed
   tool has `readOnlyHint: true`.
 - **Spec.** Platform-specific.
-- **In this repo.** servicex-mcp is `--read-only` by design. golang-htcondor
-  implements it in `webapi/mcpserver/read_only.go`, withholding the same set that
-  the `mcp:read`-without-`mcp:write` scope sees. The registry's own filesystem
+- **In this repo.** golang-htcondor implements it in
+  `webapi/mcpserver/read_only.go`, withholding the same set that the
+  `mcp:read`-without-`mcp:write` scope sees. The registry's own filesystem
   service is read-only by construction, and its `agent_policy` says so.
 
 ---
 
-## Implementation and testing
+## 📋 Implementation and testing
 
 ### I1: Wrap the client library, not the CLI
 
@@ -1239,9 +1289,7 @@ audit because a backend that cannot meet them cannot be registered.
   CLI exists, run the native binary and parse artifacts it produces (a ccache,
   a PEM, JSON output), never its human-readable text. Start on stdio from the
   user's own environment; add HTTP when a facility hosts it.
-- **Why.** Parsing text tables is fragile, and CLI prose is locale-dependent. A
-  Rust CLI wrapper that parsed tables was replaced by the Python client for that
-  reason.
+- **Why.** Parsing text tables is fragile, and CLI prose is locale-dependent.
 - **Verify.** Reading for `subprocess` calls whose output is split or matched as
   text, and for the locale the child runs under.
 - **Spec.** Platform-specific.
@@ -1258,9 +1306,9 @@ audit because a backend that cannot meet them cannot be registered.
   description as you fix code, against the live behaviour. Run the audit script
   against a running instance in CI.
 - **Why.** The model reproduces an example verbatim, so a documentation bug is a
-  behaviour bug: ami-mcp's documented query examples were wrong four times in
-  one day and the model copied the wrong syntax. Mock-green tools shipped real
-  API misuse, and green CI proves nothing about credential plumbing.
+  behaviour bug: a wrong query example in a description is copied with its
+  wrong syntax. Tests against mocks pass while the real API is misused, and they
+  prove nothing about credential plumbing.
 - **Verify.** A test that extracts and runs the examples in descriptions; a
   test for each cap and error string. `audit_tools.py --call` against a live
   instance covers E1, E2, O1, O2 and the result size.
@@ -1276,7 +1324,7 @@ audit because a backend that cannot meet them cannot be registered.
 The `af-mcp-builder` skill walks an agent through this checklist against a
 backend's source and, where it can, against the running server.
 
-### Install
+### 🔧 Install
 
 The repo is a source for both mechanisms below; see the
 [README](https://github.com/maniaclab/af-mcp-platform#mcp-server-authors-the-af-mcp-builder-skill)
@@ -1296,30 +1344,31 @@ As a Claude Code plugin, from the repo's marketplace manifest
 /plugin install af-mcp-builder@af-mcp-platform
 ```
 
-### What it checks
+### 📋 What it checks
 
 `skills/af-mcp-builder/scripts/audit_tools.py` connects to a server with an MCP
 client, lists its tools, and reports the items that can be read off the wire:
 N1, N2, N3, N4, S1, O1, A1, A2, B1 (the `limit` parameter), U3 and U6 (parameter
 names), and with `--call` E1, E2, O1, O2, O3, U3 (results) and the output size.
 `--check-401` checks X2 and `--check-stateless` checks X1; with `--url` it also
-flags a legacy HTTP+SSE-only endpoint as X1. The remaining items
-need the source and the deployment and are checked by reading, following the
-skill's procedure. That includes U7 and L1 to L4: a JWKS cache, a log field and
-a missing access-log line are not visible on the wire, so the script does not
-check them.
+flags a legacy HTTP+SSE-only endpoint as X1. The remaining items need the
+source and the deployment and are checked by reading, following the skill's
+procedure. That includes U7, U8 and L1 to L4: a JWKS cache, a read of `_meta`,
+a log field and a missing access-log line are not visible on the wire, so the
+script does not check them. The skill reports findings as a table of ID, level,
+location (`file:line`), and suggested change.
 
-### A reference server
+### 📋 A reference server
 
 `skills/af-mcp-builder/references/example-server/` is a small runnable fastmcp
 server over a fake in-memory data source that follows every MUST and SHOULD
 here that applies to a read-only server. Its `ARCHITECTURE.md` maps each part
 of the code to the item it implements. The skill's tests start it, run
-`audit_tools.py` against it, and check its logs and its JWKS fetches, so it
-cannot drift from this page unnoticed. The skill reports findings as a table of ID, level, location
-(`file:line`), and suggested change.
+`audit_tools.py` against it, and check its logs and its JWKS fetches. That
+keeps it conformant to the items those tests encode; an item added to this
+page, such as U8, is covered only once the server and its tests are updated.
 
-### Where the skill reads the guide
+### 📖 Where the skill reads the guide
 
 This page is the only copy of the guide. The skill installs as a bare
 directory, which cannot reach `docs/`, and a symlink does not fix that:
@@ -1330,4 +1379,5 @@ inside an af-mcp-platform checkout it reads `docs/mcp-design.md`, and elsewhere
 it fetches
 `https://raw.githubusercontent.com/maniaclab/af-mcp-platform/main/docs/mcp-design.md`.
 When you add, rename or re-level an item, update the index in
-`skills/af-mcp-builder/SKILL.md` in the same change.
+`skills/af-mcp-builder/SKILL.md` in the same change. This is a review
+convention; no test enforces it.
