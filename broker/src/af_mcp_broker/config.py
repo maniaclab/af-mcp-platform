@@ -722,6 +722,11 @@ class Settings(BaseSettings):
         alias="BROKER_DEV_INSECURE_PRINCIPAL",
     )
 
+    # Set by the kubelet in every pod. Read only by the dev bypass's boot
+    # check, which refuses to start inside Kubernetes whatever the issuer
+    # says (a custom cluster domain defeats any hostname suffix list).
+    kubernetes_service_host: str | None = None
+
     # CredentialCache.record_failed_unlock()/check_unlock_rate_limit() count
     # actual failed unlock attempts (a wrong passphrase; a minting-backend
     # failure does not count) per uid -- not plain cache misses from get(), see cache.py --

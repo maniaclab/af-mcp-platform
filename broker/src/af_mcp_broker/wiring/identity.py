@@ -53,20 +53,36 @@ def build_dev_bypass_principal(settings: Settings) -> Principal | None:
     """Return the local-development bypass principal, or None when the bypass is off.
 
     When BROKER_DEV_INSECURE_PRINCIPAL is set it is parsed into a Principal at
-    startup, and the broker refuses to boot unless the configured issuer
-    clearly points at a local host -- this is the only line of defence against
+    startup, and the broker refuses to boot when it runs inside Kubernetes
+    (KUBERNETES_SERVICE_HOST is set) or the configured issuer does not
+    clearly point at a local host -- this is the only line of defence against
     the bypass being enabled in production by mistake, so it must be loud and
-    fail-closed.
+    fail-closed. The two checks are independent: the issuer check misses a
+    cluster with a custom cluster domain, and the Kubernetes check misses a
+    non-Kubernetes deployment.
     """
     if settings.dev_insecure_principal is None:
         return None
+    # Both refusals state the full rule, so an operator who trips one learns
+    # the other before fixing the first.
+    rule = (
+        "The bypass runs only outside Kubernetes (KUBERNETES_SERVICE_HOST "
+        "unset) with an OIDC_ISSUER on a local development host: "
+        "'localhost', '127.0.0.1', '::1', or a hostname ending in "
+        "'.localhost' / '.local' / '.test' but not in 'cluster.local'."
+    )
+    if settings.kubernetes_service_host is not None:
+        msg = (
+            "BROKER_DEV_INSECURE_PRINCIPAL is set but KUBERNETES_SERVICE_HOST "
+            "is set too, so the broker is running inside a Kubernetes pod. "
+            f"Refusing to start. {rule}"
+        )
+        raise RuntimeError(msg)
     if not issuer_is_local(settings.oidc_issuer):
         msg = (
             "BROKER_DEV_INSECURE_PRINCIPAL is set but OIDC_ISSUER "
             f"({settings.oidc_issuer!r}) does not look like a local "
-            "development host. Refusing to start. Local hosts are "
-            "'localhost', '127.0.0.1', '::1', or a hostname ending in "
-            "'.localhost' / '.local' / '.test'."
+            f"development host. Refusing to start. {rule}"
         )
         raise RuntimeError(msg)
     # build_dev_principal raises RuntimeError with a clear message on

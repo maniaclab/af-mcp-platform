@@ -46,6 +46,8 @@ _DEV_PRINCIPAL = json.dumps(
 
 def _settings(**overrides: Any) -> Settings:
     overrides.setdefault("oidc_issuer", "https://kc.invalid/realms/x")
+    # Pin "not in a pod" so the dev-bypass tests do not depend on where they run.
+    overrides.setdefault("kubernetes_service_host", None)
     return Settings(
         vault_addr="https://vault.invalid",
         vault_kv_root="mcp",
@@ -95,6 +97,34 @@ class TestBuildDevBypassPrincipal:
         )
 
         with pytest.raises(RuntimeError, match="Refusing to start"):
+            build_dev_bypass_principal(settings)
+
+    def test_refuses_to_start_inside_kubernetes(self) -> None:
+        settings = _settings(
+            oidc_issuer="http://localhost:8081/realms/dev",
+            kubernetes_service_host="10.96.0.1",
+            BROKER_DEV_INSECURE_PRINCIPAL=_DEV_PRINCIPAL,
+        )
+
+        with pytest.raises(RuntimeError, match="KUBERNETES_SERVICE_HOST"):
+            build_dev_bypass_principal(settings)
+
+    def test_names_both_reasons_when_refusing(self) -> None:
+        settings = _settings(BROKER_DEV_INSECURE_PRINCIPAL=_DEV_PRINCIPAL)
+
+        with pytest.raises(RuntimeError) as excinfo:
+            build_dev_bypass_principal(settings)
+
+        assert "KUBERNETES_SERVICE_HOST" in str(excinfo.value)
+        assert "cluster.local" in str(excinfo.value)
+
+    def test_refuses_an_in_cluster_issuer(self) -> None:
+        settings = _settings(
+            oidc_issuer="http://keycloak.auth.svc.cluster.local/realms/dev",
+            BROKER_DEV_INSECURE_PRINCIPAL=_DEV_PRINCIPAL,
+        )
+
+        with pytest.raises(RuntimeError, match="does not look like a local"):
             build_dev_bypass_principal(settings)
 
     def test_does_not_parse_the_payload_before_the_issuer_check(self) -> None:

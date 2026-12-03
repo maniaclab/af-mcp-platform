@@ -27,6 +27,7 @@ class TestIssuerIsLocal:
             "http://LOCALHOST/realms/af",
             "http://kc.localhost/realms/af",
             "http://kc.local/realms/af",
+            "http://mylaptop.local:8081/realms/af",
             "http://kc.test/realms/af",
         ],
     )
@@ -43,6 +44,11 @@ class TestIssuerIsLocal:
             "https://evillocalhost/realms/af",
             "https://corp.mytest/realms/af",
             "https://example.test.org/realms/af",
+            # Kubernetes service DNS ends in .local but is a cluster, not a laptop.
+            "http://keycloak.auth.svc.cluster.local/realms/af",
+            "http://keycloak.auth.svc.cluster.local:8080/realms/af",
+            "http://KEYCLOAK.AUTH.SVC.CLUSTER.LOCAL/realms/af",
+            "http://cluster.local/realms/af",
         ],
     )
     def test_remote_hosts(self, issuer: str) -> None:
