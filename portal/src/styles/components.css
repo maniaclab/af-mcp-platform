@@ -296,7 +296,7 @@
     top: var(--space-8);
     bottom: var(--space-8);
     width: 3px;
-    border-radius: var(--space-2);
+    border-radius: var(--radius-full);
     background: var(--color-af-accent);
   }
 

@@ -312,13 +312,19 @@ const ALIAS_RE = new RegExp(
   'g',
 );
 
-/** Raw-length tokens left in a value once `var(...)` references are removed. */
-function rawTokens(value: string): string[] {
+/**
+ * Tokens left in a value once its `var(...)` references to one scale are
+ * removed; a reference to any other custom property stays as a token.
+ */
+function rawTokens(value: string, scale: RegExp): string[] {
   return value
-    .replace(/var\([^)]*\)/g, ' ')
+    .replace(scale, ' ')
     .split(/[\s/,]+/)
     .filter(Boolean);
 }
+
+const TEXT_SCALE = /var\(--text-\d+\)/g;
+const RADIUS_SCALE = /var\(--radius-[\w-]+\)/g;
 
 const BOX_SHADOW_OK =
   /^(none|var\(--shadow-af-[12]\)|inset 0 0 0 [\d.]+px var\(--[\w-]+\)(\s*,\s*inset 0 0 0 [\d.]+px var\(--[\w-]+\))*)$/;
@@ -365,7 +371,8 @@ export function scanSource(path: string, source: string): Violation[] {
 
   // Declarations in style blocks.
   find(style, /(?<![\w-])font-size\s*:\s*([^;}]+)/g, RULES.fontSize, (m) =>
-    rawTokens(m[1]).every((t) => t === 'inherit' || t === '0') && !/!important/.test(m[1])
+    rawTokens(m[1], TEXT_SCALE).every((t) => t === 'inherit' || t === '0') &&
+    !/!important/.test(m[1])
       ? true
       : /^\s*(var\(--text-\d+\)|inherit|0)\s*(!important)?\s*$/.test(m[1]),
   );
@@ -385,7 +392,7 @@ export function scanSource(path: string, source: string): Violation[] {
     /(?<![\w-])border(?:-(?:top|bottom|start|end)-(?:left|right|start|end))?-?radius\s*:\s*([^;}]+)/g,
     RULES.radius,
     (m) => {
-      const tokens = rawTokens(m[1]);
+      const tokens = rawTokens(m[1], RADIUS_SCALE);
       // components.css draws status-mark shapes with 1px/2px corners.
       const allowed =
         path === COMPONENTS_CSS ? ['0', '50%', '1px', '2px', 'inherit'] : ['0', '50%', 'inherit'];
@@ -513,6 +520,9 @@ describe('design contract scanner', () => {
     ['a { backdrop-filter: blur(4px); }', 'backdrop-filter'],
     ['a { box-shadow: 0 0 8px red; }', 'box-shadow'],
     ['a { border-radius: 6px; }', 'border-radius'],
+    ['a { font-size: var(--space-2); }', 'font-size'],
+    ['a { border-radius: var(--space-2); }', 'border-radius'],
+    ['a { border-radius: var(--radius-8) var(--space-2); }', 'border-radius'],
   ])('flags %s', (body, rule) => {
     expect(css(body)).toContain(rule);
   });
@@ -524,6 +534,9 @@ describe('design contract scanner', () => {
     'a { font-size: var(--text-14); font-family: var(--font-mono); letter-spacing: 0; }',
     'a { box-shadow: var(--shadow-af-1); border-radius: var(--radius-8) var(--radius-8) 0 0; }',
     'a { box-shadow: inset 0 0 0 1.5px var(--color-af-text-secondary); border-radius: 50%; }',
+    'a { font-size: inherit; border-radius: var(--radius-8); }',
+    'a { font-size: 0; border-radius: 0; }',
+    'a { border-radius: inherit; }',
     '/* the old --color-af-teal and #fff and uppercase glyph × */ a { color: inherit; }',
   ])('accepts %s', (body) => {
     expect(css(body)).toEqual([]);
