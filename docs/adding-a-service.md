@@ -24,7 +24,9 @@ Operators follow the steps in order. MCP server developers will find what
 their server receives and how its tools are named in the
 [field reference](#servicesyaml-field-reference) (in particular
 [`auth_type`](#auth_type-which-credential-reaches-the-backend)) and in
-[Tool names and namespacing](#tool-names-and-namespacing).
+[Tool names and namespacing](#tool-names-and-namespacing). To check a backend
+against a broker on your own machine first, see
+[Try a backend against a local broker](#try-a-backend-against-a-local-broker).
 
 ## 🔧 Step 1 — Add the service to the aggregator service list
 
@@ -198,6 +200,98 @@ E2E_BROKER_URL=https://mcp.example.org E2E_TOOL=my-new-service_whoami \
 The test prints the tools the token's user can see, grouped by service, and
 calls the `E2E_TOOL` tool. The other variables, such as `E2E_TIMEOUT`, are in
 [Testing: The e2e tier](testing.md#the-e2e-tier).
+
+## 🔧 Try a backend against a local broker
+
+For MCP server developers and operators: before you register a backend in a
+deployment, check on your own machine that the broker lists its tools and
+that a call reaches it. This needs a checkout of this repository,
+[pixi](https://pixi.sh), and a backend that needs no per-user credential; the
+local broker runs with the development auth bypass, described in
+[Local development: Why local runs need the auth bypass](local-development.md#why-local-runs-need-the-auth-bypass).
+
+1. Start the backend so that it serves streamable HTTP MCP on your machine,
+   for example at `http://localhost:9000/mcp`. The entry below uses
+   `auth_type: none`, so the broker sends no `Authorization` header; run a
+   backend that checks bearer tokens with that check turned off.
+2. Write a registry file of your own, for example `my-services.yaml`, with an
+   entry for the backend:
+
+   ```yaml
+   services:
+     - name: my-new-service
+       url: http://localhost:9000/mcp
+       required_permission: read_data
+       auth_type: none
+       display_name: My New Service
+   ```
+
+   The broker registers only the services in this file. The development
+   policy grants `read_data` to `atlas`, the development principal's group.
+   To try a permission of your own, also point `POLICY_FILE` at a policy that
+   declares it under `custom_permissions` and grants it to `atlas`.
+3. Point `SERVICES_FILE` at the file and start the broker:
+
+   ```bash
+   export SERVICES_FILE=/path/to/my-services.yaml
+   pixi run -e bypass broker
+   ```
+
+   How the environment picks up your files is in
+   [Local development: Local environments and the files they load](local-development.md#local-environments-and-the-files-they-load).
+   If the broker refuses to start, the message names the service and the
+   cause; see [Boot-time checks](#boot-time-checks). The broker reads both
+   files only at startup, so restart it after you change either.
+4. From a second terminal, list the service's tools. Under the bypass, no
+   token is needed:
+
+   ```bash
+   curl -fsS http://localhost:8080/v1/catalog/my-new-service/tools
+   ```
+
+   `"status": "ok"` means the broker listed the backend, and `tools` holds the
+   names callers will see. `unavailable` with an empty list means the broker
+   got no listing, also when the backend answered too slowly: check that the
+   backend runs and that `url` is its MCP endpoint. `permission_required`
+   means no group of the development principal grants the service's
+   permission. Use this request, not the service's entry in
+   `/v1/catalog`, which shows `available` until a listing has failed.
+5. Call one tool end to end. The bypass ignores the token, so any placeholder
+   works; `E2E_TOOL` names a read-only tool of the backend that takes no
+   arguments:
+
+   ```bash
+   E2E_BROKER_URL=http://localhost:8080 MCP_BEARER_TOKEN=placeholder \
+     E2E_TOOL=my-new-service_whoami pixi run test-e2e
+   ```
+
+   The check passes when all three tests pass: the output lists `af_whoami`
+   and the backend's tools, and the `E2E_TOOL` call returns structured content
+   without an error. A tool that returns only text content, with no output
+   schema, fails the last test, although the broker forwards its call. The
+   other variables are in [Testing: The e2e tier](testing.md#the-e2e-tier).
+   To see the service's card in the portal instead, start the portal as
+   [Local development: Run the broker and the portal](local-development.md#run-the-broker-and-the-portal)
+   describes.
+
+A backend that needs a per-user credential needs more than this:
+
+- `auth_type: bearer` with no identity provider for the service: the broker
+  requests the tool list without a credential, so a backend that answers a
+  missing bearer with 401, as
+  [X2](mcp-design.md#x2-reject-a-bad-bearer-with-http-401-at-the-transport)
+  requires, shows no tools. A call is refused with "No credential provider
+  registered for target ...". A `broker-issued` provider can supply the token
+  locally, with a temporary signing key; see
+  [Local development: Testing broker-issued identity tokens locally](local-development.md#testing-broker-issued-identity-tokens-locally).
+- `auth_type: x509`: see
+  [Local development: Run an x509 service locally](local-development.md#run-an-x509-service-locally).
+- `auth_type: krb5` or `servicex`: the broker needs its signing key and Vault
+  at startup; see [Boot-time checks](#boot-time-checks).
+
+When the backend answers, register it in the deployment from
+[Step 1](#step-1-add-the-service-to-the-aggregator-service-list), with the URL
+at which the broker reaches it in the cluster.
 
 ## 📋 `services.yaml` field reference
 
