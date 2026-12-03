@@ -3,8 +3,8 @@
 This page is for contributors who run the broker and the portal on their own
 computer, for example to work on a portal page with real broker answers. It
 covers the two-terminal workflow, the ways past authentication, the test and
-lint commands, and the design preview. The test tiers are defined in
-[Testing](testing.md).
+lint commands, the commit-message convention, and the design preview. The test
+tiers are defined in [Testing](testing.md).
 
 ## 🔧 Run the broker and the portal
 
@@ -360,6 +360,84 @@ Portal (Astro, Vue, Tailwind):
 | `pixi run -e portal format-check`    | `prettier --check`                                       |
 | `pixi run -e portal portal-check`    | All four above; the CI portal job runs it, then `build`  |
 | `pixi run -e portal format`          | `prettier --write`: fixes what `format-check` reports    |
+
+## 📋 Commit messages
+
+For contributors: every commit subject and every pull request title follows
+[Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
+Operators read these subjects when they upgrade (see
+[Upgrades](deployment-runbook.md#upgrades)). No hook or CI check enforces the
+format.
+
+```text
+<type>(<scope>): <description>
+<type>(<scope>)!: <description>
+```
+
+| Part          | Rule                                                                                                                                                                          |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`        | One of the types in the next table                                                                                                                                            |
+| `(<scope>)`   | Optional. The part of the repository the change touches, for example `broker`, `portal`, `chart`, `mcp`, `credentials`, `logging`, `api`, `identity`, or `deps`; two parts as `(broker,portal)` |
+| `!`           | Marks a breaking change (see [Breaking changes](#breaking-changes))                                                                                                           |
+| `description` | A short summary of the change                                                                                                                                                 |
+
+| Type       | Use for                                                                         |
+| ---------- | ------------------------------------------------------------------------------- |
+| `feat`     | New behavior                                                                    |
+| `fix`      | A bug fix                                                                       |
+| `docs`     | Documentation only                                                              |
+| `refactor` | A code change that adds no behavior and fixes no bug                            |
+| `test`     | Tests only                                                                      |
+| `perf`     | A performance improvement                                                       |
+| `ci`       | The workflows in `.github/workflows/`                                           |
+| `build`    | Build and packaging                                                             |
+| `chore`    | Maintenance that fits no other type, such as dependency updates (`chore(deps)`) |
+
+Release commits are written by `tbump` (`chore: bump version <old> → <new>`).
+
+### Pull request titles
+
+Pull requests are squash-merged. The commit on `main` takes the pull request
+title as its subject (for a pull request with one commit, that commit's
+subject), and GitHub appends the number, for example
+`docs: rewrite the local development guide (#578)`. Write the title in the
+same format, with `!` when the change is breaking.
+
+### Breaking changes
+
+A change is breaking when a deployment must act on it to upgrade. Changes
+marked breaking in this repository include:
+
+- a chart value removed, renamed, or newly required, or a values file that no
+  longer renders;
+- configuration that the broker accepted before and now refuses at boot;
+- an environment variable renamed or removed;
+- a `/v1` request or response field removed or changed;
+- a renamed log event, log field, or audit field;
+- a renamed column in the usage store;
+- a removed feature or mode.
+
+Mark a breaking change in two places: `!` before the colon in the subject, and
+a `BREAKING CHANGE:` footer, a paragraph at the end of the message that says
+what a deployment must change:
+
+```text
+chore(chart)!: drop the removed tracing keys
+
+<body>
+
+BREAKING CHANGE: values files that still set broker.tracing.endpoint fail
+the schema with an additional-properties error. Use broker.otlp.endpoint.
+```
+
+GitHub fills in the squash commit's message from the pull request's commit
+messages, so a footer written in a commit reaches `main`, unless the message is
+edited at merge time and the footer is removed.
+
+A change that renames a log event, log field, or audit field also adds the old
+→ new pair to
+[Renamed log and audit fields](deployment-runbook.md#renamed-log-and-audit-fields)
+in the same pull request (`CLAUDE.md`, "Logging conventions").
 
 ## 🔧 Preview every page with example data
 
