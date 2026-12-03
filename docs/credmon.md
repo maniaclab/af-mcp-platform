@@ -1,48 +1,130 @@
 # HTCondor credmon integration
 
-How a job submitted through condor-mcp gets the user's grid credentials on
-the worker node -- an x509/VOMS proxy, a CERN Kerberos ticket, a ServiceX
-token -- without the LLM agent ever seeing one. The broker stays the only
-place credentials are minted; HTCondor's own credential pipeline (credd →
-credmon → shadow → starter) carries them to the job.
+For the platform operator who wants HTCondor batch jobs to receive users'
+linked credentials (an x509 proxy with Virtual Organization Membership
+Service (VOMS) attributes, a CERN Kerberos ticket, or a ServiceX token) on
+the worker node. The large language model (LLM) agent that submits a job is
+never handed a credential: the broker delivers only credentials it already
+holds, and HTCondor's own credential pipeline carries them to the job. A job
+script that prints a credential still exposes it, because job output returns
+to the agent unredacted; [Use the credentials in a job](#use-the-credentials-in-a-job)
+says how to avoid that.
 
-Code references: `credmon/` (storer, sync loop, htcondor-api client, Vault
-lease), `app.py` (the `af-credmon/<kind>` redeem audiences), `api/admin.py`
-(`/v1/admin/credmon`), and the chart's `broker.credmon` values.
+Setting it up takes work on two sides, the broker and the HTCondor access
+point (AP); [Set up credmon](#set-up-credmon) lists the steps in order and
+marks the ones for the AP's HTCondor administrator.
+[How it works](#how-it-works) explains the chain. Then come reference
+sections for the operator and the AP credmon, a how-to for people who write
+job scripts ([Use the credentials in a job](#use-the-credentials-in-a-job)),
+a reference on what agents are told ([What agents see](#what-agents-see)),
+and [Known limitations](#known-limitations).
 
-## The chain
+Code: `broker/src/af_mcp_broker/credmon/` (the storer, the sync loop, the
+htcondor-api client, the Vault lease), `wiring/services.py` (the
+`af-credmon/<kind>` redeem audiences), `wiring/lifecycle.py` (starting the
+sync), `wiring/aggregator.py` (the agent guidance), `api/credentials.py` (the
+redeem routes) and `api/admin.py` (`/v1/admin/credmon`).
 
-```
-broker (every replica polls; the lease holder runs a cycle every interval)
-  for each user with a linked identity of kind K and a POSIX unixname:
-    mint top token  = AF Broker Identity Token, aud=af-credmon/K, TTL 24h
-    POST htcondor-api /api/v1/creds/service/af_K  {user, refresh: true}
-      → credd writes  <creddir>/<user>/af_K.top
+## 🔧 Set up credmon
 
-AP credmon (one daemon, scans <creddir>/*/af_*.top)
-    POST broker /v1/credentials/K/redeem   (Bearer: the top token)
-      → writes <creddir>/<user>/af_K.use   (ccache bytes / proxy PEM / token)
+Before you start, the broker needs a signing key
+(`broker.identityToken.existingSigningKeySecret`), Vault, the Keycloak
+principal directory, and at least one `x509`, `krb5-token` or
+`servicex-token` identity provider.
 
-job:  use_oauth_services = af_krb5, af_x509
-    shadow ships af_K.use → starter writes $_CONDOR_CREDS/af_K.use (0600,
-    the job's user), re-sent every SEC_CREDENTIAL_REFRESH (default 300s)
-```
+### 1. Mint the storer's htcondor-api token
 
-The broker keeps **no copy** of the top token: it is a signed, self-verifying
-JWT, and credd holds the only copy. The kind is in the `aud`, so an
-`af-credmon/krb5` token is rejected by every other kind's redeem endpoint.
-No condor service entry is involved -- each identity simply gains one more
-consumer, resolved to that kind's first configured identity target (the same
-default the user-facing `/v1` surfaces use).
+The broker stores top tokens through htcondor-api with one HTCondor token of
+its own, read from `CREDMON_HTCONDOR_API_TOKEN_FILE` (the
+`existingHtcondorApiTokenSecret` Secret, key `token`). htcondor-api passes it
+to credd, so credd authenticates the broker as that token's identity. The
+HTCondor and htcondor-api behaviour described in steps 1 and 2 is upstream
+behaviour, not this repository's; check it against the versions you run.
 
-Revocation is by expiry plus the redeem endpoint's own live checks: a user
-who unlinks stops getting new top tokens, and their existing one stops
-redeeming as soon as the identity is gone. There is no per-token early
-revocation.
+1. On a host with the pool signing key, mint the token:
 
-## Broker configuration
+   ```bash
+   condor_token_create -identity af-mcp-storer@<UID_DOMAIN> -authz WRITE -lifetime 31536000
+   ```
 
-Off by default. In the chart:
+   - Use a dedicated identity with no Unix account. credd writes into the
+     target user's directory, never the storer's. Choose a name that no real
+     account will have.
+   - `-authz WRITE` is all that credd's `STORE_CRED` command needs (WRITE
+     implies READ).
+   - `-lifetime` is required. A token without it has no `exp` claim, and
+     htcondor-api rejects it: every store fails with `401 ... JWT missing
+     exp claim`.
+
+2. Put the token in the Secret named by
+   `broker.credmon.existingHtcondorApiTokenSecret`, under the key `token`.
+   The chart does not create this Secret.
+
+3. Have the AP administrator add the identity to `CRED_SUPER_USERS`
+   ([step 2](#2-prepare-the-access-point-htcondor-administrator)).
+
+To rotate the token, replace the Secret. The broker reads the token file on
+every store, and the kubelet updates a mounted Secret in place, so no
+restart is needed. When the token expires, every cycle fails and the
+stale-sync alert fires; that is the signal to rotate.
+
+### 2. Prepare the access point (HTCondor administrator)
+
+1. Run credd and give the storer the right to store for other users:
+
+   ```text
+   DAEMON_LIST = $(DAEMON_LIST) CREDD
+   SEC_CREDENTIAL_DIRECTORY_OAUTH = /var/lib/condor/oauth_credentials
+   CRED_SUPER_USERS = af-mcp-storer   # bare user part of the storer token's identity
+   ```
+
+   List the storer as the bare user part, `af-mcp-storer`, not
+   `af-mcp-storer@<domain>`: credd compares only the part before the `@`.
+   Keep `SEC_DEBUG_PRINT_KEYS` off: it writes credentials into the ShadowLog.
+
+2. Install the AP credmon daemon. The reference implementation is
+   [af-credmon](https://github.com/maniaclab/af-credmon); a facility can run
+   its own daemon that follows [The AP credmon contract](#the-ap-credmon-contract).
+
+3. Apply the configuration with `condor_reconfig`, which starts newly listed
+   daemons, rather than restarting the master.
+
+4. On submit hosts without a local credd (for example login nodes that
+   submit to the AP's schedd through `SCHEDD_HOST`), set:
+
+   ```text
+   CREDD_HOST = <AP hostname>      # for example ap.example.org
+   ```
+
+   `condor_submit` checks `use_oauth_services` credentials against credd
+   before it submits. In HTCondor 25.0 that check uses the default credd
+   lookup (`CREDD_HOST`, otherwise the local host), not the credd that the
+   schedd advertises, so without this setting a login-node submit fails with
+   `CRED: locate(credd) failed!`. Submits made on the AP itself, and jobs
+   submitted through condor-mcp, do not need it.
+
+5. If the AP already runs another credmon, check that the two do not claim
+   the same files. Configuration decides which credmon writes a `.use` file:
+
+   - The Local, Client and Pelican credmons claim only names listed in their
+     `*_PROVIDER_NAMES`, and the OAuth2 credmon refreshes only `.use` files
+     that have a `.meta` file, so none of them touch `af_*`.
+   - The Vault credmon's default `*` wildcard claims every unclaimed `.top`
+     file. A site that runs it must set an explicit
+     `VAULT_CREDMON_PROVIDER_NAMES`.
+   - credd keeps one `pid` file and one `CREDMON_COMPLETE` file per
+     credential directory. When another credmon already owns them, run the
+     AP credmon in its poll-only mode.
+
+`condor_submit` checks credentials at submit time (`CREDD_CHECK_CREDS`): an
+`af_*` service passes only when its `.use` file already exists. The storer
+runs ahead of submission, so a linked user's files are normally in place. A
+user who links an identity just before submitting may need to wait for the
+next cycle, or an admin can run one now (see [Operating it](#operating-it)).
+
+### 3. Enable credmon in the broker
+
+The integration is off by default. Enable it in the chart:
 
 ```yaml
 broker:
@@ -50,151 +132,272 @@ broker:
     existingSigningKeySecret: broker-signing-key    # top tokens are broker JWTs
   credmon:
     enabled: true
+    # example: htcondor-api served by an in-cluster condor-mcp
     htcondorApiUrl: http://condor-mcp.mcp.svc.cluster.local:8080
     userDomain: example.org    # the pool's UID_DOMAIN
     existingHtcondorApiTokenSecret: credmon-htcondor-api-token   # key: token
-    kinds: [krb5, x509]          # empty = all three; unconfigured kinds skipped
+    kinds: [krb5, x509]          # empty = all three
     # topTokenTtlSeconds: 86400  # must exceed syncIntervalSeconds
     # syncIntervalSeconds: 14400
     prometheusRule:
       enabled: true
+networkPolicy:
+  egress:
+    endpoints:
+      # the pods behind an in-cluster htcondorApiUrl; required while
+      # networkPolicy.enabled is true (the default), or the render fails
+      condor-mcp.mcp.svc.cluster.local:
+        podSelector:
+          app.kubernetes.io/name: condor-mcp
 ```
 
-The equivalent env vars are `CREDMON_ENABLED`, `CREDMON_HTCONDOR_API_URL`,
-`CREDMON_HTCONDOR_API_TOKEN_FILE`, `CREDMON_USER_DOMAIN`,
-`CREDMON_SERVICE_PREFIX` (default `af_`),
-`CREDMON_KINDS`, `CREDMON_TOP_TOKEN_TTL_SECONDS`,
-`CREDMON_SYNC_INTERVAL_SECONDS`.
+- `userDomain` is the pool's `UID_DOMAIN`. The broker sends each user to
+  credd as `<unixname>@<domain>`, and credd refuses a bare unixname
+  (`user "x" not in user@domain format`).
+- An htcondor-api outside the cluster at a public address needs nothing
+  more. One at a private address (RFC 1918) is excluded from the chart's
+  public-internet egress rule; allow it with
+  `networkPolicy.egress.extraEgress`. The
+  [Deployment Runbook](deployment-runbook.md#network-policy-values) covers
+  both.
+- Every `broker.credmon` key, with its default, is in the
+  [Values Reference](values-reference.md); the environment variables and the
+  checks the broker runs at startup are in
+  [Broker settings and boot checks](#broker-settings-and-boot-checks).
+- The Vault paths and policy grants the sync needs are in
+  [Deployment Runbook: Narrower policies per store](deployment-runbook.md#narrower-policies-per-store).
 
-The broker refuses to boot when credmon is enabled without a signing key,
-without Vault (users are enumerated from the Vault-backed identity stores,
-and replicas coordinate through a Vault lease), without the Keycloak
-principal directory (credd keys credentials by POSIX unixname), or with an
-unreadable htcondor-api token file.
+### 4. Check the first cycle
 
-### The storer's htcondor-api token
+On a release where no cycle has run before, the first cycle runs about one
+minute after the broker starts. To run one at once, use "Run sync now" in
+the "HTCondor credmon sync" section of the portal's Admin page, or call
+`POST /v1/admin/credmon/sync` as an admin. Then read the result in the same
+section or from `GET /v1/admin/credmon`:
 
-The broker stores top tokens through htcondor-api with one HTCondor token of
-its own (`CREDMON_HTCONDOR_API_TOKEN_FILE`, from the
-`existingHtcondorApiTokenSecret` Secret, key `token`). htcondor-api forwards
-it to credd, so credd authenticates the broker as that token's identity. Mint
-it on a host with the pool signing key:
+- `stored` counts per kind show users whose top token reached credd.
+- `not_linked` and `skipped_no_posix` count users skipped because the
+  identity is not linked or the user has no POSIX unixname.
+- `failed` counts and `errors` show stores that credd or htcondor-api
+  refused; [Operating it](#operating-it) lists the common errors and their
+  fixes.
 
-```bash
-condor_token_create -identity af-mcp-storer@<UID_DOMAIN> -authz WRITE -lifetime 31536000
+On the AP, the user's credential directory then holds `af_<kind>.top` and,
+after the AP credmon's next scan, `af_<kind>.use`.
+
+## 📖 How it works
+
+The integration has two halves. Inside the broker, a storer places one
+long-lived token per user and credential kind in the facility's credd. On the
+access point, a credmon daemon exchanges that token at the broker for the
+credential itself, and HTCondor ships the credential to the job.
+
+```text
+broker (every replica polls; the lease holder runs a cycle every interval)
+  for each user with a linked identity of kind K and a POSIX unixname:
+    mint top token  = AF Broker Identity Token, aud=af-credmon/K
+    POST htcondor-api /api/v1/creds/service/af_K  {user, refresh: true}
+      → credd writes  <creddir>/<user>/af_K.top
+
+AP credmon (one daemon, scans <creddir>/*/af_*.top)
+    POST broker /v1/credentials/K/redeem   (Bearer: the top token)
+      → writes <creddir>/<user>/af_K.use   (ccache / proxy PEM / token JSON)
+
+job:  use_oauth_services = af_krb5, af_x509
+    the shadow sends af_K.use to the starter, which writes it to
+    $_CONDOR_CREDS/af_K.use on the worker node, and sends it again
+    every SEC_CREDENTIAL_REFRESH (HTCondor default 300 s)
 ```
 
-- **A dedicated identity, no unix account.** credd writes into the *target*
-  user's directory, never the storer's. Pick a name no real account will ever
-  have: credd matches `CRED_SUPER_USERS` against the user part only and
-  ignores the domain (`store_cred.cpp`), so list it bare --
-  `CRED_SUPER_USERS = af-mcp-storer`, not `af-mcp-storer@<domain>`.
-- **`-authz WRITE`** is all credd's `STORE_CRED` command needs (WRITE implies
-  READ).
-- **`-lifetime` is required.** A token minted without it has no `exp` claim,
-  and htcondor-api rejects it: every store fails with `401 ... JWT missing
-  exp claim`.
-- **Rotation needs no restart.** The broker re-reads the token file on every
-  store, and the kubelet rewrites a mounted Secret in place, so re-sealing
-  the Secret is enough. When the token expires, every cycle fails and the
-  stale-sync alert fires -- that is the signal to rotate.
-- **Users are sent as `<unixname>@<domain>`.** credd refuses a bare
-  unixname (`store_cred_handler: user "x" not in user@domain format`, credd
-  code 8), so `broker.credmon.userDomain` (`CREDMON_USER_DOMAIN`) must be the
-  pool's `UID_DOMAIN`.
+K is one of `x509`, `krb5` and `servicex`; `af_` is the default service
+prefix. The last stage is upstream HTCondor behaviour: while the job runs,
+HTCondor re-sends the `.use` file to the worker node at the interval
+`SEC_CREDENTIAL_REFRESH` sets, so a job outlives the credential it started
+with as long as the AP credmon keeps the file fresh.
 
-The Vault paths and policy grants the credmon sync needs are in
-[Deployment Runbook: Narrower policies per store](deployment-runbook.md#narrower-policies-per-store).
+The top token is an AF Broker Identity Token signed with the broker's
+signing key, not a Keycloak token. The broker keeps **no copy** of it: the
+token verifies itself, and credd holds the only copy. The kind is in the
+`aud` claim, so an `af-credmon/krb5` token is rejected by every other kind's
+redeem route. The redeem route maps each kind's audience to that kind's
+first configured identity target, the same default the user-facing `/v1`
+routes use. No HTCondor entry in `services.yaml` is involved: each identity
+gains one more consumer.
 
-## Access point prerequisites
+The top token is a bearer credential: whoever holds it can redeem it until
+it expires. On the AP it lives only in credd's credential directory
+(`SEC_CREDENTIAL_DIRECTORY_OAUTH`, [step 2](#2-prepare-the-access-point-htcondor-administrator)),
+which HTCondor makes readable only by root, and it never travels to a
+worker node.
 
-On the AP (the schedd host), the site needs:
+The kinds are a closed set, fixed by the three redeem routes. A custom
+service that needs one of these credentials uses an existing identity
+provider type (`x509`, `krb5-token` or `servicex-token`) and so inherits
+that kind's file format and usage; adding a kind is a code change in the
+broker and in the AP credmon.
 
-```
-DAEMON_LIST = $(DAEMON_LIST) CREDD
-SEC_CREDENTIAL_DIRECTORY_OAUTH = /var/lib/condor/oauth_credentials
-CRED_SUPER_USERS = af-mcp-storer   # bare user part of the storer token's identity
-```
+What the redeem route returns is the credential the broker already holds
+for the user: the VOMS proxy stored in Vault (minted by voms-token-service),
+the Kerberos ticket, or the ServiceX token. The credmon path adds a way to
+deliver it, not a new way to obtain it.
 
-plus the AP credmon daemon (its contract is in
-[MCP Design Guide](mcp-design.md#the-ap-credmon)). For example, the access point may be
-`ap.example.org`, which also runs the pool's collector -- apply config changes with
-`condor_reconfig` (it starts newly listed daemons) rather than restarting the
-master.
+Revocation works through expiry and through the redeem route's own checks.
+A user who unlinks an identity gets no new top token, and the existing one
+stops redeeming as soon as the identity is gone: the redeem route answers
+404. There is no early revocation of a single top token.
 
-**Submit hosts without a local credd** (e.g. login nodes that submit to the
-AP's schedd through `SCHEDD_HOST`) also need:
+## 📋 Broker settings and boot checks
 
-```
-CREDD_HOST = <AP hostname>      # e.g. ap.example.org
-```
+For the operator. The chart sets these environment variables; a deployment
+without the chart sets them directly:
 
-`condor_submit` checks `use_oauth_services` credentials against credd before
-it submits. In HTCondor 25.0 that check always uses the default credd lookup
-(`CREDD_HOST`, otherwise the local host) rather than the credd the schedd
-advertises, so without it a login-node submit fails with
-`CRED: locate(credd) failed!` even though the AP's schedd advertises its
-credd. Submits made on the AP itself, and jobs submitted through condor-mcp,
-don't need it.
+| Environment variable | Default | Chart key |
+| --- | --- | --- |
+| `CREDMON_ENABLED` | `false` | `enabled` |
+| `CREDMON_HTCONDOR_API_URL` | none | `htcondorApiUrl` |
+| `CREDMON_HTCONDOR_API_TOKEN_FILE` | none | the Secret in `existingHtcondorApiTokenSecret`, mounted at `/etc/af-mcp/credmon/token` |
+| `CREDMON_USER_DOMAIN` | none | `userDomain` |
+| `CREDMON_SERVICE_PREFIX` | `af_` | `servicePrefix` |
+| `CREDMON_KINDS` | `x509`, `krb5`, `servicex` | `kinds` |
+| `CREDMON_TOP_TOKEN_TTL_SECONDS` | `86400` | `topTokenTtlSeconds` |
+| `CREDMON_SYNC_INTERVAL_SECONDS` | `14400` | `syncIntervalSeconds` |
+| `CREDMON_AUDIENCE_PREFIX` | `af-credmon/` | none: a chart install uses the default |
 
-**Coexisting with an existing `condor_credmon_oauth`.** Which credmon writes a
-`.use` file is decided by configuration, not timing. The Local, Client and
-Pelican credmons only claim names listed in their `*_PROVIDER_NAMES`, and
-the OAuth2 credmon only refreshes `.use` files that have a `.meta` file, so
-none of them touch `af_*`. The Vault credmon's default `*` wildcard does
-claim unclaimed `.top` files: a site running it must set an explicit
-`VAULT_CREDMON_PROVIDER_NAMES`. credd keeps a single `pid` file and
-`CREDMON_COMPLETE` per credential directory, so when another credmon
-already owns them the AP credmon must run in its poll-only mode.
+A requested kind with no identity provider configured is skipped, with a
+`credmon.kind_not_configured` warning at startup.
 
-`condor_submit` checks credentials at submit time (`CREDD_CHECK_CREDS`): an
-`af_*` service passes only if its `.use` file already exists. The storer
-runs ahead of submission, so a linked user's files are normally in place; a
-user who links an identity just before submitting may need to wait for the
-next cycle, or an admin can run one now (below).
+The broker refuses to start when credmon is enabled and:
 
-## Jobs
+- the htcondor-api URL, the token file or the user domain is not set (log
+  event `config.credmon_invalid`);
+- Vault is not configured: users are listed from the Vault-backed identity
+  stores, and replicas coordinate through a Vault lease;
+- there is no signing key: `CREDMON_ENABLED requires
+  BROKER_SIGNING_KEY_FILE: credmon top tokens are AF Broker Identity
+  Tokens.`;
+- there is no Keycloak principal directory: credd stores credentials per
+  POSIX unixname, which the broker resolves from it;
+- the token file cannot be read: `CREDMON_HTCONDOR_API_TOKEN_FILE could not
+  be read: <path>`.
 
-```
-universe           = vanilla
-executable         = run.sh
-use_oauth_services = af_krb5, af_x509
-queue
-```
+It also refuses to start, whether or not credmon is enabled, when the top
+token TTL does not exceed the sync interval. The chart render fails earlier
+when `htcondorApiUrl`, `userDomain` or `existingHtcondorApiTokenSecret` is
+empty.
 
-```bash
-#!/bin/bash
-# Reference credentials by path only -- never print them.
-export KRB5CCNAME="FILE:${_CONDOR_CREDS}/af_krb5.use"
-export X509_USER_PROXY="${_CONDOR_CREDS}/af_x509.use"
-klist -s && voms-proxy-info -exists
-exec python analysis.py
-```
+## 📋 The AP credmon contract
+
+For whoever runs or writes the AP credmon. The daemon runs on the access
+point and is not part of this repository;
+[af-credmon](https://github.com/maniaclab/af-credmon) is the reference
+implementation. Below, `<prefix>` is the credd service prefix
+(`CREDMON_SERVICE_PREFIX`, default `af_`) and `<broker>` is the broker's
+public origin, which the AP must be able to reach. The contract:
+
+- The `.top` file is JSON whose `access_token` is a top token: an AF Broker
+  Identity Token with `aud` `af-credmon/<kind>`. The audience prefix is the
+  environment variable `CREDMON_AUDIENCE_PREFIX` (default `af-credmon/`);
+  the chart has no key for it.
+- Scan `<creddir>/*/<prefix>*.top`; the kind is the file name without
+  `<prefix>` and `.top`.
+- Call `POST <broker>/v1/credentials/<kind>/redeem` with the top token as
+  the Bearer token. The route accepts it only when `broker.credmon.enabled`
+  is true, and maps it to the first configured target of that kind.
+- Write the response to `<creddir>/<user>/<prefix><kind>.use` in the format
+  the job expects:
+
+  | Kind | Response field | `.use` file |
+  | --- | --- | --- |
+  | `x509` | `pem` | the PEM as is (a VOMS proxy) |
+  | `krb5` | `ccache_b64` | base64-decoded: a Kerberos credentials cache |
+  | `servicex` | `access_token` | the JSON object `{"access_token": "<token>"}` |
+
+  Write atomically (a temporary file in the same directory, mode 0400,
+  owned by root, then a rename), and refresh it before the response's
+  `expires_at`.
+- On a 404 (the identity is no longer linked, or must be linked again),
+  remove the stale `.use`.
+- A 401 (`Invalid or expired broker identity token`) means the top token
+  has expired or is not the broker's; a 403
+  (`Audience '<aud>' is not a configured <kind> target`) means credmon is
+  disabled or no target of that kind is configured.
+- Primary mode: write `<creddir>/pid`, rescan on SIGHUP, and touch
+  `CREDMON_COMPLETE` after each scan. Poll-only mode: write no `pid` file
+  and do not touch `CREDMON_COMPLETE`.
+
+The full response fields and every status (401, 403, 404, 422, 502, 503)
+are in
+[MCP Design Guide: Redeeming credentials](mcp-design.md#redeeming-credentials);
+the same redeem contract is implemented by `af_credentials.ProxyClient`. The
+redeem routes are outside the maintenance gate, so the AP credmon keeps
+working while the gateway is in maintenance mode.
+
+## 🔧 Use the credentials in a job
+
+For people who write job scripts, and for operators who check them. The
+service names below use the default prefix `af_`; which kinds exist depends
+on the site. `af_list_identities` shows, for each identity, the `service` to
+request and the `env` to set ([What agents see](#what-agents-see)).
+
+1. Link the identity first, on the portal's Identities page or with
+   `af_link_identity`. Linking does not start a sync: the user's credential
+   reaches the AP at the next cycle, up to one sync interval later (4 hours
+   by default). To have it sooner, ask your facility's admins to use "Run
+   sync now". Until then, `condor_submit` refuses a job that requests it,
+   because credd checks at submit time that the `.use` file exists.
+
+2. List the services in the submit file:
+
+   ```text
+   universe           = vanilla
+   executable         = run.sh
+   use_oauth_services = af_krb5, af_x509
+   queue
+   ```
+
+3. Point the tools at the files through environment variables, and stop
+   early when a credential is missing:
+
+   ```bash
+   #!/bin/bash
+   # Reference credentials by path only -- never print them.
+   export KRB5CCNAME="FILE:${_CONDOR_CREDS}/af_krb5.use"
+   export X509_USER_PROXY="${_CONDOR_CREDS}/af_x509.use"
+   klist -s && voms-proxy-info -exists || { echo "credential missing" >&2; exit 1; }
+   exec python analysis.py
+   ```
+
+   The `af_servicex.use` file holds a JSON object
+   `{"access_token": "..."}`; tools read the file directly.
+
+A login-node submit that fails with `CRED: locate(credd) failed!` needs a
+facility fix (`CREDD_HOST`, see
+[step 2 of the setup](#2-prepare-the-access-point-htcondor-administrator)),
+not a change to the job.
 
 **Keep credentials out of job output.** HTCondor does not redact job stdout
 or stderr, and condor-mcp's output and exec tools return them to the agent
-verbatim. Scripts must reference `$_CONDOR_CREDS` files only through
-environment variables like the above -- never `cat`, `base64` or `echo`
+unchanged. Scripts must use the `$_CONDOR_CREDS` files only through
+environment variables like the ones above; never `cat`, `base64` or `echo`
 them. Only the short-lived `.use` credentials reach worker nodes; the top
-token never leaves the AP credential directory. Keep
-`SEC_DEBUG_PRINT_KEYS` off on the AP: it writes credentials into the
-ShadowLog.
+token never leaves the AP credential directory.
 
-### What agents see
+## 📋 What agents see
 
-Agents connected through `/mcp` learn about job credentials from two places,
-both generated -- nothing to configure per site:
+Agents connected through `/mcp` learn about job credentials from two
+generated places. Neither needs its own configuration: both follow the
+site's `CREDMON_SERVICE_PREFIX` (default `af_`, written `<prefix>` below)
+and the credmon kinds wired at the site.
 
 - **Session instructions.** When credmon is enabled, the MCP `initialize`
-  instructions gain one kind-agnostic paragraph: request a credential with
-  `use_oauth_services = af_<kind>`, find it at `$_CONDOR_CREDS/af_<kind>.use`,
-  look up the details in `af_list_identities`, never print the files, and
-  route unlinked users to `af_link_identity`. It names no kind, so it never
-  needs editing; sites without credmon get no paragraph.
+  instructions gain one paragraph that names no kind: request a credential
+  with `use_oauth_services = <prefix><kind>`, find it at
+  `$_CONDOR_CREDS/<prefix><kind>.use`, look up the details in
+  `af_list_identities`, never print the files, and send unlinked users to
+  `af_link_identity`. Sites without credmon get no paragraph.
 - **`af_list_identities`.** Each identity whose provider type is a credmon
-  kind wired at this site carries a `job_credential` -- the credd service to
-  request, the file path, what the file holds, and the environment variable
-  to set -- alongside whether *this* user has it linked:
+  kind enabled at this site carries a `job_credential`, next to whether this
+  user has it linked:
 
   ```json
   "job_credential": {
@@ -205,44 +408,80 @@ both generated -- nothing to configure per site:
   }
   ```
 
-The per-kind `format`/`env` live in code (`credmon/guidance.py`), not
-deployment config: kinds are a closed set fixed by the redeem endpoints, and a
-custom service plugs into an existing identity-provider type and inherits its
-usage. That table must match af-credmon's `.use` rendering; a test fails if a
-kind is added without describing it.
+| Kind | Provider type | `format` | `env` |
+| --- | --- | --- | --- |
+| `x509` | `x509` | `VOMS proxy (PEM)` | `X509_USER_PROXY=$_CONDOR_CREDS/af_x509.use` |
+| `krb5` | `krb5-token` | `Kerberos credentials cache` | `KRB5CCNAME=FILE:$_CONDOR_CREDS/af_krb5.use` |
+| `servicex` | `servicex-token` | `JSON object {"access_token": "<ServiceX access token>"}` | none |
 
-## Operating it
+The per-kind values are in code (`credmon/guidance.py`), not in deployment
+configuration ([How it works](#how-it-works) says why). They describe the
+`.use` files of [The AP credmon contract](#the-ap-credmon-contract).
+`broker/tests/unit/test_credmon_guidance.py` fails when a kind has no entry;
+no test checks that the entries match the AP credmon's files, so a change to
+either is made in both by hand.
 
-The sync runs inside the broker on its own timer -- no CronJob or other
-scheduler to deploy. Every replica checks once a minute (the first check one
-minute after startup) whether a cycle is due; only the replica holding the
-per-cycle lease runs it, and every replica answers status queries
-identically from the shared Vault record.
+## 📋 Operating it
 
-- **Portal → Admin**: the HTCondor credmon panel shows the last cycle, its
-  per-kind counts and errors, and a "Run sync now" button.
-- **`GET /v1/admin/credmon`** (admin only): the same record as JSON.
-- **`POST /v1/admin/credmon/sync`** (admin only): run a cycle now from any
-  replica; 409 while another replica is mid-cycle.
-- **Metrics** (metrics port): `af_mcp_credmon_sync_runs_total{outcome,trigger}`
-  (`success`, `partial`, `failed`, `skipped_lease`),
-  `af_mcp_credmon_sync_last_success_timestamp_seconds`,
-  `af_mcp_credmon_sync_credentials_total{kind,outcome}`,
-  `af_mcp_credmon_sync_duration_seconds`. Every replica publishes the shared
-  last success, so alert on `time() - max(...) > 2 × interval` -- the
-  chart's optional PrometheusRule does exactly that.
-- **Audit**: one `credmon_top_token_store` line per user and kind, never the
-  token itself.
+For the operator. The sync runs inside the broker on its own timer; there is
+no CronJob or other scheduler to deploy. Every replica checks once a minute
+(the first check one minute after startup) whether a cycle is due. Only the
+replica holding the per-cycle lease in Vault runs it, and every replica
+answers status queries from the same Vault record.
 
-A failing sync never fails `/v1/readyz`: an htcondor-api outage should not
-take the gateway down. A `partial` cycle (some users stored, some failed)
-still counts as a success for alerting; its errors are in the status record.
-A cycle that stored nothing but had failures is `failed`: it does not move
-"Last success", so the stale-sync alert fires when every store is rejected.
+| Surface | What it gives |
+| --- | --- |
+| Portal, Admin page | The "HTCondor credmon sync" section: the last cycle, its per-kind counts and errors, and a "Run sync now" button. |
+| `GET /v1/admin/credmon` (admins) | The same record as JSON. |
+| `POST /v1/admin/credmon/sync` (admins) | Runs a cycle now on the replica that receives the request. 409 `A credmon sync cycle is already running on another replica -- retry shortly.` while another replica runs one; 404 when credmon is not enabled. |
+| Metrics port | `af_mcp_credmon_sync_runs_total{outcome,trigger}`, `af_mcp_credmon_sync_last_success_timestamp_seconds`, `af_mcp_credmon_sync_credentials_total{kind,outcome}`, `af_mcp_credmon_sync_duration_seconds`; see [Observability](observability.md). |
+| Audit log | One `credmon_top_token_store` line per user and kind, never the token. |
 
-## Known limitations
+A cycle's outcome is one of:
 
-- Unlinking does not delete the user's `af_*` entry from credd; the top
-  token expires within its TTL and stops redeeming immediately.
-- A failed cycle is retried at the next interval, not sooner; the top-token
-  TTL (default 6× the interval) covers missed cycles.
+- `success`: no store failed.
+- `partial`: some users stored and some failed. It counts as a success for
+  alerting; its errors are in the status record.
+- `failed`: the cycle raised an error, or it stored nothing and some stores
+  failed. It does not move the last success, so the stale-sync alert fires
+  when every store is rejected.
+
+`af_mcp_credmon_sync_runs_total` also counts `skipped_lease`: this replica
+did not run a cycle because another replica held the lease. It is not a
+failure.
+
+Every replica publishes the shared last success, so alert on the maximum
+across replicas. `broker.credmon.prometheusRule.enabled` adds two alerts:
+`AfMcpCredmonSyncStale` (`time() - max(af_mcp_credmon_sync_last_success_timestamp_seconds)`
+above twice the interval, for 15 minutes) and `AfMcpCredmonSyncNeverSucceeded`
+(no replica publishes a last success for twice the interval: the shared
+status record holds no `success` or `partial` cycle). A restart does not
+reset either alert, because every replica re-publishes the last success
+from the Vault status record each minute.
+
+Useful log events: `credmon_sync.completed` (each cycle's counts),
+`credmon_sync.failed`, `credmon_sync.tick_failed` (the lease or status
+storage failed, for example a missing Vault grant),
+`htcondor_api.store.unreachable` and `htcondor_api.store.failed`.
+
+Common errors in the status record and the log, with their fixes:
+
+| Error | Cause | Fix |
+| --- | --- | --- |
+| `401 ... JWT missing exp claim` | The storer token was minted without `-lifetime`. | Mint it again with `-lifetime` ([step 1](#1-mint-the-storers-htcondor-api-token)) and replace the Secret. |
+| `not in user@domain format` | `userDomain` is empty or wrong. | Set `broker.credmon.userDomain` to the pool's `UID_DOMAIN`. |
+| Every store fails with `htcondor-api store failed (status <code>): <reason>`, where the reason (relayed from credd; its text is upstream and varies by version) names a permission or super-user check | The storer identity is not in `CRED_SUPER_USERS`, or is listed with its domain. | List the bare user part on the AP ([step 2](#2-prepare-the-access-point-htcondor-administrator)). |
+| `credmon_sync.tick_failed`, whose logged exception shows Vault's 403 `permission denied` | A Vault grant is missing. | Add the grants in [Narrower policies per store](deployment-runbook.md#narrower-policies-per-store). |
+| `htcondor_api.store.unreachable` | Wrong `htcondorApiUrl`, or a NetworkPolicy blocks it. | Check the URL and the egress endpoint ([step 3](#3-enable-credmon-in-the-broker)). |
+| Every cycle fails, where earlier cycles succeeded | The storer token expired. | Mint a new token and replace the Secret; no restart is needed. |
+
+A failing sync never fails `/v1/readyz`: an htcondor-api outage does not
+take the gateway down.
+
+## 📋 Known limitations
+
+- Unlinking does not delete the user's `af_*` entry from credd. The top
+  token stays there until its TTL ends, but stops redeeming as soon as the
+  identity is unlinked.
+- A failed cycle is retried at the next interval, not sooner. The top token
+  TTL (by default six times the interval) covers missed cycles.
