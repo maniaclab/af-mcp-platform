@@ -53,10 +53,11 @@ contract test enforces this (see
 4. If it is a shadow or a font family, add it to the matching rule in
    `portal/src/lib/__tests__/designContract.test.ts`: the `box-shadow` rule
    accepts only `var(--shadow-af-1)` and `var(--shadow-af-2)` by name, and the
-   `font-family` rule only `var(--font-sans)` and `var(--font-mono)`. The other
-   rules accept any `var()` reference, except that the `alias-token` rule
-   rejects the alias names in every form, so a colour token must not be named
-   `--color-af-` followed by one of them (see
+   `font-family` rule only `var(--font-sans)` and `var(--font-mono)`. A type
+   size must be named `--text-<n>` and a radius `--radius-<name>`; a `var()`
+   that names any other token is rejected for that property. The `alias-token`
+   rule rejects the alias names in every form, so a colour token must not be
+   named `--color-af-` followed by one of them (see
    [The design contract test](#the-design-contract-test)).
 5. Record the token in `DESIGN.md`.
 
@@ -416,12 +417,12 @@ line and fix for each of these:
 | --- | --- |
 | `hex-colour`, `colour-function` | A literal colour outside `global.css`. |
 | `alias-token` | The alias token names `void`, `surface`, `muted`, `dim`, `label`, `teal`, `amber`, `red`, `green` and `panel-shadow`, in place of the semantic tokens. |
-| `font-size` | A raw value: anything other than a `var()` reference, `inherit` or `0`, and `text-[11px]`-style utilities. Any `var()` passes; the fix message names `var(--text-N)`. |
+| `font-size` | Anything other than `var(--text-<n>)`, `inherit` or `0`, including a `var()` that names another token (`var(--space-2)`) and `text-[11px]`-style utilities. |
 | `font-family` | Anything other than `var(--font-sans)`, `var(--font-mono)` or `inherit`. |
 | `uppercase`, `letter-spacing` | `text-transform: uppercase`, the `uppercase` utility, a `letter-spacing` other than `0`, `0px`, `normal`, `inherit`, `initial` or `unset`, `tracking-*`. |
 | `backdrop-filter` | Any background blur. |
 | `box-shadow` | Anything other than `var(--shadow-af-1)`, `var(--shadow-af-2)`, `none` or an inset ring in a token colour. |
-| `border-radius` | A raw value: anything other than a `var()` reference, `0`, `50%` or `inherit` (`components.css` may also use `1px` and `2px` for the status-mark shapes). Any `var()` passes; the fix message names `var(--radius-*)`. |
+| `border-radius` | Any value other than `var(--radius-<name>)`, `0`, `50%` or `inherit`, alone or as the parts of a shorthand, including a `var()` that names another token (`components.css` may also use `1px` and `2px` for the status-mark shapes). |
 | `icon-glyph`, `arrow-glyph` | Text glyphs used as icons. |
 | `retired-class:*` | A hand-rolled class that a Basecoat class replaces (`af-btn`, `af-input`, `af-tbl`, `af-tag`, `af-dialog`, `af-empty`, `af-seg`, ...), used or defined. |
 | `basecoat-redefined` | A CSS selector that names a Basecoat class without an `af-` class beside it. |
