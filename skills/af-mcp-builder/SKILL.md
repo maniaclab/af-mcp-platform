@@ -38,7 +38,7 @@ stated reason. MAY items are optional and are never a finding.
 | ID | Level | Rule |
 |----|-------|------|
 | G1 | SHOULD | Build a server only for a service assistants need repeatedly, with bounded output and recoverable errors, never one that hands the model a credential |
-| N1 | MUST | Tool names are `<prefix>_<verb_noun>`, stable, letters/digits/`_-.`, under 128 characters |
+| N1 | MUST | Callers see `<prefix>_<verb_noun>` (the backend advertises bare `verb_noun` unless `apply_namespace: false`); stable, letters/digits/`_-.`, at most 128 characters |
 | N2 | MUST | First line of each description is a one-line summary |
 | N3 | SHOULD | Description adds arguments, preconditions, domain quirks and the tool to call instead |
 | N4 | SHOULD | The tool surface is small enough to choose from; split tools along observed confusion |
@@ -64,15 +64,16 @@ stated reason. MAY items are optional and are never a finding.
 | U1 | MUST | Authenticate callers with the broker identity token only; never forward the received token |
 | U2 | MUST | Check signature, `iss`, `aud` and `exp`; reject any other `aud` |
 | U3 | MUST | No credentials in tool arguments, results or errors |
-| U4 | MUST | Fetch x509/krb5 credentials from the broker's redeem routes, per call, deleted after; no secrets stored |
+| U4 | MUST | Fetch x509/krb5/ServiceX credentials from the broker's redeem routes, per call, deleted after; no secrets stored |
 | U5 | MUST | Read no permissions or groups from the token |
 | U6 | MUST | No tool takes a username or owner; derive it from the verified identity |
 | U7 | SHOULD | Cache the broker JWKS with a TTL; refetch early only on an unknown `kid`, rate limited |
+| U8 | MUST | Take no identity, authorization or audit decision from `_meta`; every key in it may be client-set |
 | L1 | SHOULD | Log the `X-Request-ID` header as `request_id` on every line of the request |
 | L2 | SHOULD | One JSON object per line: `timestamp`, `level`, `logger`, `event`, `request_id`, `subject`, `tool`, `duration_ms`, `outcome` |
 | L3 | SHOULD | No access-log line for a successful health probe; failing probes stay |
 | L4 | MAY | OpenTelemetry spans, continuing the `traceparent` in `_meta`, configured by `OTEL_*`; never required |
-| P1 | MUST | Tool names carry the service prefix the registry routes on |
+| P1 | MUST | Tools reach callers as `<prefix>_toolname`; with `apply_namespace: false` the backend advertises exactly that prefix itself |
 | P2 | SHOULD | The service entry carries an `agent_policy`; facility know-how goes in `instructions` or a skill |
 | P3 | MUST | The service entry declares `trust_tier` |
 | P4 | SHOULD | Infrastructure-facing tools are in `exclude_tools` |
@@ -153,7 +154,7 @@ unless `OTEL_*` is set.
    | E3, X5 | The downstream client calls: is a connection failure classified and hinted? Is a retry bounded, and limited to idempotent tools? Is every call timed, and is an address resolved once at startup and pinned? |
    | B1, B2, B3 | Listing and search tools: default and maximum limit, a truncation note, a cursor, whether the upstream iterator is paged or fully fetched. Long calls: progress, cancellation, a handle. Shared backends: a per-caller limit. |
    | X1, X2, X3 | How the HTTP app is built: stateless option, module-level state keyed by session or connection, caches keyed by identity. The auth verifier: does it run at the transport and answer 401? Does `tools/list` call downstream? |
-   | U1, U2, U5 | Token verification: JWKS source, `iss`, `exp`, and an exact `aud` check; any use of groups or permissions claims; any second way in; any outbound call that forwards the incoming `Authorization` header. |
+   | U1, U2, U5, U8 | Token verification: JWKS source, `iss`, `exp`, and an exact `aud` check; any use of groups or permissions claims; any second way in, including identity, authorization or audit read from `_meta`; any outbound call that forwards the incoming `Authorization` header. |
    | U7, L1, L2, L3 | The verifier: is the JWKS fetched per request, or cached with a TTL and an early refetch only on an unknown `kid`? The logging setup: is `X-Request-ID` bound to `request_id` at the HTTP edge, are lines JSON with the standard fields, does a successful `/healthz` write an access line? A SHOULD row, never a MUST. L4 (spans) is optional: do not report its absence. The wire audit cannot see any of these. |
    | U3, U4, U6 | Tool arguments and results for credentials and for owner or username parameters; where the server gets a proxy or ticket (the broker's redeem routes, or something else); whether the temporary file is deleted on failure too. |
    | N3, N4, O3, I1, T1 | Descriptions for domain quirks and examples that were never run; the tool count and UI-only tools; raw backend rows and unconverted units; `subprocess` output parsed as text; tests that run against a real service. |
