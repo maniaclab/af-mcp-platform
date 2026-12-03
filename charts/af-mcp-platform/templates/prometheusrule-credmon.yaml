@@ -39,6 +39,8 @@ spec:
           annotations:
             summary: HTCondor credmon sync has never succeeded
             description: >-
-              The credmon integration is enabled but no replica has completed
-              a sync since the last restart. Check GET /v1/admin/credmon.
+              The credmon integration is enabled but the shared credmon status
+              records no successful sync. Every replica re-publishes the last
+              success on each tick, so a restart does not reset this. Check
+              GET /v1/admin/credmon.
 {{- end }}
