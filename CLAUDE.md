@@ -12,13 +12,14 @@ Everything Python runs through [pixi](https://pixi.sh); dependencies live in `pi
 
 ```bash
 pixi run -e dev broker       # run broker locally with reload → http://localhost:8080/docs
-pixi run test                # broker + skills tests in parallel (pytest broker/ skills/ -v -n auto; -n 0 to debug serially)
+pixi run test                # broker + skills tests in parallel, e2e excluded (pytest broker/ skills/ -m 'not e2e' -v -n auto; -n 0 to debug serially)
 pixi run test-unit           # broker unit tests only (broker/tests/unit, marker `unit`)
 pixi run test-integration    # broker integration tests only (broker/tests/integration, marker `integration`)
 pixi run test-spikes         # spike validation tests (pytest spikes/ -v)
-pixi run lint                # ruff check + format --check on broker/
-pixi run fmt                 # ruff format + autofix
-pixi run typecheck           # mypy broker/src
+pixi run test-all             # broker + skills + spikes with coverage, e2e excluded
+pixi run lint                # ruff check + format --check on broker/ and skills/
+pixi run fmt                 # ruff format + autofix on broker/ and skills/
+pixi run typecheck           # mypy broker/src and skills/
 pixi run -e dev lint-imports # import-linter layer contracts (broker/pyproject.toml)
 pixi run -e dev lint-all     # everything the CI lint job runs (ruff + import-linter + mypy + pre-commit)
 pixi run -e dev pytest broker/ -k <name> -v   # single test
@@ -30,7 +31,8 @@ Portal (Astro + Vue + Tailwind):
 
 ```bash
 pixi run -e portal dev        # dev server on :4321, proxies /v1/* to broker
-pixi run -e portal build      # what CI checks
+pixi run -e portal portal-check  # what CI checks: format, lint, astro check, tests
+pixi run -e portal build      # production build (CI also runs it)
 ```
 
 The two-terminal broker + portal workflow (and the

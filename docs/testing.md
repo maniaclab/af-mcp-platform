@@ -1,80 +1,159 @@
 # Testing
 
-The broker's tests (`broker/tests/`) fall into three tiers. The tier is the
-directory a test sits in; `broker/tests/conftest.py` turns that into a pytest
-marker (`unit`, `integration`, `e2e`) when tests are collected, so no test
-carries a marker by hand and `-m` selects a whole directory's worth.
+This page is for contributors. Each broker test belongs to one of three tiers
+— unit, integration or end-to-end ("e2e") — and the tier decides where the
+test file goes and which task runs it. The page defines the tiers, the shared
+test helpers and the suites outside `broker/tests/`, and shows how to run
+each. For a local broker and portal, see
+[Local development](local-development.md).
 
-| Tier | Directory | What a test may do | What it must not do |
+## 📋 Test tiers
+
+| | unit | integration | e2e |
 | --- | --- | --- | --- |
-| unit | `broker/tests/unit/` | Exercise one module (or a few that collaborate) through plain calls. Fakes are fine: in-memory stores, `httpx2.MockTransport`, fake Vault. | Boot the broker app or its lifespan, start a server, spawn a subprocess, run a helm render, need a postgres or redis binary. |
-| integration | `broker/tests/integration/` | Boot the FastAPI app (`app_client*`, `TestClient`, `run_asgi_lifespan`), serve in-process ASGI or uvicorn backends and drive them with a real MCP client, run local postgres or redis, spawn subprocesses (helm renders, scripts, uvicorn). Everything stays on the machine running the tests. | Reach a network service the test did not start itself. |
-| e2e | `broker/tests/e2e/` | Run against a deployed broker with a real Keycloak token and real backend services. No mocks, no fake JWKS, no in-process backends. | Run in the default `pixi run test` or CI; it needs a deployment and credentials. |
+| Directory | `broker/tests/unit/` | `broker/tests/integration/` | `broker/tests/e2e/` |
+| Marker | `unit` | `integration` | `e2e` |
+| May | Exercise one module, or a few that collaborate, through plain calls; use fakes (in-memory stores, `httpx2.MockTransport`, `FakeVault`). | Boot the FastAPI app (`app_client`, `app_client_factory`, `TestClient`, `run_asgi_lifespan`); serve in-process ASGI or uvicorn backends and drive them with a real Model Context Protocol (MCP) client; run a local postgres or redis; spawn subprocesses (helm renders, scripts, uvicorn). | Run against a deployed broker with a real Keycloak token and real backend services. |
+| Must not | Boot the broker app or its lifespan, start a server, spawn a subprocess, run a helm render, or need a postgres or redis binary. | Reach a network service the test did not start itself. | Use mocks, a fake JSON Web Key Set (JWKS) or in-process backends. A test that fakes the identity provider or runs its backend in process belongs in `integration/`, whatever its name. |
+| Task | `test-unit` | `test-integration` | `test-e2e` |
+| In `test`, `test-all` and CI | yes | yes | no |
 
-A test that needs the booted app is an integration test even when every
-backend behind it is a fake: the booted app is the unit under test, and the
-tests that cover it are the ones that find wiring mistakes. Where one subject
-has both kinds of test, the module sits in the tier most of its tests belong to
-and the rest go in a sibling named `<module>_unit.py` or
-`<module>_integration.py` in the other directory; the sibling imports what the
-two share from the module.
+Rules that apply across the tiers:
 
-## Running a tier
+- **The directory sets the marker.** `pytest_collection_modifyitems` in
+  `broker/tests/conftest.py` marks each collected test with its tier
+  directory's name; no test carries a tier marker by hand.
+  `broker/tests/unit/test_tier_markers.py` fails when a broker test carries
+  another tier's marker or sits outside a tier directory.
+  `broker/pyproject.toml` registers the markers and sets `--strict-markers`,
+  so a misspelt marker is a collection error, not an empty selection.
+- **Booting the app makes a test integration**, even when every backend
+  behind it is a fake: the booted app is then the subject under test, and
+  those are the tests that find wiring mistakes.
+- **One subject, two tiers.** The main module sits in the tier most of its
+  tests belong to; the rest go in a sibling module in the other directory,
+  named `test_<subject>_unit.py` or `test_<subject>_integration.py` (for
+  example `integration/test_usage_postgres.py` and
+  `unit/test_usage_postgres_unit.py`).
+- **Postgres and redis are local.** The `postgres_dsn` and
+  `shared_state_url` fixtures start a throwaway server on `127.0.0.1` from the
+  pixi `dev` environment's `initdb`, `pg_ctl` and `redis-server`, and raise a
+  `RuntimeError` when a binary is missing, so run tests through `pixi run`.
+- **Timeout.** Each test has a 300-second limit (pytest-timeout, `timeout`
+  and `timeout_method = "thread"` in `broker/pyproject.toml`); on expiry it
+  prints every thread's stack, so a hung test fails with a diagnosis instead
+  of stalling the run.
 
-```bash
-pixi run test               # broker unit and integration tests, and skills (never e2e)
-pixi run test-unit          # pytest broker/ -m unit
-pixi run test-integration   # pytest broker/ -m integration
-E2E_BROKER_URL=https://mcp.example.org pixi run test-e2e   # pytest broker/ -m e2e, needs MCP_BEARER_TOKEN too
-pixi run -e dev pytest broker/tests/unit/test_config.py -v   # one file
-```
+## 🔧 Running a tier
 
-`--strict-markers` is on, so a misspelt marker is an error rather than a
-silently empty selection. `pytest -m "not integration"` is a quick pre-commit
-loop; CI runs every tier.
+1. While you change code, run the tier you touched, or one file:
 
-## Helpers shared between test modules
+   ```bash
+   pixi run test-unit          # pytest broker/ -m unit -v -n auto
+   pixi run test-integration   # pytest broker/ -m integration -v -n auto
+   pixi run -e dev pytest broker/tests/unit/test_config.py -v
+   ```
 
-Fixtures live in `broker/tests/conftest.py`; fakes and builders shared by many
-modules live in plain modules beside it (`vault_fakes.py`, `signing_keys.py`,
-`x509_fakes.py`, `broker_state_helpers.py`, and the `*_support.py` modules named
-after the test module they serve). A test module never imports from another test
-module; `test_no_cross_test_imports.py` enforces it. Test module basenames stay
-unique across `unit/` and `integration/`.
+   Arguments after a task name are added to its pytest command:
+   `pixi run test-unit -n 0` turns off parallel runs for debugging, and
+   `-k <name>` selects tests by name.
 
-## Tests outside `broker/tests/`
+2. Before you push, run the broker and skills tests together:
 
-- `skills/*/tests/` tests the skill scripts. They start fixture MCP servers as
-  subprocesses on the local machine, so by the definitions above they are
-  integration tests; they are not marked, and run with `pixi run test`.
-- `spikes/` holds validation spikes (`pixi run test-spikes`). They exercise the
-  real `CredentialCache` in process, so they are unit-level.
+   ```bash
+   pixi run test               # pytest broker/ skills/ -m 'not e2e' -v -n auto
+   ```
+
+   `pixi run check` runs `lint`, `typecheck` and `test` in one step.
+
+3. To reproduce CI's "Broker tests" job (`.github/workflows/ci.yaml`), which
+   adds the spikes and coverage:
+
+   ```bash
+   pixi run test-all           # pytest broker/ skills/ spikes/ -m 'not e2e' -v -n auto, with coverage
+   ```
+
+   `pixi run test-spikes` runs the spikes alone; `pixi run check-all` runs
+   `lint-all` and `test-all`.
+
+## 📋 Helpers shared between test modules
+
+| What | Where |
+| --- | --- |
+| Fixtures | `broker/tests/conftest.py` (the only `conftest.py` under `broker/tests/`) |
+| Fakes and builders shared by several modules | Plain modules beside it, for example `vault_fakes.py` (`FakeVault`), `x509_fakes.py` (`FakeX509Store`, `FakeVomsClient`), `signing_keys.py` and `broker_state_helpers.py` |
+| Helpers for one subject | A `*_support.py` module named after the test module it serves |
+| Data files | `broker/tests/data/` |
+
+A module never imports from a `test_*` module
+(`broker/tests/unit/test_no_cross_test_imports.py` enforces it). With no
+`__init__.py` under `broker/tests/`, every test module's basename is unique
+across the tier directories.
+
+## 📋 Tests outside `broker/tests/`
+
+| Suite | What it tests | Run by |
+| --- | --- | --- |
+| `skills/af-mcp-builder/tests/` | The skill's scripts. `test_audit_unit.py` runs in process; `test_audit_integration.py` and `test_example_server.py` start fixture MCP servers as local subprocesses; `test_score_trigger_results.py` runs a script as a subprocess. | `test`, `test-all` |
+| `spikes/` | Validation spikes; `credential-isolation/` exercises the real `CredentialCache` in process. | `test-spikes`, `test-all` |
+
+Neither suite gets a tier marker, so `test-unit` and `test-integration` do
+not run them.
 
 ## The e2e tier
 
-`broker/tests/e2e/` and the `e2e` marker are reserved for tests that run
-against a deployment. They are run by an operator after a release with
-`pixi run test-e2e`, never in CI and never as part of `pixi run test` (which
-deselects the marker). A test that fakes the identity provider or runs its
-backend in process belongs under `integration/` however it is named.
+The e2e tier is reserved for tests that an operator runs against a deployed
+broker after a release.
 
-The environment says which deployment and who to be; a test skips, naming the
-missing variable, when a required one is unset:
+### 📋 Variables
+
+The tests skip, and `-rs` names the missing variable, when a required one is
+unset:
 
 | Variable | Meaning |
 | --- | --- |
-| `E2E_BROKER_URL` | Base URL of the deployed broker, e.g. `https://mcp.example.org`, or its MCP endpoint URL (a trailing `/mcp` is dropped). A local dev-bypass broker works too. |
-| `MCP_BEARER_TOKEN` | A real bearer token for it, a Keycloak access token or a PAT. Read it with `read -s` so it never lands in shell history or a file. |
-| `E2E_TOOL` | Optional. A read-only tool that takes no arguments, to call and to require in `tools/list`; defaults to the gateway's own `af_whoami`. Name a backend's tool (e.g. `rucio_whoami`) to prove the broker reaches it. |
-| `E2E_TIMEOUT` | Optional. Seconds the client waits for one MCP response; defaults to 60. A first `tools/list` waits on every backend, so keep it above the broker's `MCP_LIST_TIMEOUT_SECONDS`. |
+| `E2E_BROKER_URL` | Required. The broker's base URL, for example `https://mcp.example.org`, or its MCP endpoint URL (a trailing `/mcp` is dropped). A local broker started with the dev auth bypass also works. |
+| `MCP_BEARER_TOKEN` | Required. A Keycloak access token or a personal access token (PAT) for that broker. The dev auth bypass ignores the token, so any placeholder works there. |
+| `E2E_TOOL` | Optional. A read-only tool that takes no arguments, to require in `tools/list` and to call. Default: the gateway's own `af_whoami`. Name a backend's tool (for example `rucio_whoami`) to prove the broker reaches that backend. |
+| `E2E_TIMEOUT` | Optional. Seconds the client waits for one MCP response. Default: 60. The first `tools/list` waits on every backend, so keep it above the broker's `MCP_LIST_TIMEOUT_SECONDS` (default 10). |
 
-`test_mcp_flow.py` runs what a real MCP client does over the wire through the
-`fastmcp` client: initialize, `tools/list` (what is visible reflects the
-caller's groups) and one read-only `tools/call`. Linking an identity or
-unlocking a credential first is the operator's job: a call that fails with
-"not linked" or "Authorization denied" is the deployment telling you the
-caller's state, not a test bug. A failing step ends with a `hint:` line saying
-what to fix for the known cases (unlinked identity, locked x509 credential,
-missing permission, no POSIX identity, unknown tool prefix, unreachable host,
-untrusted certificate, rejected token). The task runs with `-s`, so a passing
-`tools/list` also prints the visible tools grouped by service.
+### 🔧 Running the e2e tests
+
+1. Prepare the account that `MCP_BEARER_TOKEN` belongs to: it must be in a
+   group that grants the permission the tool in `E2E_TOOL` requires, and it
+   must have linked the identities and unlocked any credential that tool
+   needs. Either failure reports that account's state in the deployment, not
+   a test bug: "Authorization denied" means no group of the account grants
+   the permission, and "not linked" means an identity is not linked.
+2. Read the token without echoing it, so it never reaches shell history or a
+   file:
+
+   ```bash
+   read -s MCP_BEARER_TOKEN && export MCP_BEARER_TOKEN
+   ```
+
+3. Run the tier:
+
+   ```bash
+   E2E_BROKER_URL=https://mcp.example.org pixi run test-e2e
+   ```
+
+   The task runs `pytest broker/ -m e2e -v -rs -s`; `-s` prints the visible
+   tools grouped by service.
+
+### 📋 What the flow checks
+
+`broker/tests/e2e/test_mcp_flow.py` does what a real MCP client does, over the
+wire through the `fastmcp` client:
+
+| Test | Checks |
+| --- | --- |
+| `test_initialize_handshake` | The MCP initialize handshake completes. |
+| `test_tools_list_is_entitlement_filtered` | `tools/list` contains `af_whoami`; the rest of the list reflects the caller's groups. |
+| `test_read_only_tool_call` | `E2E_TOOL` is listed, and one `tools/call` of it with no arguments returns a result that is not an error and carries data. |
+
+A failing step ends with a `hint:` line for each known cause: an unlinked
+identity, an x509 credential that needs unlocking, a missing permission, no
+POSIX identity for an x509 service, an unknown tool prefix, nothing answering
+at the URL, an untrusted TLS certificate, nothing serving `/mcp/`, a timeout,
+and a rejected token (401).
