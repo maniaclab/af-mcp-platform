@@ -1,171 +1,171 @@
 # AF MCP Platform
 
-The AF MCP Platform is a credential-brokered [Model Context Protocol](https://modelcontextprotocol.io/) gateway that any ATLAS analysis facility can deploy: it authenticates callers against the facility's Keycloak, brokers per-user credentials to downstream systems (Rucio, PanDA, AMI, ATLAS GitLab, Jupyter, HTCondor, and more), and aggregates all registered MCP backends behind one URL. LLM clients never hold raw x509/IAM credentials — the broker is the strategic platform boundary, and the broker authorizes every tool invocation before it reaches any backend and writes an audit record for each one: a denied call when it is denied, an allowed call after the backend call returns.
+The AF MCP Platform lets researchers at an analysis facility (AF) use the
+facility's services from a large language model (LLM) client, such as Claude,
+without giving the client their credentials. It is a credential-brokered
+[Model Context Protocol](https://modelcontextprotocol.io/) (MCP) gateway that
+any facility running Keycloak, an open-source sign-in service, can deploy in
+front of its backend MCP servers. A user points one MCP client at one
+endpoint. The gateway signs the user in through the facility's Keycloak,
+checks every tool call, writes one audit record per call, and supplies each
+backend the credential it needs for that user.
 
-The reference deployment is the [UChicago ATLAS Analysis Facility](https://af.uchicago.edu/), which runs this platform. The examples below use placeholder values (`example.org` hostnames, an `example` realm); hostnames, realm names and group mappings are per-deployment configuration, not platform requirements — see [docs/adding-a-service.md](docs/adding-a-service.md) and [docs/auth.md](docs/auth.md) for what's configurable per deployment.
+| You want to                                    | Read                                                                   |
+| ---------------------------------------------- | ---------------------------------------------------------------------- |
+| use a facility's gateway from your MCP client  | [Connect an MCP client](#-connect-an-mcp-client)                       |
+| deploy the gateway for a facility              | [Deploy the chart](#-deploy-the-chart)                                 |
+| understand how the gateway handles a call      | [How the gateway works](#-how-the-gateway-works)                       |
+| build an MCP server for the gateway            | [Install the af-mcp-builder skill](#-install-the-af-mcp-builder-skill) |
+| change this repository                         | [Develop locally](#-develop-locally)                                   |
+| describe this work to others, without code     | [Overview](docs/overview.md)                                           |
 
-## Architecture
+The reference deployment is the
+[UChicago ATLAS Analysis Facility](https://af.uchicago.edu/). Hostnames below
+are `example.org` placeholders. The full documentation is at
+[maniaclab.github.io/af-mcp-platform](https://maniaclab.github.io/af-mcp-platform/).
+
+## 🔧 Connect an MCP client
+
+For researchers whose facility runs the gateway. Your facility gives you two
+addresses: the gateway, shown here as `https://mcp.example.org/mcp/`, and the
+portal, shown here as `https://mcp-portal.example.org`. The portal's Overview
+page also shows the gateway address under "Connect to this endpoint".
+
+1. Add the gateway, with the trailing slash, as an HTTP MCP server. For Claude
+   Code:
+
+   ```bash
+   claude mcp add --transport http af-mcp https://mcp.example.org/mcp/
+   ```
+
+   For Claude, add a custom connector with the same address.
+
+2. Call any tool. The client opens your facility's login page in your browser
+   and keeps the resulting token.
+
+3. If a service says an identity is not linked, link it once on the portal's
+   Identities page.
+
+Without a browser, create a personal access token (PAT) on the portal's Tokens
+page and send it as `Authorization: Bearer <your-token>`. Each client's steps
+and the errors the gateway returns are in
+[Connecting a Client](docs/connecting-a-client.md).
+
+## 🔧 Deploy the chart
+
+For operators deploying the gateway at a facility. The chart is installed
+last: the [Deployment Runbook](docs/deployment-runbook.md) first sets up
+Keycloak, Vault or OpenBao when your setup needs it, and the Kubernetes
+Secrets the chart refers to, in the order that [The order of things](docs/deployment-runbook.md#-the-order-of-things)
+lists.
+
+Each release publishes the Helm chart to GitHub's container registry as an
+Open Container Initiative (OCI) artifact; `X.Y.Z` is a release tag without its
+`v` ([Chart source](docs/deployment-runbook.md#-chart-source)). Check the
+chart's signed build provenance, then install it with your facility's values:
+
+```bash
+gh attestation verify oci://ghcr.io/maniaclab/charts/af-mcp-platform:X.Y.Z --owner maniaclab
+helm install af-mcp oci://ghcr.io/maniaclab/charts/af-mcp-platform --version X.Y.Z -f my-values.yaml
+```
+
+The chart carries no facility defaults, and `values.schema.json` rejects a
+values file without
+[the values it requires](docs/deployment-runbook.md#values-the-schema-requires)
+before anything renders. Further pages:
+
+- [`examples/example-values.yaml`](charts/af-mcp-platform/examples/example-values.yaml),
+  a worked set of values with placeholder names;
+- the [Chart Values Reference](docs/values-reference.md), every value;
+- [Adding a Service](docs/adding-a-service.md), connecting a backend MCP
+  server through configuration.
+
+## 📖 How the gateway works
+
+For operators and MCP server developers who want the model behind the
+sections above, and for users curious about it. One broker process serves two
+surfaces: the MCP aggregator at `/mcp`, which MCP clients call, and the `/v1`
+HTTP API, which the portal calls from the browser.
 
 ```mermaid
-flowchart TD
-    client["Claude / Gemini / any MCP client"]
-    browser["Browser (portal SPA)"]
-    mcphost["mcp.example.org<br>(broker validates the Bearer itself)"]
-    portalhost["mcp-portal.example.org<br>(portal does its own OIDC;<br>/v1 + /mcp carry no gate)"]
-    broker["FastMCP Aggregator + AF Credential Broker<br>(FastAPI /v1 HTTP API)<br>• Identity • AuthZ • Credential • Audit"]
-    client -->|"own Bearer (OIDC)"| mcphost
-    browser -->|"own OIDC login (client-side)"| portalhost
-    mcphost --> broker
-    portalhost --> broker
-    broker --> rucio["rucio-mcp<br>(dataset / file catalog; ATLAS + ESCAPE)"]
-    broker --> ami["ami-mcp<br>(ATLAS metadata interface)"]
-    broker --> condor["condor-mcp<br>(HTCondor local cluster)"]
-    broker --> jupyterlab["jupyterlab-mcp<br>(JupyterLab server / notebook management)"]
-    broker --> filesystem["filesystem-mcp<br>(read-only AF filesystem access)"]
-    broker --> more["...<br>(Nth service — no code change)"]
+flowchart LR
+    client["MCP client<br>(Claude, Claude Code, a script)"]
+    portal["Portal, in the browser<br>(sign-in, identities, tokens, catalog)"]
+    broker["Broker<br>/mcp aggregator and /v1 API<br>identity, authorization, credentials, audit"]
+    keycloak["Facility Keycloak"]
+    backends["Backend MCP servers<br>(registered in services.yaml)"]
+    client -->|"personal access token"| broker
+    portal -->|"Keycloak token"| broker
+    broker -->|"validates tokens, reads groups"| keycloak
+    broker -->|"identity token or per-user credential"| backends
 ```
 
-## Quick Start for ATLAS AF Users
+On each tool call the broker validates the caller's token itself, reads the
+caller's groups from Keycloak's directory (not from the token), and checks
+them against the facility's policy. It then forwards the call with what the
+backend needs for that user. Some backends receive only a broker identity
+token; some receive a token the broker obtains for the user at another
+system; a backend that needs an x509 proxy, a Kerberos ticket or a ServiceX
+token receives a broker identity token and redeems the credential from the
+broker. The broker writes one audit record per call, whatever the
+outcome.
 
-Point your MCP client at your facility's broker, shown here as `https://mcp.example.org/mcp`. The endpoint speaks standard MCP-over-HTTP (SSE or streamable-HTTP), so any client that supports the HTTP transport (Claude Desktop, Gemini, the MCP CLI, etc.) can connect.
+The token a client holds identifies the caller and nothing else. MCP OAuth
+discovery ends with the broker issuing the client a PAT, and a token from the
+portal's Tokens page is also a PAT. Only the portal holds a Keycloak token,
+with the audience `mcp-gateway` by default. The credentials for backends, such
+as a grid certificate or an account at an external service, are linked once
+on the portal's Identities page; the LLM client never holds them.
 
-Example `~/.config/claude/claude_desktop_config.json`:
+This repository holds the broker, the portal and the chart. Backend MCP
+servers and the services that mint credentials are separate repositories that
+a facility connects through configuration, and none is required;
+[Ecosystem](docs/ecosystem.md) lists them.
 
-```json
-{
-  "mcpServers": {
-    "atlas-af": {
-      "url": "https://mcp.example.org/mcp"
-    }
-  }
-}
-```
+Further reading:
+[How your client signs in](docs/connecting-a-client.md#-how-your-client-signs-in),
+[How credentials reach backends](docs/auth.md#-how-credentials-reach-backends),
+[What a backend receives and may trust](docs/mcp-design.md#what-a-backend-receives-and-may-trust),
+and [Architecture](docs/architecture.md).
 
-Most clients need nothing else configured: the first request 401s, the client discovers the broker's own OAuth endpoints, and a browser window opens to log in — Claude Desktop and Claude Code both work this way today. If your client can't do that browser-based flow (no browser to open, or it predates the MCP OAuth spec), mint a static Bearer token at `mcp-portal.example.org/tokens` and add it as an `Authorization` header instead — see [docs/connecting-a-client.md](docs/connecting-a-client.md#personal-access-tokens).
+## 🔧 Install the af-mcp-builder skill
 
-### How authentication works
-
-Every caller — the portal SPA in your browser, or an MCP client like Claude Desktop — obtains its own bearer token via OIDC Authorization Code + PKCE against the facility's Keycloak realm (the `example` realm in the examples here), carrying the configured audience claim (`aud=mcp-gateway` by default). Nobody fetches, pastes, or configures a raw token by hand for the portal; MCP clients run the OIDC flow themselves.
-
-- The broker's `HTTPBearer` dependency validates every request directly against that realm's JWKS — it's the sole validator, on both the MCP host and the portal host (`mcp.example.org` / `mcp-portal.example.org` in the examples). There's no ForwardAuth proxy in the `/v1` or `/mcp` path, or the portal's HTML, on either host — the portal SPA enforces its own client-side OIDC login.
-- Once validated, the broker resolves your POSIX identity and brokers per-user credentials (ATLAS IAM token, x509/VOMS proxy) to whichever backend the tool call targets. **Your MCP client never sees those brokered credentials.**
-- Most clients bootstrap their own bearer token via OAuth discovery against the broker's own `/v1/oauth/authorize`/`/v1/oauth/token` endpoints — see [docs/connecting-a-client.md](docs/connecting-a-client.md#how-your-client-signs-in). A client that can't do that flow mints a static PAT from the portal's `/tokens` page instead — see [docs/connecting-a-client.md](docs/connecting-a-client.md#personal-access-tokens).
-
-For the full credential chain — Keycloak, the broker's token validation, brokered ATLAS IAM tokens, and x509 proxy minting — see [docs/auth.md](docs/auth.md).
-
-## Ecosystem
-
-This repo is the broker + portal — the credential-brokering core. A full deployment pairs it with separate, independently-maintained backend MCP servers and credential-minting services, wired in through config, not code. The UChicago ATLAS AF reference deployment runs:
-
-- **Backends:** [rucio-mcp](https://github.com/kratsg/rucio-mcp), [ami-mcp](https://github.com/kratsg/ami-mcp), [golang-htcondor](https://github.com/bbockelm/golang-htcondor) (HTCondor), [af-jupyterlab-mcp](https://github.com/maniaclab/af-jupyterlab-mcp), [af-filesystem-mcp](https://github.com/maniaclab/af-filesystem-mcp)
-- **Credential-minting services:** [condor-token-service](https://github.com/maniaclab/condor-token-service), [krb5-token-service](https://github.com/maniaclab/krb5-token-service), [voms-token-service](https://github.com/maniaclab/voms-token-service), [af-credentials](https://github.com/maniaclab/af-credentials)
-
-None of these are required by af-mcp-platform itself — a different facility registers its own mix of backends and credential services behind the same broker. See [docs/ecosystem.md](docs/ecosystem.md) for what each one does and how it plugs in.
-
-## MCP Server Authors: the `af-mcp-builder` Skill
-
-A backend fits the platform if it follows the MCP specification and the
-checklist in the [MCP Design Guide](docs/mcp-design.md). The `af-mcp-builder`
-agent skill (`skills/af-mcp-builder/`) audits an MCP server's codebase against
-that checklist and reports, as a table of MUST and SHOULD findings with
-`file:line` and a suggested change, what has to change. It works on Python
-(fastmcp, `mcp` SDK) and Go (mcp-go, go-sdk, golang-htcondor style) servers.
-
-Install it with the GitHub CLI's skill installer (`gh skill`, in preview):
+For developers of an MCP server that will sit behind the gateway. The
+`af-mcp-builder` agent skill audits a server's code against the checklist in
+the [MCP Design Guide](docs/mcp-design.md) and reports MUST and SHOULD
+findings with `file:line` and a suggested change.
 
 ```bash
 gh skill install maniaclab/af-mcp-platform af-mcp-builder
 ```
 
-Add `--agent claude-code --scope user` to install it for Claude Code in your
-home directory; without `--agent`, `gh skill install` picks the default agent
-for a non-interactive run (`gh skill install --help` lists the values).
-
-Or, in Claude Code, install it as a plugin from this repo's marketplace
-manifest (`.claude-plugin/marketplace.json`):
+In Claude Code, the same skill installs as a plugin:
 
 ```text
 /plugin marketplace add maniaclab/af-mcp-platform
 /plugin install af-mcp-builder@af-mcp-platform
 ```
 
-The skill carries no copy of the guide. It carries an index of item IDs and
-one-line rules, and reads the canonical `docs/mcp-design.md` from a checkout or
-fetches it from `raw.githubusercontent.com` (a symlink does not survive
-`gh skill install`).
+`gh skill` is in preview. [Auditing with the skill](docs/mcp-design.md#auditing-with-the-skill)
+describes what it checks; [Adding a Service](docs/adding-a-service.md)
+connects a finished server to a gateway.
 
-Both mechanisms were exercised when the skill was added, with `gh` and Claude
-Code 2.1.323: `gh skill install` from a checkout (`--from-local`) and from
-GitHub pinned to a commit (`--pin`), `gh skill publish --dry-run`,
-`claude plugin marketplace add` and `claude plugin install` from a checkout and
-from GitHub at a branch ref, and `claude plugin validate`. The unpinned commands
-above resolve to the latest tagged release, or else the default branch, so they
-work once this is merged. Publishing to a public marketplace is not done yet.
+## 🔧 Develop locally
 
-## For Operators
-
-Deployment is via the Helm chart in [`charts/af-mcp-platform`](charts/af-mcp-platform) — `values.yaml` documents every configurable field. Follow the ordered [deployment runbook](docs/deployment-runbook.md) at a new facility; [docs/values-reference.md](docs/values-reference.md) tabulates every value. See [docs/architecture.md](docs/architecture.md) for the reference architecture and auth model.
-
-Each release publishes the chart to GitHub's container registry as an OCI artifact, so a checkout is not needed to install it:
+For contributors to this repository. Install [pixi](https://pixi.sh/); it runs
+every Python and Node tool.
 
 ```bash
-helm install af-mcp-platform oci://ghcr.io/maniaclab/charts/af-mcp-platform --version X.Y.Z -f values.yaml
+pixi run -e bypass broker        # broker with the local auth bypass, port 8080
+pixi run -e portal dev           # portal, port 4321 (second terminal)
+pixi run -e dev test             # tests, without the e2e tier
+pixi run -e dev lint-all         # ruff, import layers, mypy, pre-commit
+pixi run -e portal portal-check  # portal format, lint, type and test checks
 ```
 
-The chart version equals the release tag without the `v`. See the [deployment runbook](docs/deployment-runbook.md#chart-source) for pulling the chart and for Flux.
+See [Local development](docs/local-development.md) and
+[Testing](docs/testing.md).
 
-The release images and the chart carry signed build provenance attestations. Check one before deploying it:
+## 📋 License
 
-```bash
-gh attestation verify oci://ghcr.io/maniaclab/af-mcp-platform-broker:X.Y.Z --owner maniaclab
-```
-
-The runbook lists the same check for the portal image and the chart.
-
-`values.schema.json` validates every value before anything renders: `helm install`, `upgrade`, `template` and `lint` list all violations in one error (a misspelt key, a wrong type, an unsupported backend, a missing `oidc.issuer`, `portal.oidc.clientId` or `portal.brokerOrigin`, an empty `aggregator.services`, an empty `entitlements.group_permissions`, enabled ingress without `ingress.mcpHost`/`ingress.portalHost`, or an x509 identity provider without `voms`). The chart carries no facility-specific defaults: `ingress` hosts, the `oidc.issuer` realm and the group map are required, and `serviceMonitor` and `grafanaDashboard` are opt-in. [`examples/example-values.yaml`](charts/af-mcp-platform/examples/example-values.yaml) shows a worked set of facility values with placeholder names; The broker likewise refuses to boot without `OIDC_ISSUER`. Free-form blocks (`broker.env`, `resources`, annotations, `entitlements.target_action_types`) stay open.
-
-## For Developers
-
-The full new-contributor walkthrough lives in
-[docs/local-development.md](docs/local-development.md): two-terminal broker +
-portal workflow, the `BROKER_DEV_INSECURE_PRINCIPAL` bypass for clicking
-through the UI without OIDC, `PORTAL_DEV_BROKER_URL` for a non-default
-broker host, test/lint tasks, and a ports summary.
-
-### Prerequisites
-
-- [pixi](https://pixi.sh) installed (`curl -fsSL https://pixi.sh/install.sh | bash`)
-- Node 22+ (for the portal)
-
-### Start the broker locally
-
-```bash
-pixi run broker
-```
-
-The broker API is available at <http://localhost:8080/docs>.
-
-### Start the portal locally
-
-```bash
-pixi run -e portal dev
-```
-
-### Run tests
-
-```bash
-pixi run -e dev test          # broker unit tests
-pixi run test-spikes          # spike validation tests
-pixi run -e portal portal-test # portal vitest suite
-```
-
-### Lint / format
-
-```bash
-pixi run -e dev lint
-pixi run -e dev fmt
-```
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+MIT; see [LICENSE](LICENSE).

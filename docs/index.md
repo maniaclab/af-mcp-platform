@@ -16,7 +16,7 @@ straight to:
 
 - [Connecting a Client](connecting-a-client.md), to connect your MCP client to
   a facility's gateway; the
-  [top-level README](https://github.com/maniaclab/af-mcp-platform#quick-start-for-atlas-af-users)
+  [top-level README](https://github.com/maniaclab/af-mcp-platform#-connect-an-mcp-client)
   has a short version.
 - [Overview](overview.md), to describe this work to others without technical
   detail.
