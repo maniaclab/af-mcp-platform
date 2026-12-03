@@ -15,6 +15,7 @@ from af_mcp_broker.config import (
 )
 from af_mcp_broker.identity import (
     AdminRequiredError,
+    IdentityError,
     NotAuthenticatedError,
     get_principal,
 )
@@ -99,3 +100,25 @@ async def require_admin(
     if not is_admin(principal, settings):
         raise AdminRequiredError("This action requires membership in the admin group.")
     return principal
+
+
+async def optional_admin(
+    request: Request,
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)
+    ],
+    settings: Annotated[Settings, Depends(get_state_settings)],
+) -> Principal | None:
+    """FastAPI dependency: the caller's Principal if they are an admin, else None.
+
+    For a route that stays public but shows admins more. It validates the
+    bearer exactly as ``keycloak_dependency`` does, but a missing, invalid or
+    non-admin credential (any ``IdentityError``, including an unreachable
+    JWKS or directory) yields None instead of a 401/403/503, so the route
+    answers every caller.
+    """
+    try:
+        principal = await keycloak_dependency(request, credentials, settings)
+    except IdentityError:
+        return None
+    return principal if is_admin(principal, settings) else None

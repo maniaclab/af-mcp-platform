@@ -3,7 +3,10 @@
 GET carries no auth requirement at all (not even keycloak_dependency) so the
 portal can show a maintenance banner to every visitor, including whoever is
 currently blocked by it -- it must stay reachable precisely when everything
-else is refusing traffic. POST requires admin-group membership
+else is refusing traffic. Who enabled it (``enabled_by`` and the unixname and
+email resolved from it) is personal data, so GET returns those fields only to
+a caller whose optional bearer resolves to an admin (``optional_admin``); for
+everyone else they are null. POST requires admin-group membership
 (require_admin); enabled_by/enabled_at are stamped server-side, never taken
 from the request body, so an admin can't misattribute a toggle to someone
 else.
@@ -30,7 +33,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from af_mcp_broker import metrics
-from af_mcp_broker.api.auth import require_admin
+from af_mcp_broker.api.auth import optional_admin, require_admin
 from af_mcp_broker.audit import AuditRecord, write_audit
 from af_mcp_broker.broker_state import get_broker_state
 from af_mcp_broker.logging import current_request_id
@@ -62,17 +65,18 @@ class MaintenanceStatusResponse(BaseModel):
 
     enabled: bool
     reason: str | None
-    # An opaque Keycloak `sub` (not composed text), but still served to the
-    # unauthenticated internet by GET -- same new exposure class as `reason`,
-    # just lower severity since an admin never types this value directly.
+    # The enabling admin's Keycloak `sub`. GET returns it, and the two
+    # fields resolved from it below, only to an admin caller; for anyone
+    # else all three are None, since they identify a person.
     enabled_by: str | None
     enabled_at: float | None
     # Resolved from enabled_by via the principal cache -- same subject
     # you'd otherwise have to go look up yourself to know who actually
-    # flipped the switch. None/"" (never omitted) when enabled_by is None
-    # or the subject can't currently be resolved (e.g. a deleted user).
+    # flipped the switch. For an admin caller, None/"" (never omitted) when
+    # enabled_by is None or the subject can't currently be resolved (e.g. a
+    # deleted user).
     enabled_by_unixname: str | None
-    enabled_by_email: str
+    enabled_by_email: str | None
 
 
 class SetMaintenanceRequest(BaseModel):
@@ -112,19 +116,30 @@ async def _resolve_enabled_by(
 @router.get(
     "/maintenance",
     response_model=MaintenanceStatusResponse,
-    summary="Get the broker's maintenance-mode status (no auth required)",
+    summary=(
+        "Get the broker's maintenance-mode status (no auth required; "
+        "who enabled it is admin-only)"
+    ),
     description=(
         "Reflects the current maintenance-mode record with no authentication "
         "requirement at all, so the portal can render a maintenance banner "
         "for every visitor -- including whoever is currently blocked by it "
-        "on every other /v1 route. Fails open (reports disabled) rather than "
-        "500ing if the backing store itself is unreachable, consistent with "
-        "the rest of the maintenance-mode subsystem's fail-open behavior -- "
-        "this route's whole point is to stay reachable when everything else "
-        "is refusing traffic."
+        "on every other /v1 route. enabled, reason and enabled_at are "
+        "returned to every caller. enabled_by, enabled_by_unixname and "
+        "enabled_by_email identify the admin who enabled it, so they are "
+        "returned only when the request carries a valid bearer for a member "
+        "of the admin group, and are null otherwise; a missing, invalid or "
+        "non-admin bearer is never refused. Fails open (reports disabled) "
+        "rather than 500ing if the backing store itself is unreachable, "
+        "consistent with the rest of the maintenance-mode subsystem's "
+        "fail-open behavior -- this route's whole point is to stay reachable "
+        "when everything else is refusing traffic."
     ),
 )
-async def get_maintenance_status(request: Request) -> MaintenanceStatusResponse:
+async def get_maintenance_status(
+    request: Request,
+    admin: Annotated[Principal | None, Depends(optional_admin)],
+) -> MaintenanceStatusResponse:
     store = get_broker_state(request).maintenance_mode_store
     try:
         state = await store.get()
@@ -140,6 +155,15 @@ async def get_maintenance_status(request: Request) -> MaintenanceStatusResponse:
         logger.exception("maintenance.store_unavailable")
         metrics.maintenance_store_unavailable_total.inc()
         state = _DISABLED_DEFAULT
+    if admin is None:
+        return MaintenanceStatusResponse(
+            enabled=state.enabled,
+            reason=state.reason,
+            enabled_by=None,
+            enabled_at=state.enabled_at,
+            enabled_by_unixname=None,
+            enabled_by_email=None,
+        )
     unixname, email = await _resolve_enabled_by(request, state.enabled_by)
     return MaintenanceStatusResponse(
         enabled=state.enabled,
