@@ -58,13 +58,13 @@ that JSON and the development policy, so every page renders as it would for a
 signed-in user with those groups.
 
 `BROKER_DEV_INSECURE_PRINCIPAL` must never be set in a deployment; the Helm
-chart, the container image, and CI never set it. The broker also refuses to
-start with it unless the host in `OIDC_ISSUER` is a local host (the list is in
+chart, the container image, and CI never set it. As a second safeguard, the
+broker refuses to start with it when it runs inside Kubernetes
+(`KUBERNETES_SERVICE_HOST` is set, as it is in every pod), or when the host
+in `OIDC_ISSUER` is not a local host (the list is in
 [Local environments and the files they load](#local-environments-and-the-files-they-load)).
-That check is a second safeguard, not a complete one: an in-cluster issuer
-such as `http://keycloak.auth.svc.cluster.local/realms/example` ends in
-`.local` and
-passes it.
+The bypass therefore runs only on a workstation, not in a local kind or
+minikube cluster.
 
 ## 📋 Local environments and the files they load
 
@@ -104,8 +104,9 @@ deployment's own configuration. Outside pixi, the defaults are
 
 Nothing needs to listen on port 8081: under the bypass the issuer is only
 checked to name a local host, which is `localhost`, `127.0.0.1`, `::1`, or a
-hostname ending in `.localhost`, `.local`, or `.test`. A suffix match is not a
-complete safeguard; see
+hostname ending in `.localhost`, `.local`, or `.test`, except one ending in
+`cluster.local` (a Kubernetes service name). The bypass also refuses to start
+inside Kubernetes; see
 [Why local runs need the auth bypass](#why-local-runs-need-the-auth-bypass).
 The development policy grants the `atlas` group most permissions, including
 `read_data`.
