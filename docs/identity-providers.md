@@ -608,7 +608,7 @@ for 30 seconds, so tools can take that long to reappear after a re-link.
 The broker sees a rejection only when the backend answers with HTTP status
 401. A backend that reports a bad token as a tool error inside a 200 response
 never triggers any of this
-([MCP Design Guide](mcp-design.md#backends-must-reject-a-bad-bearer-with-http-401)).
+([MCP Design Guide](mcp-design.md#why-a-backend-must-answer-a-bad-bearer-with-http-401)).
 
 ## 📋 Credmon top tokens
 
