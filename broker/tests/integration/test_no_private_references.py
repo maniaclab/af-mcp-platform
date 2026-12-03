@@ -29,7 +29,6 @@ _FACILITY_NAME_ALLOWED: dict[str, tuple[str, ...]] = {
     # Provenance: the reference deployment.
     "README.md": (
         "[UChicago ATLAS Analysis Facility](https://af.uchicago.edu/)",
-        "The UChicago ATLAS AF reference deployment runs:",
     ),
     "docs/index.md": ("[UChicago ATLAS Analysis Facility](https://af.uchicago.edu/)",),
     "docs/ecosystem.md": ("make up the UChicago ATLAS Analysis",),

@@ -1310,9 +1310,9 @@ backend's source and, where it can, against the running server.
 
 ### 🔧 Install
 
-The repo is a source for both mechanisms below; see the
-[README](https://github.com/maniaclab/af-mcp-platform#mcp-server-authors-the-af-mcp-builder-skill)
-for the exact commands and the checks behind them.
+The repo is a source for both mechanisms below, which the
+[README](https://github.com/maniaclab/af-mcp-platform#-install-the-af-mcp-builder-skill)
+also lists.
 
 With the GitHub CLI's skill installer (`gh skill`, in preview):
 
