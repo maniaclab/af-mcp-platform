@@ -11,7 +11,8 @@ A credential-brokered MCP (Model Context Protocol) gateway for an analysis facil
 Everything Python runs through [pixi](https://pixi.sh); dependencies live in `pixi.toml` (the broker's `pyproject.toml` intentionally declares no dependencies).
 
 ```bash
-pixi run -e dev broker       # run broker locally with reload → http://localhost:8080/docs
+pixi run -e bypass broker    # run broker locally with reload and the dev auth bypass → http://localhost:8080/docs
+pixi run -e dev broker       # same, against a real Keycloak (export OIDC_ISSUER first; the broker refuses to boot without it)
 pixi run test                # broker + skills tests in parallel, e2e excluded (pytest broker/ skills/ -m 'not e2e' -v -n auto; -n 0 to debug serially)
 pixi run test-unit           # broker unit tests only (broker/tests/unit, marker `unit`)
 pixi run test-integration    # broker integration tests only (broker/tests/integration, marker `integration`)
