@@ -235,6 +235,7 @@ the people who run the gateway at your site.
 | `The stored ServiceX refresh token was rejected (revoked/expired?) — the ServiceX identity has been unlinked. Re-link it via POST /v1/servicex/link and retry.` | You | Re-link ServiceX on the Identities page. |
 | `No credential provider registered for target '<service>'. …` | Facility | The facility configured the service without the identity it needs. Tell your facility, naming the service. |
 | `Rate limit of <N> calls per <S>s exceeded for <tool>. Retry-After: <s> seconds; retry_at: <time>. Call af_rate_limits to see all your limits and usage.` | Wait | Wait until `retry_at`. See [Your rate limits](#your-rate-limits). |
+| `The broker is in maintenance mode.`, sometimes followed by `Reason: <reason>` (HTTP 503) | Wait | Your facility has paused the gateway for maintenance. Try again later; the reason, when given, says why. |
 | An error naming a service and saying it failed or timed out | Wait | Try again later; if it continues, contact your facility. |
 
 A client that can ask you questions during a call may instead show
