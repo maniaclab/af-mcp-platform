@@ -829,27 +829,11 @@ stamps differs from the URL ami-mcp reaches it at in-cluster.)
 
 ### 📋 The AP credmon
 
-The credmon is a long-running daemon on an HTCondor access point (AP), not
-part of this repository; [Credmon](credmon.md) covers deploying it. Its
-contract with the broker:
-
-- the `.top` file holds a credmon top token: a broker identity token with
-  `aud` `af-credmon/<kind>`. The audience prefix is the environment variable
-  `CREDMON_AUDIENCE_PREFIX` (default `af-credmon/`); the chart has no key for
-  it, so a chart install uses the default.
-  The redeem routes accept it only when `broker.credmon.enabled` is true, and
-  map it to the first configured target of that kind; otherwise the redeem
-  answers 403;
-- scan `<creddir>/*/<prefix>*.top`; the kind is the filename minus the
-  prefix and `.top`;
-- read `access_token` from the `.top` JSON and call
-  `POST <broker>/v1/credentials/<kind>/redeem` with it as the Bearer token,
-  the same contract `af_credentials.ProxyClient` implements;
-- write `<creddir>/<user>/<prefix><kind>.use` atomically (temp file in the
-  same directory, mode 0400, root-owned, rename) before it expires;
-- on a 404 (identity no longer linked), remove the stale `.use`;
-- primary mode: write `<creddir>/pid`, rescan on SIGHUP, touch
-  `CREDMON_COMPLETE` after each scan. Poll-only mode: touch neither.
+The credmon is a long-running daemon on an HTCondor access point (AP), not an
+MCP backend and not part of this repository. Its contract with the broker
+(the top token, the redeem call and the `.use` files it writes) is in
+[The AP credmon contract](credmon.md#the-ap-credmon-contract); the redeem
+routes it calls are under [Redeeming credentials](#redeeming-credentials).
 
 ---
 
