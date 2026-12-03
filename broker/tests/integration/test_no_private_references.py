@@ -27,9 +27,7 @@ _FACILITY_NAME = re.compile("u" + "chicago", re.IGNORECASE)
 # name may stay. Everything else naming it fails.
 _FACILITY_NAME_ALLOWED: dict[str, tuple[str, ...]] = {
     # Provenance: the reference deployment.
-    "README.md": (
-        "[UChicago ATLAS Analysis Facility](https://af.uchicago.edu/)",
-    ),
+    "README.md": ("[UChicago ATLAS Analysis Facility](https://af.uchicago.edu/)",),
     "docs/index.md": ("[UChicago ATLAS Analysis Facility](https://af.uchicago.edu/)",),
     "docs/ecosystem.md": ("make up the UChicago ATLAS Analysis",),
     "docs/overview.md": (
