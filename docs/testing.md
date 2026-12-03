@@ -129,7 +129,8 @@ unset:
    file:
 
    ```bash
-   read -s MCP_BEARER_TOKEN && export MCP_BEARER_TOKEN
+   read -s -p "Bearer token: " MCP_BEARER_TOKEN
+   export MCP_BEARER_TOKEN
    ```
 
 3. Run the tier:
