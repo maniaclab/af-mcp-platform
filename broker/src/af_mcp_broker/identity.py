@@ -505,6 +505,9 @@ def _peek_aud(token: str) -> str | list[str] | None:
 # set + a suffix list; anything else is treated as production.
 _LOCAL_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1"})
 _LOCAL_SUFFIXES: tuple[str, ...] = (".localhost", ".local", ".test")
+# Kubernetes' default cluster domain ends in ".local" but names in-cluster
+# services (``<svc>.<ns>.svc.cluster.local``), so it overrides the suffix list.
+_CLUSTER_DOMAIN: str = "cluster.local"
 
 # JSON keys we require in the BROKER_DEV_INSECURE_PRINCIPAL payload. Missing
 # any of these fails the startup sanity check rather than crashing later at
@@ -517,8 +520,10 @@ def issuer_is_local(issuer: str) -> bool:
 
     Local means either the URL's hostname is exactly one of ``localhost``,
     ``127.0.0.1``, ``::1``, or the hostname ends with ``.localhost``, ``.local``,
-    or ``.test``. Anything else — including a real-looking domain — is
-    treated as production for the purposes of the dev-bypass safety check.
+    or ``.test``. A hostname ending in ``cluster.local`` (the Kubernetes
+    default cluster domain) is never local, although it ends in ``.local``.
+    Anything else — including a real-looking domain — is treated as
+    production for the purposes of the dev-bypass safety check.
     """
     try:
         hostname = urlparse(issuer).hostname
@@ -529,6 +534,8 @@ def issuer_is_local(issuer: str) -> bool:
     host = hostname.lower()
     if host in _LOCAL_HOSTS:
         return True
+    if host.endswith(_CLUSTER_DOMAIN):
+        return False
     return any(host.endswith(sfx) for sfx in _LOCAL_SUFFIXES)
 
 

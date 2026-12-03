@@ -39,6 +39,9 @@ def _bootstrap_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("POLICY_FILE", str(SHIPPED_POLICY))
     monkeypatch.setenv("SERVICES_FILE", str(TEST_SERVICES))
     monkeypatch.setenv("METRICS_PORT", "0")
+    # The bypass refuses to boot inside a Kubernetes pod; pin "not in a pod" so
+    # these tests do not depend on where the runner lives.
+    monkeypatch.delenv("KUBERNETES_SERVICE_HOST", raising=False)
     # The shipped services.yaml wires "ami" with auth_type: x509, which
     # needs an explicit identity_providers entry covering it or the broker
     # refuses to start (there is no synthesized fallback).
@@ -112,6 +115,21 @@ def test_bypass_refuses_to_start_with_real_issuer(
 
     app = _fresh_app()
     with pytest.raises(RuntimeError, match=r"auth\.example\.org"):  # noqa: SIM117
+        with TestClient(app):
+            pass
+
+
+def test_bypass_refuses_to_start_inside_kubernetes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _bootstrap_env(monkeypatch)
+    monkeypatch.setenv("BROKER_DEV_INSECURE_PRINCIPAL", DEV_PRINCIPAL_JSON)
+    monkeypatch.setenv("OIDC_ISSUER", "http://localhost:8081/realms/x")
+    # The kubelet sets this in every pod.
+    monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "10.96.0.1")
+
+    app = _fresh_app()
+    with pytest.raises(RuntimeError, match="KUBERNETES_SERVICE_HOST"):  # noqa: SIM117
         with TestClient(app):
             pass
 

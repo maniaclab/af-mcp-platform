@@ -34,6 +34,8 @@ _LOCAL_MODE_VARS = (
     "KEYCLOAK_ADMIN_CLIENT_SECRET",
     "BROKER_SIGNING_KEY_FILE",
     "VAULT_ADDR",
+    # The bypass refuses to boot inside a Kubernetes pod.
+    "KUBERNETES_SERVICE_HOST",
 )
 
 

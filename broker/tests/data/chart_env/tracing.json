@@ -68,6 +68,7 @@
     "keycloak_admin_client_secret": "**********",
     "keycloak_login_client_id": "",
     "keycloak_login_client_secret": "",
+    "kubernetes_service_host": null,
     "log_level": "INFO",
     "maintenance_mode_backend": "in_memory",
     "maintenance_mode_cache_ttl_seconds": 5.0,

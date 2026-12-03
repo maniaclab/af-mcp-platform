@@ -155,6 +155,7 @@
     "keycloak_admin_client_secret": "**********",
     "keycloak_login_client_id": "example-token-mint-client",
     "keycloak_login_client_secret": "**********",
+    "kubernetes_service_host": null,
     "log_level": "INFO",
     "maintenance_mode_backend": "vault",
     "maintenance_mode_cache_ttl_seconds": 5.0,
