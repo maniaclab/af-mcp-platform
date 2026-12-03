@@ -40,7 +40,9 @@ the backend trusts:
   uses this for its Virtual Organization's Identity and Access Management (IAM)
   tokens (alias `atlas-oidc`).
 - **Its own OAuth 2.1 authorization server:** `oauth21-direct`. The broker is
-  the OAuth client. The reference deployment uses this for JupyterHub.
+  the OAuth client. The reference deployment uses this for JupyterHub; Indico
+  and GitLab are further authorization servers it fits
+  ([Ecosystem](ecosystem.md#backend-mcp-servers)).
 - **A grid proxy:** `x509`, a Virtual Organization Membership Service (VOMS)
   proxy. Only the user's Globus passphrase can create one.
 - **The broker itself:** `broker-issued`, for facility services that accept the
