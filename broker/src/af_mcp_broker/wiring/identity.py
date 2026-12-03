@@ -142,8 +142,8 @@ def build_principal_cache(
             "from the PrincipalDirectory, so the broker cannot authenticate "
             "anyone without this service account. "
             "Configure the Keycloak admin service account (see "
-            "docs/auth.md's 'Operator setup: the Keycloak admin service "
-            "account'), or set BROKER_DEV_INSECURE_PRINCIPAL for local "
+            "docs/deployment-runbook.md's 'Operator setup: the Keycloak admin "
+            "service account'), or set BROKER_DEV_INSECURE_PRINCIPAL for local "
             "development (see docs/local-development.md)."
         )
         raise RuntimeError(msg)
