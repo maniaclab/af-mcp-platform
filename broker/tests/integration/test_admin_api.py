@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 import structlog
 from broker_state_helpers import set_broker_state
+from conftest import make_claims
 from fastmcp.server.providers.proxy import ProxyTool
 from mcp.types import Tool as McpTool
 
+from af_mcp_broker import identity
 from af_mcp_broker.api import admin
 from af_mcp_broker.maintenance import (
     InMemoryMaintenanceModeStore,
@@ -39,6 +42,124 @@ def maintenance_client(app_client_factory, monkeypatch):
         yield client, state
 
 
+_ENABLED_BY_ADMIN = MaintenanceState(
+    enabled=True, reason="upgrading", enabled_by="admin-sub", enabled_at=1.0
+)
+
+
+@pytest.fixture
+def bearer_for(maintenance_client, sig_key, static_principal_cache, monkeypatch):
+    """Return a callable minting a real, validatable bearer header for a subject.
+
+    GET /v1/admin/maintenance validates its optional bearer itself (it has no
+    keycloak_dependency to override), so these tests drive the real JWT
+    path: the app's JWKS cache holds *sig_key*, and the subject's groups come
+    from the static directory, as in production. The directory resolves
+    ``admin-sub`` (the enabler in ``_ENABLED_BY_ADMIN``) to ``gstark``.
+    """
+    client, _state = maintenance_client
+    settings = client.app.state.broker.settings
+    monkeypatch.setitem(
+        identity._jwks_cache,
+        settings.oidc_jwks_uri,
+        identity._JwksEntry(keys=[sig_key.jwk], fetched_at=time.monotonic()),
+    )
+    cache, directory = static_principal_cache
+    directory.groups_by_subject["admin-sub"] = ["af-admins"]
+    directory.posix_by_subject["admin-sub"] = {"unixname": "gstark"}
+    set_broker_state(client.app, principal_cache=cache)
+
+    def _bearer(subject: str, groups: list[str]) -> dict[str, str]:
+        directory.groups_by_subject[subject] = groups
+        token = sig_key.sign(
+            make_claims(
+                sub=subject, iss=settings.oidc_issuer, aud=settings.oidc_audience
+            )
+        )
+        return {"Authorization": f"Bearer {token}"}
+
+    return _bearer, directory
+
+
+def _enable_as_admin(client) -> None:
+    asyncio.run(client.app.state.broker.maintenance_mode_store.set(_ENABLED_BY_ADMIN))
+
+
+def _assert_public_fields_only(body: dict) -> None:
+    assert body["enabled"] is True
+    assert body["reason"] == "upgrading"
+    assert body["enabled_at"] == 1.0
+    assert body["enabled_by"] is None
+    assert body["enabled_by_unixname"] is None
+    assert body["enabled_by_email"] is None
+
+
+def test_get_status_hides_the_enabling_admin_from_an_anonymous_caller(
+    maintenance_client,
+):
+    client, _state = maintenance_client
+    client.app.dependency_overrides.clear()  # a genuinely unauthenticated caller
+    _enable_as_admin(client)
+
+    resp = client.get("/v1/admin/maintenance")
+
+    assert resp.status_code == 200
+    _assert_public_fields_only(resp.json())
+
+
+def test_get_status_hides_the_enabling_admin_behind_an_invalid_bearer(
+    maintenance_client, bearer_for
+):
+    """A bad bearer must not turn the banner's route into a 401."""
+    client, _state = maintenance_client
+    client.app.dependency_overrides.clear()
+    _enable_as_admin(client)
+
+    resp = client.get(
+        "/v1/admin/maintenance", headers={"Authorization": "Bearer not-a-jwt"}
+    )
+
+    assert resp.status_code == 200
+    _assert_public_fields_only(resp.json())
+
+
+def test_get_status_hides_the_enabling_admin_from_a_non_admin(
+    maintenance_client, bearer_for
+):
+    """A valid non-admin bearer is neither refused nor shown who enabled it."""
+    client, _state = maintenance_client
+    client.app.dependency_overrides.clear()
+    bearer, _directory = bearer_for
+    _enable_as_admin(client)
+
+    resp = client.get("/v1/admin/maintenance", headers=bearer("user-1", ["atlas"]))
+
+    assert resp.status_code == 200
+    _assert_public_fields_only(resp.json())
+
+
+def test_get_status_shows_the_enabling_admin_to_an_admin(
+    maintenance_client, bearer_for
+):
+    client, _state = maintenance_client
+    client.app.dependency_overrides.clear()
+    bearer, _directory = bearer_for
+    _enable_as_admin(client)
+
+    resp = client.get(
+        "/v1/admin/maintenance", headers=bearer("other-admin", ["af-admins"])
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["enabled"] is True
+    assert body["reason"] == "upgrading"
+    assert body["enabled_at"] == 1.0
+    assert body["enabled_by"] == "admin-sub"
+    assert body["enabled_by_unixname"] == "gstark"
+    assert body["enabled_by_email"] == ""
+
+
 def test_get_status_requires_no_auth_at_all(maintenance_client):
     client, _state = maintenance_client
     client.app.dependency_overrides.clear()  # simulate a genuinely unauthenticated caller
@@ -58,8 +179,11 @@ def test_post_requires_admin(maintenance_client):
     assert client.get("/v1/admin/maintenance").json()["enabled"] is False
 
 
-def test_admin_can_enable_and_it_shows_up_on_get(maintenance_client, make_principal):
+def test_admin_can_enable_and_it_shows_up_on_get(
+    maintenance_client, make_principal, bearer_for
+):
     client, state = maintenance_client
+    bearer, _directory = bearer_for
     state["principal"] = make_principal(groups=["af-admins"], subject="admin-sub")
 
     resp = client.post(
@@ -67,7 +191,9 @@ def test_admin_can_enable_and_it_shows_up_on_get(maintenance_client, make_princi
     )
     assert resp.status_code == 200
 
-    status_resp = client.get("/v1/admin/maintenance")
+    status_resp = client.get(
+        "/v1/admin/maintenance", headers=bearer("admin-sub", ["af-admins"])
+    )
     body = status_resp.json()
     assert body["enabled"] is True
     assert body["reason"] == "upgrading"
@@ -76,13 +202,10 @@ def test_admin_can_enable_and_it_shows_up_on_get(maintenance_client, make_princi
 
 
 def test_enabled_by_resolves_to_unixname_when_principal_cache_can(
-    maintenance_client, make_principal, static_principal_cache
+    maintenance_client, make_principal, bearer_for
 ):
     client, state = maintenance_client
-    cache, directory = static_principal_cache
-    directory.groups_by_subject["admin-sub"] = ["af-admins"]
-    directory.posix_by_subject["admin-sub"] = {"unixname": "gstark"}
-    set_broker_state(client.app, principal_cache=cache)
+    bearer, _directory = bearer_for
     state["principal"] = make_principal(groups=["af-admins"], subject="admin-sub")
 
     post_resp = client.post(
@@ -90,24 +213,28 @@ def test_enabled_by_resolves_to_unixname_when_principal_cache_can(
     )
     assert post_resp.json()["enabled_by_unixname"] == "gstark"
 
-    get_resp = client.get("/v1/admin/maintenance")
+    get_resp = client.get(
+        "/v1/admin/maintenance", headers=bearer("admin-sub", ["af-admins"])
+    )
     body = get_resp.json()
     assert body["enabled_by"] == "admin-sub"
     assert body["enabled_by_unixname"] == "gstark"
 
 
 def test_enabled_by_falls_back_to_bare_subject_when_unresolvable(
-    maintenance_client, make_principal, static_principal_cache
+    maintenance_client, make_principal, bearer_for
 ):
     client, state = maintenance_client
-    cache, directory = static_principal_cache
+    bearer, directory = bearer_for
     directory.unavailable_subjects.add("admin-sub")
-    set_broker_state(client.app, principal_cache=cache)
     state["principal"] = make_principal(groups=["af-admins"], subject="admin-sub")
 
     client.post("/v1/admin/maintenance", json={"enabled": True, "reason": "upgrading"})
 
-    resp = client.get("/v1/admin/maintenance")
+    # A different admin reads it: the enabler's own subject is unresolvable.
+    resp = client.get(
+        "/v1/admin/maintenance", headers=bearer("other-admin", ["af-admins"])
+    )
     body = resp.json()
     assert body["enabled_by"] == "admin-sub"
     assert body["enabled_by_unixname"] is None
@@ -120,7 +247,7 @@ def test_enabled_by_resolution_fields_are_null_when_disabled(maintenance_client)
     body = resp.json()
     assert body["enabled_by"] is None
     assert body["enabled_by_unixname"] is None
-    assert body["enabled_by_email"] == ""
+    assert body["enabled_by_email"] is None
 
 
 def test_admin_can_disable_and_enabled_by_at_are_cleared(
@@ -281,6 +408,28 @@ def test_get_fails_open_when_store_is_unreachable(maintenance_client):
     body = resp.json()
     assert body["enabled"] is False
     assert body["reason"] is None
+    assert body["enabled_at"] is None
+    assert body["enabled_by"] is None
+    assert body["enabled_by_email"] is None
+
+
+def test_get_fails_open_for_an_admin_when_store_is_unreachable(
+    maintenance_client, bearer_for
+):
+    client, _state = maintenance_client
+    client.app.dependency_overrides.clear()
+    bearer, _directory = bearer_for
+    set_broker_state(client.app, maintenance_mode_store=_BrokenGetStore())
+
+    resp = client.get(
+        "/v1/admin/maintenance", headers=bearer("other-admin", ["af-admins"])
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["enabled"] is False
+    assert body["enabled_by"] is None
+    assert body["enabled_by_unixname"] is None
+    assert body["enabled_by_email"] == ""
 
 
 # ---------------------------------------------------------------------------

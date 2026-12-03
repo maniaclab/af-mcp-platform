@@ -204,16 +204,18 @@ maintenance window.
   callback and the backend credential redeem routes). The
   [`/v1` endpoints](architecture.md#v1-endpoints) table marks each one.
 - **Status route.** `GET /v1/admin/maintenance` needs no credential and
-  returns `enabled`, `reason`, `enabled_by` (the admin's Keycloak subject),
-  `enabled_at` (Unix time in seconds), `enabled_by_unixname` and
-  `enabled_by_email`. If the store cannot be read, it reports maintenance mode
-  as off.
+  returns `enabled`, `reason` and `enabled_at` (Unix time in seconds). Only a
+  caller with a valid bearer in the admin group also gets `enabled_by` (the
+  admin's Keycloak subject), `enabled_by_unixname` and `enabled_by_email`;
+  for everyone else they are null. A missing or non-admin bearer never turns
+  the route into a 401 or 403. If the store cannot be read, it reports
+  maintenance mode as off.
 - **Portal banner.** Every portal visitor, signed in or not, sees
   "Maintenance mode is enabled: <reason>" while it is on, or "Maintenance
   mode is enabled." when no reason was given, read from the status route.
-- **Public text.** Anyone who can reach the broker can read the reason and
-  the enabling admin's subject, unix name and email. Write the reason as a
-  public status message: no secrets, internal hostnames or incident details.
+- **Public text.** Anyone who can reach the broker can read the reason.
+  Write it as a public status message: no secrets, internal hostnames or
+  incident details.
 
 ### 🔧 Toggle maintenance mode
 

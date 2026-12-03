@@ -41,6 +41,7 @@ vi.mock('../../lib/api', () => ({
   fetchCatalog: vi.fn(async () => ({ servers: [] })),
   searchAdminUsers: vi.fn(),
   fetchMaintenanceStatus: vi.fn(),
+  fetchAdminMaintenanceStatus: vi.fn(),
   setMaintenanceStatus: vi.fn(),
   fetchAnnotationMismatches: vi.fn(),
   fetchToolMappingDrift: vi.fn(),
@@ -62,6 +63,7 @@ vi.mock('../../lib/api', () => ({
 
 import {
   AccessDeniedError,
+  fetchAdminMaintenanceStatus,
   fetchAnnotationMismatches,
   fetchCredmonStatus,
   fetchMaintenanceStatus,
@@ -268,7 +270,7 @@ describe('AdminPage', () => {
 
 describe('AdminPage maintenance mode', () => {
   it('shows the current maintenance status when disabled', async () => {
-    vi.mocked(fetchMaintenanceStatus).mockResolvedValue(DISABLED);
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue(DISABLED);
     const wrapper = mount(AdminPage);
     await flushPromises();
 
@@ -276,7 +278,7 @@ describe('AdminPage maintenance mode', () => {
   });
 
   it('shows reason/enabled_by when enabled', async () => {
-    vi.mocked(fetchMaintenanceStatus).mockResolvedValue(ENABLED);
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue(ENABLED);
     const wrapper = mount(AdminPage);
     await flushPromises();
 
@@ -285,8 +287,20 @@ describe('AdminPage maintenance mode', () => {
     expect(wrapper.text()).toContain('gstark');
   });
 
+  it('reads the status with the Bearer-attaching helper, never the anonymous one', async () => {
+    // The broker returns who enabled maintenance mode only to an admin's
+    // bearer; the anonymous fetch the banner uses gets those fields null.
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue(ENABLED);
+    const wrapper = mount(AdminPage);
+    await flushPromises();
+
+    expect(fetchAdminMaintenanceStatus).toHaveBeenCalledOnce();
+    expect(fetchMaintenanceStatus).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('gstark');
+  });
+
   it('falls back to the bare enabled_by subject when the principal cache could not resolve it', async () => {
-    vi.mocked(fetchMaintenanceStatus).mockResolvedValue({
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue({
       ...ENABLED,
       enabled_by_unixname: null,
       enabled_by_email: '',
@@ -298,7 +312,7 @@ describe('AdminPage maintenance mode', () => {
   });
 
   it('enabling calls setMaintenanceStatus with the reason input and updates the displayed status', async () => {
-    vi.mocked(fetchMaintenanceStatus).mockResolvedValue(DISABLED);
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue(DISABLED);
     vi.mocked(setMaintenanceStatus).mockResolvedValue(ENABLED);
     const wrapper = mount(AdminPage);
     await flushPromises();
@@ -312,7 +326,7 @@ describe('AdminPage maintenance mode', () => {
   });
 
   it('disabling calls setMaintenanceStatus(false) and updates the displayed status', async () => {
-    vi.mocked(fetchMaintenanceStatus).mockResolvedValue(ENABLED);
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue(ENABLED);
     vi.mocked(setMaintenanceStatus).mockResolvedValue(DISABLED);
     const wrapper = mount(AdminPage);
     await flushPromises();
@@ -325,7 +339,7 @@ describe('AdminPage maintenance mode', () => {
   });
 
   it('surfaces a 403 from the POST as an access-denied-style message', async () => {
-    vi.mocked(fetchMaintenanceStatus).mockResolvedValue(DISABLED);
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue(DISABLED);
     const { APIError } = await import('../../lib/api');
     vi.mocked(setMaintenanceStatus).mockRejectedValue(new APIError(403, 'Forbidden', '{}'));
     const wrapper = mount(AdminPage);
@@ -338,7 +352,7 @@ describe('AdminPage maintenance mode', () => {
   });
 
   it('surfaces a 409 from the POST as a retry-prompting message', async () => {
-    vi.mocked(fetchMaintenanceStatus).mockResolvedValue(DISABLED);
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue(DISABLED);
     const { APIError } = await import('../../lib/api');
     vi.mocked(setMaintenanceStatus).mockRejectedValue(new APIError(409, 'Conflict', '{}'));
     const wrapper = mount(AdminPage);
@@ -351,7 +365,7 @@ describe('AdminPage maintenance mode', () => {
   });
 
   it('shows a generic error when fetchMaintenanceStatus fails', async () => {
-    vi.mocked(fetchMaintenanceStatus).mockRejectedValue(new Error('network down'));
+    vi.mocked(fetchAdminMaintenanceStatus).mockRejectedValue(new Error('network down'));
     const wrapper = mount(AdminPage);
     await flushPromises();
 
@@ -359,7 +373,7 @@ describe('AdminPage maintenance mode', () => {
   });
 
   it("prefers the broker's actual detail text over the canned 403/409 messages", async () => {
-    vi.mocked(fetchMaintenanceStatus).mockResolvedValue(DISABLED);
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue(DISABLED);
     const { APIError } = await import('../../lib/api');
     vi.mocked(setMaintenanceStatus).mockRejectedValue(
       new APIError(409, 'Conflict', JSON.stringify({ detail: 'a very specific broker detail' })),
@@ -373,7 +387,7 @@ describe('AdminPage maintenance mode', () => {
   });
 
   it('shows the same dedicated Reload UI as the Usage section when the toggle POST session expires', async () => {
-    vi.mocked(fetchMaintenanceStatus).mockResolvedValue(DISABLED);
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue(DISABLED);
     const { SessionExpiredError } = await import('../../lib/api');
     vi.mocked(setMaintenanceStatus).mockRejectedValue(new SessionExpiredError());
     const wrapper = mount(AdminPage);
@@ -399,7 +413,7 @@ describe('AdminPage annotation mismatches', () => {
   beforeEach(() => {
     // These tests don't exercise the maintenance section -- keep it a
     // harmless off state so its own assertions can't bleed in.
-    vi.mocked(fetchMaintenanceStatus).mockResolvedValue(DISABLED);
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue(DISABLED);
   });
 
   it('shows the empty-state placeholder when there are no mismatches', async () => {
@@ -500,7 +514,7 @@ describe('AdminPage tool mapping drift', () => {
   };
 
   beforeEach(() => {
-    vi.mocked(fetchMaintenanceStatus).mockResolvedValue(DISABLED);
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue(DISABLED);
   });
 
   it('shows the empty-state placeholder when nothing has drifted', async () => {
@@ -579,7 +593,7 @@ describe('AdminPage tool mapping drift', () => {
 
 describe('AdminPage maintenance confirmation', () => {
   beforeEach(() => {
-    vi.mocked(fetchMaintenanceStatus).mockResolvedValue(DISABLED);
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue(DISABLED);
   });
 
   it('asks before enabling and does not call the API until confirmed', async () => {
@@ -611,7 +625,7 @@ describe('AdminPage maintenance confirmation', () => {
   });
 
   it('disables without asking', async () => {
-    vi.mocked(fetchMaintenanceStatus).mockResolvedValue(ENABLED);
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue(ENABLED);
     vi.mocked(setMaintenanceStatus).mockResolvedValue(DISABLED);
     const wrapper = mount(AdminPage);
     await flushPromises();
@@ -634,7 +648,7 @@ describe('AdminPage banner', () => {
   };
 
   beforeEach(() => {
-    vi.mocked(fetchMaintenanceStatus).mockResolvedValue(DISABLED);
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue(DISABLED);
   });
 
   it('is absent when nothing is wrong', async () => {
@@ -647,7 +661,7 @@ describe('AdminPage banner', () => {
   // the page keeps the details in its Maintenance mode section instead of a
   // second banner.
   it('has no banner when only maintenance is on; the section carries the details', async () => {
-    vi.mocked(fetchMaintenanceStatus).mockResolvedValue(ENABLED);
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue(ENABLED);
     const wrapper = mount(AdminPage);
     await flushPromises();
 
@@ -670,7 +684,7 @@ describe('AdminPage banner', () => {
   });
 
   it('shows only the warning when maintenance is on and issues exist', async () => {
-    vi.mocked(fetchMaintenanceStatus).mockResolvedValue(ENABLED);
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue(ENABLED);
     vi.mocked(fetchAnnotationMismatches).mockResolvedValue(mismatchReport([MISMATCH]));
     const wrapper = mount(AdminPage);
     await flushPromises();
@@ -705,7 +719,7 @@ describe('AdminPage credmon', () => {
   };
 
   beforeEach(() => {
-    vi.mocked(fetchMaintenanceStatus).mockResolvedValue(DISABLED);
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue(DISABLED);
   });
 
   it('says it is not enabled when the broker has credmon off', async () => {
@@ -782,7 +796,7 @@ describe('AdminPage lint observation status (issue #332)', () => {
   };
 
   beforeEach(() => {
-    vi.mocked(fetchMaintenanceStatus).mockResolvedValue(DISABLED);
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue(DISABLED);
   });
 
   it('says "not yet observed since" rather than "clean" when nothing was observed', async () => {
