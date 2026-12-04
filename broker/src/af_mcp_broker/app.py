@@ -31,6 +31,12 @@ from af_mcp_broker.credentials.errors import (
     CredentialServiceError,
     UnlockRateLimitError,
 )
+from af_mcp_broker.feedback import (
+    FeedbackError,
+    FeedbackForbiddenError,
+    FeedbackNotFoundError,
+    FeedbackValidationError,
+)
 from af_mcp_broker.identity import (
     AdminRequiredError,
     IdentityError,
@@ -314,6 +320,7 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
             lint_observations=lint_observations,
             shared_state=shared_state,
             credmon_sync=credmon_sync,
+            feedback=feedback,
             mcp_aggregator=mcp_aggregator,
             mcp_app=mcp_app,
             dev_bypass_principal=dev_principal,
@@ -632,6 +639,21 @@ async def _credential_error_handler(request: Request, exc: CredentialError) -> R
         HTTPException(
             status_code=_CREDENTIAL_ERROR_STATUS[type(exc)], detail=exc.detail
         ),
+    )
+
+
+_FEEDBACK_ERROR_STATUS: dict[type[FeedbackError], int] = {
+    FeedbackNotFoundError: status.HTTP_404_NOT_FOUND,
+    FeedbackValidationError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    FeedbackForbiddenError: status.HTTP_403_FORBIDDEN,
+}
+
+
+@app.exception_handler(FeedbackError)
+async def _feedback_error_handler(request: Request, exc: FeedbackError) -> Response:
+    return await _http_exception_handler(
+        request,
+        HTTPException(status_code=_FEEDBACK_ERROR_STATUS[type(exc)], detail=exc.detail),
     )
 
 

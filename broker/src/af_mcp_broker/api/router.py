@@ -9,6 +9,7 @@ from af_mcp_broker.api import (
     admin_users,
     catalog_tools,
     credentials,
+    feedback,
     health,
     identities,
     mcp_oauth,
@@ -66,6 +67,8 @@ router.include_router(tokens.router, dependencies=_maintenance_gated)
 # above). Left ungated for the same reason.
 router.include_router(mcp_oauth.router)
 router.include_router(usage.router, dependencies=_maintenance_gated)
+router.include_router(feedback.router, dependencies=_maintenance_gated)
+router.include_router(feedback.triage_router, dependencies=_maintenance_gated)
 
 # No maintenance-mode dependency here -- GET must stay reachable during
 # maintenance (see api/admin.py's GET route docstring), and POST is gated by
