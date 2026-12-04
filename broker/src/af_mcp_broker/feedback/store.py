@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 import asyncpg
 
 from af_mcp_broker.constants import POOL_MAX_SIZE, POOL_MIN_SIZE
+from af_mcp_broker.errors import require
 from af_mcp_broker.feedback.models import FeedbackReport, Followup, HistoryEntry
 
 if TYPE_CHECKING:
@@ -182,13 +183,24 @@ class PostgresFeedbackStore:
             now,
         )
         if report_id is None:
-            report_id = await pool.fetchval(
-                "SELECT report_id FROM af_mcp_feedback_reports "
-                "WHERE reporter_subject = $1 AND idempotency_key = $2",
-                reporter_subject,
-                idempotency_key,
+            # The conflict means the key is set and already used.
+            existing = await self.report_id_for_idempotency_key(
+                reporter_subject, require(idempotency_key, "a conflict needs a key")
             )
+            return require(existing, "the conflicting report exists")
         return str(report_id)
+
+    async def report_id_for_idempotency_key(
+        self, reporter_subject: str, idempotency_key: str
+    ) -> str | None:
+        """Return the id of *reporter_subject*'s report sent with *idempotency_key*, or None."""
+        report_id = await self._require_pool().fetchval(
+            "SELECT report_id FROM af_mcp_feedback_reports "
+            "WHERE reporter_subject = $1 AND idempotency_key = $2",
+            reporter_subject,
+            idempotency_key,
+        )
+        return None if report_id is None else str(report_id)
 
     async def fetch_own_report(
         self, report_id: uuid.UUID, reporter_subject: str

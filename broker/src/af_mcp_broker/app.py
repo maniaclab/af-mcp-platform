@@ -35,6 +35,7 @@ from af_mcp_broker.feedback import (
     FeedbackError,
     FeedbackForbiddenError,
     FeedbackNotFoundError,
+    FeedbackRateLimitedError,
     FeedbackValidationError,
 )
 from af_mcp_broker.identity import (
@@ -263,7 +264,11 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
         stack.callback(shutdown_otel_metrics)
         metering = await start_metering_pipeline(settings, usage_store, stack)
         feedback = await start_feedback_service(
-            settings, catalog.entitlement_policy, catalog.service_registry, stack
+            settings,
+            catalog.entitlement_policy,
+            catalog.service_registry,
+            shared_state,
+            stack,
         )
         mcp_aggregator = build_mcp_aggregator(
             settings,
@@ -651,6 +656,15 @@ _FEEDBACK_ERROR_STATUS: dict[type[FeedbackError], int] = {
 
 @app.exception_handler(FeedbackError)
 async def _feedback_error_handler(request: Request, exc: FeedbackError) -> Response:
+    if isinstance(exc, FeedbackRateLimitedError):
+        return await _http_exception_handler(
+            request,
+            RateLimitedHTTPException(
+                exc.detail,
+                limiter=RateLimiter.FEEDBACK_SUBMIT,
+                retry_after_seconds=exc.retry_after_seconds,
+            ),
+        )
     return await _http_exception_handler(
         request,
         HTTPException(status_code=_FEEDBACK_ERROR_STATUS[type(exc)], detail=exc.detail),

@@ -6,6 +6,7 @@ import asyncio
 
 import pytest
 import structlog.testing
+from shared_state_helpers import DownSharedState
 
 from af_mcp_broker import shared_state
 from af_mcp_broker.shared_state import (
@@ -13,8 +14,6 @@ from af_mcp_broker.shared_state import (
     InMemorySharedState,
     RedisSharedState,
     SharedState,
-    SharedStateUnavailableError,
-    WindowCount,
     build_shared_state,
 )
 
@@ -163,31 +162,6 @@ async def test_build_shared_state_applies_the_key_prefix_to_keys_and_channels() 
     ]
 
 
-class _DownState(SharedState):
-    """A store that is always unreachable."""
-
-    async def incr_window(self, key: str, window_seconds: int) -> WindowCount:
-        raise SharedStateUnavailableError("down")
-
-    async def get_window(self, key: str) -> WindowCount | None:
-        raise SharedStateUnavailableError("down")
-
-    async def delete(self, key: str) -> None:
-        raise SharedStateUnavailableError("down")
-
-    async def get(self, key: str) -> str | None:
-        raise SharedStateUnavailableError("down")
-
-    async def set(self, key: str, value: str, ttl_seconds: float) -> None:
-        raise SharedStateUnavailableError("down")
-
-    async def publish(self, channel: str, message: str) -> None:
-        raise SharedStateUnavailableError("down")
-
-    def subscribe(self, channel: str):
-        raise SharedStateUnavailableError("down")
-
-
 def _fallback(primary: SharedState) -> FallbackSharedState:
     return FallbackSharedState(primary, component="test", effect="per-replica")
 
@@ -204,7 +178,7 @@ async def test_fallback_delegates_to_a_reachable_primary(clock: _Clock) -> None:
 async def test_fallback_counts_per_replica_and_logs_when_the_primary_is_down(
     clock: _Clock,
 ) -> None:
-    store = _fallback(_DownState())
+    store = _fallback(DownSharedState())
     with structlog.testing.capture_logs() as logs:
         counts = [(await store.incr_window("k", 60)).count for _ in range(3)]
         window = await store.get_window("k")
@@ -218,7 +192,7 @@ async def test_fallback_counts_per_replica_and_logs_when_the_primary_is_down(
 async def test_fallback_delete_clears_the_per_replica_count_even_when_down(
     clock: _Clock,
 ) -> None:
-    store = _fallback(_DownState())
+    store = _fallback(DownSharedState())
     await store.incr_window("k", 60)
     await store.delete("k")
     assert await store.get_window("k") is None
@@ -320,7 +294,7 @@ async def test_delete_clears_a_value(clock: _Clock) -> None:
 async def test_fallback_keeps_values_per_replica_and_logs_when_the_primary_is_down(
     clock: _Clock,
 ) -> None:
-    store = _fallback(_DownState())
+    store = _fallback(DownSharedState())
     with structlog.testing.capture_logs() as logs:
         await store.set("k", "v", 60)
         assert await store.get("k") == "v"

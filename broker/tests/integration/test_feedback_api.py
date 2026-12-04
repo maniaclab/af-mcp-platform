@@ -95,6 +95,21 @@ def test_a_repeated_idempotency_key_returns_the_first_report(api) -> None:
     assert len(client.get("/v1/feedback").json()["reports"]) == 1
 
 
+def test_a_second_report_within_ten_minutes_is_429(api) -> None:
+    client, _act_as = api
+    _submit(client)
+
+    resp = client.post("/v1/feedback", json={**_REPORT, "summary": "another"})
+
+    assert resp.status_code == 429
+    body = resp.json()
+    assert body["detail"].startswith(
+        "Only one feedback report can be sent every 10 minutes;"
+    )
+    assert 0 < body["retry_after_seconds"] <= 600
+    assert resp.headers["Retry-After"] == str(body["retry_after_seconds"])
+
+
 def test_a_followup_is_added_to_ones_own_report(api) -> None:
     client, _act_as = api
     report_id = _submit(client)["report_id"]

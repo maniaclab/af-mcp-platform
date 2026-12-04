@@ -32,6 +32,7 @@ from af_mcp_broker.feedback import (
     MAX_LIST_LIMIT,
     FeedbackDraft,
     FeedbackError,
+    FeedbackRateLimitedError,
     TriageUpdate,
 )
 from af_mcp_broker.feedback.views import (
@@ -47,6 +48,11 @@ from af_mcp_broker.feedback.views import (
 )
 from af_mcp_broker.mcp.confirmation import Confirmation, confirm_action
 from af_mcp_broker.mcp.input_required import build_input_required_state
+from af_mcp_broker.retry_after import (
+    RateLimiter,
+    log_rate_limited,
+    retry_after_sentence,
+)
 from af_mcp_broker.service_registry import (
     ADD_FEEDBACK_FOLLOWUP_TOOL_NAME,
     GET_FEEDBACK_TOOL_NAME,
@@ -153,6 +159,18 @@ def _submission_prompt(
     return "\n".join(lines)
 
 
+def _submit_error(exc: FeedbackError, principal: Principal) -> ToolError:
+    """Return the tool error for a refused submission; a rate-limit refusal carries the wait like every /mcp limit."""
+    if not isinstance(exc, FeedbackRateLimitedError):
+        return ToolError(exc.detail)
+    log_rate_limited(
+        subject=principal.subject,
+        limiter=RateLimiter.FEEDBACK_SUBMIT,
+        retry_after_seconds=exc.retry_after_seconds,
+    )
+    return ToolError(f"{exc.detail} {retry_after_sentence(exc.retry_after_seconds)}")
+
+
 async def _principal(ctx: Context) -> Principal:
     principal = await ctx.get_state("principal")
     if principal is None:
@@ -234,9 +252,10 @@ def register_feedback_tools(
             idempotency_key=idempotency_key,
         )
         try:
-            draft.validate()
+            # Everything submit would refuse, refused before the user is asked.
+            await feedback.check_can_submit(principal, draft)
         except FeedbackError as exc:
-            raise ToolError(exc.detail) from exc
+            raise _submit_error(exc, principal) from exc
         answer = await confirm_action(
             ctx,
             subject=principal.subject,
@@ -257,7 +276,7 @@ def register_feedback_tools(
         try:
             report = await feedback.submit(principal, draft)
         except FeedbackError as exc:
-            raise ToolError(exc.detail) from exc
+            raise _submit_error(exc, principal) from exc
         return FeedbackSubmitResult(
             submitted=True,
             report_id=report.report_id,

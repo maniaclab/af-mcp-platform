@@ -30,6 +30,7 @@ from af_mcp_broker.service_registry import (
     TRIAGE_FEEDBACK_TOOL_NAMES,
     ServiceRegistry,
 )
+from af_mcp_broker.shared_state import InMemorySharedState
 from af_mcp_broker.token_registry import InMemoryTokenRegistryBackend, TokenRecord
 
 if TYPE_CHECKING:
@@ -77,8 +78,10 @@ async def feedback(postgres_dsn: str) -> AsyncIterator[FeedbackService]:
     yield FeedbackService(
         store,
         policy,
+        InMemorySharedState(),
         broker_version="9.9.9",
         service_names=frozenset({"gateway_service"}),
+        submit_interval_seconds=600,
     )
     await store.aclose()
 
@@ -255,6 +258,24 @@ async def test_an_invalid_report_is_refused_before_the_user_is_asked(
             )
 
     assert answer.messages == []
+
+
+async def test_a_second_report_is_refused_before_the_user_is_asked(
+    server, sign_in
+) -> None:
+    answer = _Answer(confirm=True)
+    async with _client(server, sign_in(), handler=answer) as client:
+        await client.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        with pytest.raises(ToolError) as excinfo:
+            await client.call_tool(
+                REPORT_FEEDBACK_TOOL_NAME, {**_REPORT, "summary": "another"}
+            )
+
+    assert str(excinfo.value).startswith(
+        "Only one feedback report can be sent every 10 minutes;"
+    )
+    assert "Retry-After: " in str(excinfo.value)
+    assert len(answer.messages) == 1
 
 
 # ---------------------------------------------------------------------------

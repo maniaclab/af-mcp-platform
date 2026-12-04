@@ -405,6 +405,15 @@ on them through their own agents.
   rules in `policy.yaml` ([Authentication](auth.md#tool-rate-limits)); the
   others count as `read`. Those rules apply to tool calls only, not to the
   `/v1` routes.
+- **Submission limit.** A user may send one report every
+  `broker.feedback.submitIntervalSeconds` (`FEEDBACK_SUBMIT_INTERVAL_SECONDS`,
+  default 600, that is 10 minutes; `0` turns the limit off), counted across
+  the portal and their agents together. A second report within the interval
+  is refused with 429 on `/v1` and a tool error on `/mcp`, both with the wait,
+  and logs `rate_limit.exceeded` with `limiter` `feedback_submit`. An agent's
+  tool call is refused before the user is asked to confirm. Follow-ups are not
+  limited, and resending with the same idempotency key returns the first
+  report.
 
 ### 🔧 Turn on the feedback inbox
 
@@ -413,7 +422,8 @@ on them through their own agents.
    the usage store's (`broker.usage.backend: postgres` with
    `broker.usage.postgres.existingSecret.name` set). The chart refuses to render
    with neither. The broker creates its tables at startup.
-2. Set `broker.feedback.enabled: true` (`FEEDBACK_ENABLED`).
+2. Set `broker.feedback.enabled: true` (`FEEDBACK_ENABLED`). Optionally,
+   change `broker.feedback.submitIntervalSeconds` from its default of 600.
 3. In `group_permissions` of `policy.yaml`, grant `report_feedback` to the
    groups that may report, and `manage_feedback` to the group that triages
    reports. The triage group need not be the admin group. For example, with a

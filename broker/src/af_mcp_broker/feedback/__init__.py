@@ -4,6 +4,7 @@ from af_mcp_broker.feedback.errors import (
     FeedbackError,
     FeedbackForbiddenError,
     FeedbackNotFoundError,
+    FeedbackRateLimitedError,
     FeedbackValidationError,
 )
 from af_mcp_broker.feedback.models import (
@@ -38,6 +39,7 @@ __all__ = [
     "FeedbackError",
     "FeedbackForbiddenError",
     "FeedbackNotFoundError",
+    "FeedbackRateLimitedError",
     "FeedbackReport",
     "FeedbackService",
     "FeedbackValidationError",
