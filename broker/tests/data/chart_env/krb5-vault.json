@@ -4,6 +4,7 @@
     "ALLOW_PER_REPLICA_STATE": "true",
     "BROKER_SIGNING_KEY_FILE": "/etc/af-mcp/identity-token/signing-key.pem",
     "BROKER_TOKEN_ISSUER": "https://mcp.example.com",
+    "FEEDBACK_ENABLED": "false",
     "IDENTITY_PROVIDERS": "[{\"alias\":\"krb5-example\",\"audience\":\"krb5-token-service\",\"display_name\":\"CERN Kerberos ticket (example)\",\"enables\":\"Example Kerberos-authenticated access\",\"service_url\":\"http://krb5-token-service.example.svc.cluster.local:8080\",\"targets\":[],\"type\":\"krb5-token\"}]",
     "KEYCLOAK_ADMIN_CLIENT_ID": "example-keycloak-admin-client",
     "KEYCLOAK_ADMIN_CLIENT_SECRET": "<secret:example-keycloak-admin-client-secret/keycloak-admin-client-secret>",
@@ -66,6 +67,8 @@
     "credmon_top_token_ttl_seconds": 86400,
     "credmon_user_domain": null,
     "dev_insecure_principal": null,
+    "feedback_enabled": false,
+    "feedback_postgres_dsn": null,
     "identity_providers": [
       {
         "alias": "krb5-example",
