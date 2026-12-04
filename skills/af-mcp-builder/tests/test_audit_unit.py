@@ -174,6 +174,31 @@ class TestU6AmbientIdentity:
         found = items(audit.audit_tool(tool, "fx"), "U6")
         assert [f.level for f in found] == (["MUST"] if flagged else [])
 
+    @pytest.mark.parametrize(
+        ("arg", "flagged"),
+        [
+            ("as_user", True),
+            ("on_behalf_of", True),
+            ("run_as", True),
+            ("impersonate", True),
+            ("is_admin", True),
+            ("Admin", True),
+            ("role", True),
+            ("permissions", True),
+            ("sudo", True),
+            ("reporter", False),  # a target filter, confirmed by reading (Z3)
+            ("administrator_note", False),  # not an exact privilege parameter name
+        ],
+    )
+    def test_privilege_argument_names(
+        self, audit: Any, arg: str, flagged: bool
+    ) -> None:
+        tool = make_tool(properties={arg: desc()})
+        found = items(audit.audit_tool(tool, "fx"), "U6")
+        assert [f.level for f in found] == (["MUST"] if flagged else [])
+        if flagged:
+            assert "privilege" in found[0].message
+
 
 class TestN4Surface:
     @pytest.mark.parametrize(
