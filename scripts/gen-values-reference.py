@@ -346,7 +346,7 @@ def render_reference(values_path: Path, schema_path: Path) -> str:
     sections = [_HEADER]
     for group, group_rows in rows.items():
         sections.append(
-            f"## `{group}`\n\n"
+            f"## 📋 `{group}`\n\n"
             "| Key | Type | Default | Required | Description |\n"
             "| --- | --- | --- | --- | --- |\n" + "\n".join(group_rows) + "\n"
         )

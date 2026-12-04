@@ -20,13 +20,13 @@ A value that is a list of objects lists each entry's fields as `key[].field`,
 and a map of objects as `key.<key>.field`. For those rows, "Required" means
 each entry must set the field.
 
-## `global`
+## 📋 `global`
 
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
 | `global` | object | `{}` | no | Helm's reserved key for values shared with subcharts. |
 
-## `image`
+## 📋 `image`
 
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -38,26 +38,26 @@ each entry must set the field.
 | `image.portal.tag` | string | `""` | no | Tag of the portal image; defaults to .Chart.AppVersion when empty. |
 | `image.portal.pullPolicy` | `Always`, `IfNotPresent`, `Never` | `"IfNotPresent"` | no | Kubernetes imagePullPolicy of the portal container. |
 
-## `imagePullSecrets`
+## 📋 `imagePullSecrets`
 
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
 | `imagePullSecrets` | array | `[]` | no | List of imagePullSecrets to add to all pods (name references only) |
 | `imagePullSecrets[].name` | string |  | no | Name of an existing image pull Secret in the release namespace. |
 
-## `nameOverride`
+## 📋 `nameOverride`
 
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
 | `nameOverride` | string | `""` | no | Replaces the chart name in the names of the resources the chart renders. |
 
-## `fullnameOverride`
+## 📋 `fullnameOverride`
 
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
 | `fullnameOverride` | string | `""` | no | Replaces the whole generated resource name (release name plus chart name). |
 
-## `serviceAccount`
+## 📋 `serviceAccount`
 
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -65,13 +65,13 @@ each entry must set the field.
 | `serviceAccount.name` | string | `""` | no | Name of the ServiceAccount; if empty and create is true, a name is generated using the fullname template. |
 | `serviceAccount.annotations` | object | `{}` | no | Annotations added to the rendered ServiceAccount. |
 
-## `oidc`
+## 📋 `oidc`
 
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
 | `oidc.issuer` | string | `""` | yes | Realm URL of the OIDC issuer that both the broker and the portal trust, e.g. "`https://keycloak.example.com/realms/your-realm`". |
 
-## `broker`
+## 📋 `broker`
 
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -174,7 +174,7 @@ each entry must set the field.
 | `broker.usage.postgres.networkPolicy.podSelector` | object |  | no | The postgres pods for the broker's NetworkPolicy egress rule (rendered only when backend="postgres" and networkPolicy.enabled). |
 | `broker.sharedState.networkPolicy.podSelector` | object |  | no | The store for the broker's NetworkPolicy egress rule (rendered only when `url` or `existingSecret.name` is set and networkPolicy.enabled). |
 
-## `tokenSweep`
+## 📋 `tokenSweep`
 
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -182,7 +182,7 @@ each entry must set the field.
 | `tokenSweep.schedule` | string | `"17 3 * * *"` | no | Cron schedule of the sweep, in standard cron syntax evaluated in the cluster's local time zone. |
 | `tokenSweep.graceSeconds` | string / integer | `""` | no | Grace window (seconds) a record is kept after its expires_at passes, before the sweep removes it — see broker's TOKEN_SWEEP_GRACE_SECONDS (config.py). |
 
-## `aggregator`
+## 📋 `aggregator`
 
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -205,7 +205,7 @@ each entry must set the field.
 | `aggregator.services[].exclude_tools` | array |  | no | Native tool names the broker hides from `tools/list` and refuses on `tools/call`. |
 | `aggregator.services[].docs_url` | string |  | no | Absolute URL of the service's documentation, linked from its portal card. |
 
-## `entitlements`
+## 📋 `entitlements`
 
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -218,7 +218,7 @@ each entry must set the field.
 | `entitlements.rate_limits[].limit` | integer |  | yes | Calls a principal may make in each window. |
 | `entitlements.rate_limits[].window_seconds` | integer |  | yes | Length of the window in seconds. |
 
-## `portal`
+## 📋 `portal`
 
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -238,7 +238,7 @@ each entry must set the field.
 | `portal.branding.accentColor` | string | `""` | no | Optional accent colour as "#rrggbb", e.g. "#800000". |
 | `portal.branding.accentColorDark` | string | `""` | no | Optional accent colour for the dark theme, as "#rrggbb". |
 
-## `ingress`
+## 📋 `ingress`
 
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -251,7 +251,7 @@ each entry must set the field.
 | `ingress.tls.mcpSecretName` | string | `""` | no | Secret name for the broker TLS certificate (e.g. managed by cert-manager); empty derives "<fullname>-mcp-tls". |
 | `ingress.tls.portalSecretName` | string | `""` | no | Secret name for the portal TLS certificate; empty derives "<fullname>-portal-tls". |
 
-## `networkPolicy`
+## 📋 `networkPolicy`
 
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -276,7 +276,7 @@ each entry must set the field.
 | `networkPolicy.ingress.portal.sources[].ports` | array |  | yes | Pod ports these sources may reach. |
 | `networkPolicy.ingress.portal.extraIngress` | array | `[]` | no | NetworkPolicy ingress rules appended verbatim. |
 
-## `serviceMonitor`
+## 📋 `serviceMonitor`
 
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -284,7 +284,7 @@ each entry must set the field.
 | `serviceMonitor.interval` | string | `"30s"` | no | Prometheus scrape interval. |
 | `serviceMonitor.namespace` | string | `""` | no | Namespace for the ServiceMonitor resource; defaults to the release namespace. |
 
-## `prometheusRule`
+## 📋 `prometheusRule`
 
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -292,7 +292,7 @@ each entry must set the field.
 | `prometheusRule.namespace` | string | `""` | no | Namespace for the PrometheusRule; defaults to the release namespace. |
 | `prometheusRule.labels` | object | `{}` | no | Extra labels so your Prometheus' ruleSelector picks the rule up. |
 
-## `grafanaDashboard`
+## 📋 `grafanaDashboard`
 
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
