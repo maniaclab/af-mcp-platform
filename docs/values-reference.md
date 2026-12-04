@@ -77,7 +77,6 @@ each entry must set the field.
 | --- | --- | --- | --- | --- |
 | `broker.replicaCount` | integer | `2` | no | Number of broker pods. More than one needs broker.sharedState (or sharedState.allowPerReplicaState) so the replicas agree on shared state. |
 | `broker.builtinServiceName` | string | `""` | no | Name of the builtin gateway service -- the entry the registry self-registers for the broker's own af_* methods (af_whoami, af_usage, ...), used as its catalog identity and its audit/usage `mcp_service` label. |
-| `broker.adminGroup` | string | `""` | no | Keycloak group whose members see and can use admin-only broker surfaces (the Admin portal page, the usage-for-other-users view, maintenance mode). |
 | `broker.accessGroups` | array | `[]` | no | Groups that gate the whole platform: a user holding ANY listed group (case insensitive, exact match -- a subgroup member must be listed explicitly, because the directory reports only direct memberships) may use the portal, /v1 and /mcp; everyone else gets a 403 naming these groups. |
 | `broker.admin.userDisplayName.attributes` | array | `[firstName, lastName]` | no | Keycloak user fields (e.g. firstName, lastName) or custom user attributes joined with spaces into the name the search shows and matches on. |
 | `broker.mcpStatelessHttp` | boolean | `true` | no | Whether the /mcp aggregator runs Streamable HTTP statelessly. |

@@ -38,7 +38,6 @@
   },
   "settings": {
     "access_groups": [],
-    "admin_group": "",
     "admin_user_display_name_attributes": [
       "firstName",
       "lastName"

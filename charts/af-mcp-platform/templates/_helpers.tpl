@@ -583,12 +583,6 @@ NotificationChannelConfig.webhook_env_var (broker config.py).
       key: {{ .webhookSecret.key | quote }}
 {{- end }}
 {{- end }}
-{{- if .Values.broker.adminGroup }}
-# Admin group -- gates require_admin and every admin-only /v1 route. Only
-# rendered when set; unset means no admin surface is reachable by anyone.
-- name: ADMIN_GROUP
-  value: {{ .Values.broker.adminGroup | quote }}
-{{- end }}
 {{- if .Values.broker.accessGroups }}
 # Platform access groups -- a principal holding any of them is a member; the
 # rest get a 403 on /v1 and /mcp. Only rendered when non-empty; unset admits

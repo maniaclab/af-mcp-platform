@@ -84,11 +84,6 @@ broker:
   # separately if you want one continuous series.
   builtinServiceName: ""
 
-  # Keycloak group whose members see and can use admin-only broker surfaces
-  # (the Admin portal page, the usage-for-other-users view, maintenance
-  # mode). Empty means no admin surface is reachable by anyone.
-  adminGroup: ""
-
   # Groups that gate the whole platform: a user holding ANY listed group (case
   # insensitive, exact match -- a subgroup member must be listed explicitly,
   # because the directory reports only direct memberships) may use the portal,

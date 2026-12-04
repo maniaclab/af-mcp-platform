@@ -85,6 +85,14 @@ def test_bad_values_are_rejected_by_the_schema(
         assert fragment in result.stderr
 
 
+def test_the_removed_admin_group_is_unknown_to_the_schema() -> None:
+    """Admin access is the admin permission in broker.entitlements; a leftover broker.adminGroup fails the install instead of granting nothing."""
+    result = _helm_template(sets=("broker.adminGroup=/example/admins",))
+
+    assert result.returncode != 0
+    assert "additional properties 'adminGroup' not allowed" in result.stderr
+
+
 @pytest.mark.parametrize("key", ["endpoint", "networkPolicy"])
 def test_removed_tracing_keys_are_unknown_to_the_schema(key: str) -> None:
     result = _helm_template(sets=(f"broker.tracing.{key}=x",))
