@@ -1067,3 +1067,87 @@ def test_feedback_allows_one_report_per_ten_minutes_by_default():
 def test_a_negative_feedback_submit_interval_is_rejected():
     with pytest.raises(ValueError, match="greater than or equal to 0"):
         Settings(feedback_submit_interval_seconds=-1)
+
+
+# ---------------------------------------------------------------------------
+# Notification channels (#587)
+# ---------------------------------------------------------------------------
+
+_SLACK_WEBHOOK = "https://hooks.slack.example/services/T0/B0/xyz"
+
+
+def test_no_notification_channels_by_default():
+    settings = Settings()
+    assert settings.notification_channels == []
+    assert settings.feedback_notify_channels == []
+    assert settings.feedback_notify_events == ["submitted"]
+
+
+def test_a_channel_reads_its_webhook_from_its_own_env_var(monkeypatch):
+    monkeypatch.setenv("NOTIFICATION_WEBHOOK_URL_SLACK_OPS", _SLACK_WEBHOOK)
+    monkeypatch.setenv(
+        "NOTIFICATION_CHANNELS", '[{"name": "slack-ops", "type": "slack"}]'
+    )
+
+    [channel] = Settings().notification_channels
+
+    assert channel.name == "slack-ops"
+    assert channel.type == "slack"
+    assert channel.webhook_env_var == "NOTIFICATION_WEBHOOK_URL_SLACK_OPS"
+    assert channel.webhook_url.get_secret_value() == _SLACK_WEBHOOK
+
+
+def test_a_channel_without_its_webhook_refuses_to_boot(monkeypatch):
+    monkeypatch.delenv("NOTIFICATION_WEBHOOK_URL_SLACK_OPS", raising=False)
+    with pytest.raises(ValueError, match="NOTIFICATION_WEBHOOK_URL_SLACK_OPS"):
+        Settings(notification_channels=[{"name": "slack-ops", "type": "slack"}])
+
+
+def test_a_plain_http_webhook_refuses_to_boot(monkeypatch):
+    monkeypatch.setenv("NOTIFICATION_WEBHOOK_URL_SLACK_OPS", "http://hooks.example/x")
+    with pytest.raises(ValueError, match="https"):
+        Settings(notification_channels=[{"name": "slack-ops", "type": "slack"}])
+
+
+@pytest.mark.parametrize("name", ["Slack", "slack_ops", "-slack", ""])
+def test_a_channel_name_must_be_lowercase_words_and_hyphens(monkeypatch, name):
+    with pytest.raises(ValueError, match="name"):
+        Settings(notification_channels=[{"name": name, "type": "slack"}])
+
+
+def test_an_unknown_channel_type_refuses_to_boot():
+    with pytest.raises(ValueError, match="type"):
+        Settings(notification_channels=[{"name": "ops", "type": "email"}])
+
+
+def test_two_channels_with_one_name_refuse_to_boot(monkeypatch):
+    monkeypatch.setenv("NOTIFICATION_WEBHOOK_URL_OPS", _SLACK_WEBHOOK)
+    with pytest.raises(ValueError, match="ops"):
+        Settings(
+            notification_channels=[
+                {"name": "ops", "type": "slack"},
+                {"name": "ops", "type": "mattermost"},
+            ]
+        )
+
+
+def test_feedback_notify_lists_parse_from_comma_separated_env(monkeypatch):
+    monkeypatch.setenv("NOTIFICATION_WEBHOOK_URL_OPS", _SLACK_WEBHOOK)
+    monkeypatch.setenv("NOTIFICATION_CHANNELS", '[{"name": "ops", "type": "slack"}]')
+    monkeypatch.setenv("FEEDBACK_NOTIFY_CHANNELS", "ops")
+    monkeypatch.setenv("FEEDBACK_NOTIFY_EVENTS", "submitted")
+
+    settings = Settings()
+
+    assert settings.feedback_notify_channels == ["ops"]
+    assert settings.feedback_notify_events == ["submitted"]
+
+
+def test_feedback_naming_an_undefined_channel_refuses_to_boot():
+    with pytest.raises(ValueError, match=r"FEEDBACK_NOTIFY_CHANNELS.*'ops'"):
+        Settings(feedback_notify_channels=["ops"])
+
+
+def test_an_unknown_feedback_notify_event_refuses_to_boot():
+    with pytest.raises(ValueError, match=r"FEEDBACK_NOTIFY_EVENTS.*'status_changed'"):
+        Settings(feedback_notify_events=["status_changed"])

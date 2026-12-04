@@ -53,6 +53,63 @@ class KeycloakBrokeredProviderConfig(BaseModel):
     enables: str = ""
 
 
+# The events a feature may name in its notify settings; feedback is the first
+# (and so far only) feature that notifies.
+FEEDBACK_NOTIFY_EVENTS = frozenset({"submitted"})
+
+# Both accept a JSON body {"text": ...}; each has its own formatter
+# (notifications/formatting.py).
+NotificationChannelType = Literal["slack", "mattermost"]
+
+
+class NotificationChannelConfig(BaseModel):
+    """One named notification channel from ``NOTIFICATION_CHANNELS`` (issue #587).
+
+    Channels are a platform setting: an operator defines them once, and a
+    feature names the ones it sends to. The webhook URL carries the
+    channel's credential, so it is never part of this JSON: it is read from
+    ``webhook_env_var``, which the chart fills from a Secret, and startup
+    fails when it is missing or not https.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
+    type: NotificationChannelType
+
+    # Private so it can only be populated from the environment by
+    # `_resolve_webhook_url`, never from the NOTIFICATION_CHANNELS JSON.
+    _webhook_url: SecretStr = PrivateAttr(default=SecretStr(""))
+
+    @property
+    def webhook_env_var(self) -> str:
+        """Environment variable holding this channel's webhook URL: ``NOTIFICATION_WEBHOOK_URL_<NAME>``, the name uppercased with ``-`` replaced by ``_``."""
+        return "NOTIFICATION_WEBHOOK_URL_" + self.name.replace("-", "_").upper()
+
+    @property
+    def webhook_url(self) -> SecretStr:
+        """The incoming-webhook URL; a credential, never logged."""
+        return self._webhook_url
+
+    @model_validator(mode="after")
+    def _resolve_webhook_url(self) -> NotificationChannelConfig:
+        """Fail startup loudly when the channel's webhook URL is missing or not https, instead of at the first notification."""
+        url = os.environ.get(self.webhook_env_var, "")
+        if not url.startswith("https://"):
+            reason = "unset or empty" if not url else "not an https URL"
+            log.error(
+                "config.notification_channel_invalid",
+                reason=f"{self.webhook_env_var} is {reason}",
+                channel=self.name,
+            )
+            raise ValueError(
+                f"{self.webhook_env_var} must be set to the https webhook URL "
+                f"of notification channel {self.name!r} ({reason})."
+            )
+        self._webhook_url = SecretStr(url)
+        return self
+
+
 class OAuth21DirectProviderConfig(BaseModel):
     """A backend OAuth 2.1 authorization server the broker acts as a direct client to (``OAuth21Provider``) — see docs/auth.md for why this differs from the Keycloak-brokered path above."""
 
@@ -611,6 +668,21 @@ class Settings(BaseSettings):
     # A user may send one report per this many seconds, on /v1 and /mcp
     # together; 0 means no limit.
     feedback_submit_interval_seconds: int = Field(default=600, ge=0)
+    # The notification channels (notification_channels) a new report is
+    # announced on, and on which events; empty sends nothing. Env form is a
+    # comma-separated list, like access_groups.
+    feedback_notify_channels: Annotated[list[str], NoDecode] = Field(
+        default_factory=list
+    )
+    feedback_notify_events: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["submitted"]
+    )
+
+    # Named notification channels, defined once for the platform and named by
+    # the features that notify (feedback_notify_channels). JSON list of
+    # {"name", "type"}; each channel's webhook URL is its own env var (see
+    # NotificationChannelConfig).
+    notification_channels: list[NotificationChannelConfig] = Field(default_factory=list)
 
     # How long each replica caches the maintenance flag in-process before
     # re-reading the backing store (maintenance.CachingMaintenanceModeStore).
@@ -1259,7 +1331,11 @@ class Settings(BaseSettings):
         return self
 
     @field_validator(
-        "access_groups", "admin_user_display_name_attributes", mode="before"
+        "access_groups",
+        "admin_user_display_name_attributes",
+        "feedback_notify_channels",
+        "feedback_notify_events",
+        mode="before",
     )
     @classmethod
     def _parse_comma_list(cls, value: object) -> object:
@@ -1536,6 +1612,37 @@ class Settings(BaseSettings):
                 "maintenance_mode_backend is 'postgres'."
             )
         return self
+
+    @model_validator(mode="after")
+    def _validate_notification_config(self) -> Settings:
+        """Fail startup loudly on a duplicate channel name, a feature naming a channel that is not defined, or an unknown event -- a typo would otherwise silently send nothing."""
+        names = [channel.name for channel in self.notification_channels]
+        duplicates = sorted({name for name in names if names.count(name) > 1})
+        undefined = sorted(set(self.feedback_notify_channels) - set(names))
+        unknown_events = sorted(
+            set(self.feedback_notify_events) - FEEDBACK_NOTIFY_EVENTS
+        )
+        problems = []
+        if duplicates:
+            problems.append(
+                f"NOTIFICATION_CHANNELS defines {', '.join(map(repr, duplicates))} "
+                "more than once"
+            )
+        if undefined:
+            problems.append(
+                "FEEDBACK_NOTIFY_CHANNELS names "
+                f"{', '.join(map(repr, undefined))}, not defined in "
+                "NOTIFICATION_CHANNELS"
+            )
+        if unknown_events:
+            problems.append(
+                f"FEEDBACK_NOTIFY_EVENTS names {', '.join(map(repr, unknown_events))}; "
+                f"known events: {', '.join(sorted(FEEDBACK_NOTIFY_EVENTS))}"
+            )
+        if not problems:
+            return self
+        log.error("config.notifications_invalid", reason="; ".join(problems))
+        raise ValueError("; ".join(problems) + ".")
 
     @model_validator(mode="after")
     def _validate_feedback_config(self) -> Settings:
