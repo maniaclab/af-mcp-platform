@@ -56,7 +56,7 @@ call its tools.
 - [Adding a Service](adding-a-service.md) — the configuration-only steps that
   connect a backend MCP server to the aggregator, the `services.yaml` field
   reference, and worked examples for a rucio-mcp service and an x509 backend.
-- [Admin Capabilities](admin.md) — the admin group, the admin tools for
+- [Admin Capabilities](admin.md) — the `admin` permission, the admin tools for
   finding a user and cutting one off, and maintenance mode.
 - [HTCondor Credmon](credmon.md) — delivering a user's linked credentials (an
   x509 proxy, a Kerberos ticket, a ServiceX token) to HTCondor batch jobs on

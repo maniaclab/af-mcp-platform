@@ -156,8 +156,8 @@ Each item has an ID, a level, and four parts.
   `--prefix <prefix>` only for an `apply_namespace: false` backend, because the
   script then expects every name to start with the prefix. On a deployed
   gateway, the admin-only `GET /v1/admin/tool-mapping-drift` lists unroutable
-  names; it answers only members of the group set in `broker.adminGroup`, and
-  the default, an empty group, admits nobody.
+  names; it answers only callers with the `admin` permission, and nobody holds
+  it until `policy.yaml` grants it to a group.
 - **Spec.** [Tool names](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#tool-names)
   (length and character set are SHOULD there; the prefix is a platform rule, see P1).
 - **In this repo.** [Adding a Service](adding-a-service.md#apply_namespace-tool-naming)
