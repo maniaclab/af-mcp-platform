@@ -1,8 +1,14 @@
-"""Settings parsing for the e2e flow in tests/e2e/test_mcp_flow.py."""
+"""Settings parsing and the pass rule for the e2e flow in tests/e2e/test_mcp_flow.py."""
 
 from __future__ import annotations
 
-from typing import Final
+from typing import TYPE_CHECKING, Final
+
+from mcp.types import TextContent
+
+if TYPE_CHECKING:
+    from fastmcp.client.client import CallToolResult
+    from mcp.types import ContentBlock
 
 
 class BearerToken:
@@ -35,3 +41,28 @@ def broker_origin(configured: str) -> str:
     """
     url = configured.rstrip("/")
     return url.removesuffix("/mcp")
+
+
+def _has_content(block: ContentBlock) -> bool:
+    # A text block with no text carries nothing; any other block (image,
+    # audio, resource) is content by being there.
+    return not isinstance(block, TextContent) or bool(block.text)
+
+
+def tool_call_failure(tool: str, result: CallToolResult) -> str | None:
+    """Why a tools/call result fails the flow, or None when it passes.
+
+    The call passes when it is not an error and returns some content: parsed
+    structured content (``result.data``) or at least one non-empty content
+    block. A tool with no output schema returns only text blocks, which
+    leaves ``result.data`` empty, so text alone is enough.
+    """
+    texts = [block.text for block in result.content if isinstance(block, TextContent)]
+    if result.is_error:
+        return f"tools/call {tool} returned an error: {' '.join(texts) or '<no text>'}"
+    if result.data or any(_has_content(block) for block in result.content):
+        return None
+    return (
+        f"tools/call {tool} returned no content: data={result.data!r}, "
+        f"{len(result.content)} content block(s), none with content"
+    )

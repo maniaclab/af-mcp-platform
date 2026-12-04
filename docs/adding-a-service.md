@@ -266,10 +266,11 @@ local broker runs with the development auth bypass, described in
    ```
 
    The check passes when all three tests pass: the output lists `af_whoami`
-   and the backend's tools, and the `E2E_TOOL` call returns structured content
-   without an error. A tool that returns only text content, with no output
-   schema, fails the last test, although the broker forwards its call. The
-   other variables are in [Testing: The e2e tier](testing.md#the-e2e-tier).
+   and the backend's tools, and the `E2E_TOOL` call returns content without
+   an error: structured content, or text content from a tool with no output
+   schema. A call that returns an error or empty content fails the last
+   test. The other variables are in
+   [Testing: The e2e tier](testing.md#the-e2e-tier).
    To see the service's card in the portal instead, start the portal as
    [Local development: Run the broker and the portal](local-development.md#run-the-broker-and-the-portal)
    describes.
