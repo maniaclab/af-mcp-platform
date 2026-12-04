@@ -400,10 +400,6 @@ on them through their own agents.
   `resolved` or `closed`, such a client is refused. The `/v1` routes ask
   nothing: they accept only a user's own login, so a request there is the
   user's own action, never an agent's.
-- **What the portal shows.** `GET /v1/identities` carries `feedback` with
-  `enabled`, `can_report` (`report_feedback`) and `can_triage`
-  (`manage_feedback`); the portal shows the inbox pages from these flags. All
-  three are `false` while the inbox is off.
 - **What a report stores.** The reporter's subject, category, service,
   summary, details and the `audit_id`s the user cited, the broker version,
   and the client's name when it sent one. Never tool arguments, results,

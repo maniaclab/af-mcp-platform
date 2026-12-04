@@ -225,46 +225,6 @@ def test_triage_of_a_missing_report_is_404(api) -> None:
 # ---------------------------------------------------------------------------
 # Disabled
 # ---------------------------------------------------------------------------
-# What the portal shows: GET /v1/identities' feedback flags
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("groups", "expected"),
-    [
-        (["atlas"], {"enabled": True, "can_report": True, "can_triage": False}),
-        (
-            ["atlas", "af-admins"],
-            {"enabled": True, "can_report": True, "can_triage": True},
-        ),
-    ],
-    ids=["reporter", "manager"],
-)
-def test_identities_say_what_the_caller_may_do_in_the_inbox(
-    api, groups: list[str], expected: dict[str, bool]
-) -> None:
-    client, act_as = api
-    act_as(groups)
-
-    resp = client.get("/v1/identities")
-
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["feedback"] == expected
-
-
-def test_identities_say_the_inbox_is_off(app_client) -> None:
-    client, _state = app_client
-
-    resp = client.get("/v1/identities")
-
-    assert resp.json()["feedback"] == {
-        "enabled": False,
-        "can_report": False,
-        "can_triage": False,
-    }
-
-
-# ---------------------------------------------------------------------------
 # Drafts an agent saved for the user to send from the portal
 # ---------------------------------------------------------------------------
 

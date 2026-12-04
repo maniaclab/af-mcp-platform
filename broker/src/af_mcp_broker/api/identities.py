@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict
 
 from af_mcp_broker.api.auth import keycloak_dependency
-from af_mcp_broker.authorization import get_principal_permissions, is_admin
+from af_mcp_broker.authorization import is_admin
 from af_mcp_broker.broker_state import get_broker_state
 from af_mcp_broker.credentials import (
     KrbTokenProvider,
@@ -162,18 +162,6 @@ class IdentityProvider(BaseModel):
     external_login_url: str | None = None
 
 
-class FeedbackAccess(BaseModel):
-    """The feedback inbox as the caller sees it; every flag is False while the inbox is off."""
-
-    model_config = ConfigDict(frozen=True)
-
-    enabled: bool
-    # report_feedback: the caller may send and read their own reports.
-    can_report: bool
-    # manage_feedback: the caller may triage every report.
-    can_triage: bool
-
-
 class IdentitiesResponse(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -191,9 +179,6 @@ class IdentitiesResponse(BaseModel):
     # portal's Admin nav entry and admin-only views. False whenever
     # admin_group is unconfigured.
     is_admin: bool
-    # What the caller may do in the feedback inbox, so the portal shows only
-    # the pages that will work.
-    feedback: FeedbackAccess
 
 
 # ---------------------------------------------------------------------------
@@ -306,14 +291,7 @@ async def get_identities(
     principal: Annotated[Principal, Depends(keycloak_dependency)],
 ) -> IdentitiesResponse:
     providers = await _build_providers(request, principal)
-    state = get_broker_state(request)
-    settings = state.settings
-    enabled = state.feedback is not None
-    permissions = (
-        get_principal_permissions(principal, state.entitlement_policy)
-        if enabled
-        else set()
-    )
+    settings = get_broker_state(request).settings
     return IdentitiesResponse(
         subject=principal.subject,
         email=principal.email,
@@ -323,11 +301,6 @@ async def get_identities(
         groups=principal.groups,
         providers=providers,
         is_admin=is_admin(principal, settings),
-        feedback=FeedbackAccess(
-            enabled=enabled,
-            can_report="report_feedback" in permissions,
-            can_triage="manage_feedback" in permissions,
-        ),
     )
 
 
