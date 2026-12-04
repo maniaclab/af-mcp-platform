@@ -418,6 +418,16 @@ on them through their own agents.
   links and replies, never the classification or internal notes. Every change
   is recorded with who made it and when, and is also an audit record of the
   tool call.
+- **Lists.** Every list is newest first and pages with `limit` (1 to 100,
+  default 20) and `offset`; `has_more` says whether a later page exists.
+  `state=open` keeps the reports not yet `resolved` or `closed`, `state=closed`
+  keeps those that are. Each list also returns `open_count` and
+  `closed_count`, the totals for its other filters, whatever its state.
+- **Concurrent changes.** A triage change may carry `expected_updated_at`, the
+  report's `updated_at` as the manager read it. If the report changed since,
+  the change is refused with `This report changed since you loaded it. Reload
+  it and make your change again.` (409 on `/v1`), and nothing is changed. The
+  Triage page always sends it.
 - **Action types.** `af_report_feedback`, `af_add_feedback_followup` and
   `af_triage_update_feedback` count as `state_change` for the `rate_limits`
   rules in `policy.yaml` ([Authentication](auth.md#tool-rate-limits)); the
