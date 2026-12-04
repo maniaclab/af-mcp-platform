@@ -32,6 +32,7 @@ from af_mcp_broker.credentials.errors import (
     UnlockRateLimitError,
 )
 from af_mcp_broker.feedback import (
+    FeedbackDraftNotFoundError,
     FeedbackError,
     FeedbackForbiddenError,
     FeedbackNotFoundError,
@@ -650,6 +651,7 @@ async def _credential_error_handler(request: Request, exc: CredentialError) -> R
 
 _FEEDBACK_ERROR_STATUS: dict[type[FeedbackError], int] = {
     FeedbackNotFoundError: status.HTTP_404_NOT_FOUND,
+    FeedbackDraftNotFoundError: status.HTTP_404_NOT_FOUND,
     FeedbackValidationError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     FeedbackForbiddenError: status.HTTP_403_FORBIDDEN,
 }

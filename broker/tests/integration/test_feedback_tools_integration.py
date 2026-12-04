@@ -62,11 +62,13 @@ _USER_TOOLS = {
 
 
 @pytest.fixture
-def settings() -> Settings:
+def settings(request: pytest.FixtureRequest) -> Settings:
+    """Settings without a portal, unless a test parametrizes this fixture with a PORTAL_URL."""
     return Settings(
         oidc_issuer=ISSUER,
         oidc_audience=AUDIENCE,
         broker_state_key=SecretStr(Fernet.generate_key().decode()),
+        portal_url=getattr(request, "param", ""),
     )
 
 
@@ -244,6 +246,23 @@ async def test_a_client_that_cannot_confirm_is_refused(server, sign_in) -> None:
         "This client cannot show the confirmation the gateway requires"
     )
     assert _AUDIT_SUFFIX.search(str(excinfo.value))
+    assert listed.structured_content["reports"] == []
+
+
+@pytest.mark.parametrize("settings", ["https://portal.example.org/"], indirect=True)
+async def test_a_client_that_cannot_confirm_gets_a_draft_to_send_from_the_portal(
+    server, sign_in
+) -> None:
+    async with _client(server, sign_in(), mode="legacy", handler=None) as client:
+        result = await client.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        listed = await client.call_tool("af_list_feedback", {})
+
+    saved = result.structured_content
+    assert saved["submitted"] is False
+    assert saved["report_id"] is None
+    assert saved["review_url"].startswith("https://portal.example.org/feedback/?draft=")
+    assert saved["review_url"] in saved["detail"]
+    assert "nothing was sent" in saved["detail"]
     assert listed.structured_content["reports"] == []
 
 

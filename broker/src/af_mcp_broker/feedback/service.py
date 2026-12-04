@@ -14,17 +14,24 @@ the window is in shared state, so it holds across replicas, and falls back
 to a per-replica count while that store is unreachable. Follow-ups are
 not limited, and a retry with an earlier report's idempotency key returns
 that report rather than counting as a new one.
+
+A client that cannot ask the user to confirm a report saves it as a draft
+instead: shared state holds it for ``DRAFT_TTL_SECONDS``, readable only by
+the user who saved it, and the user reviews and sends it in the portal.
 """
 
 from __future__ import annotations
 
+import json
 import math
-from dataclasses import replace
+import secrets
+from dataclasses import asdict, replace
 from typing import TYPE_CHECKING
 
 from af_mcp_broker.authorization import get_principal_permissions
 from af_mcp_broker.errors import require
 from af_mcp_broker.feedback.errors import (
+    FeedbackDraftNotFoundError,
     FeedbackForbiddenError,
     FeedbackNotFoundError,
     FeedbackRateLimitedError,
@@ -34,6 +41,7 @@ from af_mcp_broker.feedback.models import (
     CATEGORIES,
     MAX_LIST_LIMIT,
     STATUSES,
+    FeedbackDraft,
     validate_followup_body,
 )
 from af_mcp_broker.feedback.store import parse_report_id
@@ -44,7 +52,6 @@ if TYPE_CHECKING:
 
     from af_mcp_broker.authorization import EntitlementPolicy
     from af_mcp_broker.feedback.models import (
-        FeedbackDraft,
         FeedbackReport,
         TriageUpdate,
     )
@@ -56,6 +63,15 @@ if TYPE_CHECKING:
 
 REPORT_FEEDBACK_PERMISSION = "report_feedback"
 MANAGE_FEEDBACK_PERMISSION = "manage_feedback"
+
+
+# How long a saved draft can be opened in the portal.
+DRAFT_TTL_SECONDS = 3600
+
+
+def draft_key(draft_id: str) -> str:
+    """Shared-state key of the draft *draft_id*."""
+    return f"feedback-draft:{draft_id}"
 
 
 def submit_window_key(subject: str) -> str:
@@ -209,6 +225,51 @@ class FeedbackService:
             "to your last report as a follow-up instead.",
             retry_after_seconds=max(1, math.ceil(window.ttl_seconds)),
         )
+
+    # -- drafts ---------------------------------------------------------------
+
+    async def save_draft(self, principal: Principal, draft: FeedbackDraft) -> str:
+        """Hold *draft* for *principal* to review and send in the portal; return its id."""
+        self._check_draft(principal, draft)
+        draft_id = secrets.token_urlsafe(16)
+        record = {"subject": principal.subject, **asdict(draft)}
+        await self._shared_state.set(
+            draft_key(draft_id), json.dumps(record), DRAFT_TTL_SECONDS
+        )
+        return draft_id
+
+    async def get_draft(self, principal: Principal, draft_id: str) -> FeedbackDraft:
+        """Return the draft *draft_id* as it was saved; another user's draft is not found."""
+        self._require(principal, REPORT_FEEDBACK_PERMISSION)
+        raw = await self._shared_state.get(draft_key(draft_id))
+        if raw is None:
+            raise FeedbackDraftNotFoundError
+        record = json.loads(raw)
+        if record.pop("subject") != principal.subject:
+            raise FeedbackDraftNotFoundError
+        record["audit_ids"] = tuple(record["audit_ids"])
+        return FeedbackDraft(**record)
+
+    async def submit_draft(
+        self, principal: Principal, draft_id: str, edited: FeedbackDraft
+    ) -> FeedbackReport:
+        """Send the draft *draft_id* with the text the user *edited* in the portal.
+
+        The client name and idempotency key come from the saved draft, not
+        from the portal: the report records the agent that prepared it, and
+        sending one draft twice (two portal tabs) stores one report.
+        """
+        saved = await self.get_draft(principal, draft_id)
+        report = await self.submit(
+            principal,
+            replace(
+                edited,
+                client_name=saved.client_name,
+                idempotency_key=saved.idempotency_key or f"draft:{draft_id}",
+            ),
+        )
+        await self._shared_state.delete(draft_key(draft_id))
+        return report
 
     async def get_own(self, principal: Principal, report_id: str) -> FeedbackReport:
         """Return one of *principal*'s reports; another user's report is not found."""

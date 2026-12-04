@@ -22,6 +22,15 @@ class FeedbackNotFoundError(FeedbackError):
         super().__init__("Feedback report not found.")
 
 
+class FeedbackDraftNotFoundError(FeedbackError):
+    """No draft the caller may see has this id: it never existed, has expired, was sent, or belongs to another user."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Feedback draft not found. Drafts last one hour and can be sent once."
+        )
+
+
 class FeedbackValidationError(FeedbackError):
     """The caller's input breaks a feedback rule (category, size, format)."""
 

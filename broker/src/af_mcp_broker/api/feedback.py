@@ -11,6 +11,11 @@ There is no confirmation step: ``/v1`` accepts only a Keycloak JWT, so a
 request here is the user's own action in the portal, never an agent's. An
 agent reports through the MCP tools, which ask the user first.
 
+A draft is a report an agent prepared for a client that could not ask the
+user to confirm it: ``GET /v1/feedback/drafts/{draft_id}`` returns it to the
+user who saved it, so the portal can show it for review, and
+``POST /v1/feedback`` with its ``draft_id`` sends it.
+
 Every route answers 404 while the inbox is off (``FEEDBACK_ENABLED``).
 """
 
@@ -86,6 +91,21 @@ class FeedbackSubmission(BaseModel):
     service: str | None = None
     audit_ids: list[str] = Field(default_factory=list)
     idempotency_key: str | None = None
+    # The draft this submission sends, when the user reviewed one an agent
+    # saved; the report then records that agent's client name.
+    draft_id: str | None = None
+
+
+class FeedbackDraftView(BaseModel):
+    """A saved draft, for the user who saved it to review."""
+
+    draft_id: str
+    category: str
+    summary: str
+    details: str
+    service: str | None
+    audit_ids: list[str]
+    client_name: str | None
 
 
 class FollowupSubmission(BaseModel):
@@ -136,19 +156,41 @@ async def submit_feedback(
     submission: FeedbackSubmission, principal: ReporterPrincipal, feedback: Feedback
 ) -> FeedbackReportView:
     """Store a report owned by the caller; a repeated ``idempotency_key`` returns the first report."""
-    report = await feedback.submit(
-        principal,
-        FeedbackDraft(
-            category=submission.category,
-            summary=submission.summary,
-            details=submission.details,
-            service=submission.service,
-            audit_ids=tuple(submission.audit_ids),
-            client_name=None,
-            idempotency_key=submission.idempotency_key,
-        ),
+    draft = FeedbackDraft(
+        category=submission.category,
+        summary=submission.summary,
+        details=submission.details,
+        service=submission.service,
+        audit_ids=tuple(submission.audit_ids),
+        client_name=None,
+        idempotency_key=submission.idempotency_key,
     )
+    if submission.draft_id is None:
+        report = await feedback.submit(principal, draft)
+    else:
+        report = await feedback.submit_draft(principal, submission.draft_id, draft)
     return report_view(report)
+
+
+@router.get(
+    "/drafts/{draft_id}",
+    response_model=FeedbackDraftView,
+    summary="Show a feedback draft an agent saved for me",
+)
+async def get_feedback_draft(
+    draft_id: str, principal: ReporterPrincipal, feedback: Feedback
+) -> FeedbackDraftView:
+    """Return one of the caller's own saved drafts; another user's draft is not found."""
+    draft = await feedback.get_draft(principal, draft_id)
+    return FeedbackDraftView(
+        draft_id=draft_id,
+        category=draft.category,
+        summary=draft.summary,
+        details=draft.details,
+        service=draft.service,
+        audit_ids=list(draft.audit_ids),
+        client_name=draft.client_name,
+    )
 
 
 @router.get("", response_model=FeedbackList, summary="List my feedback reports")
