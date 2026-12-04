@@ -71,7 +71,6 @@ def _principal(subject: str = SUBJECT) -> Principal:
         unixname="tuser",
         groups=[],
         raw_token=SecretStr("fake-token"),
-        auth_method="jwt",
     )
 
 

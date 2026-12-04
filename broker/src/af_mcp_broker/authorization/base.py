@@ -90,10 +90,13 @@ PERMISSIONS: dict[str, Permission] = {
         "manage_data", "state_change", "Write or delete data (gated)"
     ),
     "admin": Permission("admin", "state_change", "Platform administration"),
-    # The gateway's feedback admin tools (issue #587) read and triage every
-    # user's reports. The tools declare their own action types
-    # (ServiceSpec.tool_action_types), so this one only applies to a tool
-    # that declares none.
+    # The gateway's feedback tools (issue #587): report_feedback for a
+    # caller's own reports, manage_feedback to read and triage everyone's.
+    # The tools declare their own action types (ServiceSpec.tool_action_types),
+    # so these only apply to a tool that declares none.
+    "report_feedback": Permission(
+        "report_feedback", "state_change", "Report problems and follow them up"
+    ),
     "manage_feedback": Permission(
         "manage_feedback", "state_change", "Read and triage every user's feedback"
     ),

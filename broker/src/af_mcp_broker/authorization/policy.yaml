@@ -10,9 +10,9 @@ group_permissions:
   cms: [read_data, read_metadata, read_monitoring, submit_jobs, manage_jobs, launch_compute, read_files]
   dune: [read_data, read_metadata, submit_jobs, manage_jobs, launch_compute, read_files]
   escape: [read_data, read_metadata, read_files]
-  af-admins: [read_data, read_metadata, read_monitoring, submit_jobs, manage_jobs, launch_compute, manage_jupyter, manage_data, admin, read_files, manage_feedback]
+  af-admins: [read_data, read_metadata, read_monitoring, submit_jobs, manage_jobs, launch_compute, manage_jupyter, manage_data, admin, read_files, report_feedback, manage_feedback]
   # Any authenticated user (no group membership required)
-  __authenticated__: [read_metadata, read_monitoring]
+  __authenticated__: [read_metadata, read_monitoring, report_feedback]
 
 # Which permission is required to use each service target is declared by
 # `required_permission` in services.yaml, not here -- services.yaml is the

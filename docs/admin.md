@@ -348,21 +348,25 @@ on them through their own agents.
 
   | Tool | Who may call it | What it does |
   | --- | --- | --- |
-  | `af_report_feedback` | Any caller, JWT or PAT | Sends a report after the user confirms it |
-  | `af_list_feedback`, `af_get_feedback` | Any caller, JWT or PAT | Read the caller's own reports |
-  | `af_add_feedback_followup` | Any caller, JWT or PAT | Adds to one of the caller's own reports |
-  | `af_admin_list_feedback`, `af_admin_get_feedback` | `manage_feedback`, interactive login only | Read every report, with internal notes and history |
-  | `af_admin_update_feedback` | `manage_feedback`, interactive login only | Sets status or classification, links an external issue, adds an internal note or a reply |
+  | `af_report_feedback` | `report_feedback` | Sends a report after the user confirms it |
+  | `af_list_feedback`, `af_get_feedback` | `report_feedback` | Read the caller's own reports |
+  | `af_add_feedback_followup` | `report_feedback` | Adds to one of the caller's own reports |
+  | `af_admin_list_feedback`, `af_admin_get_feedback` | `manage_feedback` | Read every report, with internal notes and history |
+  | `af_admin_update_feedback` | `manage_feedback` | Sets status or classification, links an external issue, adds an internal note or a reply |
+
+  Both permissions are built in and are granted to groups in
+  `group_permissions` of `policy.yaml`, like any other. A personal access
+  token (PAT) carries them when its owner's groups do, so an agent can triage
+  reports; a PAT whose `permission_grant` leaves one out cannot use those
+  tools.
 
 - **Scope comes from the credential.** No tool argument names the acting
   user. A report another user filed answers `Feedback report not found.`, the
   same as an id that does not exist. The `reporter` argument of
   `af_admin_list_feedback` only narrows the list.
-- **Two checks.** The gateway refuses an `af_admin_*` call without
-  `manage_feedback`, and refuses a personal access token (PAT) even when it
-  carries `manage_feedback`, with the reason `interactive_login_required` in
-  the audit record. A PAT caller does not see these tools in its tool list.
-  The feedback service checks both again itself.
+- **Two checks.** The gateway refuses a call without the tool's permission,
+  and a caller without it does not see the tool in its tool list. The
+  feedback service checks the permission again itself.
 - **Confirmation.** `af_report_feedback` shows the user everything the report
   will store and sends it only if they confirm. Setting `resolved` or `closed`
   asks the same. A client that cannot ask the user (no MCP elicitation) is
@@ -390,12 +394,20 @@ on them through their own agents.
    `broker.usage.postgres.existingSecret.name` set). The chart refuses to render
    with neither. The broker creates its tables at startup.
 2. Set `broker.feedback.enabled: true` (`FEEDBACK_ENABLED`).
-3. Grant `manage_feedback` to the group that triages reports, in
-   `group_permissions` of `policy.yaml`. It is separate from the admin group,
-   so triage can be given to people who are not admins.
+3. In `group_permissions` of `policy.yaml`, grant `report_feedback` to the
+   groups that may report, and `manage_feedback` to the group that triages
+   reports. The triage group need not be the admin group. For example, with a
+   Keycloak group `triage`:
+
+   ```yaml
+   group_permissions:
+     __authenticated__: [read_metadata, report_feedback]
+     triage: [manage_feedback]
+   ```
+
 4. Optionally, add a `rate_limits` rule for `af_report_feedback`.
-5. Deploy, then check with `af_whoami` as a member of that group that
-   `manage_feedback` is among your permissions.
+5. Deploy, then check with `af_whoami` as a member of the triage group that
+   `report_feedback` and `manage_feedback` are among your permissions.
 
 ### 📖 Why report text is treated as untrusted
 

@@ -297,7 +297,8 @@ Your client, or the assistant working for you, calls them like any other tool.
 
 Use this when a tool or service behaves wrongly and troubleshooting, including
 other arguments or approaches, did not help. It is available only where your
-facility has turned on the feedback inbox.
+facility has turned on the feedback inbox and granted you the
+`report_feedback` permission; `af_whoami` lists your permissions.
 
 1. Ask your assistant to report it, or have it call `af_report_feedback` with a
    category (`broken_tool`, `wrong_result`, `schema_problem`,

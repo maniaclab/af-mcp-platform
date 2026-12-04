@@ -31,7 +31,6 @@ def _principal(
         unixname=unixname,
         groups=["af-atlas-users"],
         raw_token=SecretStr(REAL_TOKEN),
-        auth_method="jwt",
     )
 
 

@@ -2,9 +2,9 @@
 
 Thin wrappers over ``FeedbackService``: each reads the authenticated
 principal and passes it on; no tool argument names the acting user. The
-gateway's own checks (``AuthorizationMiddleware``: ``manage_feedback`` and an
-interactive login for the ``af_admin_*`` tools) run before these, and the
-service layer checks again.
+gateway's own check (``AuthorizationMiddleware``: ``report_feedback`` for the
+user tools, ``manage_feedback`` for the ``af_admin_*`` tools) runs before
+these, and the service layer checks again.
 
 Submitting a report, and setting a final status, needs the user's
 confirmation first (``confirmation.confirm_action``); a client that cannot

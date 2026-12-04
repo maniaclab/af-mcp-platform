@@ -2,10 +2,11 @@
 
 Every function takes the authenticated ``Principal`` and derives the scope
 from it; no argument names the acting user. The user functions reach only
-the store's ``*_own_*`` methods, keyed by ``principal.subject``. The admin
-functions check ``manage_feedback`` and an interactive login themselves,
-even though the gateway already checks both on ``/mcp``, so a new caller of
-this layer cannot skip them by forgetting a dependency.
+the store's ``*_own_*`` methods, keyed by ``principal.subject``. Every
+function checks its permission itself (``report_feedback`` for the user
+functions, ``manage_feedback`` for the admin ones), even though the gateway
+already checks it on ``/mcp``, so a new caller of this layer cannot skip the
+check by forgetting a dependency.
 """
 
 from __future__ import annotations
@@ -27,7 +28,6 @@ from af_mcp_broker.feedback.models import (
     validate_followup_body,
 )
 from af_mcp_broker.feedback.store import parse_report_id
-from af_mcp_broker.principal import INTERACTIVE_AUTH_METHODS
 
 if TYPE_CHECKING:
     from af_mcp_broker.authorization import EntitlementPolicy
@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from af_mcp_broker.feedback.store import PostgresFeedbackStore
     from af_mcp_broker.principal import Principal
 
+REPORT_FEEDBACK_PERMISSION = "report_feedback"
 MANAGE_FEEDBACK_PERMISSION = "manage_feedback"
 
 
@@ -89,6 +90,7 @@ class FeedbackService:
         self, principal: Principal, draft: FeedbackDraft
     ) -> FeedbackReport:
         """Store *draft* as a report owned by *principal*; a repeated idempotency key returns the first report."""
+        self._require(principal, REPORT_FEEDBACK_PERMISSION)
         draft.validate()
         if draft.service is not None and draft.service not in self._service_names:
             raise FeedbackValidationError(
@@ -108,10 +110,14 @@ class FeedbackService:
             context=context,
             idempotency_key=draft.idempotency_key,
         )
-        return await self.get_own(principal, report_id)
+        return await self._own_report(principal, report_id)
 
     async def get_own(self, principal: Principal, report_id: str) -> FeedbackReport:
         """Return one of *principal*'s reports; another user's report is not found."""
+        self._require(principal, REPORT_FEEDBACK_PERMISSION)
+        return await self._own_report(principal, report_id)
+
+    async def _own_report(self, principal: Principal, report_id: str) -> FeedbackReport:
         parsed = parse_report_id(report_id)
         report = (
             await self._store.fetch_own_report(parsed, principal.subject)
@@ -131,6 +137,7 @@ class FeedbackService:
         offset: int = 0,
     ) -> list[FeedbackReport]:
         """Return *principal*'s reports, newest first."""
+        self._require(principal, REPORT_FEEDBACK_PERMISSION)
         _check_filter(status, STATUSES, "status")
         _check_page(limit, offset)
         reports = await self._store.list_own_reports(
@@ -142,10 +149,11 @@ class FeedbackService:
         self, principal: Principal, report_id: str, body: str
     ) -> FeedbackReport:
         """Append a follow-up to one of *principal*'s reports."""
+        self._require(principal, REPORT_FEEDBACK_PERMISSION)
         validate_followup_body(body)
         # Ownership first; a report never changes owner, so the append below
         # needs no scope of its own.
-        await self.get_own(principal, report_id)
+        await self._own_report(principal, report_id)
         await self._store.append_followup(
             require(parse_report_id(report_id), "get_own accepted the report id"),
             author_subject=principal.subject,
@@ -153,28 +161,18 @@ class FeedbackService:
             body=body,
             internal=False,
         )
-        return await self.get_own(principal, report_id)
+        return await self._own_report(principal, report_id)
+
+    def _require(self, principal: Principal, permission: str) -> None:
+        """Refuse *principal* unless its current groups (narrowed by a PAT's grant) hold *permission*."""
+        if permission not in get_principal_permissions(principal, self._policy):
+            raise FeedbackForbiddenError(f"This requires the {permission} permission.")
 
     # -- feedback managers --------------------------------------------------
 
-    def _require_manager(self, principal: Principal) -> None:
-        """Refuse a caller without manage_feedback, or one that did not log in interactively."""
-        if MANAGE_FEEDBACK_PERMISSION not in get_principal_permissions(
-            principal, self._policy
-        ):
-            raise FeedbackForbiddenError(
-                f"Managing feedback requires the {MANAGE_FEEDBACK_PERMISSION} "
-                "permission."
-            )
-        if principal.auth_method not in INTERACTIVE_AUTH_METHODS:
-            raise FeedbackForbiddenError(
-                "Managing feedback requires an interactive login; a personal "
-                "access token cannot do it."
-            )
-
     async def admin_get(self, principal: Principal, report_id: str) -> FeedbackReport:
         """Return any report, with internal notes and history."""
-        self._require_manager(principal)
+        self._require(principal, MANAGE_FEEDBACK_PERMISSION)
         parsed = parse_report_id(report_id)
         report = (
             await self._store.fetch_any_report(parsed) if parsed is not None else None
@@ -195,7 +193,7 @@ class FeedbackService:
         offset: int = 0,
     ) -> list[FeedbackReport]:
         """Return every user's reports, newest first; *reporter* only narrows the list."""
-        self._require_manager(principal)
+        self._require(principal, MANAGE_FEEDBACK_PERMISSION)
         _check_filter(status, STATUSES, "status")
         _check_filter(category, CATEGORIES, "category")
         _check_page(limit, offset)
@@ -212,7 +210,7 @@ class FeedbackService:
         self, principal: Principal, report_id: str, update: TriageUpdate
     ) -> FeedbackReport:
         """Apply one triage change to any report and return the result."""
-        self._require_manager(principal)
+        self._require(principal, MANAGE_FEEDBACK_PERMISSION)
         update.validate()
         parsed = parse_report_id(report_id)
         if parsed is None or not await self._store.apply_triage(

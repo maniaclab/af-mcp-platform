@@ -37,7 +37,6 @@ from af_mcp_broker.mcp.input_required import (
     prompt_route,
     without_continuation,
 )
-from af_mcp_broker.principal import INTERACTIVE_AUTH_METHODS
 from af_mcp_broker.retry_after import (
     RateLimiter,
     log_rate_limited,
@@ -337,19 +336,6 @@ class AuthorizationMiddleware(Middleware):
             allow, reason = check_entitlement(
                 principal, permission, service.name, self.policy
             )
-            # After the permission check, so a caller lacking the permission
-            # gets the ordinary denial naming the groups that grant it.
-            denial_message: str | None = None
-            if (
-                allow
-                and tool_name in service.interactive_only_tools
-                and principal.auth_method not in INTERACTIVE_AUTH_METHODS
-            ):
-                allow, reason = False, "interactive_login_required"
-                denial_message = (
-                    f"Authorization denied: {tool_name} requires an interactive "
-                    "login; a personal access token cannot call it."
-                )
             if span.is_recording():
                 span.set_attributes(
                     {"af.service": service.name, "af.action_type": action_type}
@@ -388,7 +374,7 @@ class AuthorizationMiddleware(Middleware):
                 await write_audit(record)
                 raise AuthorizationError(
                     _with_audit_id(
-                        denial_message or self._denial_message(permission, reason),
+                        self._denial_message(permission, reason),
                         record.audit_id,
                     )
                 )

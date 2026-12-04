@@ -1,25 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, fields
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from pydantic import SecretStr
-
-# How the caller authenticated, set by the builder that made the principal:
-# "jwt" (identity.py, a validated Keycloak access token), "pat" (pat_auth.py,
-# a broker PAT), "dev_bypass" (identity.build_dev_principal, local
-# development only) or "internal" (built by the broker for its own work, with
-# no inbound request). Kept separate from authorization: a tool that only an
-# interactive login may call checks this AND a permission, and neither implies
-# the other.
-AuthMethod = Literal["jwt", "pat", "dev_bypass", "internal"]
-
-# The methods that count as an interactive login for a tool in
-# ServiceSpec.interactive_only_tools. The dev bypass stands in for a person
-# signing in on a developer's machine, so the tools stay testable locally;
-# it is never enabled on a deployment.
-INTERACTIVE_AUTH_METHODS: frozenset[AuthMethod] = frozenset({"jwt", "dev_bypass"})
 
 
 @dataclass(frozen=True)
@@ -63,9 +48,6 @@ class Principal:
     # Keep the raw token for downstream credential flows; SecretStr prevents
     # accidental logging.
     raw_token: SecretStr = field(compare=False, repr=False)
-    # Required, with no default, so a new builder must say which kind of
-    # credential it resolved (see AuthMethod).
-    auth_method: AuthMethod
     permission_grant: frozenset[str] | None = None
     # Which token made the call (issue #247): the presenting PAT's public,
     # non-secret lookup_id (the same registry index touch_last_used keys

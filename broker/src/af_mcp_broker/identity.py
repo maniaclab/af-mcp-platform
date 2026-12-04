@@ -182,7 +182,6 @@ def _extract_principal(claims: dict[str, Any], raw_token: str) -> Principal:
         unixname=None,
         groups=[],
         raw_token=SecretStr(raw_token),
-        auth_method="jwt",
     )
 
 
@@ -601,5 +600,4 @@ def build_dev_principal(payload_json: str) -> Principal:
         unixname=unixname,
         groups=list(groups_raw),
         raw_token=SecretStr(""),
-        auth_method="dev_bypass",
     )

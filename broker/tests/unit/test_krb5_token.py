@@ -44,7 +44,6 @@ def make_principal(subject: str = "user1") -> Principal:
         uid=None,
         gid=None,
         raw_token=SecretStr(""),
-        auth_method="jwt",
     )
 
 

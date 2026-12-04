@@ -36,6 +36,19 @@ if TYPE_CHECKING:
     from fastmcp.utilities.tests import ASGIServer
 
 _AUDIT_SUFFIX = re.compile(r" \(audit_id: [0-9a-f-]{36}\)$")
+
+
+def _policy() -> EntitlementPolicy:
+    """Reporters may report; triage may also manage every report."""
+    return EntitlementPolicy(
+        group_permissions={
+            "reporters": ["report_feedback"],
+            "triage": ["report_feedback", "manage_feedback"],
+            "__authenticated__": [],
+        }
+    )
+
+
 _USER_TOOLS = {
     "af_report_feedback",
     "af_get_feedback",
@@ -57,9 +70,7 @@ def settings() -> Settings:
 async def feedback(postgres_dsn: str) -> AsyncIterator[FeedbackService]:
     store = PostgresFeedbackStore(postgres_dsn)
     await store.start()
-    policy = EntitlementPolicy(
-        group_permissions={"triage": ["manage_feedback"], "__authenticated__": []}
-    )
+    policy = _policy()
     yield FeedbackService(
         store,
         policy,
@@ -75,9 +86,7 @@ async def server(
 ) -> AsyncIterator[ASGIServer]:
     prime_jwks([sig_key.jwk])
     principal_cache, _directory = static_principal_cache
-    policy = EntitlementPolicy(
-        group_permissions={"triage": ["manage_feedback"], "__authenticated__": []}
-    )
+    policy = _policy()
     mcp = build_aggregator(
         ServiceRegistry(),
         settings,
@@ -94,12 +103,14 @@ async def server(
 
 @pytest.fixture
 def sign_in(static_principal_cache, sig_key):  # type: ignore[no-untyped-def]
-    """Return a bearer token for a fresh subject in *groups*."""
+    """Return a bearer token for a fresh subject in *groups* (default: reporters)."""
     _cache, directory = static_principal_cache
 
     def _sign_in(groups: list[str] | None = None) -> str:
         subject = f"sub-{uuid.uuid4()}"
-        directory.groups_by_subject[subject] = groups or []
+        directory.groups_by_subject[subject] = (
+            ["reporters"] if groups is None else groups
+        )
         return sig_key.sign(make_claims(sub=subject))
 
     return _sign_in
@@ -234,6 +245,17 @@ async def test_only_feedback_managers_see_the_admin_tools(server, sign_in) -> No
     assert user_tools >= _USER_TOOLS
     assert not user_tools & ADMIN_FEEDBACK_TOOL_NAMES
     assert manager_tools >= _USER_TOOLS | ADMIN_FEEDBACK_TOOL_NAMES
+
+
+async def test_a_caller_without_report_feedback_sees_no_feedback_tool(
+    server, sign_in
+) -> None:
+    async with _client(server, sign_in([])) as outsider:
+        names = {t.name for t in await outsider.list_tools()}
+        with pytest.raises(ToolError, match="report_feedback"):
+            await outsider.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+
+    assert not names & (_USER_TOOLS | ADMIN_FEEDBACK_TOOL_NAMES)
 
 
 # ---------------------------------------------------------------------------

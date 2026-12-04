@@ -162,7 +162,6 @@ class CredmonStorer:
             # No inbound request: this principal exists only to ask the
             # provider whether the identity is linked.
             raw_token=SecretStr(""),
-            auth_method="internal",
         )
         if not await kind.is_linked(principal):
             return "not_linked"

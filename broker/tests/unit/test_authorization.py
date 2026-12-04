@@ -39,8 +39,9 @@ def test_authenticated_only_gets_read_metadata(
 ) -> None:
     principal = make_principal(groups=[])
     caps = get_principal_permissions(principal, policy)
-    # __authenticated__ grants read_metadata + read_monitoring, nothing more.
-    assert caps == {"read_metadata", "read_monitoring"}
+    # __authenticated__ grants read_metadata + read_monitoring and the
+    # feedback inbox's report_feedback, nothing more.
+    assert caps == {"read_metadata", "read_monitoring", "report_feedback"}
 
     # ami requires read_metadata -> allowed for any authenticated user.
     allow, reason = check_entitlement(principal, "read_metadata", "ami", policy)
@@ -132,6 +133,7 @@ def test_identity_pat_permission_grant_none_behaves_exactly_as_before(
         "launch_compute",
         "manage_jupyter",
         "read_files",
+        "report_feedback",
     }
 
 

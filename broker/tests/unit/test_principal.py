@@ -15,7 +15,6 @@ def test_from_principal_with_full_posix_identity_keeps_every_field(make_principa
         unixname="auser",
         permission_grant=frozenset({"read_data"}),
         token_id="lookup-1",
-        auth_method="pat",
     )
 
     posix = PosixPrincipal.from_principal(principal)
@@ -29,7 +28,6 @@ def test_from_principal_with_full_posix_identity_keeps_every_field(make_principa
     assert posix.raw_token.get_secret_value() == "fake-token"
     assert posix.permission_grant == frozenset({"read_data"})
     assert posix.token_id == "lookup-1"
-    assert posix.auth_method == "pat"
 
 
 @pytest.mark.parametrize(

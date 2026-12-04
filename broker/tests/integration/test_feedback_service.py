@@ -39,7 +39,10 @@ async def store(postgres_dsn: str) -> AsyncIterator[PostgresFeedbackStore]:
 @pytest.fixture
 def service(store: PostgresFeedbackStore) -> FeedbackService:
     policy = EntitlementPolicy(
-        group_permissions={"triage": ["manage_feedback"], "__authenticated__": []}
+        group_permissions={
+            "triage": ["manage_feedback"],
+            "__authenticated__": ["report_feedback"],
+        }
     )
     return FeedbackService(
         store,
@@ -125,6 +128,23 @@ async def test_submit_accepts_a_report_about_no_particular_service(
 ) -> None:
     report = await service.submit(user(), _draft(service=None))
     assert report.service is None
+
+
+async def test_user_functions_refuse_a_caller_without_report_feedback(
+    service, user
+) -> None:
+    alice = user()
+    report = await service.submit(alice, _draft())
+    narrowed = user(token_id="pat-1", permission_grant=frozenset({"read_data"}))
+
+    with pytest.raises(FeedbackForbiddenError):
+        await service.submit(narrowed, _draft())
+    with pytest.raises(FeedbackForbiddenError):
+        await service.list_own(narrowed)
+    with pytest.raises(FeedbackForbiddenError):
+        await service.get_own(narrowed, report.report_id)
+    with pytest.raises(FeedbackForbiddenError):
+        await service.add_own_followup(narrowed, report.report_id, "x")
 
 
 async def test_submit_validates_the_draft(service, user) -> None:
@@ -222,13 +242,27 @@ async def test_admin_functions_refuse_a_caller_without_manage_feedback(
         await service.admin_get(user(), report.report_id)
 
 
-async def test_admin_functions_refuse_a_pat_even_with_manage_feedback(
+async def test_a_pat_with_manage_feedback_may_triage(service, user) -> None:
+    """Agents hold PATs, so triage through an agent must work."""
+    report = await service.submit(user(), _draft())
+    pat_manager = user(groups=["triage"], token_id="pat-1")
+
+    seen = await service.admin_get(pat_manager, report.report_id)
+
+    assert seen.report_id == report.report_id
+
+
+async def test_admin_functions_refuse_a_pat_narrowed_without_manage_feedback(
     service, user
 ) -> None:
     """The service layer checks again, so a future caller that skips the
     middleware (a new /v1 route) cannot skip the check."""
     report = await service.submit(user(), _draft())
-    pat_manager = user(groups=["triage"], token_id="pat-1", auth_method="pat")
+    pat_manager = user(
+        groups=["triage"],
+        token_id="pat-1",
+        permission_grant=frozenset({"report_feedback"}),
+    )
 
     with pytest.raises(FeedbackForbiddenError):
         await service.admin_get(pat_manager, report.report_id)

@@ -253,33 +253,3 @@ async def test_directory_outage_for_one_subject_is_isolated(
 
     assert [c["user"] for c in client.calls] == ["bob@af.example.org"]
     assert report.failed == {"krb5": 1}
-
-
-async def test_link_check_principal_is_internal(
-    issuer, static_principal_cache, captured_audits
-) -> None:
-    """The principal built to ask whether a subject is linked has no inbound
-    credential, so it must never read as a JWT or PAT caller."""
-    cache, directory = static_principal_cache
-    directory.posix_by_subject["sub-a"] = {
-        "uid": 1001,
-        "gid": 1001,
-        "unixname": "alice",
-    }
-    seen: list[Principal] = []
-
-    async def _record(principal: Principal) -> bool:
-        seen.append(principal)
-        return False
-
-    storer = _storer(
-        issuer,
-        cache,
-        kinds=[CredmonKind("krb5", _record)],
-        subjects={"krb5": ["sub-a"]},
-        client=_FakeStoreClient(),
-    )
-
-    await storer.run_once()
-
-    assert [p.auth_method for p in seen] == ["internal"]

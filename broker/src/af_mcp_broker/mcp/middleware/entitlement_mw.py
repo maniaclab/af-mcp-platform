@@ -13,7 +13,6 @@ from af_mcp_broker.authorization import (
     get_principal_permissions,
     resolve_action_type,
 )
-from af_mcp_broker.principal import INTERACTIVE_AUTH_METHODS
 from af_mcp_broker.service_registry import AnnotationMismatch, ToolMappingDrift
 
 if TYPE_CHECKING:
@@ -69,12 +68,7 @@ class EntitlementMiddleware(Middleware):
             return []
 
         principal_caps = get_principal_permissions(principal, self.policy)
-        interactive = principal.auth_method in INTERACTIVE_AUTH_METHODS
-        return [
-            tool
-            for tool in tools
-            if self._tool_is_allowed(tool, principal_caps, interactive=interactive)
-        ]
+        return [tool for tool in tools if self._tool_is_allowed(tool, principal_caps)]
 
     def _lint_annotations(self, tools: Sequence[Tool]) -> None:
         """Warn (log + metric) when a tool's declared read_only_hint disagrees with the policy-resolved action_type (issue #238 B.8's "forward + lint" decision).
@@ -251,9 +245,7 @@ class EntitlementMiddleware(Middleware):
                 self.registry.get_tool_mapping_drift(name),
             )
 
-    def _tool_is_allowed(
-        self, tool: Tool, principal_caps: set[str], *, interactive: bool
-    ) -> bool:
+    def _tool_is_allowed(self, tool: Tool, principal_caps: set[str]) -> bool:
         # The broker's own af_* methods (issue #153) route here too, via the
         # builtin gateway service the registry always carries (issue #240):
         # its "__none__" permission keeps them visible to every authenticated
@@ -265,10 +257,6 @@ class EntitlementMiddleware(Middleware):
         service = self.registry.get_by_tool_prefix(tool.name)
         if service is None:
             return False  # unknown prefix: deny by default (fail-closed)
-        if tool.name in service.interactive_only_tools and not interactive:
-            # AuthorizationMiddleware refuses the call anyway; listing it
-            # would only advertise a tool this caller cannot use.
-            return False
         permission = self.registry.required_permission_for(tool.name, service)
         if permission is None or permission == "__none__":
             # Omitted -> the credential layer is the gate (see app.py's

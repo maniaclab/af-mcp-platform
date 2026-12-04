@@ -90,10 +90,6 @@ class TestExtractPrincipal:
         assert principal.raw_token is not None
         assert principal.raw_token.get_secret_value() == "tok"
 
-    def test_is_a_jwt_principal(self) -> None:
-        principal = _extract_principal({"sub": "u1"}, "tok")
-        assert principal.auth_method == "jwt"
-
     def test_missing_claims_default_to_empty_strings(self) -> None:
         principal = _extract_principal({}, "tok")
         assert principal.subject == ""
@@ -132,9 +128,6 @@ class TestBuildDevPrincipal:
 
     def test_subject_marks_the_principal_as_bypassed_traffic(self) -> None:
         assert build_dev_principal(_dev_payload()).subject == "dev-insecure:devuser"
-
-    def test_is_a_dev_bypass_principal_not_a_jwt_one(self) -> None:
-        assert build_dev_principal(_dev_payload()).auth_method == "dev_bypass"
 
     def test_forwards_no_credential(self) -> None:
         principal = build_dev_principal(_dev_payload())
