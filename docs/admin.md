@@ -2,7 +2,8 @@
 
 This page is for operators of a gateway deployment. It covers the admin group
 (what it unlocks and how to configure it), the admin tools for finding a user
-and cutting one off, maintenance mode, and the feedback inbox. How the broker identifies a caller
+and cutting one off, maintenance mode, the feedback inbox, and notification
+channels. How the broker identifies a caller
 and resolves their groups is in [Authentication](auth.md); every chart value
 is listed in the [Values Reference](values-reference.md). For what the platform
 does and who it serves, read the [Overview](overview.md) instead.
@@ -414,6 +415,18 @@ on them through their own agents.
   tool call is refused before the user is asked to confirm. Follow-ups are not
   limited, and resending with the same idempotency key returns the first
   report.
+- **Notifications.** When `broker.feedback.notify.channels`
+  (`FEEDBACK_NOTIFY_CHANNELS`) names one or more
+  [notification channels](#notification-channels), each new report is
+  announced there. The message holds the category, the service, the report
+  id, the summary and, when `PORTAL_URL` is set, a link to the report's triage
+  page in the portal. It never holds the details, follow-ups, cited
+  `audit_id`s or the reporter's identity; the inbox shows those only to
+  someone with `manage_feedback`. The message is written in the same database
+  transaction as the report, so a report that was not stored is never
+  announced, and resending with the same idempotency key does not announce it
+  again. `broker.feedback.notify.events` (`FEEDBACK_NOTIFY_EVENTS`) selects the
+  events; `submitted`, a new report, is the only one.
 
 ### 🔧 Turn on the feedback inbox
 
@@ -447,7 +460,10 @@ on them through their own agents.
    ```
 
 4. Optionally, add a `rate_limits` rule for `af_report_feedback`.
-5. Deploy, then check with `af_whoami` as a member of the triage group that
+5. Optionally, define [notification channels](#notification-channels) and name
+   them in `broker.feedback.notify.channels`, so the triage group learns of new
+   reports without polling the inbox.
+6. Deploy, then check with `af_whoami` as a member of the triage group that
    `report_feedback` and `manage_feedback` are among your permissions.
 
 ### 📖 Why report text is treated as untrusted
@@ -462,3 +478,80 @@ confirmation before `resolved` or `closed` covers only the inbox; filing an
 issue elsewhere is governed by that agent's own client and its approval
 settings. Each change records the subject that made it, so a change made
 through an agent can be traced.
+
+## Notification channels
+
+Operators who want the broker to post to a chat system define named
+notification channels once; a feature that notifies, today the
+[feedback inbox](#feedback-inbox), names the channels it uses.
+
+### 📋 What a notification channel does
+
+- **Definition.** Each entry of `broker.notifications.channels` has a `name`
+  (lowercase letters, digits and single hyphens), a `type`, `slack` or
+  `mattermost`, and a `webhookSecret` naming the Secret and key that hold the
+  channel's incoming-webhook URL. The chart renders the list, without the
+  URLs, as `NOTIFICATION_CHANNELS`, and each URL as
+  `NOTIFICATION_WEBHOOK_URL_<NAME>`: the name in upper case with hyphens
+  replaced by underscores (`slack-ops` becomes
+  `NOTIFICATION_WEBHOOK_URL_SLACK_OPS`).
+- **Boot checks.** The broker refuses to boot when a channel's URL variable is
+  missing or not `https://`, when two channels share a name, or when a feature
+  names a channel that is not defined. It logs
+  `config.notification_channel_invalid` or `config.notifications_invalid`.
+- **The webhook URL is a credential.** Anyone holding it can post to the
+  channel. The broker never logs it; a failed send is recorded by its HTTP
+  status or exception type only.
+- **Formatting.** A message is plain text in the channel's own markup. Text a
+  user wrote is escaped so that it cannot mention people or groups
+  (`@channel`, `<!here>`) or add links or formatting.
+- **Delivery.** Messages wait in an outbox table in the notifying feature's
+  database (`af_mcp_notification_outbox`), so a slow or unreachable chat
+  system never fails or delays the request that caused the message. Every
+  broker replica runs a worker that sends due messages; a message is held by
+  one replica at a time, so replicas do not send it twice in parallel.
+  Delivery is at least once: a replica that stops during a send leaves the
+  message to be sent again after 60 seconds, so a channel can occasionally
+  show a message twice.
+- **Retries.** A failed send (a transport error or a non-2xx answer) is
+  retried after 30 seconds, then after a delay that doubles each time, up to
+  one hour. After 8 failed sends, about two and a half hours, the message is
+  abandoned. A message for a channel that is no longer defined is abandoned at
+  once. Sends log `notifications.delivered`, `notifications.delivery_failed`
+  and `notifications.delivery_abandoned`, each with `channel`, `source` (the
+  event, such as `feedback.submitted`) and `attempts`; the row keeps the last
+  error in `last_error`.
+
+### 🔧 Add a notification channel
+
+1. In the chat system, create an incoming webhook for the channel that should
+   receive the messages, and copy its URL.
+2. Store the URL in a Secret in the release namespace, for example:
+
+   ```bash
+   kubectl create secret generic feedback-webhook \
+     --from-literal=url='https://chat.example.org/hooks/REPLACE-ME'
+   ```
+
+3. Define the channel in the chart values and name it in the feature that
+   notifies:
+
+   ```yaml
+   broker:
+     notifications:
+       channels:
+         - name: triage-chat
+           type: mattermost
+           webhookSecret:
+             name: feedback-webhook
+             key: url
+     feedback:
+       notify:
+         channels: [triage-chat]
+   ```
+
+4. If the chat server is reached on a port other than 443, or runs inside the
+   cluster, add a rule for it to `networkPolicy.egress.extraEgress`; the
+   generated egress rule covers only public addresses on port 443.
+5. Deploy, send a test report, and check the broker log for
+   `notifications.delivered` with that `channel`.
