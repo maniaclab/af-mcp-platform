@@ -30,6 +30,7 @@ from af_mcp_broker import shared_state
 from af_mcp_broker.audit.measure import ContentMeasure, ToolMeasurement
 from af_mcp_broker.authorization import EntitlementPolicy, RateLimitRule
 from af_mcp_broker.authorization.errors import ToolRateLimitError
+from af_mcp_broker.backend_errors import ActionRequiredError
 from af_mcp_broker.config import Settings
 from af_mcp_broker.mcp.middleware.authorization_mw import AuthorizationMiddleware
 from af_mcp_broker.metering import InlineMeteringBackend, InProcessMeteringBackend
@@ -1251,7 +1252,8 @@ async def test_denial_without_groups_keeps_the_original_message(
         await mw.on_call_tool(context, _CallNextRecorder())
 
     assert str(excinfo.value) == (
-        "Authorization denied: target 'rucio' requires permission 'read_data'"
+        "Authorization denied: target 'rucio' requires permission 'read_data' "
+        + _audit_id_suffix(captured_audits[0])
     )
 
 
@@ -1312,7 +1314,8 @@ async def test_denial_of_an_unmapped_tool_names_no_groups(
         await mw.on_call_tool(context, _CallNextRecorder())
 
     assert str(excinfo.value) == (
-        "Authorization denied: target 'condor' has no permission mapping for this tool"
+        "Authorization denied: target 'condor' has no permission mapping for this "
+        "tool " + _audit_id_suffix(captured_audits[0])
     )
 
 
@@ -1366,3 +1369,144 @@ async def test_a_failing_audit_write_raises_to_the_tool_caller(
 
     with pytest.raises(RuntimeError, match="audit output unavailable"):
         await mw.on_call_tool(context, _CallNextRecorder(result=ToolResult(content=[])))
+
+
+# ---------------------------------------------------------------------------
+# Every error a caller gets names the call's audit_id (issue #587), so an
+# agent or user can cite the exact call in a report and an operator can go
+# from it to the audit line and, through its request_id, to every log line.
+# ---------------------------------------------------------------------------
+
+
+def _audit_id_suffix(record: AuditRecord) -> str:
+    return f"(audit_id: {record.audit_id})"
+
+
+async def test_denial_message_names_the_audit_id(
+    registry, policy, make_principal, captured_audits
+) -> None:
+    mw = authorization_middleware(registry, policy)
+    context = _call_tool_context("rucio_list_dids", {}, make_principal(groups=[]))
+
+    with pytest.raises(AuthorizationError) as excinfo:
+        await mw.on_call_tool(context, _CallNextRecorder())
+
+    assert str(excinfo.value).endswith(_audit_id_suffix(captured_audits[0]))
+
+
+async def test_unknown_tool_message_names_the_audit_id(
+    registry, policy, make_principal, captured_audits
+) -> None:
+    mw = authorization_middleware(registry, policy)
+    context = _call_tool_context("mystery_tool", {}, make_principal(groups=["atlas"]))
+
+    with pytest.raises(AuthorizationError) as excinfo:
+        await mw.on_call_tool(context, _CallNextRecorder())
+
+    assert str(excinfo.value).endswith(_audit_id_suffix(captured_audits[0]))
+
+
+async def test_rate_limit_message_names_the_audit_id(
+    registry, policy, make_principal, captured_audits, clock
+) -> None:
+    mw = _rate_limited_middleware(
+        registry, policy, RateLimitRule(1, 60, tool="rucio_*")
+    )
+    context = _call_tool_context(
+        "rucio_list_dids", {}, make_principal(groups=["atlas"])
+    )
+    await mw.on_call_tool(context, _CallNextRecorder(result=ToolResult(content=[])))
+
+    with pytest.raises(ToolError) as excinfo:
+        await mw.on_call_tool(context, _CallNextRecorder())
+
+    assert str(excinfo.value).endswith(_audit_id_suffix(captured_audits[1]))
+    assert isinstance(excinfo.value.__cause__, ToolRateLimitError)
+
+
+async def test_backend_tool_error_names_the_audit_id_and_keeps_its_text(
+    registry, policy, make_principal, captured_audits
+) -> None:
+    """A backend failure reaches the middleware as fastmcp's ToolError. The
+    caller gets the same text with the audit_id added, and the original
+    error stays the cause."""
+    mw = authorization_middleware(registry, policy)
+    context = _call_tool_context(
+        "rucio_list_dids", {}, make_principal(groups=["atlas"])
+    )
+    backend_error = ToolError("Error calling tool 'rucio_list_dids': boom")
+
+    with pytest.raises(ToolError) as excinfo:
+        await mw.on_call_tool(context, _CallNextRecorder(error=backend_error))
+
+    record = captured_audits[0]
+    assert str(excinfo.value) == (
+        f"Error calling tool 'rucio_list_dids': boom {_audit_id_suffix(record)}"
+    )
+    assert excinfo.value.__cause__ is backend_error
+    # The audit line keeps the backend's own text, without the suffix.
+    assert record.error == "Error calling tool 'rucio_list_dids': boom"
+
+
+async def test_action_required_error_passes_through_unchanged(
+    registry, policy, make_principal, captured_audits
+) -> None:
+    """ActionRequiredError carries the portal prompt and URL that clients
+    and the input-required path rely on; it is a ToolError subclass and
+    must reach the caller as the same object."""
+    mw = authorization_middleware(registry, policy)
+    context = _call_tool_context(
+        "rucio_list_dids", {}, make_principal(groups=["atlas"])
+    )
+    blocked = ActionRequiredError(
+        "Link your identity first.",
+        kind="link",
+        url="https://portal.example.org/identities",
+        prompt="Link your identity in the portal.",
+    )
+    # No negotiated request context: prompt_route answers PromptRoute.PLAIN,
+    # so the error is raised to the caller rather than turned into a prompt.
+    context.fastmcp_context.request_context = None
+
+    with pytest.raises(ActionRequiredError) as excinfo:
+        await mw.on_call_tool(context, _CallNextRecorder(error=blocked))
+
+    assert excinfo.value is blocked
+
+
+async def test_is_error_result_names_the_audit_id(
+    registry, policy, make_principal, captured_audits
+) -> None:
+    """A tool that reports failure through an isError result gets the
+    audit_id as one more text item after the tool's own content."""
+    mw = authorization_middleware(registry, policy)
+    context = _call_tool_context(
+        "rucio_list_dids", {}, make_principal(groups=["atlas"])
+    )
+    tool_result = ToolResult(
+        content=[mt.TextContent(type="text", text="backend refused")],
+        is_error=True,
+    )
+
+    result = await mw.on_call_tool(context, _CallNextRecorder(result=tool_result))
+
+    record = captured_audits[0]
+    assert [c.text for c in result.content] == [
+        "backend refused",
+        _audit_id_suffix(record),
+    ]
+    assert record.error == "backend refused"
+
+
+async def test_successful_result_is_not_given_an_audit_id(
+    registry, policy, make_principal, captured_audits
+) -> None:
+    mw = authorization_middleware(registry, policy)
+    context = _call_tool_context(
+        "rucio_list_dids", {}, make_principal(groups=["atlas"])
+    )
+    tool_result = ToolResult(content=[mt.TextContent(type="text", text="ok")])
+
+    result = await mw.on_call_tool(context, _CallNextRecorder(result=tool_result))
+
+    assert [c.text for c in result.content] == ["ok"]

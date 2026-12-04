@@ -216,6 +216,15 @@ The messages below are the exact texts the gateway returns. "You" means you
 can fix it; "Wait" means it is temporary; "Facility" means you must contact
 the people who run the gateway at your site.
 
+A message that ends with `(audit_id: <id>)` names the call's audit record, and
+the id identifies the exact call; quote it when you contact your facility. The
+gateway adds it to a call it refuses (permission, unknown tool, rate limit) and
+to a call that fails after it reached the service: at the end of the message,
+or, when the service reports the failure in its result, as a separate last
+line after the service's own text. Messages that ask you to link, re-link or
+unlock an identity carry none, and neither do the sign-in, platform-access and
+maintenance messages, which come before the call is recorded.
+
 | Message | Who acts | What to do |
 |---|---|---|
 | `Missing Authorization: Bearer <token> header` | You | The client sent no credential. Configure OAuth discovery or a PAT. |
@@ -223,8 +232,8 @@ the people who run the gateway at your site.
 | `Your account is not authorized to use this platform yet. Contact your AF administrators and quote this ID: <id>` | Facility | Quote the ID. |
 | `You don't have access to this platform. It requires membership in one of: <groups>. Ask to join one of these groups.` | Facility | Ask to join one of the groups named. |
 | `Unable to determine your current group membership and POSIX identity right now -- the authorization directory is temporarily unavailable. …` | Wait | Try again shortly; your credential is fine. |
-| `Authorization denied: <reason>. Granted by membership in: <groups>.` | Facility | Ask to join a group named. Without the second sentence, no group grants the permission; ask your facility. |
-| `No service registered for tool '<name>'` | You | Check the tool name with `af_search_tools`. |
+| `Authorization denied: <reason>. Granted by membership in: <groups>. (audit_id: <id>)` | Facility | Ask to join a group named. Without the second sentence, no group grants the permission; ask your facility. |
+| `No service registered for tool '<name>' (audit_id: <id>)` | You | Check the tool name with `af_search_tools`. |
 | ``<Provider> not linked. Visit <url> to connect it, or call `af_link_identity` (provider="<alias>") to get this link. …`` | You | `<Provider>` is an internal name such as `X509Provider`; the URL, or `af_list_identities`, shows which identity to link. Link it and call again. |
 | ``Your linked credential was rejected. Re-link your identity. …`` followed by the portal link | You | Re-link the identity at the link given. |
 | `Credential unlock required. Visit the portal: <portal-url>/identities#identity-card-<alias>` | You | The service needs an identity you have not unlocked. Open the link: it goes to that identity's card on the portal's Identities page, where you unlock it. Then call again. |
@@ -234,9 +243,9 @@ the people who run the gateway at your site.
 | `No ServiceX refresh token is linked for this account — link one via POST /v1/servicex/link and retry.` | You | Link ServiceX on the Identities page, then call again. |
 | `The stored ServiceX refresh token was rejected (revoked/expired?) — the ServiceX identity has been unlinked. Re-link it via POST /v1/servicex/link and retry.` | You | Re-link ServiceX on the Identities page. |
 | `No credential provider registered for target '<service>'. …` | Facility | The facility configured the service without the identity it needs. Tell your facility, naming the service. |
-| `Rate limit of <N> calls per <S>s exceeded for <tool>. Retry-After: <s> seconds; retry_at: <time>. Call af_rate_limits to see all your limits and usage.` | Wait | Wait until `retry_at`. See [Your rate limits](#your-rate-limits). |
+| `Rate limit of <N> calls per <S>s exceeded for <tool>. Retry-After: <s> seconds; retry_at: <time>. Call af_rate_limits to see all your limits and usage. (audit_id: <id>)` | Wait | Wait until `retry_at`. See [Your rate limits](#your-rate-limits). |
 | `The broker is in maintenance mode.`, sometimes followed by `Reason: <reason>` (HTTP 503) | Wait | Your facility has paused the gateway for maintenance. Try again later; the reason, when given, says why. |
-| An error naming a service and saying it failed or timed out | Wait | Try again later; if it continues, contact your facility. |
+| An error naming a service and saying it failed or timed out, ending with `(audit_id: <id>)` | Wait | Try again later; if it continues, contact your facility. |
 
 A client that can ask you questions during a call shows the "not linked",
 "rejected" and "unlock required" cases as a prompt instead: the same portal link

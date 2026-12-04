@@ -4,6 +4,7 @@ import contextlib
 import time
 from typing import TYPE_CHECKING
 
+import mcp.types as mt
 import structlog
 from fastmcp.exceptions import AuthorizationError, ToolError
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
@@ -50,7 +51,6 @@ from af_mcp_broker.tracing import (
 )
 
 if TYPE_CHECKING:
-    import mcp.types as mt
     from fastmcp.tools.base import ToolResult
 
     from af_mcp_broker.mcp.input_required import InputRequiredState
@@ -92,6 +92,11 @@ logger = structlog.get_logger(__name__)
 # into the outbound request's ``_meta``, never into HTTP headers (see
 # aggregator.py's no-header-forwarding invariant). All of this no-ops when
 # tracing is disabled (tracing.py installs no provider).
+
+
+def _with_audit_id(message: str, audit_id: str) -> str:
+    """Return *message* naming the call's *audit_id*, the id a caller cites to report this exact call (issue #587)."""
+    return f"{message} (audit_id: {audit_id})"
 
 
 def _permission_grant_field(principal: Principal) -> list[str] | None:
@@ -296,26 +301,28 @@ class AuthorizationMiddleware(Middleware):
                             "af.outcome": "denied",
                         }
                     )
-                await write_audit(
-                    AuditRecord(
-                        subject=principal.subject,
-                        uid=principal.uid,
-                        permission="__unmapped__",
-                        target=tool_name,
-                        action=tool_name,
-                        action_type="read",
-                        args_summary=args_summary,
-                        timestamp=time.time(),
-                        request_id=request_id,
-                        outcome="denied",
-                        error=f"no service registered for tool '{tool_name}'",
-                        permission_grant=_permission_grant_field(principal),
-                        token_id=principal.token_id,
-                        trace_id=current_trace_id(),
-                    )
+                record = AuditRecord(
+                    subject=principal.subject,
+                    uid=principal.uid,
+                    permission="__unmapped__",
+                    target=tool_name,
+                    action=tool_name,
+                    action_type="read",
+                    args_summary=args_summary,
+                    timestamp=time.time(),
+                    request_id=request_id,
+                    outcome="denied",
+                    error=f"no service registered for tool '{tool_name}'",
+                    permission_grant=_permission_grant_field(principal),
+                    token_id=principal.token_id,
+                    trace_id=current_trace_id(),
                 )
+                await write_audit(record)
                 raise AuthorizationError(
-                    f"No service registered for tool '{tool_name}'"
+                    _with_audit_id(
+                        f"No service registered for tool '{tool_name}'",
+                        record.audit_id,
+                    )
                 )
 
             permission = self.registry.required_permission_for(tool_name, service)
@@ -343,26 +350,29 @@ class AuthorizationMiddleware(Middleware):
                     service=service.name, action_type=action_type
                 ).inc()
                 span.set_attribute("af.outcome", "denied")
-                await write_audit(
-                    AuditRecord(
-                        subject=principal.subject,
-                        uid=principal.uid,
-                        permission=permission,
-                        target=service.name,
-                        action=tool_name,
-                        action_type=action_type,
-                        args_summary=args_summary,
-                        timestamp=time.time(),
-                        request_id=request_id,
-                        mcp_service=service.name,
-                        outcome="denied",
-                        error=reason,
-                        permission_grant=_permission_grant_field(principal),
-                        token_id=principal.token_id,
-                        trace_id=current_trace_id(),
+                record = AuditRecord(
+                    subject=principal.subject,
+                    uid=principal.uid,
+                    permission=permission,
+                    target=service.name,
+                    action=tool_name,
+                    action_type=action_type,
+                    args_summary=args_summary,
+                    timestamp=time.time(),
+                    request_id=request_id,
+                    mcp_service=service.name,
+                    outcome="denied",
+                    error=reason,
+                    permission_grant=_permission_grant_field(principal),
+                    token_id=principal.token_id,
+                    trace_id=current_trace_id(),
+                )
+                await write_audit(record)
+                raise AuthorizationError(
+                    _with_audit_id(
+                        self._denial_message(permission, reason), record.audit_id
                     )
                 )
-                raise AuthorizationError(self._denial_message(permission, reason))
 
             # A request_state this broker sealed means this is the retry of a
             # portal prompt it issued. Refuse an expired or misbound one before
@@ -407,26 +417,27 @@ class AuthorizationMiddleware(Middleware):
                     rule=f"{exc.limit}/{exc.window_seconds}s",
                     retry_after_seconds=exc.retry_after_seconds,
                 )
-                await write_audit(
-                    AuditRecord(
-                        subject=principal.subject,
-                        uid=principal.uid,
-                        permission=permission,
-                        target=service.name,
-                        action=tool_name,
-                        action_type=action_type,
-                        args_summary=args_summary,
-                        timestamp=time.time(),
-                        request_id=request_id,
-                        mcp_service=service.name,
-                        outcome="rate_limited",
-                        error=str(exc),
-                        permission_grant=_permission_grant_field(principal),
-                        token_id=principal.token_id,
-                        trace_id=current_trace_id(),
-                    )
+                record = AuditRecord(
+                    subject=principal.subject,
+                    uid=principal.uid,
+                    permission=permission,
+                    target=service.name,
+                    action=tool_name,
+                    action_type=action_type,
+                    args_summary=args_summary,
+                    timestamp=time.time(),
+                    request_id=request_id,
+                    mcp_service=service.name,
+                    outcome="rate_limited",
+                    error=str(exc),
+                    permission_grant=_permission_grant_field(principal),
+                    token_id=principal.token_id,
+                    trace_id=current_trace_id(),
                 )
-                raise ToolError(_rate_limit_message(exc)) from exc
+                await write_audit(record)
+                raise ToolError(
+                    _with_audit_id(_rate_limit_message(exc), record.audit_id)
+                ) from exc
 
             if not service.builtin:
                 # Warm this service's ProxyProvider tool-schema cache BEFORE
@@ -577,28 +588,33 @@ class AuthorizationMiddleware(Middleware):
                 # Routed through the metering pipeline (result=None -- an error
                 # produced no result to measure) so the error response is not
                 # held by audit I/O either.
-                await self.metering.submit(
-                    AuditRecord(
-                        subject=principal.subject,
-                        uid=principal.uid,
-                        permission=permission,
-                        target=service.name,
-                        action=tool_name,
-                        action_type=action_type,
-                        args_summary=args_summary,
-                        timestamp=time.time(),
-                        request_id=request_id,
-                        mcp_service=service.name,
-                        outcome="error",
-                        error=str(exc),
-                        permission_grant=_permission_grant_field(principal),
-                        token_id=principal.token_id,
-                        duration_ms=duration * 1000.0,
-                        trace_id=current_trace_id(),
-                        error_class=error_class,
-                    ),
-                    None,
+                record = AuditRecord(
+                    subject=principal.subject,
+                    uid=principal.uid,
+                    permission=permission,
+                    target=service.name,
+                    action=tool_name,
+                    action_type=action_type,
+                    args_summary=args_summary,
+                    timestamp=time.time(),
+                    request_id=request_id,
+                    mcp_service=service.name,
+                    outcome="error",
+                    error=str(exc),
+                    permission_grant=_permission_grant_field(principal),
+                    token_id=principal.token_id,
+                    duration_ms=duration * 1000.0,
+                    trace_id=current_trace_id(),
+                    error_class=error_class,
                 )
+                await self.metering.submit(record, None)
+                # Only a plain ToolError -- fastmcp's wrapping of a backend
+                # failure, whose text reaches the caller -- is re-raised with
+                # the audit_id. Subclasses (ActionRequiredError) carry a
+                # contract of their own and anything else is not a
+                # caller-facing message, so both propagate unchanged.
+                if type(exc) is ToolError:
+                    raise ToolError(_with_audit_id(str(exc), record.audit_id)) from exc
                 raise
             duration = time.perf_counter() - started
             _record_invocation(service.name, tool_name, action_type)
@@ -630,27 +646,30 @@ class AuthorizationMiddleware(Middleware):
                 error_text = _tool_result_error_text(result)
                 if span.is_recording():
                     span.set_status(Status(StatusCode.ERROR, error_text))
-                await self.metering.submit(
-                    AuditRecord(
-                        subject=principal.subject,
-                        uid=principal.uid,
-                        permission=permission,
-                        target=service.name,
-                        action=tool_name,
-                        action_type=action_type,
-                        args_summary=args_summary,
-                        timestamp=time.time(),
-                        request_id=request_id,
-                        mcp_service=service.name,
-                        outcome="error",
-                        error=error_text,
-                        permission_grant=_permission_grant_field(principal),
-                        token_id=principal.token_id,
-                        duration_ms=duration * 1000.0,
-                        trace_id=current_trace_id(),
-                        error_class=ERROR_CLASS_TOOL_REPORTED,
-                    ),
-                    None,
+                record = AuditRecord(
+                    subject=principal.subject,
+                    uid=principal.uid,
+                    permission=permission,
+                    target=service.name,
+                    action=tool_name,
+                    action_type=action_type,
+                    args_summary=args_summary,
+                    timestamp=time.time(),
+                    request_id=request_id,
+                    mcp_service=service.name,
+                    outcome="error",
+                    error=error_text,
+                    permission_grant=_permission_grant_field(principal),
+                    token_id=principal.token_id,
+                    duration_ms=duration * 1000.0,
+                    trace_id=current_trace_id(),
+                    error_class=ERROR_CLASS_TOOL_REPORTED,
+                )
+                await self.metering.submit(record, None)
+                # Appended after the audit text was read, so the record's
+                # error stays the backend's own words.
+                result.content.append(
+                    mt.TextContent(type="text", text=f"(audit_id: {record.audit_id})")
                 )
                 return result
             span.set_attribute("af.outcome", "success")
