@@ -62,6 +62,10 @@
     "credmon_user_domain": null,
     "dev_insecure_principal": null,
     "feedback_enabled": false,
+    "feedback_notify_channels": [],
+    "feedback_notify_events": [
+      "submitted"
+    ],
     "feedback_postgres_dsn": null,
     "feedback_submit_interval_seconds": 600,
     "identity_providers": [],
@@ -79,6 +83,7 @@
     "mcp_stateless_http": true,
     "metering_backend": "in_process",
     "metrics_port": 9090,
+    "notification_channels": [],
     "oauth21_client_id": "",
     "oauth21_state_issuer": "",
     "oidc_audience": "mcp-gateway",

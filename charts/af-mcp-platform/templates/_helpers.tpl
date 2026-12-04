@@ -556,6 +556,32 @@ spanning two selectors, so the schema cannot express it.
 {{- end }}
 - name: FEEDBACK_SUBMIT_INTERVAL_SECONDS
   value: {{ .Values.broker.feedback.submitIntervalSeconds | quote }}
+- name: FEEDBACK_NOTIFY_CHANNELS
+  value: {{ join "," .Values.broker.feedback.notify.channels | quote }}
+- name: FEEDBACK_NOTIFY_EVENTS
+  value: {{ join "," .Values.broker.feedback.notify.events | quote }}
+{{- end }}
+{{- with .Values.broker.notifications.channels }}
+{{- /*
+NOTIFICATION_CHANNELS carries only each channel's name and type; its webhook
+URL is a credential, read from its own Secret into
+NOTIFICATION_WEBHOOK_URL_<NAME>. <NAME> is the name uppercased with "-"
+replaced by "_" -- it must stay in lockstep with
+NotificationChannelConfig.webhook_env_var (broker config.py).
+*/}}
+{{- $channels := list }}
+{{- range . }}
+{{- $channels = append $channels (dict "name" .name "type" .type) }}
+{{- end }}
+- name: NOTIFICATION_CHANNELS
+  value: {{ toJson $channels | quote }}
+{{- range . }}
+- name: {{ printf "NOTIFICATION_WEBHOOK_URL_%s" (.name | replace "-" "_" | upper) }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ .webhookSecret.name | quote }}
+      key: {{ .webhookSecret.key | quote }}
+{{- end }}
 {{- end }}
 {{- if .Values.broker.adminGroup }}
 # Admin group -- gates require_admin and every admin-only /v1 route. Only

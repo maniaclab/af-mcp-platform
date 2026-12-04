@@ -165,8 +165,14 @@ each entry must set the field.
 | `broker.maintenanceMode.postgres.existingSecret.key` | string | `"uri"` | no | Secret carrying the asyncpg DSN, rendered as MAINTENANCE_MODE_POSTGRES_DSN via secretKeyRef only when backend="postgres" and this is set. |
 | `broker.feedback.enabled` | boolean | `false` | no | The feedback inbox (docs/admin.md): the af_report_feedback, af_list_feedback, af_get_feedback and af_add_feedback_followup gateway tools for groups granted report_feedback in policy.yaml, and the af_triage_*_feedback tools for groups granted manage_feedback. |
 | `broker.feedback.submitIntervalSeconds` | integer | `600` | no | A user may send one report per this many seconds, through the portal and their agents together; 0 means no limit. |
+| `broker.feedback.notify.channels` | array | `[]` | no | Names of the broker.notifications.channels that announce inbox events; empty, the default, sends nothing. |
+| `broker.feedback.notify.events` | array | `[submitted]` | no | Which inbox events are announced (only "submitted", a new report, so far). |
 | `broker.feedback.postgres.existingSecret.name` | string | `""` | no | Secret carrying the asyncpg DSN, same convention as broker.maintenanceMode.postgres.existingSecret above. |
 | `broker.feedback.postgres.existingSecret.key` | string | `"uri"` | no | Secret carrying the asyncpg DSN, same convention as broker.maintenanceMode.postgres.existingSecret above. |
+| `broker.notifications.channels` | array | `[]` | no | Named notification channels (docs/admin.md), defined once for the platform and named by the features that notify (today broker.feedback.notify). |
+| `broker.notifications.channels[].name` | string |  | yes | The channel's id, which broker.feedback.notify.channels names; lowercase letters, digits and single hyphens. |
+| `broker.notifications.channels[].type` | `slack`, `mattermost` |  | yes | Chat system the webhook belongs to; it decides how messages are formatted and escaped. |
+| `broker.notifications.channels[].webhookSecret` | object |  | yes | Secret (`name`) and key (`key`) holding the channel's incoming-webhook URL, which must be https and is treated as a credential. |
 | `broker.otlp.endpoint` | string | `""` | no | OTLP/HTTP collector base URL (the SDK appends each signal's /v1/<signal> path itself), e.g. `http://otel-collector.observability.svc:4318`. |
 | `broker.otlp.headers.value` | string | `""` | no | Request headers for the collector, rendered as OTEL_EXPORTER_OTLP_HEADERS ("k1=v1,k2=v2") for every signal. |
 | `broker.otlp.headers.existingSecret.name` | string | `""` | no | Secret whose `key` holds the whole header string, rendered through secretKeyRef. |

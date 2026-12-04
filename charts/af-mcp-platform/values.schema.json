@@ -855,6 +855,80 @@
                 }
               },
               "additionalProperties": false
+            },
+            "notify": {
+              "type": "object",
+              "properties": {
+                "channels": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+                  }
+                },
+                "events": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "submitted"
+                    ]
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "notifications": {
+          "type": "object",
+          "properties": {
+            "channels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+                    "description": "The channel's id, which broker.feedback.notify.channels names; lowercase letters, digits and single hyphens."
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "slack",
+                      "mattermost"
+                    ],
+                    "description": "Chat system the webhook belongs to; it decides how messages are formatted and escaped."
+                  },
+                  "webhookSecret": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "key": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "key"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Secret (`name`) and key (`key`) holding the channel's incoming-webhook URL, which must be https and is treated as a credential."
+                  }
+                },
+                "required": [
+                  "name",
+                  "type",
+                  "webhookSecret"
+                ],
+                "additionalProperties": false
+              }
             }
           },
           "additionalProperties": false
