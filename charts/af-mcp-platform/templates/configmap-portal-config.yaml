@@ -28,5 +28,8 @@ data:
         "facilityUrl": {{ .Values.portal.branding.facilityUrl | default "" | quote }},
         "accentColor": {{ .Values.portal.branding.accentColor | default "" | quote }},
         "accentColorDark": {{ .Values.portal.branding.accentColorDark | default "" | quote }}
+      },
+      "features": {
+        "feedback": {{ .Values.broker.feedback.enabled | toJson }}
       }
     }

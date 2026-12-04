@@ -4,5 +4,8 @@
     "clientId": "",
     "scope": "openid profile email"
   },
-  "brokerOrigin": ""
+  "brokerOrigin": "",
+  "features": {
+    "feedback": false
+  }
 }

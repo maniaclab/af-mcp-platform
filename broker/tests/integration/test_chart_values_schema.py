@@ -571,3 +571,29 @@ def test_token_issuer_without_ingress_renders_when_set() -> None:
 
     assert result.returncode == 0, result.stderr
     assert _token_issuer(result) == "https://mcp.example.com"
+
+
+@pytest.mark.parametrize(
+    ("sets", "enabled"),
+    [
+        ((), "false"),
+        (
+            (
+                "broker.feedback.enabled=true",
+                "broker.feedback.postgres.existingSecret.name=example-dsn",
+            ),
+            "true",
+        ),
+    ],
+    ids=["off", "on"],
+)
+def test_the_portal_config_says_whether_the_feedback_inbox_is_on(
+    sets: tuple[str, ...], enabled: str
+) -> None:
+    """The portal shows its inbox pages from /config.json, rendered from the same value the broker reads."""
+    result = _render_minimal(*sets)
+
+    assert result.returncode == 0, result.stderr
+    assert re.search(
+        rf'"features": \{{\n\s+"feedback": {enabled}\n\s+\}}', result.stdout
+    ), result.stdout
