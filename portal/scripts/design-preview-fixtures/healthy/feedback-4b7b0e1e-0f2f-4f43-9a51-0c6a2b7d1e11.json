@@ -1,0 +1,19 @@
+{
+  "report_id": "4b7b0e1e-0f2f-4f43-9a51-0c6a2b7d1e11",
+  "status": "acknowledged",
+  "category": "broken_tool",
+  "service": "servicex",
+  "summary": "servicex_get_structure fails on a complete PHYSLITE dataset",
+  "details": "Called servicex_get_structure on a complete PHYSLITE dataset.\nIt returns a 500 after about 30 s, every time.\nI tried two other datasets; both work.",
+  "audit_ids": ["6f1c1b4e-8f63-4c2a-9a39-2b1f5b0c1d2e"],
+  "external_links": ["https://issues.example-facility.org/servicex/123"],
+  "created_at": "@unix-2d",
+  "updated_at": "@unix-3h",
+  "followups": [
+    {
+      "author_role": "manager",
+      "body": "Thanks, we can reproduce it and have opened an issue upstream.",
+      "created_at": "@unix-3h"
+    }
+  ]
+}
