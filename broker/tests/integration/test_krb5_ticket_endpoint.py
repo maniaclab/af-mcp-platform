@@ -43,6 +43,7 @@ from af_mcp_broker.credentials.errors import (
     Krb5TokenBadCredentialError,
     Krb5TokenInvalidRequestError,
     Krb5TokenRateLimitedError,
+    NeedsUnlockError,
 )
 from af_mcp_broker.credentials.krb5_service import MintedTicket
 from af_mcp_broker.retry_after import DEFAULT_RETRY_AFTER_SECONDS
@@ -407,28 +408,22 @@ def test_keytab_link_rate_limited_has_the_same_shape(krb5_app) -> None:
 
 
 # ---------------------------------------------------------------------------
-# NeedsUnlockError -> 409, exercised via POST /v1/credential (provider-agnostic
-# handler, no krb5-specific code -- see test_api.py's
-# test_credential_x509_needs_unlock_409 for the x509 equivalent).
+# A cached ticket inside issue()'s staleness buffer: linked, but no
+# usable ticket without a credential.
 # ---------------------------------------------------------------------------
 
 
-def test_credential_endpoint_needs_unlock_409_before_a_usable_ticket_is_cached(
-    krb5_app,
-) -> None:
+def test_stale_cached_ticket_is_linked_but_issue_needs_unlock(krb5_app) -> None:
     """Mint a ticket that's cached but inside issue()'s 300s staleness
-    buffer: ``is_linked()``'s ``peek(min_remaining=0)`` still finds it (so
-    the generic "not linked" 404 gate in ``issue_credential`` is bypassed --
-    see ``KrbTokenProvider.is_linked``'s docstring on the two different
-    staleness thresholds), but ``POST /v1/credential`` (which supplies no
-    username/password) then hits ``issue()``'s cache miss and its
-    ``NeedsUnlockError`` raise, which ``issue_credential``'s existing generic
-    ``except NeedsUnlockError`` handler maps to 409 -- no krb5-specific code
-    needed. Minted non-renewable so tier 3 (``get_renewable_ticket``) also
-    misses and falls through to tier 5 -- a renewable ticket would instead
-    be picked up by ``FakeKrb5VaultStore``'s real bookkeeping and hands-free
-    renewed, never reaching ``NeedsUnlockError`` at all."""
-    client, _state, fake_client = krb5_app
+    buffer: ``is_linked()``'s ``peek(min_remaining=0)`` still finds it (see
+    ``KrbTokenProvider.is_linked``'s docstring on the two different
+    staleness thresholds), but ``issue()`` with no username/password hits
+    its cache miss and raises ``NeedsUnlockError``. Minted non-renewable so
+    tier 3 (``get_renewable_ticket``) also misses and falls through to tier
+    5 -- a renewable ticket would instead be picked up by
+    ``FakeKrb5VaultStore``'s real bookkeeping and hands-free renewed, never
+    reaching ``NeedsUnlockError`` at all."""
+    client, state, fake_client = krb5_app
     fake_client.outcome = _minted(remaining=60.0, renewable=False)
     mint_resp = client.post(
         "/v1/krb5/ticket",
@@ -436,17 +431,17 @@ def test_credential_endpoint_needs_unlock_409_before_a_usable_ticket_is_cached(
     )
     assert mint_resp.status_code == 201, mint_resp.text
 
-    resp = client.post("/v1/credential", json={"target": _TARGET})
-
-    assert resp.status_code == 409, resp.text
-    detail = resp.json()["detail"]
-    assert detail["error"] == "proxy_unlock_required"
-    assert detail["unlock_endpoint"] == "/v1/krb5/ticket"
+    registry = client.app.state.broker.credential_registry
+    provider = client.portal.call(registry.resolve, _TARGET)
+    assert client.portal.call(provider.is_linked, state["principal"])
+    with pytest.raises(NeedsUnlockError) as excinfo:
+        client.portal.call(provider.issue, state["principal"], _TARGET)
+    assert excinfo.value.unlock_endpoint == "/v1/krb5/ticket"
 
 
 # ---------------------------------------------------------------------------
 # POST /v1/krb5/ticket with no credential -- the portal's own hands-free
-# attempt, distinct from the generic /v1/credential case above.
+# attempt, distinct from the credential-less issue() case above.
 # ---------------------------------------------------------------------------
 
 

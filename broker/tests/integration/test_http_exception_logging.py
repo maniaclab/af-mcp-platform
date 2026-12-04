@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 import structlog
-from mcp_aggregator_support import _FakeProvider
+from conftest import V1_RAISING_PATH
 
 from af_mcp_broker import app as app_module
 from af_mcp_broker.credentials.errors import (
@@ -14,8 +14,6 @@ from af_mcp_broker.credentials.errors import (
     CredentialReauthRequiredError,
     CredentialServiceError,
 )
-
-_TARGET = "level-target"
 
 
 @pytest.mark.parametrize(
@@ -33,13 +31,11 @@ def test_http_exception_logs_5xx_at_error_and_4xx_at_info(
     status_code: int,
     level: str,
     app_client_factory,
+    v1_raising_route: dict[str, Exception],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    v1_raising_route["exc"] = exc
     with app_client_factory() as (client, _state):
-        client.app.state.broker.credential_registry.register(
-            _TARGET,
-            _FakeProvider(http_error=exc),  # type: ignore[arg-type]
-        )
         # A booted app pins module loggers to its processor list (see
         # conftest's ``unpinned_loggers``), which hides their events from
         # ``capture_logs``.
@@ -47,10 +43,10 @@ def test_http_exception_logs_5xx_at_error_and_4xx_at_info(
             app_module, "logger", structlog.get_logger(app_module.__name__)
         )
         with structlog.testing.capture_logs() as logs:
-            resp = client.post("/v1/credential", json={"target": _TARGET})
+            resp = client.post(V1_RAISING_PATH)
 
     assert resp.status_code == status_code
     [entry] = [e for e in logs if e["event"] == "http.exception"]
     assert entry["log_level"] == level
     assert entry["status_code"] == status_code
-    assert entry["path"] == "/v1/credential"
+    assert entry["path"] == V1_RAISING_PATH

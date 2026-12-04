@@ -13,7 +13,7 @@ import time
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Annotated, Any, Self
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Iterator
@@ -29,6 +29,7 @@ import httpx2
 import jwt
 import pytest
 import structlog
+from fastapi import Depends
 from fastapi.testclient import TestClient
 from fastmcp.utilities.asgi_transport import StreamingASGITransport, run_asgi_lifespan
 from fastmcp.utilities.http import find_available_port
@@ -879,6 +880,36 @@ def app_client_factory(
 def app_client(app_client_factory) -> Iterator[tuple[TestClient, dict]]:
     with app_client_factory() as pair:
         yield pair
+
+
+V1_RAISING_PATH = "/v1/test-raise"
+
+
+@pytest.fixture
+def v1_raising_route() -> Iterator[dict[str, Exception]]:
+    """Mount ``POST /v1/test-raise`` on the shared app; it raises ``holder["exc"]``.
+
+    For tests of the app's exception handlers: an authenticated ``/v1``
+    route (it depends on ``keycloak_dependency``, as every Keycloak-gated
+    route does) whose body raises what a credential provider would. The app
+    is shared across tests, so the route is removed again on teardown and
+    kept out of the OpenAPI schema.
+    """
+    holder: dict[str, Exception] = {}
+
+    async def _raise(
+        _principal: Annotated[Principal, Depends(keycloak_dependency)],
+    ) -> None:
+        raise holder["exc"]
+
+    broker_app.add_api_route(
+        V1_RAISING_PATH, _raise, methods=["POST"], include_in_schema=False
+    )
+    route = broker_app.router.routes[-1]
+    try:
+        yield holder
+    finally:
+        broker_app.router.routes.remove(route)
 
 
 class InMemoryCredmonSyncState(CredmonSyncState):

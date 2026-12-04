@@ -14,7 +14,7 @@ import asyncio
 from typing import TYPE_CHECKING
 
 import pytest
-from conftest import make_claims
+from conftest import V1_RAISING_PATH, make_claims
 from domain_error_edges_support import (  # noqa: F401
     _CONDOR_RATE_LIMITED_DETAIL,
     _CREDENTIAL_FAILURES,
@@ -43,7 +43,6 @@ from domain_error_edges_support import (  # noqa: F401
     _UnreachableJwksClient,
     unreachable_jwks_fixture,
 )
-from mcp_aggregator_support import _FakeProvider
 from rate_limited_helpers import assert_rate_limited_shape
 
 from af_mcp_broker.api.auth import keycloak_dependency
@@ -53,8 +52,6 @@ from af_mcp_broker.maintenance import MaintenanceState
 
 if TYPE_CHECKING:
     from af_mcp_broker.principal import Principal
-
-_TARGET = "edge-target"
 
 
 @pytest.mark.parametrize(
@@ -69,15 +66,12 @@ async def test_v1_edge_sends_the_credential_failure_status_detail_and_headers(
     headers,
     make_principal,
     app_client_factory,
+    v1_raising_route,
     monkeypatch,
 ) -> None:
-    exc = await producer(make_principal)
+    v1_raising_route["exc"] = await producer(make_principal)
     with app_client_factory() as (client, _state):
-        client.app.state.broker.credential_registry.register(
-            _TARGET,
-            _FakeProvider(http_error=exc),  # type: ignore[arg-type]
-        )
-        resp = client.post("/v1/credential", json={"target": _TARGET})
+        resp = client.post(V1_RAISING_PATH)
 
     assert resp.status_code == status_code
     body = resp.json()
@@ -94,15 +88,11 @@ async def test_v1_edge_sends_the_credential_failure_status_detail_and_headers(
 
 @pytest.mark.parametrize(("response", "retry_after"), _RATE_LIMITED_RESPONSES)
 async def test_v1_edge_gives_a_credential_429_the_one_rate_limited_shape(
-    response, retry_after, make_principal, app_client_factory
+    response, retry_after, make_principal, app_client_factory, v1_raising_route
 ) -> None:
-    exc = await _condor_exchange_producer(response)(make_principal)
+    v1_raising_route["exc"] = await _condor_exchange_producer(response)(make_principal)
     with app_client_factory() as (client, _state):
-        client.app.state.broker.credential_registry.register(
-            _TARGET,
-            _FakeProvider(http_error=exc),  # type: ignore[arg-type]
-        )
-        resp = client.post("/v1/credential", json={"target": _TARGET})
+        resp = client.post(V1_RAISING_PATH)
 
     body = assert_rate_limited_shape(resp, retry_after=retry_after)
     assert body["detail"] == _CONDOR_RATE_LIMITED_DETAIL

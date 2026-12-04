@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from mcp_aggregator_support import _FakeProvider
+from conftest import V1_RAISING_PATH
 from request_logging_support import _capturing_info
 
 from af_mcp_broker import app as app_module
@@ -17,7 +17,6 @@ from af_mcp_broker.credentials.errors import (
 )
 from af_mcp_broker.logging import bind_subject
 
-_TARGET = "rate-limit-target"
 _SUBJECT = "sub-abc"
 
 
@@ -41,8 +40,10 @@ def test_v1_429_logs_the_dedicated_event_beside_the_generic_line(
     limiter: str,
     retry_after: int,
     app_client_factory: Any,
+    v1_raising_route: dict[str, Exception],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    v1_raising_route["exc"] = exc
     with app_client_factory() as (client, state):
         # An async override runs in the request's own task, so the subject it
         # binds reaches the exception handler, as identity.get_principal's does.
@@ -53,15 +54,11 @@ def test_v1_429_logs_the_dedicated_event_beside_the_generic_line(
         client.app.dependency_overrides[keycloak_dependency] = (
             _principal_binding_subject
         )
-        client.app.state.broker.credential_registry.register(
-            _TARGET,
-            _FakeProvider(http_error=exc),  # type: ignore[arg-type]
-        )
         # A booted app pins module loggers to its processor list, which
         # hides their events from capture (see conftest's ``unpinned_loggers``).
         events = _capturing_info(monkeypatch, retry_after_module.logger)
         generic = _capturing_info(monkeypatch, app_module.logger)
-        resp = client.post("/v1/credential", json={"target": _TARGET})
+        resp = client.post(V1_RAISING_PATH)
 
     assert resp.status_code == 429
     [event] = [e for e in events if e["event"] == "rate_limit.exceeded"]
