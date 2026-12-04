@@ -310,7 +310,7 @@ def _client_supports_elicitation(ctx: Context) -> bool:
     error on anyway. Note this only confirms the client declared *some*
     elicitation mode: the MCP spec's ``ElicitationCapability`` further
     distinguishes "form" vs "url" mode, and ``check_client_capability``
-    (as pinned, mcp 2.2.0) does not drill into that distinction -- a
+    (as pinned, mcp 2.3.0) does not drill into that distinction -- a
     client that declared only URL-mode support (issue #194, not implemented
     here) still passes this check. ``_require_linked``'s own ``except``
     around the ``elicit()`` call is what actually catches that case, so this
@@ -353,7 +353,7 @@ async def _require_linked(
     at all. Otherwise, tries one form-mode ``ctx.elicit()`` round trip
     asking the caller to link then retry, before falling back to stage 1's
     plain ``ToolError``. There is no URL-mode elicitation in the pinned
-    fastmcp version (4.0.4) -- no way to have the client auto-open the
+    fastmcp version (4.2.6) -- no way to have the client auto-open the
     portal link for the caller -- so this is deliberately form-mode only;
     true URL-mode elicitation is tracked separately (issue #194).
 
@@ -756,9 +756,8 @@ def _make_client_factory(
 
 # Negative-cache TTL for a failed per-subject listing (issue #320): short
 # enough that an outage recovers quickly, long enough that a client hammering
-# tools/call (the SEP-2243 per-call listing path this cache exists
-# for) doesn't re-hit a backend that just 401'd or timed out on
-# every single call. Shared by all four listing kinds (tools, resources,
+# tools/list or reconnecting in a storm doesn't re-hit a backend that just
+# 401'd or timed out on every single listing. Shared by all four listing kinds (tools, resources,
 # resource templates, prompts) -- a failed listing is a failed listing
 # regardless of which kind fetched it.
 _NEGATIVE_LIST_CACHE_TTL_SECONDS: float = 30.0
@@ -832,7 +831,7 @@ class _ObservableProxyProvider(ProxyProvider):
     """ProxyProvider that structured-logs a classified reason when its ``tools/list`` fails, then re-raises so ``AggregateProvider``'s existing ``provider_error_strategy="warn"`` still drops this service's contribution and keeps every other service's listing unaffected -- exactly today's degrade-gracefully behavior, just with an ``aggregator.service_list_failed`` structlog event on record instead of only fastmcp's own unparseable stdlib WARNING (see issue #121).
 
     Overrides only the private ``_list_tools()`` extension hook that
-    ``fastmcp.server.providers.proxy.ProxyProvider`` (pinned at 4.0.4, see
+    ``fastmcp.server.providers.proxy.ProxyProvider`` (pinned at 4.2.6, see
     pixi.lock) itself documents as a subclassing point -- but it's still
     third-party internals, not a public contract fastmcp guarantees stable.
     If ``_list_tools()``'s signature, its call sites (``_get_tool()``'s
@@ -852,11 +851,15 @@ class _ObservableProxyProvider(ProxyProvider):
 
     ``_list_tools()`` additionally caches per (caller subject, this service)
     -- issue #320: fastmcp's own ``ProxyProvider._list_tools()`` never
-    consults ``_tools_cache`` (only ``_get_tool()`` does), and the mcp SDK's
-    SEP-2243 param-validation path runs a full server-side ``tools/list`` on
-    every ``tools/call`` that carries arguments, so an uncached listing meant
-    every tool call re-listed every backend -- redeeming a per-user
-    credential each time. Keyed per subject rather than one shared/merged
+    consults ``_tools_cache`` (only ``_get_tool()`` does), so every client
+    ``tools/list`` re-lists every backend, redeeming a per-user credential
+    for each, and a reconnect storm repeats that for every client. The cache
+    bounds those redemptions per user and hosts the negative cache. (It
+    originally also absorbed the mcp SDK's SEP-2243 ``Mcp-Param-*``
+    validation, which listed every backend before each argument-bearing
+    ``tools/call``; fastmcp >=4.2 serves the SDK's ``get_tool_input_schema``
+    hook from its own schema cache, so that path no longer lists at all.)
+    Keyed per subject rather than one shared/merged
     listing, because a listing's outcome can depend on the caller's
     credential (rucio-mcp 401s an unlinked caller); see ``_list_tools``'s own
     docstring for the caching mechanics.
