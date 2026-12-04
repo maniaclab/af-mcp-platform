@@ -17,7 +17,9 @@ from shared_state_helpers import DownSharedState
 from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.config import NotificationChannelConfig
 from af_mcp_broker.feedback import (
+    DRAFT_TTL_SECONDS,
     FeedbackDraft,
+    FeedbackDraftNotFoundError,
     FeedbackForbiddenError,
     FeedbackNotFoundError,
     FeedbackNotify,
@@ -26,6 +28,7 @@ from af_mcp_broker.feedback import (
     FeedbackValidationError,
     PostgresFeedbackStore,
     TriageUpdate,
+    draft_key,
 )
 from af_mcp_broker.notifications.delivery import Notifier
 from af_mcp_broker.shared_state import InMemorySharedState, SharedState
@@ -570,3 +573,94 @@ async def test_a_refused_submission_is_not_announced(notifying, user) -> None:
         await service.submit(alice, _draft(summary="another problem"))
 
     assert len(await service.list_own(alice)) == 1
+
+
+# ---------------------------------------------------------------------------
+# Drafts: a report an agent prepared for the user to send from the portal
+# ---------------------------------------------------------------------------
+
+
+async def test_a_saved_draft_is_returned_to_its_owner(service, user) -> None:
+    alice = user()
+    draft = _draft()
+
+    draft_id = await service.save_draft(alice, draft)
+
+    assert await service.get_draft(alice, draft_id) == draft
+
+
+async def test_another_users_draft_looks_missing(service, user) -> None:
+    draft_id = await service.save_draft(user(), _draft())
+
+    with pytest.raises(FeedbackDraftNotFoundError):
+        await service.get_draft(user(), draft_id)
+
+
+async def test_an_unknown_draft_is_not_found(service, user) -> None:
+    with pytest.raises(FeedbackDraftNotFoundError):
+        await service.get_draft(user(), "no-such-draft")
+
+
+async def test_save_draft_validates_like_submit(service, user) -> None:
+    with pytest.raises(FeedbackValidationError):
+        await service.save_draft(user(), _draft(category="question"))
+
+
+async def test_save_draft_refuses_a_caller_without_report_feedback(store, user) -> None:
+    service = FeedbackService(
+        store,
+        EntitlementPolicy(group_permissions={"triage": ["manage_feedback"]}),
+        InMemorySharedState(),
+        broker_version="9.9.9",
+        service_names=frozenset(),
+        submit_interval_seconds=0,
+    )
+
+    with pytest.raises(FeedbackForbiddenError):
+        await service.save_draft(user(), _draft(service=None))
+
+
+async def test_submit_draft_stores_the_edited_text_with_the_agents_client(
+    service, user
+) -> None:
+    alice = user()
+    draft_id = await service.save_draft(alice, _draft(client_name="claude-code"))
+
+    report = await service.submit_draft(
+        alice, draft_id, _draft(summary="Edited in the portal", client_name=None)
+    )
+
+    assert report.summary == "Edited in the portal"
+    assert report.context["client_name"] == "claude-code"
+
+
+async def test_a_submitted_draft_is_gone(service, user) -> None:
+    alice = user()
+    draft_id = await service.save_draft(alice, _draft())
+
+    await service.submit_draft(alice, draft_id, _draft())
+
+    with pytest.raises(FeedbackDraftNotFoundError):
+        await service.get_draft(alice, draft_id)
+
+
+async def test_submitting_one_draft_twice_stores_one_report(store, user) -> None:
+    """Two portal tabs sending one draft: the draft's idempotency key makes the second return the first report."""
+    shared = InMemorySharedState()
+    service = _service(store, submit_interval_seconds=0, shared_state=shared)
+    alice = user()
+    draft_id = await service.save_draft(alice, _draft())
+    stored = await shared.get(draft_key(draft_id))
+
+    first = await service.submit_draft(alice, draft_id, _draft())
+    await shared.set(draft_key(draft_id), stored or "", DRAFT_TTL_SECONDS)
+    second = await service.submit_draft(alice, draft_id, _draft())
+
+    assert second.report_id == first.report_id
+
+
+async def test_another_user_cannot_submit_a_draft(service, user) -> None:
+    draft_id = await service.save_draft(user(), _draft())
+
+    with pytest.raises(FeedbackDraftNotFoundError):
+        await service.submit_draft(user(), draft_id, _draft())

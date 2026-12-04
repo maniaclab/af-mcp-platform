@@ -8,7 +8,10 @@ these, and the service layer checks again.
 
 Submitting a report, and setting a final status, needs the user's
 confirmation first (``confirmation.confirm_action``); a client that cannot
-show one is refused rather than allowed to proceed without it.
+show one is never allowed to proceed without it. When the deployment has a
+portal (``PORTAL_URL``), a report from such a client is saved as a draft
+and the tool returns a portal link where the user reviews and sends it;
+otherwise, and for a final status, the call is refused.
 
 Report text is written by users or their agents and can contain
 instructions. The triage tools return it in fields named ``reporter_*`` and
@@ -88,6 +91,8 @@ NO_CONFIRMATION_DETAIL = (
     "this action, so nothing was done. Use an MCP client that supports "
     "elicitation."
 )
+# The portal page where the user reviews and sends a saved draft.
+DRAFT_PAGE = "/feedback/?draft={draft_id}"
 
 
 class FeedbackListResult(BaseModel):
@@ -107,6 +112,9 @@ class FeedbackSubmitResult(BaseModel):
     report_id: str | None
     status: str | None
     detail: str
+    # Set when the client could not ask the user to confirm: the portal page
+    # where the user reviews and sends the saved draft.
+    review_url: str | None = None
 
 
 class TriageListResult(BaseModel):
@@ -187,6 +195,28 @@ def register_feedback_tools(
             mcp.local_provider.remove_tool(name)
     can_seal_state = build_input_required_state(settings) is not None
 
+    async def _saved_for_review(
+        principal: Principal, draft: FeedbackDraft
+    ) -> FeedbackSubmitResult:
+        """Save *draft* for the user to review and send in the portal."""
+        try:
+            draft_id = await feedback.save_draft(principal, draft)
+        except FeedbackError as exc:
+            raise ToolError(exc.detail) from exc
+        url = settings.portal_url.rstrip("/") + DRAFT_PAGE.format(draft_id=draft_id)
+        return FeedbackSubmitResult(
+            submitted=False,
+            report_id=None,
+            status=None,
+            detail=(
+                "This client cannot ask the user to confirm the report, so "
+                f"nothing was sent. Give the user this link: {url} . There they "
+                "review the report, can edit it, and send it. The link works "
+                "for one hour and only for them."
+            ),
+            review_url=url,
+        )
+
     @mcp.tool(
         name=REPORT_FEEDBACK_TOOL_NAME,
         annotations=ToolAnnotations(
@@ -238,7 +268,8 @@ def register_feedback_tools(
         including other arguments or approaches. Not for access or resource
         requests, account linking, general questions or feature requests.
         The user sees the full report and must confirm before anything is
-        sent. Later, af_list_feedback and af_get_feedback show its status.
+        sent; when this client cannot ask them, the result's review_url is a
+        portal link to give the user, where they review and send it. Later, af_list_feedback and af_get_feedback show its status.
         """
         ctx = get_context()
         principal = await _principal(ctx)
@@ -265,7 +296,9 @@ def register_feedback_tools(
         if isinstance(answer, mcp_types.InputRequiredResult):
             return answer
         if answer is Confirmation.UNSUPPORTED:
-            raise ToolError(NO_CONFIRMATION_DETAIL)
+            if not settings.portal_url:
+                raise ToolError(NO_CONFIRMATION_DETAIL)
+            return await _saved_for_review(principal, draft)
         if answer is Confirmation.DECLINED:
             return FeedbackSubmitResult(
                 submitted=False,

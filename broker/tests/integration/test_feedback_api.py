@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from af_mcp_broker.feedback import FeedbackDraft
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
@@ -223,6 +225,81 @@ def test_triage_of_a_missing_report_is_404(api) -> None:
 # ---------------------------------------------------------------------------
 # Disabled
 # ---------------------------------------------------------------------------
+# Drafts an agent saved for the user to send from the portal
+# ---------------------------------------------------------------------------
+
+
+def _save_draft(client: TestClient, principal: Any, **overrides: Any) -> str:
+    """Save a draft as the MCP tool does, on the app's own event loop."""
+    fields: dict[str, Any] = {
+        "category": _REPORT["category"],
+        "summary": _REPORT["summary"],
+        "details": _REPORT["details"],
+        "service": None,
+        "audit_ids": tuple(_REPORT["audit_ids"]),
+        "client_name": "claude-code",
+        "idempotency_key": None,
+    }
+    fields.update(overrides)
+    feedback = client.app.state.broker.feedback  # type: ignore[attr-defined]
+    return client.portal.call(feedback.save_draft, principal, FeedbackDraft(**fields))  # type: ignore[union-attr]
+
+
+def test_the_owner_reads_a_saved_draft(api) -> None:
+    client, act_as = api
+    draft_id = _save_draft(client, act_as())
+
+    resp = client.get(f"/v1/feedback/drafts/{draft_id}")
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {
+        "draft_id": draft_id,
+        "category": _REPORT["category"],
+        "summary": _REPORT["summary"],
+        "details": _REPORT["details"],
+        "service": None,
+        "audit_ids": _REPORT["audit_ids"],
+        "client_name": "claude-code",
+    }
+
+
+def test_another_users_draft_is_404(api) -> None:
+    client, act_as = api
+    draft_id = _save_draft(client, act_as())
+    act_as()
+
+    resp = client.get(f"/v1/feedback/drafts/{draft_id}")
+
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == (
+        "Feedback draft not found. Drafts last one hour and can be sent once."
+    )
+
+
+def test_submitting_with_a_draft_id_records_the_agents_client(api) -> None:
+    client, act_as = api
+    draft_id = _save_draft(client, act_as())
+
+    report = _submit(client, summary="Edited in the portal", draft_id=draft_id)
+
+    assert report["summary"] == "Edited in the portal"
+    assert client.get(f"/v1/feedback/drafts/{draft_id}").status_code == 404
+    act_as(["af-admins"])
+    seen = client.get(f"/v1/triage/feedback/{report['report_id']}").json()
+    assert seen["context"]["client_name"] == "claude-code"
+
+
+def test_submitting_another_users_draft_is_404(api) -> None:
+    client, act_as = api
+    draft_id = _save_draft(client, act_as())
+    act_as()
+
+    resp = client.post("/v1/feedback", json={**_REPORT, "draft_id": draft_id})
+
+    assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
 
 
 def test_every_route_is_404_when_the_inbox_is_off(app_client) -> None:
@@ -234,6 +311,7 @@ def test_every_route_is_404_when_the_inbox_is_off(app_client) -> None:
         client.post("/v1/feedback", json=_REPORT),
         client.get(f"/v1/feedback/{report_id}"),
         client.post(f"/v1/feedback/{report_id}/followups", json={"body": "x"}),
+        client.get("/v1/feedback/drafts/some-draft"),
         client.get("/v1/triage/feedback"),
         client.get(f"/v1/triage/feedback/{report_id}"),
         client.patch(f"/v1/triage/feedback/{report_id}", json={"status": "closed"}),

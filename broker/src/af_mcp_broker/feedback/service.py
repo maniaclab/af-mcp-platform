@@ -14,6 +14,10 @@ the window is in shared state, so it holds across replicas, and falls back
 to a per-replica count while that store is unreachable. Follow-ups are
 not limited, and a retry with an earlier report's idempotency key returns
 that report rather than counting as a new one.
+
+A client that cannot ask the user to confirm a report saves it as a draft
+instead (``drafts.FeedbackDraftStore``), and the user reviews and sends it
+in the portal.
 """
 
 from __future__ import annotations
@@ -24,7 +28,9 @@ from typing import TYPE_CHECKING
 
 from af_mcp_broker.authorization import get_principal_permissions
 from af_mcp_broker.errors import require
+from af_mcp_broker.feedback.drafts import FeedbackDraftStore
 from af_mcp_broker.feedback.errors import (
+    FeedbackDraftNotFoundError,
     FeedbackForbiddenError,
     FeedbackNotFoundError,
     FeedbackRateLimitedError,
@@ -110,8 +116,11 @@ class FeedbackService:
         self._shared_state = FallbackSharedState(
             shared_state,
             component="feedback",
-            effect="feedback submission limit is per-replica until the store recovers",
+            effect="feedback submission limit and drafts are per-replica until the store recovers",
         )
+        # Drafts share the fallback: during an outage a draft is held on the
+        # replica that saved it.
+        self._drafts = FeedbackDraftStore(self._shared_state)
         # 0 means no limit.
         self._submit_interval_seconds = submit_interval_seconds
         # None: the inbox announces nothing (no FEEDBACK_NOTIFY_CHANNELS).
@@ -209,6 +218,42 @@ class FeedbackService:
             "to your last report as a follow-up instead.",
             retry_after_seconds=max(1, math.ceil(window.ttl_seconds)),
         )
+
+    # -- drafts ---------------------------------------------------------------
+
+    async def save_draft(self, principal: Principal, draft: FeedbackDraft) -> str:
+        """Hold *draft* for *principal* to review and send in the portal; return its id."""
+        self._check_draft(principal, draft)
+        return await self._drafts.save(principal.subject, draft)
+
+    async def get_draft(self, principal: Principal, draft_id: str) -> FeedbackDraft:
+        """Return the draft *draft_id* as it was saved; another user's draft is not found."""
+        self._require(principal, REPORT_FEEDBACK_PERMISSION)
+        draft = await self._drafts.get(principal.subject, draft_id)
+        if draft is None:
+            raise FeedbackDraftNotFoundError
+        return draft
+
+    async def submit_draft(
+        self, principal: Principal, draft_id: str, edited: FeedbackDraft
+    ) -> FeedbackReport:
+        """Send the draft *draft_id* with the text the user *edited* in the portal.
+
+        The client name and idempotency key come from the saved draft, not
+        from the portal: the report records the agent that prepared it, and
+        sending one draft twice (two portal tabs) stores one report.
+        """
+        saved = await self.get_draft(principal, draft_id)
+        report = await self.submit(
+            principal,
+            replace(
+                edited,
+                client_name=saved.client_name,
+                idempotency_key=saved.idempotency_key or f"draft:{draft_id}",
+            ),
+        )
+        await self._drafts.delete(draft_id)
+        return report
 
     async def get_own(self, principal: Principal, report_id: str) -> FeedbackReport:
         """Return one of *principal*'s reports; another user's report is not found."""
