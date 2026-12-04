@@ -241,14 +241,14 @@ async def test_the_list_tool_filters_by_state_and_says_what_is_left(
 ) -> None:
     async with _client(server, sign_in(), handler=_Answer(confirm=True)) as client:
         await client.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
-        opened = await client.call_tool("af_list_feedback", {"state": "open"})
-        closed = await client.call_tool("af_list_feedback", {"state": "closed"})
+        active = await client.call_tool("af_list_feedback", {"state": "active"})
+        finished = await client.call_tool("af_list_feedback", {"state": "finished"})
 
-    assert len(opened.structured_content["reports"]) == 1
-    assert closed.structured_content["reports"] == []
-    for listed in (opened, closed):
+    assert len(active.structured_content["reports"]) == 1
+    assert finished.structured_content["reports"] == []
+    for listed in (active, finished):
         content = listed.structured_content
-        assert (content["open_count"], content["closed_count"]) == (1, 0)
+        assert (content["active_count"], content["finished_count"]) == (1, 0)
         assert content["has_more"] is False
 
 

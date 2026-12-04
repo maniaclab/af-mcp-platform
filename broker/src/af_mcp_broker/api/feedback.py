@@ -55,7 +55,9 @@ Limit = Annotated[int, Query(ge=1, le=MAX_LIST_LIMIT)]
 Offset = Annotated[int, Query(ge=0)]
 StateFilter = Annotated[
     str | None,
-    Query(description="open (not yet resolved or closed) or closed; omit for both."),
+    Query(
+        description="active (not yet resolved or closed) or finished (resolved or closed); omit for both."
+    ),
 ]
 
 
@@ -121,22 +123,22 @@ class FollowupSubmission(BaseModel):
 
 
 class FeedbackList(BaseModel):
-    """A page of the caller's reports, newest first, with the open and closed totals for the same filters."""
+    """A page of the caller's reports, newest first, with the active and finished totals for the same filters."""
 
     reports: list[FeedbackSummaryView]
     has_more: bool
-    open_count: int
-    closed_count: int
+    active_count: int
+    finished_count: int
 
 
 class TriageList(BaseModel):
-    """A page of every user's matching reports, newest first, with the open and closed totals for the same filters."""
+    """A page of every user's matching reports, newest first, with the active and finished totals for the same filters."""
 
     notice: str
     reports: list[TriageSummaryView]
     has_more: bool
-    open_count: int
-    closed_count: int
+    active_count: int
+    finished_count: int
 
 
 class TriageChange(BaseModel):
@@ -221,8 +223,8 @@ async def list_feedback(
     return FeedbackList(
         reports=[summary_view(r) for r in page.reports],
         has_more=page.has_more,
-        open_count=page.open_count,
-        closed_count=page.closed_count,
+        active_count=page.active_count,
+        finished_count=page.finished_count,
     )
 
 
@@ -291,8 +293,8 @@ async def triage_list_feedback(
         notice=UNTRUSTED_NOTICE,
         reports=[triage_summary_view(r) for r in page.reports],
         has_more=page.has_more,
-        open_count=page.open_count,
-        closed_count=page.closed_count,
+        active_count=page.active_count,
+        finished_count=page.finished_count,
     )
 
 

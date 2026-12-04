@@ -282,7 +282,7 @@ class FeedbackService:
         limit: int = 20,
         offset: int = 0,
     ) -> FeedbackPage:
-        """Return a page of *principal*'s reports, newest first; *state* is ``open`` or ``closed``."""
+        """Return a page of *principal*'s reports, newest first; *state* is ``active`` or ``finished``."""
         self._require(principal, REPORT_FEEDBACK_PERMISSION)
         _check_filter(status, STATUSES, "status")
         _check_filter(state, STATES, "state")

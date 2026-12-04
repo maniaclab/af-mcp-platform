@@ -343,42 +343,45 @@ class PostgresFeedbackStore:
         limit: int,
         offset: int,
     ) -> FeedbackPage:
-        """Return one page of the reports matching *where* (a constant clause over ``$1..$len(args)``) and *state*, with the open and closed totals for *where*.
+        """Return one page of the reports matching *where* (a constant clause over ``$1..$len(args)``) and *state*, with the active and finished totals for *where*.
 
-        The page and the totals are two reads, not one snapshot, so a report
-        filed in between can make them disagree by one until the next load.
+        Both reads run in one read-only ``REPEATABLE READ`` transaction, so
+        they see one snapshot: the totals always agree with the page.
         """
-        pool = self._require_pool()
         n = len(args)
         final, state_param = f"${n + 1}::text[]", f"${n + 2}::text"
-        # One row past the page says whether another page follows.
-        rows = await pool.fetch(
-            f"SELECT {_REPORT_COLUMNS} FROM af_mcp_feedback_reports "  # noqa: S608
-            f"WHERE {where} AND ({state_param} IS NULL "
-            f"OR (status = ANY({final})) = ({state_param} = 'closed')) "
-            f"ORDER BY created_at DESC, report_id LIMIT ${n + 3} OFFSET ${n + 4}",
-            *args,
-            _FINAL_STATUSES,
-            state,
-            limit + 1,
-            offset,
-        )
-        counts = require(
-            await pool.fetchrow(
-                "SELECT count(*) FILTER (WHERE NOT status = ANY("  # noqa: S608
-                f"{final})) AS open_count, "
-                f"count(*) FILTER (WHERE status = ANY({final})) AS closed_count "
-                f"FROM af_mcp_feedback_reports WHERE {where}",
+        async with (
+            self._require_pool().acquire() as conn,
+            conn.transaction(isolation="repeatable_read", readonly=True),
+        ):
+            # One row past the page says whether another page follows.
+            rows = await conn.fetch(
+                f"SELECT {_REPORT_COLUMNS} FROM af_mcp_feedback_reports "  # noqa: S608
+                f"WHERE {where} AND ({state_param} IS NULL "
+                f"OR (status = ANY({final})) = ({state_param} = 'finished')) "
+                f"ORDER BY created_at DESC, report_id LIMIT ${n + 3} OFFSET ${n + 4}",
                 *args,
                 _FINAL_STATUSES,
-            ),
-            "an aggregate query returns one row",
-        )
+                state,
+                limit + 1,
+                offset,
+            )
+            counts = require(
+                await conn.fetchrow(
+                    "SELECT count(*) FILTER (WHERE NOT status = ANY("  # noqa: S608
+                    f"{final})) AS active_count, "
+                    f"count(*) FILTER (WHERE status = ANY({final})) AS finished_count "
+                    f"FROM af_mcp_feedback_reports WHERE {where}",
+                    *args,
+                    _FINAL_STATUSES,
+                ),
+                "an aggregate query returns one row",
+            )
         return FeedbackPage(
             reports=tuple(_report(row) for row in rows[:limit]),
             has_more=len(rows) > limit,
-            open_count=counts["open_count"],
-            closed_count=counts["closed_count"],
+            active_count=counts["active_count"],
+            finished_count=counts["finished_count"],
         )
 
     async def append_followup(

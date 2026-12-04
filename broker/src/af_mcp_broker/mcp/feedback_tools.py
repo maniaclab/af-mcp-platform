@@ -97,7 +97,9 @@ DRAFT_PAGE = "/feedback/?draft={draft_id}"
 
 StateArg = Annotated[
     str | None,
-    Field(description="open (not yet resolved or closed) or closed; omit for both."),
+    Field(
+        description="active (not yet resolved or closed) or finished (resolved or closed); omit for both."
+    ),
 ]
 
 
@@ -108,8 +110,8 @@ class FeedbackListResult(BaseModel):
 
     reports: list[FeedbackSummaryView]
     has_more: bool
-    open_count: int
-    closed_count: int
+    active_count: int
+    finished_count: int
 
 
 class FeedbackSubmitResult(BaseModel):
@@ -134,8 +136,8 @@ class TriageListResult(BaseModel):
     notice: str
     reports: list[TriageSummaryView]
     has_more: bool
-    open_count: int
-    closed_count: int
+    active_count: int
+    finished_count: int
 
 
 class TriageUpdateResult(BaseModel):
@@ -360,7 +362,7 @@ def register_feedback_tools(
         limit: Annotated[int, Field(ge=1, le=MAX_LIST_LIMIT)] = 20,
         offset: Annotated[int, Field(ge=0)] = 0,
     ) -> FeedbackListResult:
-        """List a page of the caller's own feedback reports, newest first, optionally only open or closed ones or those with one status; has_more says whether a later offset holds more."""
+        """List a page of the caller's own feedback reports, newest first, optionally only active or finished ones or those with one status; has_more says whether a later offset holds more."""
         ctx = get_context()
         try:
             page = await feedback.list_own(
@@ -375,8 +377,8 @@ def register_feedback_tools(
         return FeedbackListResult(
             reports=[summary_view(r) for r in page.reports],
             has_more=page.has_more,
-            open_count=page.open_count,
-            closed_count=page.closed_count,
+            active_count=page.active_count,
+            finished_count=page.finished_count,
         )
 
     @mcp.tool(
@@ -457,8 +459,8 @@ def register_feedback_tools(
             notice=UNTRUSTED_NOTICE,
             reports=[triage_summary_view(r) for r in page.reports],
             has_more=page.has_more,
-            open_count=page.open_count,
-            closed_count=page.closed_count,
+            active_count=page.active_count,
+            finished_count=page.finished_count,
         )
 
     @mcp.tool(

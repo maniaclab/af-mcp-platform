@@ -230,19 +230,19 @@ async def _finish(service, manager, report_id: str, status: str = "resolved") ->
 
 async def test_list_own_filters_by_state_and_counts_both(service, user) -> None:
     alice, manager = user(), user(groups=["triage"])
-    open_report = await service.submit(alice, _draft(summary="open"))
+    active_report = await service.submit(alice, _draft(summary="open"))
     done = await service.submit(alice, _draft(summary="done"))
     await _finish(service, manager, done.report_id)
 
-    opened = await service.list_own(alice, state="open")
-    closed = await service.list_own(alice, state="closed")
+    active = await service.list_own(alice, state="active")
+    finished = await service.list_own(alice, state="finished")
     every = await service.list_own(alice)
 
-    assert [r.report_id for r in opened.reports] == [open_report.report_id]
-    assert [r.report_id for r in closed.reports] == [done.report_id]
+    assert [r.report_id for r in active.reports] == [active_report.report_id]
+    assert [r.report_id for r in finished.reports] == [done.report_id]
     assert len(every.reports) == 2
-    for page in (opened, closed, every):
-        assert (page.open_count, page.closed_count) == (1, 1)
+    for page in (active, finished, every):
+        assert (page.active_count, page.finished_count) == (1, 1)
 
 
 async def test_list_own_says_whether_another_page_follows(service, user) -> None:
@@ -361,7 +361,7 @@ async def test_triage_list_reporter_argument_only_narrows(service, user) -> None
     assert {a.report_id, b.report_id} <= {r.report_id for r in everything.reports}
 
 
-async def test_triage_list_counts_open_and_closed_within_the_other_filters(
+async def test_triage_list_counts_active_and_finished_within_the_other_filters(
     service, user
 ) -> None:
     alice, manager = user(), user(groups=["triage"])
@@ -369,11 +369,13 @@ async def test_triage_list_counts_open_and_closed_within_the_other_filters(
     done = await service.submit(alice, _draft())
     await _finish(service, manager, done.report_id, status="closed")
 
-    closed = await service.triage_list(manager, reporter=alice.subject, state="closed")
+    finished = await service.triage_list(
+        manager, reporter=alice.subject, state="finished"
+    )
 
-    assert [r.report_id for r in closed.reports] == [done.report_id]
-    assert (closed.open_count, closed.closed_count) == (1, 1)
-    assert closed.has_more is False
+    assert [r.report_id for r in finished.reports] == [done.report_id]
+    assert (finished.active_count, finished.finished_count) == (1, 1)
+    assert finished.has_more is False
 
 
 async def test_triage_update_records_history_and_never_touches_the_submission(

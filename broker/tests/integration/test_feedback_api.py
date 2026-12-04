@@ -223,7 +223,7 @@ def test_a_manager_triages_and_the_reporter_sees_the_reply(api) -> None:
 
 
 @pytest.mark.parametrize("submit_interval_seconds", [0])
-def test_the_lists_page_by_state_and_count_open_and_closed(api) -> None:
+def test_the_lists_page_by_state_and_count_active_and_finished(api) -> None:
     client, act_as = api
     reporter = act_as()
     kept = _submit(client)["report_id"]
@@ -233,16 +233,20 @@ def test_the_lists_page_by_state_and_count_open_and_closed(api) -> None:
 
     triage = client.get(
         "/v1/triage/feedback",
-        params={"reporter": reporter.subject, "state": "open", "limit": 1},
+        params={"reporter": reporter.subject, "state": "active", "limit": 1},
     ).json()
     act_as(subject=reporter.subject)
-    mine = client.get("/v1/feedback", params={"state": "closed"}).json()
+    mine = client.get("/v1/feedback", params={"state": "finished"}).json()
 
     assert [r["report_id"] for r in triage["reports"]] == [kept]
-    assert (triage["open_count"], triage["closed_count"]) == (1, 1)
+    assert (triage["active_count"], triage["finished_count"]) == (1, 1)
     assert triage["has_more"] is False
     assert [r["report_id"] for r in mine["reports"]] == [done]
-    assert (mine["open_count"], mine["closed_count"], mine["has_more"]) == (1, 1, False)
+    assert (mine["active_count"], mine["finished_count"], mine["has_more"]) == (
+        1,
+        1,
+        False,
+    )
 
 
 def test_an_unknown_state_is_422(api) -> None:
