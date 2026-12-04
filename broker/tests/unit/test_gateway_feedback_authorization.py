@@ -140,38 +140,35 @@ async def _listed(registry: ServiceRegistry, policy: EntitlementPolicy, principa
     return {tool.name for tool in await mw.on_list_tools(context, _call_next)}
 
 
-async def test_a_feedback_manager_with_a_pat_sees_every_feedback_tool(
-    registry, policy, make_principal
-) -> None:
-    """Agents hold PATs (OAuth discovery mints one too), so a PAT triages."""
-    principal = make_principal(groups=["triage"], token_id="pat-lookup-1")
-    assert await _listed(registry, policy, principal) == (
-        USER_FEEDBACK_TOOL_NAMES | ADMIN_FEEDBACK_TOOL_NAMES
-    )
+_ALL_FEEDBACK_TOOLS = USER_FEEDBACK_TOOL_NAMES | ADMIN_FEEDBACK_TOOL_NAMES
 
 
-async def test_a_pat_narrowed_without_manage_feedback_sees_no_admin_tool(
-    registry, policy, make_principal
+@pytest.mark.parametrize(
+    ("groups", "permission_grant", "expected"),
+    [
+        (["triage"], None, _ALL_FEEDBACK_TOOLS),
+        (["triage"], frozenset({"report_feedback"}), USER_FEEDBACK_TOOL_NAMES),
+        (["reporters"], None, USER_FEEDBACK_TOOL_NAMES),
+        (["reporters"], frozenset({"manage_feedback"}), frozenset()),
+        ([], None, frozenset()),
+    ],
+    ids=[
+        "triage-unrestricted",
+        "triage-narrowed-to-report",
+        "reporter-unrestricted",
+        "reporter-pat-naming-manage-feedback",
+        "no-feedback-permission",
+    ],
+)
+async def test_a_pat_only_narrows_the_feedback_tools_its_owner_sees(
+    registry, policy, make_principal, groups, permission_grant, expected
 ) -> None:
+    """Agents hold PATs (OAuth discovery mints one too), so a PAT triages
+    when its owner may; its grant can narrow that, never widen it."""
     principal = make_principal(
-        groups=["triage"],
-        token_id="pat-lookup-1",
-        permission_grant=frozenset({"report_feedback"}),
+        groups=groups, token_id="pat-lookup-1", permission_grant=permission_grant
     )
-    assert await _listed(registry, policy, principal) == USER_FEEDBACK_TOOL_NAMES
-
-
-async def test_a_reporter_sees_only_the_user_tools(
-    registry, policy, make_principal
-) -> None:
-    principal = make_principal(groups=["reporters"])
-    assert await _listed(registry, policy, principal) == USER_FEEDBACK_TOOL_NAMES
-
-
-async def test_a_caller_without_report_feedback_sees_no_feedback_tool(
-    registry, policy, make_principal
-) -> None:
-    assert await _listed(registry, policy, make_principal(groups=[])) == set()
+    assert await _listed(registry, policy, principal) == expected
 
 
 # ---------------------------------------------------------------------------

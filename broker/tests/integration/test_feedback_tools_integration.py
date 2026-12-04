@@ -7,6 +7,7 @@ random subjects.
 from __future__ import annotations
 
 import re
+import time
 import uuid
 from typing import TYPE_CHECKING, Any
 
@@ -23,11 +24,13 @@ from af_mcp_broker.config import Settings
 from af_mcp_broker.credentials import CredentialRegistry
 from af_mcp_broker.feedback import FeedbackService, PostgresFeedbackStore
 from af_mcp_broker.mcp.aggregator import build_aggregator
+from af_mcp_broker.pat import mint_pat
 from af_mcp_broker.service_registry import (
     ADMIN_FEEDBACK_TOOL_NAMES,
     REPORT_FEEDBACK_TOOL_NAME,
     ServiceRegistry,
 )
+from af_mcp_broker.token_registry import InMemoryTokenRegistryBackend, TokenRecord
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -81,8 +84,13 @@ async def feedback(postgres_dsn: str) -> AsyncIterator[FeedbackService]:
 
 
 @pytest.fixture
+def pat_backend() -> InMemoryTokenRegistryBackend:
+    return InMemoryTokenRegistryBackend()
+
+
+@pytest.fixture
 async def server(
-    settings, feedback, static_principal_cache, sig_key, prime_jwks
+    settings, feedback, static_principal_cache, sig_key, prime_jwks, pat_backend
 ) -> AsyncIterator[ASGIServer]:
     prime_jwks([sig_key.jwk])
     principal_cache, _directory = static_principal_cache
@@ -96,7 +104,10 @@ async def server(
         feedback=feedback,
     )
     async with run_aggregator_async(
-        mcp, settings=settings, principal_cache=principal_cache
+        mcp,
+        settings=settings,
+        principal_cache=principal_cache,
+        pat_backend=pat_backend,
     ) as served:
         yield served
 
@@ -114,6 +125,36 @@ def sign_in(static_principal_cache, sig_key):  # type: ignore[no-untyped-def]
         return sig_key.sign(make_claims(sub=subject))
 
     return _sign_in
+
+
+@pytest.fixture
+def mint_pat_for(static_principal_cache, pat_backend):  # type: ignore[no-untyped-def]
+    """Return a plaintext PAT, as an agent holds one, for a fresh subject in *groups*."""
+    _cache, directory = static_principal_cache
+
+    async def _mint(
+        groups: list[str], permission_grant: frozenset[str] | None = None
+    ) -> str:
+        subject = f"sub-{uuid.uuid4()}"
+        directory.groups_by_subject[subject] = groups
+        plaintext, lookup_id, secret_hash = mint_pat()
+        now = time.time()
+        await pat_backend.add(
+            TokenRecord(
+                lookup_id=lookup_id,
+                principal_id=subject,
+                secret_hash=secret_hash,
+                name="agent",
+                created_at=now,
+                expires_at=now + 3600,
+                revoked_at=None,
+                last_used_at=None,
+                permission_grant=permission_grant,
+            )
+        )
+        return plaintext
+
+    return _mint
 
 
 class _Answer:
@@ -297,6 +338,52 @@ async def test_a_manager_triages_and_the_reporter_sees_the_reply(
     assert [f["body"] for f in mine.structured_content["followups"]] == [
         "Thanks, we are looking into it."
     ]
+
+
+async def test_an_agent_with_a_triage_pat_triages(
+    server, sign_in, mint_pat_for
+) -> None:
+    async with _client(server, sign_in(), handler=_Answer(confirm=True)) as c:
+        report_id = (
+            await c.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        ).structured_content["report_id"]
+
+    async with _client(server, await mint_pat_for(["triage"])) as agent:
+        listed = await agent.call_tool("af_admin_list_feedback", {})
+        updated = await agent.call_tool(
+            "af_admin_update_feedback",
+            {"report_id": report_id, "status": "acknowledged"},
+        )
+
+    assert report_id in [r["report_id"] for r in listed.structured_content["reports"]]
+    assert updated.structured_content["updated"] is True
+
+
+async def test_a_triage_pat_narrowed_to_report_feedback_cannot_triage(
+    server, mint_pat_for
+) -> None:
+    token = await mint_pat_for(
+        ["triage"], permission_grant=frozenset({"report_feedback"})
+    )
+    async with _client(server, token) as agent:
+        names = {t.name for t in await agent.list_tools()}
+        with pytest.raises(ToolError, match="manage_feedback"):
+            await agent.call_tool("af_admin_list_feedback", {})
+
+    assert names >= _USER_TOOLS
+    assert not names & ADMIN_FEEDBACK_TOOL_NAMES
+
+
+async def test_a_pat_cannot_grant_what_its_owner_lacks(server, mint_pat_for) -> None:
+    token = await mint_pat_for(
+        ["reporters"], permission_grant=frozenset({"manage_feedback"})
+    )
+    async with _client(server, token) as agent:
+        names = {t.name for t in await agent.list_tools()}
+        with pytest.raises(ToolError, match="manage_feedback"):
+            await agent.call_tool("af_admin_list_feedback", {})
+
+    assert not names & (_USER_TOOLS | ADMIN_FEEDBACK_TOOL_NAMES)
 
 
 @pytest.mark.parametrize(

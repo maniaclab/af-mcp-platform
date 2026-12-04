@@ -355,7 +355,8 @@ on them through their own agents.
   | `af_admin_update_feedback` | `manage_feedback` | Sets status or classification, links an external issue, adds an internal note or a reply |
 
   Both permissions are built in and are granted to groups in
-  `group_permissions` of `policy.yaml`, like any other. A personal access
+  `group_permissions` of `policy.yaml`, like any other. The `af_admin_*`
+  tools need only `manage_feedback`, not the `admin` permission. A personal access
   token (PAT) carries them when its owner's groups do, so an agent can triage
   reports; a PAT whose `permission_grant` leaves one out cannot use those
   tools.
@@ -403,6 +404,17 @@ on them through their own agents.
    group_permissions:
      __authenticated__: [read_metadata, report_feedback]
      triage: [manage_feedback]
+   ```
+
+   To let only some groups report, grant `report_feedback` to those groups
+   instead of `__authenticated__`, and to the triage group too if its members
+   should also report:
+
+   ```yaml
+   group_permissions:
+     __authenticated__: [read_metadata]
+     atlas: [read_data, read_metadata, report_feedback]
+     triage: [report_feedback, manage_feedback]
    ```
 
 4. Optionally, add a `rate_limits` rule for `af_report_feedback`.
