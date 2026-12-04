@@ -13,7 +13,7 @@ import os
 from typing import TYPE_CHECKING, NoReturn
 
 import pytest
-from e2e_flow_support import BearerToken, broker_origin
+from e2e_flow_support import BearerToken, broker_origin, tool_call_failure
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 
@@ -198,5 +198,6 @@ async def test_read_only_tool_call(mcp_client: Client) -> None:
     except Exception as exc:  # noqa: BLE001
         _fail(f"tools/call {READ_ONLY_TOOL}", exc)
 
-    assert not result.is_error
-    assert result.data
+    failure = tool_call_failure(READ_ONLY_TOOL, result)
+    if failure:
+        pytest.fail(failure, pytrace=False)

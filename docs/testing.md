@@ -151,7 +151,7 @@ wire through the `fastmcp` client:
 | --- | --- |
 | `test_initialize_handshake` | The MCP initialize handshake completes. |
 | `test_tools_list_is_entitlement_filtered` | `tools/list` contains `af_whoami`; the rest of the list reflects the caller's groups. |
-| `test_read_only_tool_call` | `E2E_TOOL` is listed, and one `tools/call` of it with no arguments returns a result that is not an error and carries data. |
+| `test_read_only_tool_call` | `E2E_TOOL` is listed, and one `tools/call` of it with no arguments returns a result that is not an error and carries content: structured content, or at least one non-empty content block such as text. |
 
 A failing step ends with a `hint:` line for each known cause: an unlinked
 identity, an x509 credential that needs unlocking, a missing permission, no
