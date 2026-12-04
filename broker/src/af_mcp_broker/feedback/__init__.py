@@ -1,0 +1,49 @@
+"""The feedback inbox (issue #587): reports from users and their agents about problems with the platform, private to the reporter and to feedback managers."""
+
+from af_mcp_broker.feedback.errors import (
+    FeedbackError,
+    FeedbackForbiddenError,
+    FeedbackNotFoundError,
+    FeedbackValidationError,
+)
+from af_mcp_broker.feedback.models import (
+    CATEGORIES,
+    FINAL_STATUSES,
+    MAX_AUDIT_IDS,
+    MAX_DETAILS_CHARS,
+    MAX_FOLLOWUP_CHARS,
+    MAX_LIST_LIMIT,
+    MAX_SUMMARY_CHARS,
+    STATUSES,
+    FeedbackDraft,
+    FeedbackReport,
+    Followup,
+    HistoryEntry,
+    TriageUpdate,
+    validate_followup_body,
+)
+from af_mcp_broker.feedback.service import FeedbackService
+from af_mcp_broker.feedback.store import PostgresFeedbackStore
+
+__all__ = [
+    "CATEGORIES",
+    "FINAL_STATUSES",
+    "MAX_AUDIT_IDS",
+    "MAX_DETAILS_CHARS",
+    "MAX_FOLLOWUP_CHARS",
+    "MAX_LIST_LIMIT",
+    "MAX_SUMMARY_CHARS",
+    "STATUSES",
+    "FeedbackDraft",
+    "FeedbackError",
+    "FeedbackForbiddenError",
+    "FeedbackNotFoundError",
+    "FeedbackReport",
+    "FeedbackService",
+    "FeedbackValidationError",
+    "Followup",
+    "HistoryEntry",
+    "PostgresFeedbackStore",
+    "TriageUpdate",
+    "validate_followup_body",
+]

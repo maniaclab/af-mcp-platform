@@ -600,6 +600,15 @@ class Settings(BaseSettings):
     # reuses it with no new secret, but isn't forced to couple the two.
     maintenance_mode_postgres_dsn: SecretStr | None = None
 
+    # The feedback inbox (issue #587): the af_*_feedback gateway tools and
+    # their store. Off by default. Reports must survive a restart, so the
+    # feature has no in-memory store: when enabled it needs Postgres, from
+    # feedback_postgres_dsn or, when that is unset, usage_postgres_dsn
+    # (feedback_effective_postgres_dsn), the same reuse maintenance mode
+    # allows.
+    feedback_enabled: bool = False
+    feedback_postgres_dsn: SecretStr | None = None
+
     # How long each replica caches the maintenance flag in-process before
     # re-reading the backing store (maintenance.CachingMaintenanceModeStore).
     # The flag is read on every non-admin request, so for the vault/postgres
@@ -1077,6 +1086,13 @@ class Settings(BaseSettings):
         return self.maintenance_mode_postgres_dsn or self.usage_postgres_dsn
 
     @property
+    def feedback_effective_postgres_dsn(self) -> SecretStr | None:
+        """``feedback_postgres_dsn`` if set, else ``usage_postgres_dsn``, when feedback is enabled; ``None`` when it is not."""
+        if not self.feedback_enabled:
+            return None
+        return self.feedback_postgres_dsn or self.usage_postgres_dsn
+
+    @property
     def oidc_backchannel_url(self) -> str:
         """Realm URL for server-to-server Keycloak calls.
 
@@ -1517,6 +1533,25 @@ class Settings(BaseSettings):
                 "maintenance_mode_backend is 'postgres'."
             )
         return self
+
+    @model_validator(mode="after")
+    def _validate_feedback_config(self) -> Settings:
+        """Fail startup loudly when the feedback inbox is enabled without a Postgres DSN (its own, or usage_postgres_dsn as a fallback) -- same rationale as ``_validate_usage_store_config``."""
+        dsn = self.feedback_effective_postgres_dsn
+        if not self.feedback_enabled or (dsn is not None and dsn.get_secret_value()):
+            return self
+        log.error(
+            "config.feedback_invalid",
+            reason=(
+                "feedback_postgres_dsn and usage_postgres_dsn are both empty "
+                "but feedback_enabled is true"
+            ),
+        )
+        raise ValueError(
+            "feedback_postgres_dsn (FEEDBACK_POSTGRES_DSN) or usage_postgres_dsn "
+            "(USAGE_POSTGRES_DSN) must be set when feedback_enabled "
+            "(FEEDBACK_ENABLED) is true."
+        )
 
     @model_validator(mode="after")
     def _validate_replica_state_config(self) -> Settings:

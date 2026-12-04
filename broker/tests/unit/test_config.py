@@ -818,6 +818,52 @@ def test_maintenance_mode_rejects_unknown_backend():
 
 
 # ---------------------------------------------------------------------------
+# Feedback inbox (#587)
+# ---------------------------------------------------------------------------
+
+
+def test_feedback_is_off_by_default():
+    settings = Settings()
+    assert settings.feedback_enabled is False
+    assert settings.feedback_effective_postgres_dsn is None
+
+
+def test_feedback_uses_its_own_dsn_when_set():
+    settings = Settings(
+        feedback_enabled=True,
+        feedback_postgres_dsn="postgresql://broker:pw@pg.example/feedback",
+        usage_postgres_dsn="postgresql://broker:pw@pg.example/usage",
+    )
+    assert settings.feedback_effective_postgres_dsn is not None
+    assert (
+        settings.feedback_effective_postgres_dsn.get_secret_value()
+        == "postgresql://broker:pw@pg.example/feedback"
+    )
+
+
+def test_feedback_falls_back_to_the_usage_dsn():
+    settings = Settings(
+        feedback_enabled=True,
+        usage_postgres_dsn="postgresql://broker:pw@pg.example/usage",
+    )
+    assert settings.feedback_effective_postgres_dsn is not None
+    assert (
+        settings.feedback_effective_postgres_dsn.get_secret_value()
+        == "postgresql://broker:pw@pg.example/usage"
+    )
+
+
+def test_feedback_enabled_without_any_dsn_refuses_to_boot():
+    """Reports must survive a restart, so there is no in-memory fallback."""
+    with pytest.raises(ValueError, match="FEEDBACK_POSTGRES_DSN"):
+        Settings(feedback_enabled=True)
+
+
+def test_feedback_disabled_needs_no_dsn():
+    assert Settings(feedback_enabled=False).feedback_enabled is False
+
+
+# ---------------------------------------------------------------------------
 # HTCondor credmon integration (docs/credmon.md)
 # ---------------------------------------------------------------------------
 
