@@ -58,6 +58,9 @@ scripts/*
 # Exception: the chart publish workflow runs it to check the release tag
 # against Chart.yaml; a test covers it.
 !scripts/check-chart-version.py
+# Exception: signs a broker identity token with a local key for testing a
+# backend; docs/local-development.md uses it and a test covers it.
+!scripts/mint-broker-token.py
 
 # Helm — packed charts and downloaded dependencies
 charts/*/charts/
