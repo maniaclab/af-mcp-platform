@@ -121,31 +121,11 @@ class _FakeProvider(CredentialProvider):
         self.rejected.append((principal.subject, access_token))
 
 
-class _FakeSession:
-    """Stand-in for the real ``Context.session``'s client-capability introspection.
-
-    ``_client_supports_elicitation`` calls
-    ``ctx.session.check_client_capability(...)`` -- this fake reports a
-    fixed, test-configured answer rather than parsing a real
-    ``ClientCapabilities``/``InitializeRequestParams`` round trip.
-    """
-
-    def __init__(self, *, supports_elicitation: bool) -> None:
-        self._supports_elicitation = supports_elicitation
-
-    def check_client_capability(self, capability: Any) -> bool:
-        return self._supports_elicitation
-
-
 class _FakeFastMCPContext:
     def __init__(
         self,
         principal: Principal | None,
         active_backend: str | None,
-        *,
-        supports_elicitation: bool = True,
-        elicit_result: Any = None,
-        elicit_error: BaseException | None = None,
     ) -> None:
         self._principal = principal
         self._active_backend = active_backend
@@ -153,13 +133,6 @@ class _FakeFastMCPContext:
         # credential-status decision here (see aggregator.py's
         # _classify_list_failure), keyed the same way the real Context would.
         self.recorded_state: dict[str, Any] = {}
-        self.session = _FakeSession(supports_elicitation=supports_elicitation)
-        self._elicit_result = elicit_result
-        self._elicit_error = elicit_error
-        # Recorded (message, response_type) pairs -- lets a test assert
-        # whether _require_linked ever attempted elicit() at all, and with
-        # what message/options.
-        self.elicit_calls: list[tuple[str, list[str]]] = []
 
     async def get_state(self, key: str) -> Any:
         if key == "principal":
@@ -175,21 +148,11 @@ class _FakeFastMCPContext:
     ) -> None:
         self.recorded_state[key] = value
 
-    async def elicit(self, message: str, response_type: list[str]) -> Any:
-        self.elicit_calls.append((message, response_type))
-        if self._elicit_error is not None:
-            raise self._elicit_error
-        return self._elicit_result
-
 
 def _patch_context(
     monkeypatch: pytest.MonkeyPatch,
     principal: Principal | None,
     active_backend: str | None = "example",
-    *,
-    supports_elicitation: bool = True,
-    elicit_result: Any = None,
-    elicit_error: BaseException | None = None,
 ) -> _FakeFastMCPContext:
     """_make_client_factory's bearer/x509 branches read the caller's
     Principal, and whether AuthorizationMiddleware stamped this request as a
@@ -203,20 +166,8 @@ def _patch_context(
     shared context instance every ``get_context()`` call resolves to, so a
     test can inspect what the list-time branch recorded via ``set_state()``
     after calling the factory.
-
-    ``supports_elicitation``/``elicit_result``/``elicit_error`` configure
-    the fake's elicitation behavior for ``_require_linked`` tests (stage 2a):
-    the first controls what ``_client_supports_elicitation`` sees via
-    ``ctx.session.check_client_capability(...)``; the latter two control
-    what ``await ctx.elicit(...)`` returns or raises.
     """
-    ctx = _FakeFastMCPContext(
-        principal,
-        active_backend,
-        supports_elicitation=supports_elicitation,
-        elicit_result=elicit_result,
-        elicit_error=elicit_error,
-    )
+    ctx = _FakeFastMCPContext(principal, active_backend)
     monkeypatch.setattr(aggregator, "get_context", lambda: ctx)
     return ctx
 

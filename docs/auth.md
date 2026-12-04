@@ -450,6 +450,88 @@ see [Redeeming credentials](mcp-design.md#redeeming-credentials). The x509
 entry's configuration is in
 [Identity Providers](identity-providers.md#identity-provider-types).
 
+## 📖 Portal prompts through multi-round-trip results
+
+This section is for operators and MCP server developers. Some tool calls need
+something only the user can do in the portal: link an identity, re-link a
+rejected credential, or unlock a credential with a passphrase. Such a call fails
+with a plain-text tool error that names the portal link. A client that supports
+MCP multi-round-trip results (specification enhancement proposal SEP-2322,
+protocol `2026-07-28`) gets the same
+link as an input prompt instead, and the call continues when the user confirms.
+
+```text
+client                         broker                          portal
+  | tools/call toy_x ------------>|                                |
+  |                               | not linked: ActionRequiredError|
+  |<-- input_required ------------|                                |
+  |    inputRequests: one form    |                                |
+  |      (message = link,         |                                |
+  |       no fields)              |                                |
+  |    requestState: sealed       |                                |
+  | show the link to the user ---------------------------------->  | user links
+  | tools/call toy_x (+ inputResponses, requestState) ->          |
+  |                               | verify the state, check        |
+  |                               | is_linked() again, run the call|
+  |<-- tool result ---------------|                                |
+```
+
+**What the prompt carries.** One embedded form request. Its message names the
+identity provider and the portal link (the same link as the plain error and
+`af_link_identity`), and its schema has no fields: the user confirms and types
+nothing. A passphrase or credential is entered only in the portal; the unlock
+prompt says so.
+
+**Which clients get which prompt.** `prompt_route` (`mcp/input_required.py`)
+is the one place that decides, from the negotiated connection, not the client
+name:
+
+| Negotiated | Prompt |
+|---|---|
+| Protocol `2026-07-28` or later, form-mode elicitation declared | An `InputRequiredResult`, as this section describes; needs `broker_state_key` to seal `request_state` |
+| An earlier protocol, form-mode elicitation declared | A form-mode elicitation from the server within the same request, with the same message and the options `I've linked it — try again` and `Cancel`; after `I've linked it — try again` the call runs once more |
+| Anything else: no elicitation, URL-only elicitation, or protocol `2026-07-28` without `broker_state_key` | The plain error text, unchanged |
+
+A URL-only declaration cannot show the form; an empty `elicitation: {}` counts
+as form mode. A client on protocol `2026-07-28` that cannot elicit would repeat
+a call that returns only a state, with no user involved, so it gets the plain
+error. If the elicitation on an earlier protocol fails, the broker logs
+`mcp.portal_prompt_elicit_failed` at `warning` level with `exc_type` and returns
+the plain error. Both routes prompt at most once per call.
+
+**`request_state`.** The state is self-contained, so the retry can reach any
+replica. It is sealed twice:
+
+| Layer | Key | Binds | Refuses |
+|---|---|---|---|
+| MCP transport (`RequestStateSecurity`) | An AES-256-GCM key derived with HMAC from `broker_state_key` under a fixed label, the same on every replica | Tool name, argument digest, expiry (600 s) | A forged or changed state; a state sealed under another key |
+| Broker (`InputRequiredState`) | Fernet over `broker_state_key`, through `encrypt_claims` and `decrypt_claims` | Subject, tool, service, issuer, expiry (600 s) | Another user, tool or service; an expired state |
+
+The SDK's default transport key is different in each process, so a retry that
+reached another replica would be refused; the broker therefore derives the
+transport key from `broker_state_key`. The broker adds its own layer because the
+transport's binding to the user depends on an access token the broker does not
+use, and the transport does not know about services.
+
+**The retry.** `AuthorizationMiddleware` verifies a state it sealed before
+anything runs, and refuses an expired or wrongly bound one with
+`Invalid or expired requestState` (log event `mcp.input_required_state_refused`).
+It then runs the original call again from the start. The state does not say
+that the user is linked: `is_linked()`, `is_rejected()` and the unlock check run
+again. A call gets at most one prompt: a retry that is still blocked, because
+the user confirmed without acting or declined, gets the plain error.
+
+On such a retry the broker hides `inputResponses` and `requestState` from the
+proxy. fastmcp's proxy passes both to a backend on the `2026-07-28` protocol, so
+that a backend's own multi-round-trip request can be answered; here they belong
+to the broker, and the backend would refuse the state. A state the broker did
+not seal belongs to a backend and is passed on unchanged.
+
+**Audit.** A call answered with a prompt is audited with
+`outcome: "input_required"`, and `error` holds the plain text. Like a denied or
+rate-limited call, it is not metered or counted as usage. The retry is audited
+as a call of its own.
+
 ## 📖 Tool rate limits
 
 An operator can cap how often one user calls tools, to protect backends and the

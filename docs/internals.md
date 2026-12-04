@@ -266,8 +266,10 @@ proceeds; `_is_authorized_call` compares it with the factory's service.
 
 **Authorized call.** `_LinkGate.authorize` resolves the caller and the
 service's provider and calls `_require_linked` before anything is minted. For
-an unlinked caller it first tries an MCP elicitation and otherwise raises the
-not-linked `ToolError` with a link to the portal. Then an identity-token
+an unlinked caller it raises `ActionRequiredError` (a `ToolError`) with a link
+to the portal, which `AuthorizationMiddleware` turns into a prompt for a client
+that can take one; see
+[Portal prompts](auth.md#portal-prompts-through-multi-round-trip-results). Then an identity-token
 service gets a freshly signed identity token, and a bearer service gets
 `provider.issue()` through `_issue_call_credential`, which turns a provider
 error into the tool error the caller sees.

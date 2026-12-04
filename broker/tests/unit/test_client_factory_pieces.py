@@ -75,7 +75,7 @@ class TestLinkGate:
         self, settings: Any, make_principal, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         provider = _FakeProvider(linked=False)
-        ctx = _patch_context(monkeypatch, make_principal(), supports_elicitation=False)
+        ctx = _patch_context(monkeypatch, make_principal())
 
         with pytest.raises(ToolError, match="not linked"):
             await _gate(settings, provider).authorize(ctx)
@@ -195,7 +195,7 @@ class TestIdentityTokenCallClient:
     async def test_unlinked_caller_never_gets_a_token(
         self, settings: Any, make_principal, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        ctx = _patch_context(monkeypatch, make_principal(), supports_elicitation=False)
+        ctx = _patch_context(monkeypatch, make_principal())
         gate = _gate(settings, _FakeProvider(linked=False), auth_type="x509")
 
         with pytest.raises(ToolError, match="not linked"):
