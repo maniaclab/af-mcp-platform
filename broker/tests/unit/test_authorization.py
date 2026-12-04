@@ -234,7 +234,7 @@ def test_a_declared_action_type_beats_the_permissions_own() -> None:
     policy = EntitlementPolicy()
     assert resolve_action_type(
         "gateway_service",
-        "af_admin_list_feedback",
+        "af_triage_list_feedback",
         "manage_feedback",
         policy,
         declared="read",

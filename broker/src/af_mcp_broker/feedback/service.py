@@ -4,7 +4,7 @@ Every function takes the authenticated ``Principal`` and derives the scope
 from it; no argument names the acting user. The user functions reach only
 the store's ``*_own_*`` methods, keyed by ``principal.subject``. Every
 function checks its permission itself (``report_feedback`` for the user
-functions, ``manage_feedback`` for the admin ones), even though the gateway
+functions, ``manage_feedback`` for the triage ones), even though the gateway
 already checks it on ``/mcp``, so a new caller of this layer cannot skip the
 check by forgetting a dependency.
 """
@@ -170,7 +170,7 @@ class FeedbackService:
 
     # -- feedback managers --------------------------------------------------
 
-    async def admin_get(self, principal: Principal, report_id: str) -> FeedbackReport:
+    async def triage_get(self, principal: Principal, report_id: str) -> FeedbackReport:
         """Return any report, with internal notes and history."""
         self._require(principal, MANAGE_FEEDBACK_PERMISSION)
         parsed = parse_report_id(report_id)
@@ -181,7 +181,7 @@ class FeedbackService:
             raise FeedbackNotFoundError
         return report
 
-    async def admin_list(
+    async def triage_list(
         self,
         principal: Principal,
         *,
@@ -206,7 +206,7 @@ class FeedbackService:
             offset=offset,
         )
 
-    async def admin_update(
+    async def triage_update(
         self, principal: Principal, report_id: str, update: TriageUpdate
     ) -> FeedbackReport:
         """Apply one triage change to any report and return the result."""
@@ -223,4 +223,4 @@ class FeedbackService:
             followup=update.followup,
         ):
             raise FeedbackNotFoundError
-        return await self.admin_get(principal, report_id)
+        return await self.triage_get(principal, report_id)

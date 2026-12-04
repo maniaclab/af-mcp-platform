@@ -674,7 +674,7 @@ broker:
   # The feedback inbox (docs/admin.md): the af_report_feedback,
   # af_list_feedback, af_get_feedback and af_add_feedback_followup gateway
   # tools for groups granted report_feedback in policy.yaml, and the
-  # af_admin_*_feedback tools for groups granted manage_feedback. Off by default. Reports must
+  # af_triage_*_feedback tools for groups granted manage_feedback. Off by default. Reports must
   # survive a restart, so it needs Postgres (rendered as FEEDBACK_ENABLED and
   # FEEDBACK_POSTGRES_DSN).
   feedback:

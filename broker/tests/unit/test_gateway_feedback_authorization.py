@@ -20,13 +20,13 @@ from af_mcp_broker.authorization import PERMISSIONS, EntitlementPolicy, get_acti
 from af_mcp_broker.constants import BUILTIN_SERVICE_NAME
 from af_mcp_broker.service_registry import (
     ADD_FEEDBACK_FOLLOWUP_TOOL_NAME,
-    ADMIN_FEEDBACK_TOOL_NAMES,
-    ADMIN_GET_FEEDBACK_TOOL_NAME,
-    ADMIN_LIST_FEEDBACK_TOOL_NAME,
-    ADMIN_UPDATE_FEEDBACK_TOOL_NAME,
     GET_FEEDBACK_TOOL_NAME,
     LIST_FEEDBACK_TOOL_NAME,
     REPORT_FEEDBACK_TOOL_NAME,
+    TRIAGE_FEEDBACK_TOOL_NAMES,
+    TRIAGE_GET_FEEDBACK_TOOL_NAME,
+    TRIAGE_LIST_FEEDBACK_TOOL_NAME,
+    TRIAGE_UPDATE_FEEDBACK_TOOL_NAME,
     USER_FEEDBACK_TOOL_NAMES,
     WHOAMI_TOOL_NAME,
     ServiceRegistry,
@@ -75,8 +75,8 @@ def test_user_feedback_tools_require_report_feedback(
     )
 
 
-@pytest.mark.parametrize("tool", sorted(ADMIN_FEEDBACK_TOOL_NAMES))
-def test_admin_feedback_tools_require_manage_feedback(
+@pytest.mark.parametrize("tool", sorted(TRIAGE_FEEDBACK_TOOL_NAMES))
+def test_triage_feedback_tools_require_manage_feedback(
     registry: ServiceRegistry, tool: str
 ) -> None:
     assert registry.required_permission_for(tool, _builtin(registry)) == (
@@ -98,11 +98,11 @@ def test_the_diagnostic_tools_stay_open_to_every_caller(
     [
         (REPORT_FEEDBACK_TOOL_NAME, "state_change"),
         (ADD_FEEDBACK_FOLLOWUP_TOOL_NAME, "state_change"),
-        (ADMIN_UPDATE_FEEDBACK_TOOL_NAME, "state_change"),
+        (TRIAGE_UPDATE_FEEDBACK_TOOL_NAME, "state_change"),
         (GET_FEEDBACK_TOOL_NAME, "read"),
         (LIST_FEEDBACK_TOOL_NAME, "read"),
-        (ADMIN_GET_FEEDBACK_TOOL_NAME, "read"),
-        (ADMIN_LIST_FEEDBACK_TOOL_NAME, "read"),
+        (TRIAGE_GET_FEEDBACK_TOOL_NAME, "read"),
+        (TRIAGE_LIST_FEEDBACK_TOOL_NAME, "read"),
     ],
 )
 def test_feedback_tools_resolve_their_own_action_type(
@@ -131,7 +131,7 @@ async def _listed(registry: ServiceRegistry, policy: EntitlementPolicy, principa
     )
     tools = [
         Tool(name=name, parameters={"type": "object", "properties": {}})
-        for name in sorted(USER_FEEDBACK_TOOL_NAMES | ADMIN_FEEDBACK_TOOL_NAMES)
+        for name in sorted(USER_FEEDBACK_TOOL_NAMES | TRIAGE_FEEDBACK_TOOL_NAMES)
     ]
 
     async def _call_next(_context: Any) -> list[Tool]:
@@ -140,7 +140,7 @@ async def _listed(registry: ServiceRegistry, policy: EntitlementPolicy, principa
     return {tool.name for tool in await mw.on_list_tools(context, _call_next)}
 
 
-_ALL_FEEDBACK_TOOLS = USER_FEEDBACK_TOOL_NAMES | ADMIN_FEEDBACK_TOOL_NAMES
+_ALL_FEEDBACK_TOOLS = USER_FEEDBACK_TOOL_NAMES | TRIAGE_FEEDBACK_TOOL_NAMES
 
 
 @pytest.mark.parametrize(
@@ -184,7 +184,7 @@ async def test_a_pat_with_manage_feedback_calls_an_admin_tool(
     call_next = _CallNextRecorder(result=ToolResult(content=[]))
 
     await mw.on_call_tool(
-        _call_tool_context(ADMIN_LIST_FEEDBACK_TOOL_NAME, {}, principal), call_next
+        _call_tool_context(TRIAGE_LIST_FEEDBACK_TOOL_NAME, {}, principal), call_next
     )
 
     assert call_next.called is True
@@ -204,7 +204,7 @@ async def test_a_pat_narrowed_without_manage_feedback_is_denied(
 
     with pytest.raises(AuthorizationError, match="manage_feedback"):
         await mw.on_call_tool(
-            _call_tool_context(ADMIN_UPDATE_FEEDBACK_TOOL_NAME, {}, principal),
+            _call_tool_context(TRIAGE_UPDATE_FEEDBACK_TOOL_NAME, {}, principal),
             call_next,
         )
 

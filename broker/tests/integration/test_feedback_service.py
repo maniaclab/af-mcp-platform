@@ -207,7 +207,7 @@ async def test_the_reporter_sees_their_followups_but_no_triage_internals(
     alice, manager = user(), user(groups=["triage"])
     report = await service.submit(alice, _draft())
     await service.add_own_followup(alice, report.report_id, "It happens daily.")
-    await service.admin_update(
+    await service.triage_update(
         manager,
         report.report_id,
         TriageUpdate(
@@ -234,12 +234,12 @@ async def test_the_reporter_sees_their_followups_but_no_triage_internals(
 # ---------------------------------------------------------------------------
 
 
-async def test_admin_functions_refuse_a_caller_without_manage_feedback(
+async def test_triage_functions_refuse_a_caller_without_manage_feedback(
     service, user
 ) -> None:
     report = await service.submit(user(), _draft())
     with pytest.raises(FeedbackForbiddenError):
-        await service.admin_get(user(), report.report_id)
+        await service.triage_get(user(), report.report_id)
 
 
 async def test_a_pat_with_manage_feedback_may_triage(service, user) -> None:
@@ -247,12 +247,12 @@ async def test_a_pat_with_manage_feedback_may_triage(service, user) -> None:
     report = await service.submit(user(), _draft())
     pat_manager = user(groups=["triage"], token_id="pat-1")
 
-    seen = await service.admin_get(pat_manager, report.report_id)
+    seen = await service.triage_get(pat_manager, report.report_id)
 
     assert seen.report_id == report.report_id
 
 
-async def test_admin_functions_refuse_a_pat_narrowed_without_manage_feedback(
+async def test_triage_functions_refuse_a_pat_narrowed_without_manage_feedback(
     service, user
 ) -> None:
     """The service layer checks again, so a future caller that skips the
@@ -265,34 +265,34 @@ async def test_admin_functions_refuse_a_pat_narrowed_without_manage_feedback(
     )
 
     with pytest.raises(FeedbackForbiddenError):
-        await service.admin_get(pat_manager, report.report_id)
+        await service.triage_get(pat_manager, report.report_id)
     with pytest.raises(FeedbackForbiddenError):
-        await service.admin_list(pat_manager)
+        await service.triage_list(pat_manager)
     with pytest.raises(FeedbackForbiddenError):
-        await service.admin_update(
+        await service.triage_update(
             pat_manager, report.report_id, TriageUpdate(status="closed")
         )
 
 
-async def test_admin_list_reporter_argument_only_narrows(service, user) -> None:
+async def test_triage_list_reporter_argument_only_narrows(service, user) -> None:
     alice, bob, manager = user(), user(), user(groups=["triage"])
     a = await service.submit(alice, _draft())
     b = await service.submit(bob, _draft())
 
-    narrowed = await service.admin_list(manager, reporter=alice.subject)
-    everything = await service.admin_list(manager, limit=100)
+    narrowed = await service.triage_list(manager, reporter=alice.subject)
+    everything = await service.triage_list(manager, limit=100)
 
     assert [r.report_id for r in narrowed] == [a.report_id]
     assert {a.report_id, b.report_id} <= {r.report_id for r in everything}
 
 
-async def test_admin_update_records_history_and_never_touches_the_submission(
+async def test_triage_update_records_history_and_never_touches_the_submission(
     service, user
 ) -> None:
     alice, manager = user(), user(groups=["triage"])
     report = await service.submit(alice, _draft())
 
-    await service.admin_update(
+    await service.triage_update(
         manager,
         report.report_id,
         TriageUpdate(
@@ -300,7 +300,7 @@ async def test_admin_update_records_history_and_never_touches_the_submission(
             add_external_link="https://github.com/example-org/example/issues/7",
         ),
     )
-    seen = await service.admin_get(manager, report.report_id)
+    seen = await service.triage_get(manager, report.report_id)
 
     assert seen.status == "forwarded"
     assert seen.external_links == ("https://github.com/example-org/example/issues/7",)
@@ -325,19 +325,19 @@ async def test_admin_update_records_history_and_never_touches_the_submission(
 async def test_admin_sees_internal_notes(service, user) -> None:
     manager = user(groups=["triage"])
     report = await service.submit(user(), _draft())
-    await service.admin_update(
+    await service.triage_update(
         manager, report.report_id, TriageUpdate(internal_note="dup of #12")
     )
 
-    seen = await service.admin_get(manager, report.report_id)
+    seen = await service.triage_get(manager, report.report_id)
 
     assert [(f.body, f.internal, f.author_role) for f in seen.followups] == [
         ("dup of #12", True, "manager")
     ]
 
 
-async def test_admin_update_of_a_missing_report_is_not_found(service, user) -> None:
+async def test_triage_update_of_a_missing_report_is_not_found(service, user) -> None:
     with pytest.raises(FeedbackNotFoundError):
-        await service.admin_update(
+        await service.triage_update(
             user(groups=["triage"]), str(uuid.uuid4()), TriageUpdate(status="closed")
         )

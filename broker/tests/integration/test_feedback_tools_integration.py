@@ -26,8 +26,8 @@ from af_mcp_broker.feedback import FeedbackService, PostgresFeedbackStore
 from af_mcp_broker.mcp.aggregator import build_aggregator
 from af_mcp_broker.pat import mint_pat
 from af_mcp_broker.service_registry import (
-    ADMIN_FEEDBACK_TOOL_NAMES,
     REPORT_FEEDBACK_TOOL_NAME,
+    TRIAGE_FEEDBACK_TOOL_NAMES,
     ServiceRegistry,
 )
 from af_mcp_broker.token_registry import InMemoryTokenRegistryBackend, TokenRecord
@@ -284,8 +284,8 @@ async def test_only_feedback_managers_see_the_admin_tools(server, sign_in) -> No
         manager_tools = {t.name for t in await manager.list_tools()}
 
     assert user_tools >= _USER_TOOLS
-    assert not user_tools & ADMIN_FEEDBACK_TOOL_NAMES
-    assert manager_tools >= _USER_TOOLS | ADMIN_FEEDBACK_TOOL_NAMES
+    assert not user_tools & TRIAGE_FEEDBACK_TOOL_NAMES
+    assert manager_tools >= _USER_TOOLS | TRIAGE_FEEDBACK_TOOL_NAMES
 
 
 async def test_a_caller_without_report_feedback_sees_no_feedback_tool(
@@ -296,7 +296,7 @@ async def test_a_caller_without_report_feedback_sees_no_feedback_tool(
         with pytest.raises(ToolError, match="report_feedback"):
             await outsider.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
 
-    assert not names & (_USER_TOOLS | ADMIN_FEEDBACK_TOOL_NAMES)
+    assert not names & (_USER_TOOLS | TRIAGE_FEEDBACK_TOOL_NAMES)
 
 
 # ---------------------------------------------------------------------------
@@ -315,10 +315,10 @@ async def test_a_manager_triages_and_the_reporter_sees_the_reply(
 
     async with _client(server, sign_in(["triage"])) as manager:
         seen = await manager.call_tool(
-            "af_admin_get_feedback", {"report_id": report_id}
+            "af_triage_get_feedback", {"report_id": report_id}
         )
         updated = await manager.call_tool(
-            "af_admin_update_feedback",
+            "af_triage_update_feedback",
             {
                 "report_id": report_id,
                 "status": "acknowledged",
@@ -349,9 +349,9 @@ async def test_an_agent_with_a_triage_pat_triages(
         ).structured_content["report_id"]
 
     async with _client(server, await mint_pat_for(["triage"])) as agent:
-        listed = await agent.call_tool("af_admin_list_feedback", {})
+        listed = await agent.call_tool("af_triage_list_feedback", {})
         updated = await agent.call_tool(
-            "af_admin_update_feedback",
+            "af_triage_update_feedback",
             {"report_id": report_id, "status": "acknowledged"},
         )
 
@@ -368,10 +368,10 @@ async def test_a_triage_pat_narrowed_to_report_feedback_cannot_triage(
     async with _client(server, token) as agent:
         names = {t.name for t in await agent.list_tools()}
         with pytest.raises(ToolError, match="manage_feedback"):
-            await agent.call_tool("af_admin_list_feedback", {})
+            await agent.call_tool("af_triage_list_feedback", {})
 
     assert names >= _USER_TOOLS
-    assert not names & ADMIN_FEEDBACK_TOOL_NAMES
+    assert not names & TRIAGE_FEEDBACK_TOOL_NAMES
 
 
 async def test_a_pat_cannot_grant_what_its_owner_lacks(server, mint_pat_for) -> None:
@@ -381,9 +381,9 @@ async def test_a_pat_cannot_grant_what_its_owner_lacks(server, mint_pat_for) -> 
     async with _client(server, token) as agent:
         names = {t.name for t in await agent.list_tools()}
         with pytest.raises(ToolError, match="manage_feedback"):
-            await agent.call_tool("af_admin_list_feedback", {})
+            await agent.call_tool("af_triage_list_feedback", {})
 
-    assert not names & (_USER_TOOLS | ADMIN_FEEDBACK_TOOL_NAMES)
+    assert not names & (_USER_TOOLS | TRIAGE_FEEDBACK_TOOL_NAMES)
 
 
 @pytest.mark.parametrize(
@@ -400,10 +400,10 @@ async def test_closing_a_report_needs_confirmation(
     answer = _Answer(confirm=confirm)
     async with _client(server, sign_in(["triage"]), handler=answer) as manager:
         result = await manager.call_tool(
-            "af_admin_update_feedback", {"report_id": report_id, "status": "closed"}
+            "af_triage_update_feedback", {"report_id": report_id, "status": "closed"}
         )
         seen = await manager.call_tool(
-            "af_admin_get_feedback", {"report_id": report_id}
+            "af_triage_get_feedback", {"report_id": report_id}
         )
 
     assert result.structured_content["updated"] is confirm
@@ -436,4 +436,4 @@ async def test_without_a_feedback_service_no_feedback_tool_exists(
     ):
         names = {t.name for t in await client.list_tools()}
 
-    assert not names & (_USER_TOOLS | ADMIN_FEEDBACK_TOOL_NAMES)
+    assert not names & (_USER_TOOLS | TRIAGE_FEEDBACK_TOOL_NAMES)
