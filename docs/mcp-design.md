@@ -1826,7 +1826,8 @@ flags a legacy HTTP+SSE-only endpoint as X1. The remaining items need the
 source and the deployment and are checked by reading, following the skill's
 procedure. That includes U7, U8 and L1 to L4: a JWKS cache, a read of `_meta`,
 a log field and a missing access-log line are not visible on the wire, so the
-script does not check them. The skill reports findings as a table of ID, level,
+script does not check them. It also includes Z1 to Z5, which depend on how the
+server calls downstream, how it scopes its own data and how it is deployed. The skill reports findings as a table of ID, level,
 location (`file:line`), and suggested change.
 
 ### 📋 A reference server
