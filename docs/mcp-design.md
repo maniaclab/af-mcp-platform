@@ -1209,9 +1209,10 @@ What a backend can learn from the request does not answer that question:
 
 - A **broker identity token** shows that the broker vouched for the subject,
   for this audience, recently. It does not show that a `tools/call` was
-  authorized: the broker also mints one for listings, the token names no
-  tool, and any signed-in user can obtain one for a `broker-issued` target with
-  `POST /v1/credential`, which checks no `required_permission`.
+  authorized: the broker also mints one for listings, and the token names no
+  tool. No `/v1` route hands one to a caller, but a token that leaks stays
+  valid for every tool of its audience until it expires
+  (`BROKER_TOKEN_TTL_SECONDS`, 10 minutes by default).
 - A **token for an external system** (a brokered IAM token, an `oauth21-direct`
   token) shows only that the external system issued it to the user.
 - A service with **`auth_type: none`** receives no identity at all.
@@ -1351,10 +1352,10 @@ adds nothing the permission does not already state. Separate tools are a
 consequence of where the decision is made, not a naming convention.
 
 The triage tools give the backend authority beyond the caller's own, so they
-need the boundary in Z4: ingress from the broker only. Without it, a user who
-reaches the backend with a broker identity token for its audience (which
-`POST /v1/credential` issues for a `broker-issued` target) could call
-`list_all_feedback` without `triage_feedback`.
+need the boundary in Z4: ingress from the broker only. Without it, anyone who
+reaches the backend with a valid broker identity token for its audience, such
+as a leaked one, could call `list_all_feedback` without `triage_feedback`,
+because the token names no tool.
 
 A shared tool is the right design when the authority lives outside the
 gateway: when the backend, or the downstream service, keeps its own
@@ -1478,11 +1479,10 @@ U1 to U8 and replace none of them.
   boundary cannot be guaranteed, do not offer the privileged tool.
 - **Why.** The gateway checks permissions on every `tools/call` it receives,
   and only on those. A backend reached another way has no gateway decision to
-  rely on, and the token cannot replace it: it names no tool, and a signed-in
-  user can obtain one for a `broker-issued` target through `POST
-  /v1/credential`. A backend that acts only with the caller's own delegated
-  credential is outside this rule, because going around the gateway gains
-  nothing the credential does not already allow.
+  rely on, and the token cannot replace it: it names no tool, and the broker
+  also mints one for listings. A backend that acts only with the caller's own
+  delegated credential is outside this rule, because going around the gateway
+  gains nothing the credential does not already allow.
 - **Verify.** In the deployment: list the NetworkPolicies that select the
   backend's pods and the Ingresses and Services that expose it. Scenario 7 in
   [Test scenarios](#test-scenarios), from a pod that is not the broker.
