@@ -217,6 +217,8 @@ the routes that the maintenance gate does not apply to.
 | `GET /v1/catalog/{service}/tools` | One service's tools as the caller would see them on `/mcp` | |
 | `GET /v1/rate-limits` | The tool rate limits, the caller's usage and the tools each covers | [Authentication](auth.md#tool-rate-limits) |
 | `GET /v1/usage` | The caller's own usage | [Observability](observability.md) |
+| `/v1/feedback` | Report a problem; list, read and add to the caller's own reports. Needs `report_feedback`; 404 while the feedback inbox is off | [Admin](admin.md#feedback-inbox) |
+| `/v1/triage/feedback` | List, read and triage every report. Needs `manage_feedback`; 404 while the feedback inbox is off | [Admin](admin.md#feedback-inbox) |
 | `DELETE /v1/credential` | Discard the caller's cached credentials | |
 | `POST /v1/x509/proxy`, `GET /v1/x509/proxy/status`, `DELETE /v1/x509/proxy`, `GET /v1/x509/preflight` | Link and unlock an x509 identity, check it, revoke it, check readiness | [Authentication](auth.md#x509-proxies-link-renewal-and-re-link) |
 | `POST /v1/krb5/keytab`, `POST /v1/krb5/ticket` | Store a Kerberos keytab; mint a ticket | [Identity Providers](identity-providers.md) |
