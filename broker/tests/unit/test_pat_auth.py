@@ -507,3 +507,20 @@ def test_last_used_tracker_due_true_for_different_lookup_ids() -> None:
     tracker = LastUsedTracker(throttle_seconds=1000.0)
     assert tracker.due("a") is True
     assert tracker.due("b") is True
+
+
+async def test_valid_pat_principal_is_a_pat_principal(
+    settings, pat_backend, principal_cache, directory, tracker
+) -> None:
+    """A tool that only an interactive login may call reads auth_method, so a
+    PAT principal must say it is one."""
+    directory.responses["kc-sub-1"] = PrincipalAttributes(
+        uid=1, gid=1, unixname="u", groups=[], email=""
+    )
+    token = await _mint_and_store(pat_backend, principal_id="kc-sub-1")
+
+    principal = await resolve_pat_principal(
+        token, settings, pat_backend, principal_cache, tracker
+    )
+
+    assert principal.auth_method == "pat"

@@ -168,6 +168,7 @@ async def resolve_pat_principal(
         unixname=attributes.unixname,
         groups=attributes.groups,
         raw_token=SecretStr(token),
+        auth_method="pat",
         permission_grant=record.permission_grant,
         # The public, non-secret registry index parsed above -- audit
         # records attribute the call to this specific token (issue #247).

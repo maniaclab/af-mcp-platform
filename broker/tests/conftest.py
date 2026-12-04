@@ -52,7 +52,7 @@ from af_mcp_broker.maintenance import InMemoryMaintenanceModeStore
 from af_mcp_broker.mcp import aggregator as aggregator_module
 from af_mcp_broker.mcp import cache_invalidation
 from af_mcp_broker.mcp.aggregator import build_asgi_middleware
-from af_mcp_broker.principal import Principal
+from af_mcp_broker.principal import AuthMethod, Principal
 from af_mcp_broker.principal_cache import (
     InMemoryPrincipalCacheBackend,
     PrincipalCache,
@@ -810,6 +810,7 @@ def make_principal() -> Callable[..., object]:
         subject: str = "sub-abc",
         permission_grant: frozenset[str] | None = None,
         token_id: str | None = None,
+        auth_method: AuthMethod = "jwt",
     ) -> Principal:
         return Principal(
             subject=subject,
@@ -819,6 +820,7 @@ def make_principal() -> Callable[..., object]:
             unixname=unixname,
             groups=list(groups or []),
             raw_token=SecretStr("fake-token"),
+            auth_method=auth_method,
             permission_grant=permission_grant,
             token_id=token_id,
         )

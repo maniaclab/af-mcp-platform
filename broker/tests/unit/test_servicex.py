@@ -74,6 +74,7 @@ def _principal(subject: str = "user-123") -> Principal:
         unixname=None,
         groups=["af-atlas-users"],
         raw_token=SecretStr("fake-token"),
+        auth_method="jwt",
     )
 
 

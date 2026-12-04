@@ -43,6 +43,7 @@ def _principal(groups: list[str]) -> Principal:
         unixname=None,
         groups=groups,
         raw_token=SecretStr("unused"),
+        auth_method="jwt",
     )
 
 

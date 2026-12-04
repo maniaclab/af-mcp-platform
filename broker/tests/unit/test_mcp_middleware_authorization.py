@@ -323,7 +323,9 @@ async def test_audit_token_id_copied_on_all_four_outcome_paths(
     calls can be isolated (and that one token revoked) without guessing
     among the owner's other tokens."""
     mw = authorization_middleware(registry, policy)
-    principal = make_principal(groups=["atlas"], token_id="pat-lookup-1")
+    principal = make_principal(
+        groups=["atlas"], token_id="pat-lookup-1", auth_method="pat"
+    )
 
     # success
     await mw.on_call_tool(
@@ -331,7 +333,7 @@ async def test_audit_token_id_copied_on_all_four_outcome_paths(
         _CallNextRecorder(result=ToolResult(content=[])),
     )
     # denied (same token, a principal whose groups grant nothing)
-    unentitled = make_principal(groups=[], token_id="pat-lookup-1")
+    unentitled = make_principal(groups=[], token_id="pat-lookup-1", auth_method="pat")
     with pytest.raises(AuthorizationError):
         await mw.on_call_tool(
             _call_tool_context("rucio_list_dids", {}, unentitled),
