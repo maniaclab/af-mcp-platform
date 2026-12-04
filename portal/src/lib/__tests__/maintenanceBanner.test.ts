@@ -66,10 +66,12 @@ describe('maintenanceErrorMessage', () => {
     const err = new APIError(
       403,
       'Forbidden',
-      JSON.stringify({ detail: 'This action requires membership in the admin group.' }),
+      JSON.stringify({
+        detail: 'This action requires the admin permission. Granted by membership in: af-admins.',
+      }),
     );
     expect(maintenanceErrorMessage(err)).toBe(
-      'This action requires membership in the admin group.',
+      'This action requires the admin permission. Granted by membership in: af-admins.',
     );
   });
 

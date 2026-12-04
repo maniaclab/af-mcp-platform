@@ -29,8 +29,8 @@ export function maintenanceBannerText(status: MaintenanceStatus | null): string 
  * User-facing message for a failed POST /v1/admin/maintenance (AdminPage.vue's
  * toggle). The broker's own `detail` is preferred when present, same as
  * x509Identity.ts's x509LinkErrorMessage/x509PreflightErrorMessage — for both
- * 403 (identity.py::require_admin's "This action requires membership in the
- * admin group.") and 409 (api/admin.py::set_maintenance_status's re-check-
+ * 403 (api/auth.py::require_admin's "This action requires the admin
+ * permission. Granted by membership in: ..." ) and 409 (api/admin.py::set_maintenance_status's re-check-
  * and-retry sentence) the broker's detail text is already the exact message
  * an admin needs, so the canned fallbacks below are reached only if the
  * response body isn't the expected `{"detail": ...}` shape.

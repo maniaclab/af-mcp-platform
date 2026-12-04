@@ -216,7 +216,9 @@ describe('api client', () => {
   it('leaves every other 403 as an APIError', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue(
       new Response(
-        JSON.stringify({ detail: 'This action requires membership in the admin group.' }),
+        JSON.stringify({
+          detail: 'This action requires the admin permission. Granted by membership in: af-admins.',
+        }),
         {
           status: 403,
           headers: { 'Content-Type': 'application/json' },

@@ -126,7 +126,7 @@ onMounted(() => {
               }}
             </dd>
             <dt>Effect</dt>
-            <dd>Everyone outside the admin group is refused and sees the message above.</dd>
+            <dd>Everyone without the admin permission is refused and sees the message above.</dd>
           </template>
         </dl>
 
@@ -188,8 +188,8 @@ onMounted(() => {
           @confirm="enableMaintenance"
         >
           <p>
-            Everyone outside the admin group is refused on the portal API and the MCP endpoint, and
-            sees
+            Everyone without the admin permission is refused on the portal API and the MCP endpoint,
+            and sees
             {{
               maintenanceReason.trim()
                 ? `"${maintenanceReason.trim()}"`
