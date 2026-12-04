@@ -19,10 +19,12 @@ import '../styles/global.css';
 import {
   ChartColumn,
   House,
+  Inbox,
   KeyRound,
   List,
   LogOut,
   Menu,
+  MessageSquareExclamationPoint,
   Server,
   Shield,
   UserRound,
@@ -46,9 +48,19 @@ const { title = 'AF MCP Platform' } = Astro.props;
 // GET /v1/identities reports `is_admin: true` (see the mount script below) —
 // this is a static build with no per-request server auth state, so hiding
 // happens client-side rather than by omitting the markup at render time.
+// feedbackNav items (the feedback inbox, issue #587) are hidden the same way
+// and revealed when /config.json turns the inbox on and GET /v1/permissions
+// grants report_feedback ("report") or manage_feedback ("triage").
 const navGroups: {
   label: string | null;
-  items: { href: string; label: string; icon: string; badge: boolean; adminOnly: boolean }[];
+  items: {
+    href: string;
+    label: string;
+    icon: string;
+    badge: boolean;
+    adminOnly: boolean;
+    feedbackNav?: 'report' | 'triage';
+  }[];
 }[] = [
   {
     label: null,
@@ -75,7 +87,17 @@ const navGroups: {
   },
   {
     label: 'Activity',
-    items: [{ href: '/usage/', label: 'Usage', icon: 'chart', badge: false, adminOnly: false }],
+    items: [
+      { href: '/usage/', label: 'Usage', icon: 'chart', badge: false, adminOnly: false },
+      {
+        href: '/feedback/',
+        label: 'Feedback',
+        icon: 'feedback',
+        badge: false,
+        adminOnly: false,
+        feedbackNav: 'report',
+      },
+    ],
   },
   {
     label: 'Platform',
@@ -86,6 +108,14 @@ const navGroups: {
         icon: 'list',
         badge: false,
         adminOnly: false,
+      },
+      {
+        href: '/triage/',
+        label: 'Triage',
+        icon: 'inbox',
+        badge: false,
+        adminOnly: false,
+        feedbackNav: 'triage',
       },
       { href: '/admin/', label: 'Admin', icon: 'shield', badge: false, adminOnly: true },
     ],
@@ -101,6 +131,8 @@ const icons: Record<string, typeof House> = {
   shield: Shield,
   chart: ChartColumn,
   list: List,
+  feedback: MessageSquareExclamationPoint,
+  inbox: Inbox,
 };
 
 const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
@@ -390,11 +422,15 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
               <div class="af-nav-group">
                 {group.label && <p class="af-nav-label">{group.label}</p>}
                 <ul role="list">
-                  {group.items.map(({ href, label, icon, badge, adminOnly }) => {
+                  {group.items.map(({ href, label, icon, badge, adminOnly, feedbackNav }) => {
                     const isActive = currentPath.startsWith(href.replace(/\/$/, ''));
                     const Icon = icons[icon];
                     return (
-                      <li hidden={adminOnly} data-af-admin-nav={adminOnly || undefined}>
+                      <li
+                        hidden={adminOnly || feedbackNav !== undefined}
+                        data-af-admin-nav={adminOnly || undefined}
+                        data-af-feedback-nav={feedbackNav}
+                      >
                         <a href={href} aria-current={isActive ? 'page' : undefined}>
                           <Icon class="af-icon" size={16} aria-hidden="true" />
                           <span class="af-sidebar__label">{label}</span>
@@ -478,9 +514,18 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
         clearIdentitiesCache,
         fetchDashboardSummary,
         fetchIdentities,
+        fetchPermissions,
         revokeAllCredentials,
       } from '../lib/api';
-      import { getBranding, getUser, isOidcConfigured, login, logout } from '../lib/auth';
+      import {
+        getBranding,
+        getUser,
+        isFeedbackEnabled,
+        isOidcConfigured,
+        login,
+        logout,
+      } from '../lib/auth';
+      import { feedbackAccess, revealFeedbackNav } from '../lib/feedback';
       import { applyBranding } from '../lib/branding';
       import { navBadges } from '../lib/navSummary';
 
@@ -575,6 +620,14 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
             document.querySelectorAll<HTMLElement>('[data-af-admin-nav]').forEach((el) => {
               el.hidden = false;
             });
+          }
+
+          // The inbox's pages: the deployment's switch first, so a deployment
+          // without the inbox makes no permissions request at all.
+          if (await isFeedbackEnabled()) {
+            fetchPermissions()
+              .then(({ grants }) => revealFeedbackNav(document, feedbackAccess(true, grants)))
+              .catch(() => {});
           }
 
           const label = id.email || id.unixname;
