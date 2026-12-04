@@ -324,6 +324,26 @@ def test_postgres_maintenance_mode_with_a_dsn_renders(sets: tuple[str, ...]) -> 
     assert result.returncode == 0, result.stderr
 
 
+def test_feedback_without_any_dsn_is_rejected() -> None:
+    result = _render_minimal("broker.feedback.enabled=true")
+
+    _assert_rejected_naming(result, ["broker.feedback.postgres.existingSecret"])
+
+
+@pytest.mark.parametrize(
+    "sets",
+    [
+        ("broker.feedback.postgres.existingSecret.name=example-dsn",),
+        _USAGE_POSTGRES,
+    ],
+    ids=["own-secret", "usage-secret-fallback"],
+)
+def test_feedback_with_a_dsn_renders(sets: tuple[str, ...]) -> None:
+    result = _render_minimal("broker.feedback.enabled=true", *sets)
+
+    assert result.returncode == 0, result.stderr
+
+
 def test_credmon_without_its_settings_is_rejected() -> None:
     result = _render_minimal("broker.credmon.enabled=true")
 

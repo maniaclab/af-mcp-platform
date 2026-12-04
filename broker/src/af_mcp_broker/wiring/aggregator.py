@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
     from af_mcp_broker.config import Settings
     from af_mcp_broker.credentials import BrokerTokenIssuer
+    from af_mcp_broker.feedback import FeedbackService
     from af_mcp_broker.lint_observations import LintObservationStore
     from af_mcp_broker.maintenance import MaintenanceModeStore
     from af_mcp_broker.mcp.aggregator import Aggregator, BackendProviders
@@ -55,6 +56,7 @@ def build_mcp_aggregator(
     usage_store: UsageStore,
     lint_observations: LintObservationStore,
     metering: MeteringBackend,
+    feedback: FeedbackService | None,
 ) -> Aggregator:
     """Build the aggregator from the loaded registry, policy, credential registry, providers and stores.
 
@@ -78,6 +80,7 @@ def build_mcp_aggregator(
         broker_token_issuer=broker_token_issuer,
         job_credentials=job_credentials,
         backend_providers=backend_providers,
+        feedback=feedback,
     )
 
 

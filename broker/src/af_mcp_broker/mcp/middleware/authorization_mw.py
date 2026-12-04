@@ -327,7 +327,11 @@ class AuthorizationMiddleware(Middleware):
 
             permission = self.registry.required_permission_for(tool_name, service)
             action_type = get_action_type(
-                service.name, tool_name, permission, self.policy
+                service.name,
+                tool_name,
+                permission,
+                self.policy,
+                declared=service.tool_action_types.get(tool_name),
             )
             allow, reason = check_entitlement(
                 principal, permission, service.name, self.policy
@@ -370,7 +374,8 @@ class AuthorizationMiddleware(Middleware):
                 await write_audit(record)
                 raise AuthorizationError(
                     _with_audit_id(
-                        self._denial_message(permission, reason), record.audit_id
+                        self._denial_message(permission, reason),
+                        record.audit_id,
                     )
                 )
 

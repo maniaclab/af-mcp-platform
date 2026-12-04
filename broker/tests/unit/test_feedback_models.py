@@ -1,0 +1,103 @@
+"""Validation of feedback input (#587): what a report, a follow-up and a triage change may contain."""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+
+from af_mcp_broker.feedback import (
+    MAX_AUDIT_IDS,
+    MAX_DETAILS_CHARS,
+    MAX_FOLLOWUP_CHARS,
+    MAX_SUMMARY_CHARS,
+    FeedbackDraft,
+    FeedbackValidationError,
+    TriageUpdate,
+    validate_followup_body,
+)
+
+
+def _draft(**overrides: object) -> FeedbackDraft:
+    fields: dict[str, object] = {
+        "category": "broken_tool",
+        "summary": "servicex_get_structure fails on a complete dataset",
+        "details": "The call returns a 500 after 30 s.",
+        "service": "servicex_service",
+        "audit_ids": (str(uuid.uuid4()),),
+        "client_name": "claude-code",
+        "idempotency_key": None,
+    }
+    fields.update(overrides)
+    return FeedbackDraft(**fields)  # type: ignore[arg-type]
+
+
+def test_a_well_formed_draft_validates() -> None:
+    _draft().validate()
+
+
+@pytest.mark.parametrize(
+    "category", ["feature_request", "access_request", "", "BROKEN_TOOL"]
+)
+def test_only_the_platform_problem_categories_are_accepted(category: str) -> None:
+    with pytest.raises(FeedbackValidationError, match="category"):
+        _draft(category=category).validate()
+
+
+@pytest.mark.parametrize("summary", ["", "   ", "x" * (MAX_SUMMARY_CHARS + 1)])
+def test_summary_must_be_present_and_short(summary: str) -> None:
+    with pytest.raises(FeedbackValidationError, match="summary"):
+        _draft(summary=summary).validate()
+
+
+@pytest.mark.parametrize("details", ["", "x" * (MAX_DETAILS_CHARS + 1)])
+def test_details_must_be_present_and_bounded(details: str) -> None:
+    with pytest.raises(FeedbackValidationError, match="details"):
+        _draft(details=details).validate()
+
+
+def test_audit_ids_must_be_uuids() -> None:
+    with pytest.raises(FeedbackValidationError, match="audit_id"):
+        _draft(audit_ids=("not-a-uuid",)).validate()
+
+
+def test_audit_ids_are_bounded() -> None:
+    ids = tuple(str(uuid.uuid4()) for _ in range(MAX_AUDIT_IDS + 1))
+    with pytest.raises(FeedbackValidationError, match="audit_ids"):
+        _draft(audit_ids=ids).validate()
+
+
+def test_no_audit_ids_is_allowed() -> None:
+    _draft(audit_ids=()).validate()
+
+
+@pytest.mark.parametrize("body", ["", "  ", "x" * (MAX_FOLLOWUP_CHARS + 1)])
+def test_followup_body_must_be_present_and_bounded(body: str) -> None:
+    with pytest.raises(FeedbackValidationError, match="follow-up"):
+        validate_followup_body(body)
+
+
+def test_triage_update_must_change_something() -> None:
+    with pytest.raises(FeedbackValidationError, match="nothing to update"):
+        TriageUpdate().validate()
+
+
+def test_triage_update_rejects_an_unknown_status() -> None:
+    with pytest.raises(FeedbackValidationError, match="status"):
+        TriageUpdate(status="wontfix").validate()
+
+
+@pytest.mark.parametrize(
+    "link", ["javascript:alert(1)", "ftp://example.org/x", "example.org/issue/1"]
+)
+def test_external_links_must_be_http_urls(link: str) -> None:
+    with pytest.raises(FeedbackValidationError, match="external link"):
+        TriageUpdate(add_external_link=link).validate()
+
+
+def test_a_status_change_with_a_link_and_note_validates() -> None:
+    TriageUpdate(
+        status="forwarded",
+        add_external_link="https://github.com/example-org/example/issues/1",
+        internal_note="Same root cause as the ServiceX download bug.",
+    ).validate()

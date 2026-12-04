@@ -39,8 +39,9 @@ def test_authenticated_only_gets_read_metadata(
 ) -> None:
     principal = make_principal(groups=[])
     caps = get_principal_permissions(principal, policy)
-    # __authenticated__ grants read_metadata + read_monitoring, nothing more.
-    assert caps == {"read_metadata", "read_monitoring"}
+    # __authenticated__ grants read_metadata + read_monitoring and the
+    # feedback inbox's report_feedback, nothing more.
+    assert caps == {"read_metadata", "read_monitoring", "report_feedback"}
 
     # ami requires read_metadata -> allowed for any authenticated user.
     allow, reason = check_entitlement(principal, "read_metadata", "ami", policy)
@@ -132,6 +133,7 @@ def test_identity_pat_permission_grant_none_behaves_exactly_as_before(
         "launch_compute",
         "manage_jupyter",
         "read_files",
+        "report_feedback",
     }
 
 
@@ -224,6 +226,33 @@ def test_resolve_action_type_reports_how_it_resolved(
         target_action_types={"condor_service": {"condor_peek_*": "read"}},
     )
     assert resolve_action_type("condor_service", tool, permission, policy) == expected
+
+
+def test_a_declared_action_type_beats_the_permissions_own() -> None:
+    """The gateway declares its own tools' action types in code: two tools
+    sharing one permission can still differ."""
+    policy = EntitlementPolicy()
+    assert resolve_action_type(
+        "gateway_service",
+        "af_triage_list_feedback",
+        "manage_feedback",
+        policy,
+        declared="read",
+    ) == ("read", "service")
+
+
+def test_a_policy_glob_override_beats_a_declared_action_type() -> None:
+    """policy.yaml stays authoritative over the code-declared default."""
+    policy = EntitlementPolicy(
+        target_action_types={"gateway_service": {"af_report_*": "read"}}
+    )
+    assert resolve_action_type(
+        "gateway_service",
+        "af_report_feedback",
+        "__none__",
+        policy,
+        declared="state_change",
+    ) == ("read", "target_action_types")
 
 
 def test_load_policy_reads_custom_permissions(tmp_path: Path) -> None:

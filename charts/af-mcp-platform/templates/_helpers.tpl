@@ -537,6 +537,24 @@ express it.
       key: {{ .Values.broker.maintenanceMode.postgres.existingSecret.key | quote }}
 {{- end }}
 {{- end }}
+- name: FEEDBACK_ENABLED
+  value: {{ .Values.broker.feedback.enabled | quote }}
+{{- if .Values.broker.feedback.enabled }}
+{{- /*
+Falls back to the usage store's DSN like maintenance mode's; a condition
+spanning two selectors, so the schema cannot express it.
+*/}}
+{{- if not (or .Values.broker.feedback.postgres.existingSecret.name (and (eq .Values.broker.usage.backend "postgres") .Values.broker.usage.postgres.existingSecret.name)) }}
+{{- fail "broker.feedback.postgres.existingSecret.name is required when broker.feedback.enabled is true, unless broker.usage.backend is postgres with broker.usage.postgres.existingSecret.name set (its DSN is reused)" }}
+{{- end }}
+{{- if .Values.broker.feedback.postgres.existingSecret.name }}
+- name: FEEDBACK_POSTGRES_DSN
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.broker.feedback.postgres.existingSecret.name | quote }}
+      key: {{ .Values.broker.feedback.postgres.existingSecret.key | quote }}
+{{- end }}
+{{- end }}
 {{- if .Values.broker.adminGroup }}
 # Admin group -- gates require_admin and every admin-only /v1 route. Only
 # rendered when set; unset means no admin surface is reachable by anyone.

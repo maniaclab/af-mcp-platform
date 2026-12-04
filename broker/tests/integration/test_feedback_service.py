@@ -1,0 +1,343 @@
+"""The feedback service layer (#587) against a REAL ephemeral Postgres (conftest.py's postgres_dsn): scope comes from the authenticated principal, never from an argument.
+
+The database is shared across the session, so every test uses fresh,
+random subjects and asserts only on its own reports.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import TYPE_CHECKING
+
+import pytest
+
+from af_mcp_broker.authorization import EntitlementPolicy
+from af_mcp_broker.feedback import (
+    FeedbackDraft,
+    FeedbackForbiddenError,
+    FeedbackNotFoundError,
+    FeedbackService,
+    FeedbackValidationError,
+    PostgresFeedbackStore,
+    TriageUpdate,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Callable
+
+    from af_mcp_broker.principal import Principal
+
+
+@pytest.fixture
+async def store(postgres_dsn: str) -> AsyncIterator[PostgresFeedbackStore]:
+    s = PostgresFeedbackStore(postgres_dsn)
+    await s.start()
+    yield s
+    await s.aclose()
+
+
+@pytest.fixture
+def service(store: PostgresFeedbackStore) -> FeedbackService:
+    policy = EntitlementPolicy(
+        group_permissions={
+            "triage": ["manage_feedback"],
+            "__authenticated__": ["report_feedback"],
+        }
+    )
+    return FeedbackService(
+        store,
+        policy,
+        broker_version="9.9.9",
+        service_names=frozenset({"servicex_service", "gateway_service"}),
+    )
+
+
+@pytest.fixture
+def user(make_principal: Callable[..., Principal]) -> Callable[..., Principal]:
+    """A fresh principal with a random subject, so tests never share reports."""
+
+    def _make(**overrides: object) -> Principal:
+        return make_principal(subject=f"sub-{uuid.uuid4()}", **overrides)
+
+    return _make
+
+
+def _draft(**overrides: object) -> FeedbackDraft:
+    fields: dict[str, object] = {
+        "category": "broken_tool",
+        "summary": "servicex_get_structure fails",
+        "details": "It returns a 500 after 30 s.",
+        "service": "servicex_service",
+        "audit_ids": (str(uuid.uuid4()),),
+        "client_name": "claude-code",
+        "idempotency_key": None,
+    }
+    fields.update(overrides)
+    return FeedbackDraft(**fields)  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# Submission
+# ---------------------------------------------------------------------------
+
+
+async def test_submit_owns_the_report_by_the_callers_subject(service, user) -> None:
+    alice = user()
+    draft = _draft()
+
+    report = await service.submit(alice, draft)
+
+    assert report.reporter_subject == alice.subject
+    assert report.status == "submitted"
+    assert report.summary == draft.summary
+    assert report.audit_ids == draft.audit_ids
+    assert report.context == {"broker_version": "9.9.9", "client_name": "claude-code"}
+    uuid.UUID(report.report_id)
+
+
+async def test_resubmitting_with_the_same_idempotency_key_returns_the_first(
+    service, user
+) -> None:
+    alice = user()
+
+    first = await service.submit(alice, _draft(idempotency_key="k-1"))
+    second = await service.submit(
+        alice, _draft(idempotency_key="k-1", summary="a retry")
+    )
+
+    assert second.report_id == first.report_id
+    assert second.summary == first.summary
+    assert [r.report_id for r in await service.list_own(alice)] == [first.report_id]
+
+
+async def test_the_same_idempotency_key_from_another_user_is_a_new_report(
+    service, user
+) -> None:
+    first = await service.submit(user(), _draft(idempotency_key="shared"))
+    second = await service.submit(user(), _draft(idempotency_key="shared"))
+    assert second.report_id != first.report_id
+
+
+async def test_submit_refuses_a_service_that_is_not_registered(service, user) -> None:
+    with pytest.raises(FeedbackValidationError, match="no_such_service"):
+        await service.submit(user(), _draft(service="no_such_service"))
+
+
+async def test_submit_accepts_a_report_about_no_particular_service(
+    service, user
+) -> None:
+    report = await service.submit(user(), _draft(service=None))
+    assert report.service is None
+
+
+async def test_user_functions_refuse_a_caller_without_report_feedback(
+    service, user
+) -> None:
+    alice = user()
+    report = await service.submit(alice, _draft())
+    narrowed = user(token_id="pat-1", permission_grant=frozenset({"read_data"}))
+
+    with pytest.raises(FeedbackForbiddenError):
+        await service.submit(narrowed, _draft())
+    with pytest.raises(FeedbackForbiddenError):
+        await service.list_own(narrowed)
+    with pytest.raises(FeedbackForbiddenError):
+        await service.get_own(narrowed, report.report_id)
+    with pytest.raises(FeedbackForbiddenError):
+        await service.add_own_followup(narrowed, report.report_id, "x")
+
+
+async def test_submit_validates_the_draft(service, user) -> None:
+    with pytest.raises(FeedbackValidationError):
+        await service.submit(user(), _draft(category="feature_request"))
+
+
+# ---------------------------------------------------------------------------
+# The reporter's own scope
+# ---------------------------------------------------------------------------
+
+
+async def test_another_users_report_looks_missing(service, user) -> None:
+    """Indistinguishable from an id that does not exist."""
+    alice, mallory = user(), user()
+    report = await service.submit(alice, _draft())
+
+    with pytest.raises(FeedbackNotFoundError) as other:
+        await service.get_own(mallory, report.report_id)
+    with pytest.raises(FeedbackNotFoundError) as missing:
+        await service.get_own(mallory, str(uuid.uuid4()))
+    with pytest.raises(FeedbackNotFoundError) as malformed:
+        await service.get_own(mallory, "not-a-uuid")
+
+    assert str(other.value) == str(missing.value) == str(malformed.value)
+
+
+async def test_list_own_returns_only_the_callers_reports_newest_first(
+    service, user
+) -> None:
+    alice, bob = user(), user()
+    older = await service.submit(alice, _draft(summary="older"))
+    newer = await service.submit(alice, _draft(summary="newer"))
+    await service.submit(bob, _draft())
+
+    listed = await service.list_own(alice)
+
+    assert [r.report_id for r in listed] == [newer.report_id, older.report_id]
+
+
+async def test_list_own_filters_by_status(service, user) -> None:
+    alice = user()
+    await service.submit(alice, _draft())
+    assert await service.list_own(alice, status="resolved") == []
+
+
+async def test_a_followup_on_another_users_report_looks_missing(service, user) -> None:
+    alice, mallory = user(), user()
+    report = await service.submit(alice, _draft())
+
+    with pytest.raises(FeedbackNotFoundError):
+        await service.add_own_followup(mallory, report.report_id, "me too")
+
+    assert (await service.get_own(alice, report.report_id)).followups == ()
+
+
+async def test_the_reporter_sees_their_followups_but_no_triage_internals(
+    service, user
+) -> None:
+    alice, manager = user(), user(groups=["triage"])
+    report = await service.submit(alice, _draft())
+    await service.add_own_followup(alice, report.report_id, "It happens daily.")
+    await service.triage_update(
+        manager,
+        report.report_id,
+        TriageUpdate(
+            status="acknowledged",
+            classification="servicex-client",
+            internal_note="Probably the ServiceX download bug.",
+            followup="Thanks, we are looking into it.",
+        ),
+    )
+
+    seen = await service.get_own(alice, report.report_id)
+
+    assert seen.status == "acknowledged"
+    assert [f.body for f in seen.followups] == [
+        "It happens daily.",
+        "Thanks, we are looking into it.",
+    ]
+    assert seen.classification is None
+    assert seen.history == ()
+
+
+# ---------------------------------------------------------------------------
+# Feedback managers
+# ---------------------------------------------------------------------------
+
+
+async def test_triage_functions_refuse_a_caller_without_manage_feedback(
+    service, user
+) -> None:
+    report = await service.submit(user(), _draft())
+    with pytest.raises(FeedbackForbiddenError):
+        await service.triage_get(user(), report.report_id)
+
+
+async def test_a_pat_with_manage_feedback_may_triage(service, user) -> None:
+    """Agents hold PATs, so triage through an agent must work."""
+    report = await service.submit(user(), _draft())
+    pat_manager = user(groups=["triage"], token_id="pat-1")
+
+    seen = await service.triage_get(pat_manager, report.report_id)
+
+    assert seen.report_id == report.report_id
+
+
+async def test_triage_functions_refuse_a_pat_narrowed_without_manage_feedback(
+    service, user
+) -> None:
+    """The service layer checks again, so a future caller that skips the
+    middleware (a new /v1 route) cannot skip the check."""
+    report = await service.submit(user(), _draft())
+    pat_manager = user(
+        groups=["triage"],
+        token_id="pat-1",
+        permission_grant=frozenset({"report_feedback"}),
+    )
+
+    with pytest.raises(FeedbackForbiddenError):
+        await service.triage_get(pat_manager, report.report_id)
+    with pytest.raises(FeedbackForbiddenError):
+        await service.triage_list(pat_manager)
+    with pytest.raises(FeedbackForbiddenError):
+        await service.triage_update(
+            pat_manager, report.report_id, TriageUpdate(status="closed")
+        )
+
+
+async def test_triage_list_reporter_argument_only_narrows(service, user) -> None:
+    alice, bob, manager = user(), user(), user(groups=["triage"])
+    a = await service.submit(alice, _draft())
+    b = await service.submit(bob, _draft())
+
+    narrowed = await service.triage_list(manager, reporter=alice.subject)
+    everything = await service.triage_list(manager, limit=100)
+
+    assert [r.report_id for r in narrowed] == [a.report_id]
+    assert {a.report_id, b.report_id} <= {r.report_id for r in everything}
+
+
+async def test_triage_update_records_history_and_never_touches_the_submission(
+    service, user
+) -> None:
+    alice, manager = user(), user(groups=["triage"])
+    report = await service.submit(alice, _draft())
+
+    await service.triage_update(
+        manager,
+        report.report_id,
+        TriageUpdate(
+            status="forwarded",
+            add_external_link="https://github.com/example-org/example/issues/7",
+        ),
+    )
+    seen = await service.triage_get(manager, report.report_id)
+
+    assert seen.status == "forwarded"
+    assert seen.external_links == ("https://github.com/example-org/example/issues/7",)
+    assert (seen.summary, seen.details, seen.audit_ids) == (
+        report.summary,
+        report.details,
+        report.audit_ids,
+    )
+    assert [
+        (h.actor_subject, h.field, h.old_value, h.new_value) for h in seen.history
+    ] == [
+        (manager.subject, "status", "submitted", "forwarded"),
+        (
+            manager.subject,
+            "external_link",
+            None,
+            "https://github.com/example-org/example/issues/7",
+        ),
+    ]
+
+
+async def test_admin_sees_internal_notes(service, user) -> None:
+    manager = user(groups=["triage"])
+    report = await service.submit(user(), _draft())
+    await service.triage_update(
+        manager, report.report_id, TriageUpdate(internal_note="dup of #12")
+    )
+
+    seen = await service.triage_get(manager, report.report_id)
+
+    assert [(f.body, f.internal, f.author_role) for f in seen.followups] == [
+        ("dup of #12", True, "manager")
+    ]
+
+
+async def test_triage_update_of_a_missing_report_is_not_found(service, user) -> None:
+    with pytest.raises(FeedbackNotFoundError):
+        await service.triage_update(
+            user(groups=["triage"]), str(uuid.uuid4()), TriageUpdate(status="closed")
+        )

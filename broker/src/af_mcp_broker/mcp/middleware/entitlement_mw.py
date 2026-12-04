@@ -94,7 +94,11 @@ class EntitlementMiddleware(Middleware):
                 self.registry.clear_annotation_mismatch(service.name, tool.name)
                 continue
             action_type, resolved_via = resolve_action_type(
-                service.name, tool.name, permission, self.policy
+                service.name,
+                tool.name,
+                permission,
+                self.policy,
+                declared=service.tool_action_types.get(tool.name),
             )
             read_only_hint = (
                 tool.annotations.read_only_hint if tool.annotations else None

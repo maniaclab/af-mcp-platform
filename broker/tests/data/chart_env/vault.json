@@ -5,6 +5,7 @@
     "BROKER_PUBLIC_ORIGIN": "https://mcp.example.com",
     "BROKER_STATE_KEY": "<secret:example-broker-state-key/broker-state-key>",
     "BROKER_TOKEN_ISSUER": "https://mcp.example.com",
+    "FEEDBACK_ENABLED": "false",
     "IDENTITY_PROVIDERS": "[{\"alias\":\"rucio-mcp-example\",\"authorization_endpoint\":\"https://rucio-mcp.example.com/authorize\",\"client_id\":null,\"confidential\":false,\"display_name\":\"\",\"enables\":\"\",\"issuer\":\"https://rucio-mcp.example.com\",\"revocation_endpoint\":\"https://rucio-mcp.example.com/revoke\",\"scope\":\"openid profile email\",\"targets\":[\"rucio-mcp-example\"],\"token_endpoint\":\"https://rucio-mcp.example.com/token\",\"type\":\"oauth21-direct\"}]",
     "KEYCLOAK_ADMIN_CLIENT_ID": "example-keycloak-admin-client",
     "KEYCLOAK_ADMIN_CLIENT_SECRET": "<secret:example-keycloak-admin-client-secret/keycloak-admin-client-secret>",
@@ -68,6 +69,8 @@
     "credmon_top_token_ttl_seconds": 86400,
     "credmon_user_domain": null,
     "dev_insecure_principal": null,
+    "feedback_enabled": false,
+    "feedback_postgres_dsn": null,
     "identity_providers": [
       {
         "alias": "rucio-mcp-example",

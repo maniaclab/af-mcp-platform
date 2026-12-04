@@ -671,6 +671,24 @@ broker:
         name: ""
         key: "uri"
 
+  # The feedback inbox (docs/admin.md): the af_report_feedback,
+  # af_list_feedback, af_get_feedback and af_add_feedback_followup gateway
+  # tools for groups granted report_feedback in policy.yaml, and the
+  # af_triage_*_feedback tools for groups granted manage_feedback. Off by default. Reports must
+  # survive a restart, so it needs Postgres (rendered as FEEDBACK_ENABLED and
+  # FEEDBACK_POSTGRES_DSN).
+  feedback:
+    enabled: false
+    postgres:
+      # Secret carrying the asyncpg DSN, same convention as
+      # broker.maintenanceMode.postgres.existingSecret above. Leave `name`
+      # unset to reuse broker.usage.postgres's DSN; the chart refuses to render
+      # an enabled inbox with neither. The NetworkPolicy caveat there applies
+      # here too: a separate database needs its own egress rule.
+      existingSecret:
+        name: ""
+        key: "uri"
+
   # OTLP TRANSPORT shared by every OpenTelemetry signal the broker can emit
   # (traces, metrics; broker tracing.py / otel_metrics.py): the collector
   # endpoint, its auth headers and the NetworkPolicy egress rule to it. The

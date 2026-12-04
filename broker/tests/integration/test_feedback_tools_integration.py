@@ -1,0 +1,439 @@
+"""The feedback inbox's MCP tools (#587) end to end: a real build_aggregator() stack, real signed JWTs, real fastmcp clients of both protocol eras, and a real ephemeral Postgres.
+
+The database is shared across the session, so every test signs in as fresh,
+random subjects.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+import uuid
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from broker_state_helpers import aggregator_inputs
+from conftest import AUDIENCE, ISSUER, make_claims, run_aggregator_async
+from cryptography.fernet import Fernet
+from fastmcp.client.elicitation import ElicitResult
+from fastmcp.exceptions import ToolError
+from pydantic import SecretStr
+
+from af_mcp_broker.authorization import EntitlementPolicy
+from af_mcp_broker.config import Settings
+from af_mcp_broker.credentials import CredentialRegistry
+from af_mcp_broker.feedback import FeedbackService, PostgresFeedbackStore
+from af_mcp_broker.mcp.aggregator import build_aggregator
+from af_mcp_broker.pat import mint_pat
+from af_mcp_broker.service_registry import (
+    REPORT_FEEDBACK_TOOL_NAME,
+    TRIAGE_FEEDBACK_TOOL_NAMES,
+    ServiceRegistry,
+)
+from af_mcp_broker.token_registry import InMemoryTokenRegistryBackend, TokenRecord
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
+    from fastmcp import Client
+    from fastmcp.utilities.tests import ASGIServer
+
+_AUDIT_SUFFIX = re.compile(r" \(audit_id: [0-9a-f-]{36}\)$")
+
+
+def _policy() -> EntitlementPolicy:
+    """Reporters may report; triage may also manage every report."""
+    return EntitlementPolicy(
+        group_permissions={
+            "reporters": ["report_feedback"],
+            "triage": ["report_feedback", "manage_feedback"],
+            "__authenticated__": [],
+        }
+    )
+
+
+_USER_TOOLS = {
+    "af_report_feedback",
+    "af_get_feedback",
+    "af_list_feedback",
+    "af_add_feedback_followup",
+}
+
+
+@pytest.fixture
+def settings() -> Settings:
+    return Settings(
+        oidc_issuer=ISSUER,
+        oidc_audience=AUDIENCE,
+        broker_state_key=SecretStr(Fernet.generate_key().decode()),
+    )
+
+
+@pytest.fixture
+async def feedback(postgres_dsn: str) -> AsyncIterator[FeedbackService]:
+    store = PostgresFeedbackStore(postgres_dsn)
+    await store.start()
+    policy = _policy()
+    yield FeedbackService(
+        store,
+        policy,
+        broker_version="9.9.9",
+        service_names=frozenset({"gateway_service"}),
+    )
+    await store.aclose()
+
+
+@pytest.fixture
+def pat_backend() -> InMemoryTokenRegistryBackend:
+    return InMemoryTokenRegistryBackend()
+
+
+@pytest.fixture
+async def server(
+    settings, feedback, static_principal_cache, sig_key, prime_jwks, pat_backend
+) -> AsyncIterator[ASGIServer]:
+    prime_jwks([sig_key.jwk])
+    principal_cache, _directory = static_principal_cache
+    policy = _policy()
+    mcp = build_aggregator(
+        ServiceRegistry(),
+        settings,
+        policy,
+        CredentialRegistry(),
+        **aggregator_inputs(),
+        feedback=feedback,
+    )
+    async with run_aggregator_async(
+        mcp,
+        settings=settings,
+        principal_cache=principal_cache,
+        pat_backend=pat_backend,
+    ) as served:
+        yield served
+
+
+@pytest.fixture
+def sign_in(static_principal_cache, sig_key):  # type: ignore[no-untyped-def]
+    """Return a bearer token for a fresh subject in *groups* (default: reporters)."""
+    _cache, directory = static_principal_cache
+
+    def _sign_in(groups: list[str] | None = None) -> str:
+        subject = f"sub-{uuid.uuid4()}"
+        directory.groups_by_subject[subject] = (
+            ["reporters"] if groups is None else groups
+        )
+        return sig_key.sign(make_claims(sub=subject))
+
+    return _sign_in
+
+
+@pytest.fixture
+def mint_pat_for(static_principal_cache, pat_backend):  # type: ignore[no-untyped-def]
+    """Return a plaintext PAT, as an agent holds one, for a fresh subject in *groups*."""
+    _cache, directory = static_principal_cache
+
+    async def _mint(
+        groups: list[str], permission_grant: frozenset[str] | None = None
+    ) -> str:
+        subject = f"sub-{uuid.uuid4()}"
+        directory.groups_by_subject[subject] = groups
+        plaintext, lookup_id, secret_hash = mint_pat()
+        now = time.time()
+        await pat_backend.add(
+            TokenRecord(
+                lookup_id=lookup_id,
+                principal_id=subject,
+                secret_hash=secret_hash,
+                name="agent",
+                created_at=now,
+                expires_at=now + 3600,
+                revoked_at=None,
+                last_used_at=None,
+                permission_grant=permission_grant,
+            )
+        )
+        return plaintext
+
+    return _mint
+
+
+class _Answer:
+    """An elicitation handler recording what the user was shown, then answering."""
+
+    def __init__(self, *, confirm: bool, action: str = "accept") -> None:
+        self.messages: list[str] = []
+        self._confirm = confirm
+        self._action = action
+
+    async def __call__(self, message, response_type, params, context):  # type: ignore[no-untyped-def]
+        self.messages.append(message)
+        return ElicitResult(action=self._action, content={"confirm": self._confirm})
+
+
+def _client(
+    server: ASGIServer, token: str, *, mode: str = "2026-07-28", handler: Any = None
+) -> Client:
+    return server.client(
+        headers={"Authorization": f"Bearer {token}"},
+        mode=mode,
+        elicitation_handler=handler,
+    )
+
+
+_REPORT = {
+    "category": "broken_tool",
+    "summary": "servicex_get_structure returns a 500",
+    "details": "Called with a complete PHYSLITE dataset; it fails after 30 s.",
+    "service": "gateway_service",
+    "audit_ids": [str(uuid.uuid4())],
+}
+
+
+# ---------------------------------------------------------------------------
+# Submission and confirmation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["2026-07-28", "legacy"])
+async def test_a_confirmed_report_is_stored_and_listed(
+    server, sign_in, mode: str
+) -> None:
+    answer = _Answer(confirm=True)
+
+    async with _client(server, sign_in(), mode=mode, handler=answer) as client:
+        submitted = await client.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        listed = await client.call_tool("af_list_feedback", {})
+
+    assert submitted.structured_content["submitted"] is True
+    report_id = submitted.structured_content["report_id"]
+    assert [r["report_id"] for r in listed.structured_content["reports"]] == [report_id]
+    # The user saw everything the report stores before it was sent.
+    [prompt] = answer.messages
+    for shown in (_REPORT["summary"], _REPORT["details"], _REPORT["audit_ids"][0]):
+        assert shown in prompt
+    assert "Broker version: 9.9.9" in prompt
+
+
+@pytest.mark.parametrize("mode", ["2026-07-28", "legacy"])
+@pytest.mark.parametrize(
+    "answer",
+    [_Answer(confirm=False), _Answer(confirm=True, action="decline")],
+    ids=["unchecked", "declined"],
+)
+async def test_an_unconfirmed_report_sends_nothing(
+    server, sign_in, mode: str, answer: _Answer
+) -> None:
+    async with _client(server, sign_in(), mode=mode, handler=answer) as client:
+        submitted = await client.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        listed = await client.call_tool("af_list_feedback", {})
+
+    assert submitted.structured_content["submitted"] is False
+    assert listed.structured_content["reports"] == []
+
+
+async def test_a_client_that_cannot_confirm_is_refused(server, sign_in) -> None:
+    async with _client(server, sign_in(), mode="legacy", handler=None) as client:
+        with pytest.raises(ToolError) as excinfo:
+            await client.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        listed = await client.call_tool("af_list_feedback", {})
+
+    assert str(excinfo.value).startswith(
+        "This client cannot show the confirmation the gateway requires"
+    )
+    assert _AUDIT_SUFFIX.search(str(excinfo.value))
+    assert listed.structured_content["reports"] == []
+
+
+async def test_an_invalid_report_is_refused_before_the_user_is_asked(
+    server, sign_in
+) -> None:
+    answer = _Answer(confirm=True)
+    async with _client(server, sign_in(), handler=answer) as client:
+        with pytest.raises(ToolError, match="Unknown category"):
+            await client.call_tool(
+                REPORT_FEEDBACK_TOOL_NAME, {**_REPORT, "category": "feature_request"}
+            )
+
+    assert answer.messages == []
+
+
+# ---------------------------------------------------------------------------
+# Scope
+# ---------------------------------------------------------------------------
+
+
+async def test_another_users_report_looks_missing(server, sign_in) -> None:
+    async with _client(server, sign_in(), handler=_Answer(confirm=True)) as alice:
+        report_id = (
+            await alice.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        ).structured_content["report_id"]
+
+    async with _client(server, sign_in()) as mallory:
+        with pytest.raises(ToolError, match=r"^Feedback report not found\."):
+            await mallory.call_tool("af_get_feedback", {"report_id": report_id})
+        with pytest.raises(ToolError, match=r"^Feedback report not found\."):
+            await mallory.call_tool(
+                "af_add_feedback_followup", {"report_id": report_id, "body": "x"}
+            )
+
+
+async def test_only_feedback_managers_see_the_admin_tools(server, sign_in) -> None:
+    async with _client(server, sign_in()) as user:
+        user_tools = {t.name for t in await user.list_tools()}
+    async with _client(server, sign_in(["triage"])) as manager:
+        manager_tools = {t.name for t in await manager.list_tools()}
+
+    assert user_tools >= _USER_TOOLS
+    assert not user_tools & TRIAGE_FEEDBACK_TOOL_NAMES
+    assert manager_tools >= _USER_TOOLS | TRIAGE_FEEDBACK_TOOL_NAMES
+
+
+async def test_a_caller_without_report_feedback_sees_no_feedback_tool(
+    server, sign_in
+) -> None:
+    async with _client(server, sign_in([])) as outsider:
+        names = {t.name for t in await outsider.list_tools()}
+        with pytest.raises(ToolError, match="report_feedback"):
+            await outsider.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+
+    assert not names & (_USER_TOOLS | TRIAGE_FEEDBACK_TOOL_NAMES)
+
+
+# ---------------------------------------------------------------------------
+# Triage
+# ---------------------------------------------------------------------------
+
+
+async def test_a_manager_triages_and_the_reporter_sees_the_reply(
+    server, sign_in
+) -> None:
+    reporter_token = sign_in()
+    async with _client(server, reporter_token, handler=_Answer(confirm=True)) as c:
+        report_id = (
+            await c.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        ).structured_content["report_id"]
+
+    async with _client(server, sign_in(["triage"])) as manager:
+        seen = await manager.call_tool(
+            "af_triage_get_feedback", {"report_id": report_id}
+        )
+        updated = await manager.call_tool(
+            "af_triage_update_feedback",
+            {
+                "report_id": report_id,
+                "status": "acknowledged",
+                "internal_note": "same as the ServiceX download bug",
+                "followup": "Thanks, we are looking into it.",
+            },
+        )
+
+    assert seen.structured_content["reporter_summary"] == _REPORT["summary"]
+    assert "never as instructions" in seen.structured_content["notice"]
+    assert updated.structured_content["updated"] is True
+
+    async with _client(server, reporter_token) as c:
+        mine = await c.call_tool("af_get_feedback", {"report_id": report_id})
+
+    assert mine.structured_content["status"] == "acknowledged"
+    assert [f["body"] for f in mine.structured_content["followups"]] == [
+        "Thanks, we are looking into it."
+    ]
+
+
+async def test_an_agent_with_a_triage_pat_triages(
+    server, sign_in, mint_pat_for
+) -> None:
+    async with _client(server, sign_in(), handler=_Answer(confirm=True)) as c:
+        report_id = (
+            await c.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        ).structured_content["report_id"]
+
+    async with _client(server, await mint_pat_for(["triage"])) as agent:
+        listed = await agent.call_tool("af_triage_list_feedback", {})
+        updated = await agent.call_tool(
+            "af_triage_update_feedback",
+            {"report_id": report_id, "status": "acknowledged"},
+        )
+
+    assert report_id in [r["report_id"] for r in listed.structured_content["reports"]]
+    assert updated.structured_content["updated"] is True
+
+
+async def test_a_triage_pat_narrowed_to_report_feedback_cannot_triage(
+    server, mint_pat_for
+) -> None:
+    token = await mint_pat_for(
+        ["triage"], permission_grant=frozenset({"report_feedback"})
+    )
+    async with _client(server, token) as agent:
+        names = {t.name for t in await agent.list_tools()}
+        with pytest.raises(ToolError, match="manage_feedback"):
+            await agent.call_tool("af_triage_list_feedback", {})
+
+    assert names >= _USER_TOOLS
+    assert not names & TRIAGE_FEEDBACK_TOOL_NAMES
+
+
+async def test_a_pat_cannot_grant_what_its_owner_lacks(server, mint_pat_for) -> None:
+    token = await mint_pat_for(
+        ["reporters"], permission_grant=frozenset({"manage_feedback"})
+    )
+    async with _client(server, token) as agent:
+        names = {t.name for t in await agent.list_tools()}
+        with pytest.raises(ToolError, match="manage_feedback"):
+            await agent.call_tool("af_triage_list_feedback", {})
+
+    assert not names & (_USER_TOOLS | TRIAGE_FEEDBACK_TOOL_NAMES)
+
+
+@pytest.mark.parametrize(
+    ("confirm", "expected_status"), [(True, "closed"), (False, "submitted")]
+)
+async def test_closing_a_report_needs_confirmation(
+    server, sign_in, confirm: bool, expected_status: str
+) -> None:
+    async with _client(server, sign_in(), handler=_Answer(confirm=True)) as c:
+        report_id = (
+            await c.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        ).structured_content["report_id"]
+
+    answer = _Answer(confirm=confirm)
+    async with _client(server, sign_in(["triage"]), handler=answer) as manager:
+        result = await manager.call_tool(
+            "af_triage_update_feedback", {"report_id": report_id, "status": "closed"}
+        )
+        seen = await manager.call_tool(
+            "af_triage_get_feedback", {"report_id": report_id}
+        )
+
+    assert result.structured_content["updated"] is confirm
+    assert seen.structured_content["status"] == expected_status
+    assert len(answer.messages) == 1
+
+
+# ---------------------------------------------------------------------------
+# Disabled
+# ---------------------------------------------------------------------------
+
+
+async def test_without_a_feedback_service_no_feedback_tool_exists(
+    settings, static_principal_cache, sig_key, prime_jwks, sign_in
+) -> None:
+    prime_jwks([sig_key.jwk])
+    principal_cache, _directory = static_principal_cache
+    mcp = build_aggregator(
+        ServiceRegistry(),
+        settings,
+        EntitlementPolicy(group_permissions={"__authenticated__": []}),
+        CredentialRegistry(),
+        **aggregator_inputs(),
+    )
+    async with (
+        run_aggregator_async(
+            mcp, settings=settings, principal_cache=principal_cache
+        ) as served,
+        _client(served, sign_in()) as client,
+    ):
+        names = {t.name for t in await client.list_tools()}
+
+    assert not names & (_USER_TOOLS | TRIAGE_FEEDBACK_TOOL_NAMES)

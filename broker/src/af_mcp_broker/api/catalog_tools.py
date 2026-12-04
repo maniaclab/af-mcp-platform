@@ -160,7 +160,13 @@ def _respond(
             and permission not in caps
         ):
             continue  # a real permission this caller doesn't hold
-        action_type = get_action_type(spec.name, entry.name, permission, policy)
+        action_type = get_action_type(
+            spec.name,
+            entry.name,
+            permission,
+            policy,
+            declared=spec.tool_action_types.get(entry.name),
+        )
         visible.append(
             ServiceTool(
                 name=entry.name,

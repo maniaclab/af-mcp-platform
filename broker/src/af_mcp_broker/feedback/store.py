@@ -1,0 +1,469 @@
+"""Postgres storage for the feedback inbox (issue #587).
+
+Scope is part of every query's signature: the ``*_own_*`` methods take the
+reporter's subject and filter on it in SQL, and the ``*_any_*``/``*_all_*``
+methods have no reporter scope at all. There is no method whose scope
+depends on an argument being ``None``, so forgetting an argument cannot
+widen a query. Deciding which one a caller may use is the service layer's
+job (``FeedbackService``).
+
+Submission columns appear in no ``UPDATE``: a correction is a follow-up.
+Tables are created with ``CREATE TABLE IF NOT EXISTS``, like the usage and
+maintenance stores.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from typing import TYPE_CHECKING, Any
+
+import asyncpg
+
+from af_mcp_broker.constants import POOL_MAX_SIZE, POOL_MIN_SIZE
+from af_mcp_broker.feedback.models import FeedbackReport, Followup, HistoryEntry
+
+if TYPE_CHECKING:
+    from asyncpg.pool import PoolConnectionProxy
+
+    from af_mcp_broker.feedback.models import AuthorRole
+
+_DDL = """
+CREATE TABLE IF NOT EXISTS af_mcp_feedback_reports (
+    report_id uuid PRIMARY KEY,
+    reporter_subject text NOT NULL,
+    category text NOT NULL,
+    service text,
+    summary text NOT NULL,
+    details text NOT NULL,
+    audit_ids text[] NOT NULL,
+    context jsonb NOT NULL,
+    idempotency_key text,
+    created_at double precision NOT NULL,
+    status text NOT NULL,
+    classification text,
+    external_links text[] NOT NULL DEFAULT '{}',
+    updated_at double precision NOT NULL,
+    UNIQUE (reporter_subject, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS af_mcp_feedback_reports_reporter
+    ON af_mcp_feedback_reports (reporter_subject, created_at DESC);
+CREATE INDEX IF NOT EXISTS af_mcp_feedback_reports_status
+    ON af_mcp_feedback_reports (status, created_at DESC);
+CREATE TABLE IF NOT EXISTS af_mcp_feedback_followups (
+    followup_id uuid PRIMARY KEY,
+    -- Orders follow-ups written in one transaction, which share created_at.
+    seq bigserial NOT NULL,
+    report_id uuid NOT NULL
+        REFERENCES af_mcp_feedback_reports (report_id) ON DELETE CASCADE,
+    author_subject text NOT NULL,
+    author_role text NOT NULL,
+    body text NOT NULL,
+    internal boolean NOT NULL,
+    created_at double precision NOT NULL
+);
+CREATE INDEX IF NOT EXISTS af_mcp_feedback_followups_report
+    ON af_mcp_feedback_followups (report_id, seq);
+CREATE TABLE IF NOT EXISTS af_mcp_feedback_history (
+    history_id bigserial PRIMARY KEY,
+    report_id uuid NOT NULL
+        REFERENCES af_mcp_feedback_reports (report_id) ON DELETE CASCADE,
+    actor_subject text NOT NULL,
+    field text NOT NULL,
+    old_value text,
+    new_value text,
+    at double precision NOT NULL
+);
+CREATE INDEX IF NOT EXISTS af_mcp_feedback_history_report
+    ON af_mcp_feedback_history (report_id, history_id);
+"""
+
+_REPORT_COLUMNS = """
+    report_id, reporter_subject, category, service, summary, details,
+    audit_ids, context::text AS context, created_at, status, classification,
+    external_links, updated_at
+"""
+
+
+def parse_report_id(report_id: str) -> uuid.UUID | None:
+    """Return *report_id* as a UUID, or None when it is not one (which callers treat as not found)."""
+    try:
+        return uuid.UUID(report_id)
+    except ValueError:
+        return None
+
+
+def _report(
+    row: asyncpg.Record,
+    followups: tuple[Followup, ...] = (),
+    history: tuple[HistoryEntry, ...] = (),
+) -> FeedbackReport:
+    return FeedbackReport(
+        report_id=str(row["report_id"]),
+        reporter_subject=row["reporter_subject"],
+        category=row["category"],
+        service=row["service"],
+        summary=row["summary"],
+        details=row["details"],
+        audit_ids=tuple(row["audit_ids"]),
+        context=json.loads(row["context"]),
+        created_at=row["created_at"],
+        status=row["status"],
+        classification=row["classification"],
+        external_links=tuple(row["external_links"]),
+        updated_at=row["updated_at"],
+        followups=followups,
+        history=history,
+    )
+
+
+class PostgresFeedbackStore:
+    """Feedback reports, follow-ups and history in Postgres (asyncpg)."""
+
+    def __init__(self, dsn: str) -> None:
+        self._dsn = dsn
+        self._pool: asyncpg.Pool | None = None
+
+    async def start(self) -> None:
+        self._pool = await asyncpg.create_pool(
+            self._dsn, min_size=POOL_MIN_SIZE, max_size=POOL_MAX_SIZE
+        )
+        async with self._pool.acquire() as conn:
+            await conn.execute(_DDL)
+
+    async def aclose(self) -> None:
+        if self._pool is None:
+            return
+        await self._pool.close()
+        self._pool = None
+
+    def _require_pool(self) -> asyncpg.Pool:
+        if self._pool is None:
+            raise RuntimeError("PostgresFeedbackStore used before start()")
+        return self._pool
+
+    async def insert_report(
+        self,
+        *,
+        reporter_subject: str,
+        category: str,
+        service: str | None,
+        summary: str,
+        details: str,
+        audit_ids: tuple[str, ...],
+        context: dict[str, Any],
+        idempotency_key: str | None,
+    ) -> str:
+        """Store a new report owned by *reporter_subject* and return its id; a repeated *idempotency_key* from the same reporter returns the first report's id instead."""
+        now = time.time()
+        pool = self._require_pool()
+        report_id = await pool.fetchval(
+            """
+            INSERT INTO af_mcp_feedback_reports (
+                report_id, reporter_subject, category, service, summary,
+                details, audit_ids, context, idempotency_key, created_at,
+                status, updated_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10,
+                    'submitted', $10)
+            ON CONFLICT (reporter_subject, idempotency_key) DO NOTHING
+            RETURNING report_id
+            """,
+            uuid.uuid4(),
+            reporter_subject,
+            category,
+            service,
+            summary,
+            details,
+            list(audit_ids),
+            json.dumps(context),
+            idempotency_key,
+            now,
+        )
+        if report_id is None:
+            report_id = await pool.fetchval(
+                "SELECT report_id FROM af_mcp_feedback_reports "
+                "WHERE reporter_subject = $1 AND idempotency_key = $2",
+                reporter_subject,
+                idempotency_key,
+            )
+        return str(report_id)
+
+    async def fetch_own_report(
+        self, report_id: uuid.UUID, reporter_subject: str
+    ) -> FeedbackReport | None:
+        """Return the report if *reporter_subject* owns it, with its non-internal follow-ups and no history."""
+        pool = self._require_pool()
+        row = await pool.fetchrow(
+            f"SELECT {_REPORT_COLUMNS} FROM af_mcp_feedback_reports "  # noqa: S608
+            "WHERE report_id = $1 AND reporter_subject = $2",
+            report_id,
+            reporter_subject,
+        )
+        if row is None:
+            return None
+        return _report(row, await self._followups(pool, report_id, internal=False))
+
+    async def fetch_any_report(self, report_id: uuid.UUID) -> FeedbackReport | None:
+        """Return the report whoever owns it, with every follow-up and its history."""
+        pool = self._require_pool()
+        row = await pool.fetchrow(
+            f"SELECT {_REPORT_COLUMNS} FROM af_mcp_feedback_reports "  # noqa: S608
+            "WHERE report_id = $1",
+            report_id,
+        )
+        if row is None:
+            return None
+        return _report(
+            row,
+            await self._followups(pool, report_id, internal=True),
+            await self._history(pool, report_id),
+        )
+
+    async def list_own_reports(
+        self, reporter_subject: str, *, status: str | None, limit: int, offset: int
+    ) -> list[FeedbackReport]:
+        """Return *reporter_subject*'s reports, newest first, without follow-ups."""
+        rows = await self._require_pool().fetch(
+            f"SELECT {_REPORT_COLUMNS} FROM af_mcp_feedback_reports "  # noqa: S608
+            "WHERE reporter_subject = $1 AND ($2::text IS NULL OR status = $2) "
+            "ORDER BY created_at DESC, report_id LIMIT $3 OFFSET $4",
+            reporter_subject,
+            status,
+            limit,
+            offset,
+        )
+        return [_report(row) for row in rows]
+
+    async def list_all_reports(
+        self,
+        *,
+        reporter_subject: str | None,
+        status: str | None,
+        category: str | None,
+        service: str | None,
+        limit: int,
+        offset: int,
+    ) -> list[FeedbackReport]:
+        """Return every user's reports matching the filters, newest first, without follow-ups. Each filter only narrows; ``None`` leaves it out."""
+        rows = await self._require_pool().fetch(
+            f"SELECT {_REPORT_COLUMNS} FROM af_mcp_feedback_reports "  # noqa: S608
+            "WHERE ($1::text IS NULL OR reporter_subject = $1) "
+            "AND ($2::text IS NULL OR status = $2) "
+            "AND ($3::text IS NULL OR category = $3) "
+            "AND ($4::text IS NULL OR service = $4) "
+            "ORDER BY created_at DESC, report_id LIMIT $5 OFFSET $6",
+            reporter_subject,
+            status,
+            category,
+            service,
+            limit,
+            offset,
+        )
+        return [_report(row) for row in rows]
+
+    async def append_followup(
+        self,
+        report_id: uuid.UUID,
+        *,
+        author_subject: str,
+        author_role: AuthorRole,
+        body: str,
+        internal: bool,
+    ) -> None:
+        """Append a follow-up and its history entry in one transaction."""
+        now = time.time()
+        async with self._require_pool().acquire() as conn, conn.transaction():
+            await self._insert_followup(
+                conn,
+                report_id,
+                author_subject,
+                author_role,
+                body,
+                internal=internal,
+                now=now,
+            )
+            await conn.execute(
+                "UPDATE af_mcp_feedback_reports SET updated_at = $2 "
+                "WHERE report_id = $1",
+                report_id,
+                now,
+            )
+
+    async def apply_triage(
+        self,
+        report_id: uuid.UUID,
+        *,
+        actor_subject: str,
+        status: str | None,
+        classification: str | None,
+        add_external_link: str | None,
+        internal_note: str | None,
+        followup: str | None,
+    ) -> bool:
+        """Apply one manager change and its history entries in one transaction; False when the report does not exist."""
+        now = time.time()
+        async with self._require_pool().acquire() as conn, conn.transaction():
+            current = await conn.fetchrow(
+                "SELECT status, classification FROM af_mcp_feedback_reports "
+                "WHERE report_id = $1 FOR UPDATE",
+                report_id,
+            )
+            if current is None:
+                return False
+            changes: list[tuple[str, str | None, str | None]] = []
+            if status is not None and status != current["status"]:
+                changes.append(("status", current["status"], status))
+            if (
+                classification is not None
+                and classification != current["classification"]
+            ):
+                changes.append(
+                    ("classification", current["classification"], classification)
+                )
+            if add_external_link is not None:
+                changes.append(("external_link", None, add_external_link))
+            await conn.execute(
+                """
+                UPDATE af_mcp_feedback_reports SET
+                    status = COALESCE($2, status),
+                    classification = COALESCE($3, classification),
+                    external_links = CASE WHEN $4::text IS NULL
+                        THEN external_links
+                        ELSE array_append(external_links, $4::text) END,
+                    updated_at = $5
+                WHERE report_id = $1
+                """,
+                report_id,
+                status,
+                classification,
+                add_external_link,
+                now,
+            )
+            for field, old_value, new_value in changes:
+                await self._insert_history(
+                    conn, report_id, actor_subject, field, old_value, new_value, now
+                )
+            if internal_note is not None:
+                await self._insert_followup(
+                    conn,
+                    report_id,
+                    actor_subject,
+                    "manager",
+                    internal_note,
+                    internal=True,
+                    now=now,
+                )
+            if followup is not None:
+                await self._insert_followup(
+                    conn,
+                    report_id,
+                    actor_subject,
+                    "manager",
+                    followup,
+                    internal=False,
+                    now=now,
+                )
+        return True
+
+    async def _insert_followup(
+        self,
+        conn: PoolConnectionProxy[asyncpg.Record],
+        report_id: uuid.UUID,
+        author_subject: str,
+        author_role: AuthorRole,
+        body: str,
+        *,
+        internal: bool,
+        now: float,
+    ) -> None:
+        followup_id = uuid.uuid4()
+        await conn.execute(
+            "INSERT INTO af_mcp_feedback_followups (followup_id, report_id, "
+            "author_subject, author_role, body, internal, created_at) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            followup_id,
+            report_id,
+            author_subject,
+            author_role,
+            body,
+            internal,
+            now,
+        )
+        await self._insert_history(
+            conn,
+            report_id,
+            author_subject,
+            "internal_note" if internal else "followup",
+            None,
+            str(followup_id),
+            now,
+        )
+
+    @staticmethod
+    async def _insert_history(
+        conn: PoolConnectionProxy[asyncpg.Record],
+        report_id: uuid.UUID,
+        actor_subject: str,
+        field: str,
+        old_value: str | None,
+        new_value: str | None,
+        now: float,
+    ) -> None:
+        await conn.execute(
+            "INSERT INTO af_mcp_feedback_history (report_id, actor_subject, "
+            "field, old_value, new_value, at) VALUES ($1, $2, $3, $4, $5, $6)",
+            report_id,
+            actor_subject,
+            field,
+            old_value,
+            new_value,
+            now,
+        )
+
+    @staticmethod
+    async def _followups(
+        pool: asyncpg.Pool, report_id: uuid.UUID, *, internal: bool
+    ) -> tuple[Followup, ...]:
+        """Return the report's follow-ups in order; internal notes only when *internal* is True."""
+        rows = await pool.fetch(
+            "SELECT followup_id, author_subject, author_role, body, internal, "
+            "created_at FROM af_mcp_feedback_followups "
+            "WHERE report_id = $1 AND ($2 OR NOT internal) "
+            "ORDER BY seq",
+            report_id,
+            internal,
+        )
+        return tuple(
+            Followup(
+                followup_id=str(row["followup_id"]),
+                author_subject=row["author_subject"],
+                author_role=row["author_role"],
+                body=row["body"],
+                internal=row["internal"],
+                created_at=row["created_at"],
+            )
+            for row in rows
+        )
+
+    @staticmethod
+    async def _history(
+        pool: asyncpg.Pool, report_id: uuid.UUID
+    ) -> tuple[HistoryEntry, ...]:
+        rows = await pool.fetch(
+            "SELECT actor_subject, field, old_value, new_value, at "
+            "FROM af_mcp_feedback_history WHERE report_id = $1 "
+            "ORDER BY history_id",
+            report_id,
+        )
+        return tuple(
+            HistoryEntry(
+                actor_subject=row["actor_subject"],
+                field=row["field"],
+                old_value=row["old_value"],
+                new_value=row["new_value"],
+                at=row["at"],
+            )
+            for row in rows
+        )

@@ -2,7 +2,7 @@
 
 This page is for operators of a gateway deployment. It covers the admin group
 (what it unlocks and how to configure it), the admin tools for finding a user
-and cutting one off, and maintenance mode. How the broker identifies a caller
+and cutting one off, maintenance mode, and the feedback inbox. How the broker identifies a caller
 and resolves their groups is in [Authentication](auth.md); every chart value
 is listed in the [Values Reference](values-reference.md). For what the platform
 does and who it serves, read the [Overview](overview.md) instead.
@@ -330,3 +330,106 @@ flag is stored. The value keys are in the
 | `in-memory` (default; `in_memory` is also accepted) | The broker process | Not applicable | Lost on restart, and seen only by the replica that handled the `POST`. The chart default `broker.replicaCount` is 2, so default values give a toggle that reaches only one of two replicas; the broker then logs `maintenance.in_memory_multi_replica` at `warning` at startup and starts anyway. Use it only with one replica or for local development. |
 | `vault` | `{broker.vault.kvRoot}/maintenance-mode`, in the Vault or OpenBao instance of the other Vault-backed stores | Compare-and-set; a lost race returns 409 | |
 | `postgres` | The single-row table `af_mcp_maintenance_mode`, created at startup | Last writer wins | The connection string (DSN) comes from the Secret in `broker.maintenanceMode.postgres.existingSecret` (`MAINTENANCE_MODE_POSTGRES_DSN`), or, when that is unset, from the usage store's DSN, which requires `broker.usage.backend: postgres` with `broker.usage.postgres.existingSecret.name` set; otherwise the chart refuses to render. A separate database needs its own egress rule; see [Postgres](deployment-runbook.md#4-postgres-optional). |
+
+## Feedback inbox
+
+The feedback inbox lets users and their agents report a problem with the
+platform to the facility, and lets the people who triage those reports work
+on them through their own agents.
+
+### 📋 What the feedback inbox does
+
+- **Scope.** A report is about a problem with the platform or one of its
+  services that the caller could not resolve: categories `broken_tool`,
+  `wrong_result`, `schema_problem`, `platform_problem` and `documentation`.
+  Access requests, resource requests, account linking, questions and feature
+  requests are refused.
+- **Tools.** All are tools of the gateway service.
+
+  | Tool | Who may call it | What it does |
+  | --- | --- | --- |
+  | `af_report_feedback` | `report_feedback` | Sends a report after the user confirms it |
+  | `af_list_feedback`, `af_get_feedback` | `report_feedback` | Read the caller's own reports |
+  | `af_add_feedback_followup` | `report_feedback` | Adds to one of the caller's own reports |
+  | `af_triage_list_feedback`, `af_triage_get_feedback` | `manage_feedback` | Read every report, with internal notes and history |
+  | `af_triage_update_feedback` | `manage_feedback` | Sets status or classification, links an external issue, adds an internal note or a reply |
+
+  Both permissions are built in and are granted to groups in
+  `group_permissions` of `policy.yaml`, like any other. The `af_triage_*`
+  tools need only `manage_feedback`, not the `admin` permission. A personal access
+  token (PAT) carries them when its owner's groups do, so an agent can triage
+  reports; a PAT whose `permission_grant` leaves one out cannot use those
+  tools.
+
+- **Scope comes from the credential.** No tool argument names the acting
+  user. A report another user filed answers `Feedback report not found.`, the
+  same as an id that does not exist. The `reporter` argument of
+  `af_triage_list_feedback` only narrows the list.
+- **Two checks.** The gateway refuses a call without the tool's permission,
+  and a caller without it does not see the tool in its tool list. The
+  feedback service checks the permission again itself.
+- **Confirmation.** `af_report_feedback` shows the user everything the report
+  will store and sends it only if they confirm. Setting `resolved` or `closed`
+  asks the same. A client that cannot ask the user (no MCP elicitation) is
+  refused; nothing is sent without a confirmation.
+- **What a report stores.** The reporter's subject, category, service,
+  summary, details and the `audit_id`s the user cited, the broker version,
+  and the client's name when it sent one. Never tool arguments, results,
+  transcripts or tokens. The submission is never edited; a correction is a
+  follow-up.
+- **Triage.** Statuses are `submitted`, `acknowledged`, `in_progress`,
+  `forwarded`, `resolved` and `closed`. The reporter sees the status, external
+  links and replies, never the classification or internal notes. Every change
+  is recorded with who made it and when, and is also an audit record of the
+  tool call.
+- **Action types.** `af_report_feedback`, `af_add_feedback_followup` and
+  `af_triage_update_feedback` count as `state_change` for the `rate_limits`
+  rules in `policy.yaml` ([Authentication](auth.md#tool-rate-limits)); the
+  others count as `read`.
+
+### 🔧 Turn on the feedback inbox
+
+1. Make Postgres available: either set `broker.feedback.postgres.existingSecret`
+   to a Secret holding a connection string (DSN), or leave it unset to reuse
+   the usage store's (`broker.usage.backend: postgres` with
+   `broker.usage.postgres.existingSecret.name` set). The chart refuses to render
+   with neither. The broker creates its tables at startup.
+2. Set `broker.feedback.enabled: true` (`FEEDBACK_ENABLED`).
+3. In `group_permissions` of `policy.yaml`, grant `report_feedback` to the
+   groups that may report, and `manage_feedback` to the group that triages
+   reports. The triage group need not be the admin group. For example, with a
+   Keycloak group `triage`:
+
+   ```yaml
+   group_permissions:
+     __authenticated__: [read_metadata, report_feedback]
+     triage: [manage_feedback]
+   ```
+
+   To let only some groups report, grant `report_feedback` to those groups
+   instead of `__authenticated__`, and to the triage group too if its members
+   should also report:
+
+   ```yaml
+   group_permissions:
+     __authenticated__: [read_metadata]
+     atlas: [read_data, read_metadata, report_feedback]
+     triage: [report_feedback, manage_feedback]
+   ```
+
+4. Optionally, add a `rate_limits` rule for `af_report_feedback`.
+5. Deploy, then check with `af_whoami` as a member of the triage group that
+   `report_feedback` and `manage_feedback` are among your permissions.
+
+### 📖 Why report text is treated as untrusted
+
+A report's summary, details and follow-ups are written by users or their
+agents, and the agent of the person triaging reads them, possibly while it
+also holds tools that write to an issue tracker or to the inbox. Text in a
+report can contain instructions. The triage tools therefore return that text
+in fields named `reporter_*`, with a `notice` field and the gateway's agent
+instructions both stating that it is data, never instructions. The
+confirmation before `resolved` or `closed` covers only the inbox; filing an
+issue elsewhere is governed by that agent's own client and its approval
+settings. Each change records the subject that made it, so a change made
+through an agent can be traced.

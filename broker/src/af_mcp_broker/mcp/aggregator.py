@@ -53,6 +53,7 @@ from af_mcp_broker.credentials.errors import (
 )
 from af_mcp_broker.logging import current_request_id
 from af_mcp_broker.mcp.diagnostics import register_diagnostic_tools
+from af_mcp_broker.mcp.feedback_tools import register_feedback_tools
 from af_mcp_broker.mcp.input_required import (
     build_input_required_state,
     request_state_security,
@@ -101,6 +102,7 @@ if TYPE_CHECKING:
     )
     from af_mcp_broker.credentials.broker_issued import BrokerTokenIssuer
     from af_mcp_broker.credmon.guidance import JobCredentialGuide
+    from af_mcp_broker.feedback import FeedbackService
     from af_mcp_broker.lint_observations import LintObservationStore
     from af_mcp_broker.maintenance import MaintenanceModeStore
     from af_mcp_broker.metering import MeteringBackend
@@ -1341,6 +1343,7 @@ def build_aggregator(
     broker_token_issuer: BrokerTokenIssuer | None = None,
     job_credentials: JobCredentialGuide | None = None,
     backend_providers: BackendProviders | None = None,
+    feedback: FeedbackService | None = None,
 ) -> Aggregator:
     """Construct a fully-wired aggregator FastMCP instance.
 
@@ -1429,6 +1432,10 @@ def build_aggregator(
         usage_store,
         job_credentials,
     )
+    # Only when FEEDBACK_ENABLED: without a store there is nowhere to keep a
+    # report, so the tools are not offered at all.
+    if feedback is not None:
+        register_feedback_tools(mcp, feedback, settings)
     return mcp
 
 
