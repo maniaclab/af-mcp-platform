@@ -3,8 +3,8 @@
 Covers: provider registration from an ``identity_providers`` broker-issued
 entry, the startup fail-closed check (a broker-issued entry with no signing
 key must refuse to boot; the feature being unconfigured entirely must boot
-cleanly), an end-to-end stub-verifier flow (mint via ``POST /v1/credential``,
-verify against the app's own ``/.well-known/jwks.json``), and an
+cleanly), an end-to-end stub-verifier flow (mint through the app's own
+provider, verify against the app's own ``/.well-known/jwks.json``), and an
 aggregator-level flow (a real toy backend receives the minted token over the
 existing ``bearer`` branch). The issuer core and provider unit tests live in
 test_broker_issued.py; the JWKS endpoint's own behavior lives in
@@ -36,6 +36,7 @@ from af_mcp_broker.credentials import (
     BrokerIssuedTokenOptions,
     BrokerTokenIssuer,
     CredentialCache,
+    CredentialKind,
     CredentialRegistry,
 )
 from af_mcp_broker.mcp import aggregator as aggregator_module
@@ -160,7 +161,7 @@ def test_signing_key_without_broker_issued_entry_boots_and_serves_jwks(
 
 # ---------------------------------------------------------------------------
 # End-to-end: a stub verifier fetches the JWKS from the app and validates a
-# token minted through the real /v1 credential flow.
+# token minted by the app's own registered provider.
 # ---------------------------------------------------------------------------
 
 
@@ -169,20 +170,20 @@ def test_minted_credential_verifies_against_apps_own_jwks(
 ) -> None:
     broker_issued_env()
 
-    with app_client_factory() as (client, _):
-        cred_resp = client.post(
-            "/v1/credential", json={"target": "condor-token-service"}
+    with app_client_factory() as (client, state):
+        registry = client.app.state.broker.credential_registry
+        provider = client.portal.call(registry.resolve, "condor-token-service")
+        cred = client.portal.call(
+            provider.issue, state["principal"], "condor-token-service"
         )
         jwks_resp = client.get("/.well-known/jwks.json")
 
-    assert cred_resp.status_code == 200, cred_resp.text
     assert jwks_resp.status_code == 200, jwks_resp.text
-    body = cred_resp.json()
-    assert body["kind"] == "bearer"
-    assert body["credential_type"] == "broker_issued"
+    assert cred.kind == CredentialKind.BEARER
+    assert cred.cred_class == "broker_issued"
 
     claims = verify_against_jwks(
-        body["token"],
+        cred.payload["access_token"],
         jwks_resp.json(),
         audience="condor-token-service",
         issuer="https://mcp.example.com",
