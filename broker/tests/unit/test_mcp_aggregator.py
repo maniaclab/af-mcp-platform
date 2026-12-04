@@ -24,7 +24,7 @@ from fastmcp.server.providers.proxy import (
     default_proxy_log_handler,
     default_proxy_progress_handler,
 )
-from mcp.types import METHOD_NOT_FOUND
+from mcp.types import INTERNAL_ERROR, METHOD_NOT_FOUND, REQUEST_TIMEOUT
 from mcp.types import Prompt as McpPrompt
 from mcp.types import Resource as McpResource
 from mcp.types import ResourceTemplate as McpResourceTemplate
@@ -2824,14 +2824,11 @@ async def test_client_factory_x509_elicitation_accepted_now_linked_proceeds(
 
 
 class TestClassifyFailureUnavailable:
-    """issue #280 / B.3: a request that never got a correlated response is not
-    distinguished as "timeout" from a connection-level "unavailable" via
-    ``McpError.error.code == httpx2.codes.REQUEST_TIMEOUT``. fastmcp v4 /
-    mcp SDK v2 do not produce that code at all -- every proxy transport
-    failure, timeouts included, normalizes to a plain ``INTERNAL_ERROR``
-    (``_proxy_upstream_error``) -- so there is no such probe and every case
-    below (timeouts included) is "unavailable". See classify_failure's
-    docstring for the rationale."""
+    """issue #280 / B.3: an error code or message alone never makes a failure
+    "timeout" -- only a client-side timeout exception in its chain does (see
+    ``TestClassifyFailureTimeout``). Every case below has none, so each is
+    "unavailable", including an ``McpError`` whose message mentions a
+    timeout."""
 
     def test_mcp_error_is_unavailable(self) -> None:
         exc = _mcp_error(
@@ -2921,6 +2918,124 @@ class TestClassifyFailureChainedWrapping:
         outer.__cause__ = inner
         assert (
             classify_failure(outer, injected=False, skip_reason=None) == "unavailable"
+        )
+
+
+def _raise_sdk_request_timeout() -> McpError:
+    """Return the error the mcp SDK raises when a request outlives its read timeout.
+
+    ``JSONRPCDispatcher`` raises ``MCPError(REQUEST_TIMEOUT) from None``
+    inside its ``except TimeoutError`` block, so the ``TimeoutError`` stays on
+    ``__context__`` (``__cause__`` is ``None``). Built by really raising it,
+    so Python sets the chain exactly as it does there.
+    """
+
+    def _time_out() -> None:
+        raise TimeoutError
+
+    try:
+        try:
+            _time_out()
+        except TimeoutError:
+            raise McpError(REQUEST_TIMEOUT, "Request 'tools/list' timed out") from None
+    except McpError as exc:
+        return exc
+
+
+class TestClassifyFailureTimeout:
+    """issue #589: a client-side timeout anywhere in the failure's chain is
+    "timeout". fastmcp v4 and mcp SDK v2 keep the original exception on the
+    chain they raise (``__cause__`` for fastmcp's proxy normalisation,
+    ``__context__`` for the SDK's request timeout), so classification walks
+    the chain rather than matching an error code."""
+
+    def test_sdk_request_timeout_with_timeout_error_on_context(self) -> None:
+        exc = _raise_sdk_request_timeout()
+        assert exc.__cause__ is None
+        assert isinstance(exc.__context__, TimeoutError)
+        assert classify_failure(exc, injected=False, skip_reason=None) == "timeout"
+
+    def test_proxy_normalised_error_with_timeout_error_on_cause(self) -> None:
+        """fastmcp's ``_proxy_upstream_error(error) from error`` shape."""
+        outer = McpError(INTERNAL_ERROR, "Client failed to connect")
+        outer.__cause__ = TimeoutError()
+        assert classify_failure(outer, injected=False, skip_reason=None) == "timeout"
+
+    @pytest.mark.parametrize(
+        "timeout_exc",
+        [
+            httpx2.ConnectTimeout("connect timed out"),
+            httpx2.ReadTimeout("read timed out"),
+            httpx2.WriteTimeout("write timed out"),
+            httpx2.PoolTimeout("pool timed out"),
+        ],
+        ids=["connect", "read", "write", "pool"],
+    )
+    def test_httpx2_timeout_on_cause(self, timeout_exc: Exception) -> None:
+        """httpx2's timeouts are not ``TimeoutError`` subclasses, so they are
+        matched on their own base class."""
+        assert not isinstance(timeout_exc, TimeoutError)
+        outer = McpError(INTERNAL_ERROR, "Client failed to connect")
+        outer.__cause__ = timeout_exc
+        assert classify_failure(outer, injected=False, skip_reason=None) == "timeout"
+
+    def test_httpx2_timeout_inside_exception_group_on_context(self) -> None:
+        """fastmcp's client re-raises a group's leaf from inside its handler,
+        so the group (and the timeout leaf in it) sits on ``__context__``."""
+        outer = McpError(INTERNAL_ERROR, "Client failed to connect")
+        outer.__context__ = BaseExceptionGroup(
+            "unhandled errors in a TaskGroup",
+            [httpx2.ConnectTimeout("connect timed out")],
+        )
+        assert classify_failure(outer, injected=False, skip_reason=None) == "timeout"
+
+    def test_non_timeout_transport_error_on_cause_stays_unavailable(self) -> None:
+        outer = McpError(INTERNAL_ERROR, "Client failed to connect")
+        outer.__cause__ = httpx2.ConnectError("connection refused")
+        assert (
+            classify_failure(outer, injected=False, skip_reason=None) == "unavailable"
+        )
+
+    def test_cyclic_chain_without_timeout_terminates_as_unavailable(self) -> None:
+        first = RuntimeError("first")
+        second = RuntimeError("second")
+        first.__cause__ = second
+        second.__cause__ = first
+        assert (
+            classify_failure(first, injected=False, skip_reason=None) == "unavailable"
+        )
+
+    def test_cyclic_chain_with_timeout_terminates_as_timeout(self) -> None:
+        first = RuntimeError("first")
+        second = RuntimeError("second")
+        timeout = TimeoutError()
+        first.__cause__ = second
+        second.__cause__ = timeout
+        timeout.__context__ = first
+        assert classify_failure(first, injected=False, skip_reason=None) == "timeout"
+
+    def test_skip_reason_takes_priority_over_timeout(self) -> None:
+        assert (
+            classify_failure(
+                _raise_sdk_request_timeout(), injected=False, skip_reason="not_linked"
+            )
+            == "not_linked"
+        )
+
+    def test_injected_401_takes_priority_over_timeout(self) -> None:
+        request = httpx2.Request("GET", "http://example.invalid")
+        response = httpx2.Response(401, request=request)
+        group = BaseExceptionGroup(
+            "unhandled",
+            [
+                httpx2.HTTPStatusError(
+                    "unauthorized", request=request, response=response
+                ),
+                TimeoutError(),
+            ],
+        )
+        assert (
+            classify_failure(group, injected=True, skip_reason=None) == "unauthorized"
         )
 
 

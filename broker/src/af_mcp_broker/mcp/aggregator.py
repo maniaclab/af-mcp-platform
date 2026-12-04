@@ -127,7 +127,7 @@ async def _classify_list_failure(exc: Exception, service_name: str) -> tuple[str
     if isinstance(exc, NotLinkedForListingError):
         return ("unauthorized" if exc.rejected else "not_linked"), str(exc)
     if isinstance(exc, ListDeadlineExceededError):
-        return "unavailable", str(exc)
+        return "timeout", str(exc)
     ctx = get_context()
     status = await ctx.get_state(f"__list_credential_status__:{service_name}")
     injected, skip_reason = status if status is not None else (False, None)

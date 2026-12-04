@@ -273,7 +273,8 @@ status it changes:
 
 | Reason | Describes | Recorded against | Catalog status |
 |---|---|---|---|
-| `unavailable` | The backend: down, no answer within `MCP_LIST_TIMEOUT_SECONDS` (default 10), an unexplained 401, or a reply the broker cannot parse | The service, for every caller | `unavailable` |
+| `unavailable` | The backend: down, an unexplained 401, or a reply the broker cannot parse | The service, for every caller | `unavailable` |
+| `timeout` | The backend: no answer within `MCP_LIST_TIMEOUT_SECONDS` (default 10) or within the service's `timeout_seconds` | The service, for every caller | `unavailable` |
 | `unauthorized` | One caller's credential, which the backend rejected, or a stored `oauth21-direct` credential already marked rejected (no request is sent) | That caller and service | `link_required`, `link_state: "rejected"` (not used for `oauth21-direct`; see below) |
 | `not_linked` | One caller with no credential for the service. For `bearer`, `x509`, `krb5` and `servicex` services the listing is skipped without minting a credential or contacting the backend. Logged at INFO | That caller and service | `link_required`, `link_state: "not_linked"` |
 | `not_entitled` | One caller who holds none of the permissions the service can require. Every credentialed service skips the listing. Logged at INFO; not a prompt to link | Not recorded | `permission_required`; a direct call gets the permission denial |

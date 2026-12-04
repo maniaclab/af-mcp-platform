@@ -69,7 +69,9 @@ _STATUS_DETAILS: dict[str, str] = {
     # response never reached the caller) could also produce this exact
     # symptom. The pinned mcp 2.x delivers a JSON-RPC error for a malformed
     # response instead, but the wording still says "may be slow, or may
-    # have sent something unexpected" rather than claiming certainty.
+    # have sent something unexpected" rather than claiming certainty. The
+    # broker's own listing deadline (MCP_LIST_TIMEOUT_SECONDS) expiring is
+    # reported the same way (issue #589): to the caller it is the same wait.
     "timeout": (
         "This service did not respond in time. It may be slow or "
         "temporarily down, or it may have returned something unexpected — "
@@ -259,7 +261,7 @@ async def list_service_tools(
             if status == "ok":
                 if skip_reason is None:
                     cache.put(spec.name, tools)
-            elif status == "unavailable":
+            elif status in ("unavailable", "timeout"):
                 logger.warning(
                     "catalog.tools_list_failed",
                     subject=principal.subject,
@@ -283,10 +285,10 @@ async def list_service_tools(
             "catalog.tools_list_failed",
             subject=principal.subject,
             target=spec.name,
-            status="unavailable",
+            status="timeout",
             reason="list_deadline_exceeded",
         )
-        return _respond(spec, "unavailable", [], policy, registry, caps)
+        return _respond(spec, "timeout", [], policy, registry, caps)
 
 
 @router.get(

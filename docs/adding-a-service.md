@@ -251,8 +251,10 @@ local broker runs with the development auth bypass, described in
 
    `"status": "ok"` means the broker listed the backend, and `tools` holds the
    names callers will see. `unavailable` with an empty list means the broker
-   got no listing, also when the backend answered too slowly: check that the
-   backend runs and that `url` is its MCP endpoint. `permission_required`
+   got no listing: check that the backend runs and that `url` is its MCP
+   endpoint. `timeout` means the backend did not answer within its
+   `timeout_seconds` or within `MCP_LIST_TIMEOUT_SECONDS`, whichever ends
+   first: check that it answers `tools/list` quickly. `permission_required`
    means no group of the development principal grants the service's
    permission. Use this request, not the service's entry in
    `/v1/catalog`, which shows `available` until a listing has failed.
@@ -416,10 +418,11 @@ does not set this variable, so the default applies unless you set it through
 `broker.env`. A service that has not
 answered in time is left out of that `tools/list` (the other services' tools
 are returned), logged as `aggregator.service_list_failed` with
-`reason: unavailable`, and shown as `unavailable` in the catalog until a
+`reason: timeout`, and shown as `unavailable` in the catalog until a
 listing succeeds. The failure is cached for 30 seconds per caller, so a
 service that stays down delays each caller's listing at most once per 30
-seconds. The same deadline bounds `GET /v1/catalog/{service}/tools`. How
+seconds. The same deadline bounds `GET /v1/catalog/{service}/tools`, which
+reports `"status": "timeout"` when it expires. How
 listing failures are reported is in
 [Architecture: Catalog status and listing failures](architecture.md#catalog-status-and-listing-failures).
 

@@ -29,6 +29,7 @@ from conftest import (
 from fastapi import FastAPI
 from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_http_headers
+from fastmcp.server.middleware import Middleware as FastMCPMiddleware
 from fastmcp.utilities.http import find_available_port
 from mcp.types import ToolAnnotations
 from starlette.middleware import Middleware
@@ -763,7 +764,7 @@ def _with_list_deadline(app: FastAPI) -> None:
     )
 
 
-async def test_unavailable_when_backend_never_answers(
+async def test_timeout_when_backend_never_answers(
     policy: EntitlementPolicy, make_principal: Callable[..., Any]
 ) -> None:
     hung = HungBackend()
@@ -777,17 +778,76 @@ async def test_unavailable_when_backend_never_answers(
         state["principal"] = make_principal(groups=[])
 
         started = time.monotonic()
-        resp = await _get_tools(app, "hung")
+        with structlog.testing.capture_logs() as logs:
+            resp = await _get_tools(app, "hung")
         elapsed = time.monotonic() - started
 
     assert elapsed < _MAX_LIST_SECONDS
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["status"] == "unavailable"
+    assert body["status"] == "timeout"
+    assert body["status_detail"] == catalog_tools._STATUS_DETAILS["timeout"]
     assert body["tools"] == []
+    [entry] = [e for e in logs if e["event"].startswith("catalog.tools_list_")]
+    assert entry["event"] == "catalog.tools_list_failed"
+    assert entry["log_level"] == "warning"
+    assert entry["status"] == "timeout"
+    assert entry["reason"] == "list_deadline_exceeded"
 
 
-async def test_unavailable_when_credential_lookup_never_answers(
+def _slow_listing_backend() -> FastMCP:
+    """A backend that answers tools/list only after _SLOW_LISTING_SECONDS."""
+
+    class _SlowToolsList(FastMCPMiddleware):
+        async def on_list_tools(self, context: Any, call_next: Any) -> Any:
+            await asyncio.sleep(_SLOW_LISTING_SECONDS)
+            return await call_next(context)
+
+    mcp = FastMCP(name="slow-backend", middleware=[_SlowToolsList()])
+
+    @mcp.tool
+    def ping() -> str:
+        """Answer with pong."""
+        return "pong"
+
+    return mcp
+
+
+# The service's own timeout_seconds ends the request before the listing
+# deadline does, so the client-side timeout (classify_failure), not the
+# deadline, decides the status.
+_SHORT_SERVICE_TIMEOUT_SECONDS = 0.5
+_SLOW_LISTING_SECONDS = 5.0
+
+
+async def test_timeout_when_backend_answers_after_its_timeout_seconds(
+    policy: EntitlementPolicy, make_principal: Callable[..., Any]
+) -> None:
+    async with run_inprocess_server(_slow_listing_backend(), path="/mcp") as url:
+        registry = ServiceRegistry()
+        registry.register(
+            _spec("slow", url, timeout_seconds=_SHORT_SERVICE_TIMEOUT_SECONDS)
+        )
+        app, state = _make_app(registry, policy)
+        state["principal"] = make_principal(groups=[])
+
+        started = time.monotonic()
+        with structlog.testing.capture_logs() as logs:
+            resp = await _get_tools(app, "slow")
+        elapsed = time.monotonic() - started
+
+    assert elapsed < _SLOW_LISTING_SECONDS
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "timeout"
+    assert body["tools"] == []
+    [entry] = [e for e in logs if e["event"].startswith("catalog.tools_list_")]
+    assert entry["event"] == "catalog.tools_list_failed"
+    assert entry["log_level"] == "warning"
+    assert entry["status"] == "timeout"
+
+
+async def test_timeout_when_credential_lookup_never_answers(
     policy: EntitlementPolicy, make_principal: Callable[..., Any]
 ) -> None:
     class _HangingProvider(_FakeProvider):
@@ -818,7 +878,7 @@ async def test_unavailable_when_credential_lookup_never_answers(
     assert elapsed < _MAX_LIST_SECONDS
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["status"] == "unavailable"
+    assert body["status"] == "timeout"
     assert body["tools"] == []
 
 

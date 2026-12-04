@@ -431,7 +431,7 @@ class ToolRouting:
 # the backend itself and hold for every caller; any other reason describes one
 # caller's credential ("unauthorized": the backend rejected it; "not_linked":
 # the caller has none).
-_SERVICE_WIDE_LIST_FAILURES = frozenset({"unavailable"})
+SERVICE_WIDE_LIST_FAILURES = frozenset({"unavailable", "timeout"})
 
 # Cap on per-caller list-failure records held in memory. Each is a small
 # (service, subject) -> reason entry, so the cap is generous; evicting one only
@@ -449,7 +449,7 @@ class ServiceRegistry:
         # aggregator.py's _classify_list_failure), best-effort, last-write-
         # wins, no history -- lets /v1/catalog's status derivation (issue
         # #123) factor in a recent listing failure without an extra live
-        # probe of its own. A reason in _SERVICE_WIDE_LIST_FAILURES describes
+        # probe of its own. A reason in SERVICE_WIDE_LIST_FAILURES describes
         # the backend and is true for every caller: service name -> reason.
         # Every other reason ("unauthorized", "not_linked") describes one
         # caller's credential: (service name, subject) -> reason, capped at
@@ -657,9 +657,9 @@ class ServiceRegistry:
     def record_list_failure(self, name: str, reason: str, subject: str | None) -> None:
         """Record the most recent classified tools/list failure *reason* for service *name*. Called by aggregator.py's _ObservableProxyProvider when a tools/list request fails -- see _classify_list_failure.
 
-        A service-wide *reason* (_SERVICE_WIDE_LIST_FAILURES) is recorded against *name* alone; any other reason is about *subject*'s own credential and is recorded against (*name*, *subject*) only, so it never reaches another caller's status. A caller-specific reason with no *subject* has no caller to show it to and is dropped.
+        A service-wide *reason* (SERVICE_WIDE_LIST_FAILURES) is recorded against *name* alone; any other reason is about *subject*'s own credential and is recorded against (*name*, *subject*) only, so it never reaches another caller's status. A caller-specific reason with no *subject* has no caller to show it to and is dropped.
         """
-        if reason in _SERVICE_WIDE_LIST_FAILURES:
+        if reason in SERVICE_WIDE_LIST_FAILURES:
             self._service_list_failures[name] = reason
             return
         if subject is None:
