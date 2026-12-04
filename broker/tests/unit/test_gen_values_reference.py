@@ -290,3 +290,11 @@ def test_map_of_objects_gets_a_row_per_entry_field(table: str) -> None:
         "no",
         "The pod port.",
     ]
+
+
+def test_every_group_heading_declares_the_reference_quadrant(table: str) -> None:
+    # Each section of a docs page declares its Diátaxis quadrant with a marker
+    # (.claude/rules/diataxis-declaration.md); a values table is reference.
+    headings = [line for line in table.splitlines() if line.startswith("## ")]
+    assert headings
+    assert all(line.startswith("## 📋 `") for line in headings), headings
