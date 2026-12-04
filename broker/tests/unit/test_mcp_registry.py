@@ -12,6 +12,7 @@ from af_mcp_broker.service_registry import (
     DISABLED_PERMISSION,
     LINK_IDENTITY_TOOL_NAME,
     RESERVED_PREFIX,
+    WHOAMI_TOOL_NAME,
     ServiceRegistry,
     ServiceSpec,
     identity_provider_url,
@@ -191,7 +192,7 @@ def test_registry_self_registers_the_builtin_gateway_service() -> None:
     assert spec.prefix == RESERVED_PREFIX
     # Open to any authenticated principal: af_whoami/af_link_identity are the
     # bootstrap methods a caller with zero permissions needs.
-    assert spec.required_permission == "__none__"
+    assert registry.required_permission_for(WHOAMI_TOOL_NAME, spec) == "__none__"
     # No per-user credential concept at all -- keeps service_status
     # (service_status.py) reporting it "available" unconditionally.
     assert spec.auth_type == "none"

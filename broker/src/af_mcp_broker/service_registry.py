@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, get_args
 from urllib.parse import urlsplit
@@ -12,6 +12,7 @@ from af_mcp_broker.authorization import DISABLED_PERMISSION
 from af_mcp_broker.constants import BUILTIN_SERVICE_NAME
 
 if TYPE_CHECKING:
+    from af_mcp_broker.authorization import ActionType
     from af_mcp_broker.config import Settings
 
 # Reserved for the broker's own methods, registered directly on the
@@ -46,6 +47,23 @@ LINK_IDENTITY_TOOL_NAME = f"{RESERVED_PREFIX}_link_identity"
 USAGE_TOOL_NAME = f"{RESERVED_PREFIX}_usage"
 SEARCH_TOOLS_TOOL_NAME = f"{RESERVED_PREFIX}_search_tools"
 RATE_LIMITS_TOOL_NAME = f"{RESERVED_PREFIX}_rate_limits"
+# The feedback inbox (issue #587). The user tools act only on the caller's own
+# reports; the admin tools act on every report and need manage_feedback plus
+# an interactive login (see _builtin_service_spec).
+REPORT_FEEDBACK_TOOL_NAME = f"{RESERVED_PREFIX}_report_feedback"
+GET_FEEDBACK_TOOL_NAME = f"{RESERVED_PREFIX}_get_feedback"
+LIST_FEEDBACK_TOOL_NAME = f"{RESERVED_PREFIX}_list_feedback"
+ADD_FEEDBACK_FOLLOWUP_TOOL_NAME = f"{RESERVED_PREFIX}_add_feedback_followup"
+ADMIN_GET_FEEDBACK_TOOL_NAME = f"{RESERVED_PREFIX}_admin_get_feedback"
+ADMIN_LIST_FEEDBACK_TOOL_NAME = f"{RESERVED_PREFIX}_admin_list_feedback"
+ADMIN_UPDATE_FEEDBACK_TOOL_NAME = f"{RESERVED_PREFIX}_admin_update_feedback"
+ADMIN_FEEDBACK_TOOL_NAMES = frozenset(
+    {
+        ADMIN_GET_FEEDBACK_TOOL_NAME,
+        ADMIN_LIST_FEEDBACK_TOOL_NAME,
+        ADMIN_UPDATE_FEEDBACK_TOOL_NAME,
+    }
+)
 DIAGNOSTIC_TOOL_NAMES = frozenset(
     {
         WHOAMI_TOOL_NAME,
@@ -245,6 +263,18 @@ class ServiceSpec:
     # every status ("About this service") and as the call to action when the
     # caller lacks access. None means the card shows no link.
     docs_url: str | None = None
+    # Code-only, like ``builtin``: load() never reads these, so only the
+    # builtin gateway service sets them. Both are keyed by wire (namespaced)
+    # tool name.
+    # Each tool's action type where its permission's own type is not the
+    # right one: the feedback admin tools share manage_feedback but only one
+    # of them writes. policy.yaml's target_action_types still overrides these
+    # (authorization.resolve_action_type).
+    tool_action_types: dict[str, ActionType] = field(default_factory=dict)
+    # Tools that only an interactive login may call, on top of their
+    # permission: a PAT is refused and the tool is hidden from its listings
+    # (principal.INTERACTIVE_AUTH_METHODS).
+    interactive_only_tools: frozenset[str] = frozenset()
 
     @property
     def effective_audience(self) -> str:
@@ -320,7 +350,26 @@ def _builtin_service_spec(name: str = BUILTIN_SERVICE_NAME) -> ServiceSpec:
         transport="http",
         # Open to any authenticated principal: af_whoami/af_link_identity are
         # exactly the bootstrap methods a caller with zero permissions needs.
-        required_permission="__none__",
+        # The feedback admin tools are the exception: they read every user's
+        # reports. Keys are native names (the af_ prefix is applied by
+        # namespacing, like any service's dict-form map).
+        required_permission={
+            "__default__": "__none__",
+            **{
+                name.removeprefix(f"{RESERVED_PREFIX}_"): "manage_feedback"
+                for name in ADMIN_FEEDBACK_TOOL_NAMES
+            },
+        },
+        tool_action_types={
+            REPORT_FEEDBACK_TOOL_NAME: "state_change",
+            ADD_FEEDBACK_FOLLOWUP_TOOL_NAME: "state_change",
+            ADMIN_UPDATE_FEEDBACK_TOOL_NAME: "state_change",
+            ADMIN_GET_FEEDBACK_TOOL_NAME: "read",
+            ADMIN_LIST_FEEDBACK_TOOL_NAME: "read",
+        },
+        # Authentication method and authorization stay separate: holding
+        # manage_feedback through a PAT is not enough to triage.
+        interactive_only_tools=ADMIN_FEEDBACK_TOOL_NAMES,
         # No per-user credential concept at all -- which also makes
         # service_status.py's service_status report it "available"
         # unconditionally (it is the thing serving the status).

@@ -90,6 +90,13 @@ PERMISSIONS: dict[str, Permission] = {
         "manage_data", "state_change", "Write or delete data (gated)"
     ),
     "admin": Permission("admin", "state_change", "Platform administration"),
+    # The gateway's feedback admin tools (issue #587) read and triage every
+    # user's reports. The tools declare their own action types
+    # (ServiceSpec.tool_action_types), so this one only applies to a tool
+    # that declares none.
+    "manage_feedback": Permission(
+        "manage_feedback", "state_change", "Read and triage every user's feedback"
+    ),
 }
 
 
@@ -281,6 +288,8 @@ def resolve_action_type(
     tool_name: str,
     permission: str | None,
     policy: EntitlementPolicy,
+    *,
+    declared: ActionType | None = None,
 ) -> tuple[ActionType, str]:
     """Resolve the action type for a specific tool on a target, and say how.
 
@@ -290,14 +299,21 @@ def resolve_action_type(
     what permission a target requires (the policy file carries no
     per-target permission table -- see issue #60).
 
+    ``declared`` is the tool's own action type from its service
+    (``ServiceSpec.tool_action_types``, set in code for the gateway's tools):
+    below a policy override, above the permission's type.
+
     Returns ``(action_type, via)`` where ``via`` is ``"target_action_types"``
-    (a tool-glob override), ``"permission"`` (the built-in or custom
-    permission's action type), or ``"default"`` (nothing applied; ``"read"``).
+    (a tool-glob override), ``"service"`` (the service declared it),
+    ``"permission"`` (the built-in or custom permission's action type), or
+    ``"default"`` (nothing applied; ``"read"``).
     """
     overrides = policy.target_action_types.get(target, {})
     for pattern, action_type in overrides.items():
         if fnmatch.fnmatch(tool_name, pattern):
             return action_type, "target_action_types"
+    if declared is not None:
+        return declared, "service"
     # Default: look up from the permission
     if permission in PERMISSIONS:
         return PERMISSIONS[permission].action_type, "permission"
@@ -311,9 +327,13 @@ def get_action_type(
     tool_name: str,
     permission: str | None,
     policy: EntitlementPolicy,
+    *,
+    declared: ActionType | None = None,
 ) -> ActionType:
     """Return the action type half of resolve_action_type, for callers that don't need to know how it was resolved."""
-    return resolve_action_type(target, tool_name, permission, policy)[0]
+    return resolve_action_type(
+        target, tool_name, permission, policy, declared=declared
+    )[0]
 
 
 def annotation_disagrees_with_policy(

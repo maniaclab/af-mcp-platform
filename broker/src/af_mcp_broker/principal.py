@@ -15,6 +15,12 @@ if TYPE_CHECKING:
 # the other.
 AuthMethod = Literal["jwt", "pat", "dev_bypass", "internal"]
 
+# The methods that count as an interactive login for a tool in
+# ServiceSpec.interactive_only_tools. The dev bypass stands in for a person
+# signing in on a developer's machine, so the tools stay testable locally;
+# it is never enabled on a deployment.
+INTERACTIVE_AUTH_METHODS: frozenset[AuthMethod] = frozenset({"jwt", "dev_bypass"})
+
 
 @dataclass(frozen=True)
 class Principal:

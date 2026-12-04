@@ -648,7 +648,13 @@ def register_diagnostic_tools(
             entitled_actions.append(
                 (
                     tool.name,
-                    get_action_type(service.name, tool.name, permission, policy),
+                    get_action_type(
+                        service.name,
+                        tool.name,
+                        permission,
+                        policy,
+                        declared=service.tool_action_types.get(tool.name),
+                    ),
                 )
             )
         usage = await read_rate_limit_usage(

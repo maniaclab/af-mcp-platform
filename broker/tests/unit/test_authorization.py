@@ -226,6 +226,33 @@ def test_resolve_action_type_reports_how_it_resolved(
     assert resolve_action_type("condor_service", tool, permission, policy) == expected
 
 
+def test_a_declared_action_type_beats_the_permissions_own() -> None:
+    """The gateway declares its own tools' action types in code: two tools
+    sharing one permission can still differ."""
+    policy = EntitlementPolicy()
+    assert resolve_action_type(
+        "gateway_service",
+        "af_admin_list_feedback",
+        "manage_feedback",
+        policy,
+        declared="read",
+    ) == ("read", "service")
+
+
+def test_a_policy_glob_override_beats_a_declared_action_type() -> None:
+    """policy.yaml stays authoritative over the code-declared default."""
+    policy = EntitlementPolicy(
+        target_action_types={"gateway_service": {"af_report_*": "read"}}
+    )
+    assert resolve_action_type(
+        "gateway_service",
+        "af_report_feedback",
+        "__none__",
+        policy,
+        declared="state_change",
+    ) == ("read", "target_action_types")
+
+
 def test_load_policy_reads_custom_permissions(tmp_path: Path) -> None:
     path = _write_policy(
         tmp_path,
