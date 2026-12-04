@@ -14,8 +14,12 @@ relative to `broker/src/af_mcp_broker/`.
 
 ## 📋 Import layers
 
-The broker's top-level modules sit in fixed layers, declared highest first in
-the `[tool.importlinter]` contracts of `broker/pyproject.toml`:
+The broker's top-level modules sit in fixed layers. The layers, their order
+(highest first) and which modules share a layer are declared once, in the
+`[tool.importlinter]` contracts of `broker/pyproject.toml`; the comment above
+the contracts says what each layer holds. `pixi run -e dev lint-imports`
+enforces them, and `pixi run -e dev lint-all`, which the CI lint job runs,
+includes it:
 
 - A module imports only from layers below its own. `if TYPE_CHECKING:` imports
   count the same as runtime imports.
@@ -24,116 +28,6 @@ the `[tool.importlinter]` contracts of `broker/pyproject.toml`:
   `api` and `mcp`.
 - The layer contract is exhaustive: a new top-level module fails the check
   until it is placed in a layer.
-
-`pixi run -e dev lint-imports` runs the contracts. `pixi run -e dev lint-all`,
-which the CI lint job runs, includes it.
-
-Each band below is a layer and each box a module, highest layer first. An arrow
-means "may import from". Imports may skip layers downward; they never point up.
-
-```mermaid
-flowchart TB
-    subgraph appL["App: the FastAPI app, lifespan and entry points"]
-        direction LR
-        m_app["app"]
-        m_token_sweep["token_sweep"]
-        m_main["__main__"]
-        m_app ~~~ m_token_sweep ~~~ m_main
-    end
-    subgraph wiring["Wiring: the builders the lifespan calls"]
-        direction LR
-        m_wiring["wiring"]
-    end
-    subgraph edges["Edges: /v1 routers and the /mcp aggregator, independent of each other"]
-        direction LR
-        m_api["api"]
-        m_mcp["mcp"]
-        m_api ~~~ m_mcp
-    end
-    subgraph tokenid["Token identity: PAT to Principal"]
-        direction LR
-        m_pat_auth["pat_auth"]
-    end
-    subgraph ident["Identity: Keycloak JWT validation"]
-        direction LR
-        m_identity["identity"]
-    end
-    subgraph stateL["Broker state: the typed state the lifespan stores on app.state"]
-        direction LR
-        m_broker_state["broker_state"]
-    end
-    subgraph features["Features: services the edges share"]
-        direction LR
-        m_credmon["credmon"]
-        m_backend_client["backend_client"]
-        m_service_status["service_status"]
-        m_lint_observations["lint_observations"]
-        m_maintenance["maintenance"]
-        m_user_search["user_search"]
-        m_credmon ~~~ m_backend_client ~~~ m_service_status ~~~ m_lint_observations ~~~ m_maintenance ~~~ m_user_search
-    end
-    subgraph providers["Providers: credential providers and the service registry"]
-        direction LR
-        m_credentials["credentials"]
-        m_service_registry["service_registry"]
-        m_credentials ~~~ m_service_registry
-    end
-    subgraph meteringL["Metering: tool-call audit, usage and metrics pipeline"]
-        direction LR
-        m_metering["metering"]
-    end
-    subgraph otelL["OTel metrics"]
-        direction LR
-        m_otel_metrics["otel_metrics"]
-    end
-    subgraph usageL["Usage store"]
-        direction LR
-        m_usage["usage"]
-    end
-    subgraph auditL["Audit: record, writer, result measurement"]
-        direction LR
-        m_audit["audit"]
-    end
-    subgraph platform["Platform: caches, entitlement policy, tracing"]
-        direction LR
-        m_tracing["tracing"]
-        m_principal_cache["principal_cache"]
-        m_mcp_auth_codes["mcp_auth_codes"]
-        m_authorization["authorization"]
-        m_tracing ~~~ m_principal_cache ~~~ m_mcp_auth_codes ~~~ m_authorization
-    end
-    subgraph stores["Stores: directory client and PAT registry"]
-        direction LR
-        m_principal_directory["principal_directory"]
-        m_token_registry["token_registry"]
-        m_principal_directory ~~~ m_token_registry
-    end
-    subgraph settings["Settings and infrastructure clients"]
-        direction LR
-        m_config["config"]
-        m_otel_resource["otel_resource"]
-        m_vault_kv["vault_kv"]
-        m_shared_state["shared_state"]
-        m_oauth_state["oauth_state"]
-        m_cimd_client["cimd_client"]
-        m_backend_errors["backend_errors"]
-        m_config ~~~ m_otel_resource ~~~ m_vault_kv ~~~ m_shared_state ~~~ m_oauth_state ~~~ m_cimd_client ~~~ m_backend_errors
-    end
-    subgraph leaf["Leaf: no first-party imports"]
-        direction LR
-        m_errors["errors"]
-        m_constants["constants"]
-        m_principal["principal"]
-        m_logging["logging"]
-        m_metrics["metrics"]
-        m_version["_version"]
-        m_pat["pat"]
-        m_retry_after["retry_after"]
-        m_vault_config["vault_config"]
-        m_errors ~~~ m_constants ~~~ m_principal ~~~ m_logging ~~~ m_metrics ~~~ m_version ~~~ m_pat ~~~ m_retry_after ~~~ m_vault_config
-    end
-    appL --> wiring --> edges --> tokenid --> ident --> stateL --> features --> providers --> meteringL --> otelL --> usageL --> auditL --> platform --> stores --> settings --> leaf
-```
 
 ### Where shared code lives
 
@@ -266,8 +160,10 @@ proceeds; `_is_authorized_call` compares it with the factory's service.
 
 **Authorized call.** `_LinkGate.authorize` resolves the caller and the
 service's provider and calls `_require_linked` before anything is minted. For
-an unlinked caller it first tries an MCP elicitation and otherwise raises the
-not-linked `ToolError` with a link to the portal. Then an identity-token
+an unlinked caller it raises `ActionRequiredError` (a `ToolError`) with a link
+to the portal, which `AuthorizationMiddleware` turns into a prompt for a client
+that can take one; see
+[Portal prompts](auth.md#portal-prompts-through-multi-round-trip-results). Then an identity-token
 service gets a freshly signed identity token, and a bearer service gets
 `provider.issue()` through `_issue_call_credential`, which turns a provider
 error into the tool error the caller sees.

@@ -982,6 +982,39 @@ The summary counts migrated, already-migrated, unscoped and unknown records. A
 record that carries both keys, or a grant of an unknown shape, is reported and
 left unchanged, and the script exits nonzero so that someone inspects it.
 
+#### `POST /v1/credential` is removed
+
+The route returned the caller's minted credential for any configured target,
+including a broker identity token and the raw access token of an external
+system, to any signed-in user. It checked no `required_permission`, applied no
+tool rate limit and wrote no audit record. Nothing in this repository or the
+backends that build on `af-credentials` called it.
+
+- MCP clients and agents call tools on `/mcp`. The broker attaches the
+  credential to each authorized call itself.
+- Backends redeem x509, Kerberos and ServiceX credentials with
+  `POST /v1/credentials/{kind}/redeem`, unchanged.
+- To test a backend locally with a broker identity token, sign one with
+  `scripts/mint-broker-token.py`
+  ([Local development](local-development.md#testing-broker-issued-identity-tokens-locally)).
+- `DELETE /v1/credential`, which the portal calls on sign-out, is unchanged.
+
+A caller of the removed route now receives HTTP 405.
+
+#### `POST /v1/authorize` is removed
+
+The route answered whether the caller held the permission one tool needs, for
+an external aggregator that now runs inside the broker. Nothing called it. The
+broker takes that decision itself on every `/mcp` `tools/call`, and records it
+in that call's audit line.
+
+- To see what a caller may use, call `GET /v1/catalog` (each service's status)
+  or `GET /v1/catalog/{service}/tools` (each tool's permission).
+- The `authorization.decision` log event, which only this route wrote, is gone.
+  Each `/mcp` decision is in the `audit` line, with `outcome` `denied` for a refused call and the `permission` it required.
+
+A caller of the removed route now receives HTTP 404.
+
 ### 📋 Removed values
 
 Values the schema now rejects, and what replaces them:

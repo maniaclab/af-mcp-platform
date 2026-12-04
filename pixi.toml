@@ -3,12 +3,12 @@ name = "af-mcp-platform"
 version = "0.12.2"
 channels = ["conda-forge"]
 platforms = ["linux-64", "osx-arm64", "osx-64"]
-# Pinned to an explicit date rather than a rolling window: fastmcp 4.0.4
-# (2026-09-17), mcp 2.2.0 (2026-09-12), and httpx2 2.13.0 (2026-09-16) would
-# otherwise fall outside a rolling "7d" window and the solver would report
-# "no newer version" for the fastmcp v4 bump below. This affects every
-# package's solve, not just the MCP stack -- bump the date deliberately.
-exclude-newer = "2026-09-18"
+# Pinned to an explicit date rather than a rolling window: fastmcp 4.2.6
+# (conda-forge, 2026-11-25) would otherwise fall outside a rolling "7d" window
+# as soon as it aged out and the solver would report "no newer version" for the
+# fastmcp pin below. This affects every package's solve (conda and PyPI), not
+# just the MCP stack -- bump the date deliberately.
+exclude-newer = "2026-11-26"
 
 [dependencies]
 python = ">=3.12,<3.13"
@@ -26,7 +26,15 @@ pyjwt = ">=2.8"
 cryptography = ">=42"
 httpx2 = ">=2.7.0,<3"
 structlog = ">=24.4"
-fastmcp = ">=4.0.4,<5"
+# fastmcp >=4.2 wires the mcp SDK's get_tool_input_schema hook (mcp >=2.3),
+# which ends the per-call tools/list fan-out (issue #333).
+fastmcp = ">=4.2.0,<5"
+mcp = ">=2.3.0,<3"
+# 1.3.2 stops catch() from overwriting the __cause__ of the exception it
+# re-raises, so fastmcp's "Failed to initialize server session" keeps its
+# TimeoutError cause and an initialize timeout classifies as "timeout"
+# (backend_client.classify_failure).
+exceptiongroup = ">=1.3.2"
 # 7.x pins starlette<1.0.0, which conflicts with fastmcp's starlette>=1.0.1.
 prometheus-fastapi-instrumentator = ">=8.0"
 pyyaml = ">=6.0"

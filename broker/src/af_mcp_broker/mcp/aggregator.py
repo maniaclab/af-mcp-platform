@@ -19,15 +19,10 @@ import structlog
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_context
-from fastmcp.server.elicitation import AcceptedElicitation
 from fastmcp.server.providers.proxy import (
     ClientFactoryT,
     ProxyProvider,
     ProxyTool,
-)
-from mcp.types import (
-    ClientCapabilities,
-    ElicitationCapability,
 )
 from mcp.types import Tool as McpTool
 from starlette.middleware import Middleware
@@ -43,6 +38,10 @@ from af_mcp_broker.backend_client import (
     resolve_list_time_headers,
 )
 from af_mcp_broker.backend_errors import (
+    ACTION_LINK,
+    ACTION_RELINK,
+    ACTION_UNLOCK,
+    ActionRequiredError,
     ListDeadlineExceededError,
     NotEntitledForListingError,
     NotLinkedForListingError,
@@ -54,6 +53,10 @@ from af_mcp_broker.credentials.errors import (
 )
 from af_mcp_broker.logging import current_request_id
 from af_mcp_broker.mcp.diagnostics import register_diagnostic_tools
+from af_mcp_broker.mcp.input_required import (
+    build_input_required_state,
+    request_state_security,
+)
 from af_mcp_broker.mcp.instructions import compose_agent_instructions
 from af_mcp_broker.mcp.middleware.authorization_mw import AuthorizationMiddleware
 from af_mcp_broker.mcp.middleware.entitlement_mw import EntitlementMiddleware
@@ -216,8 +219,8 @@ def _identity_link_url(settings: Settings, alias: str | None) -> str:
     """Build the portal deep link for linking one identity provider.
 
     Shared by ``_not_linked_error`` (the plain-text hint) and
-    ``_require_linked`` (the elicitation message below) so the URL can never
-    drift between the two. Falls back to the bare Identities page when
+    ``_action_required_prompt`` (the multi-round-trip prompt) so the URL can
+    never drift between the two. Falls back to the bare Identities page when
     *alias* is ``None`` -- shouldn't happen for a service that resolved a
     credential provider at all, but keeps this defensive rather than raising
     a second, more confusing error over a missing join entry.
@@ -249,23 +252,47 @@ def _identity_display_name(
     return type(provider).__name__
 
 
+def _action_required_prompt(
+    provider: CredentialProvider,
+    alias: str | None,
+    identity_provider_configs: dict[str, IdentityProviderConfig] | None,
+    url: str,
+    *,
+    rejected: bool,
+) -> str:
+    """Return what a multi-round-trip client shows a caller who must link or re-link an identity.
+
+    Names the identity provider (``_identity_display_name``) and the portal
+    link, and asks only for a confirmation once the caller is done there.
+    """
+    display_name = _identity_display_name(provider, alias, identity_provider_configs)
+    if rejected:
+        return (
+            f"Your linked {display_name} credential was rejected. Open {url} to "
+            "re-link it, then confirm here to continue."
+        )
+    return (
+        f"{display_name} must be linked before this can run. Open {url} to link "
+        "it, then confirm here to continue."
+    )
+
+
 def _not_linked_error(
     provider: CredentialProvider,
     settings: Settings,
     alias: str | None,
+    identity_provider_configs: dict[str, IdentityProviderConfig] | None = None,
     *,
     rejected: bool = False,
-) -> ToolError:
-    """Build the "identity not linked" ``ToolError``, or, when *rejected*, the "credential rejected, re-link" one.
+) -> ActionRequiredError:
+    """Build the "identity not linked" error, or, when *rejected*, the "credential rejected, re-link" one.
 
     Shared by ``_bearer_call_client`` and ``_identity_token_call_client`` (via
     ``_require_linked``) so the message text -- and the portal deep link it
-    names -- can never drift between the two ``auth_type`` branches (stage 1
-    of the elicitation/link-identity design: LLM clients already relay a URL
-    from a tool error reliably, so this is deliberately plain text). Stage 2a
-    (``_require_linked`` below) tries a real MCP elicitation first and falls
-    back to this exact error when that isn't possible or the caller doesn't
-    complete it.
+    names -- can never drift between them. The text is plain on purpose:
+    today's LLM clients relay a URL from a tool error reliably. A client that
+    supports multi-round-trip results gets the same link as an input prompt
+    instead (``AuthorizationMiddleware``, via ``ActionRequiredError.prompt``).
 
     *alias* is the identity-provider alias servicing this service
     (``target_to_alias.get(spec.name)``), used to deep-link straight to that
@@ -279,61 +306,48 @@ def _not_linked_error(
     re-link sentence (``RELINK_DETAIL``) plus the same link and hint.
     """
     url = _identity_link_url(settings, alias)
+    prompt = _action_required_prompt(
+        provider, alias, identity_provider_configs, url, rejected=rejected
+    )
     if alias is None:
         link_hint = f"`{LINK_IDENTITY_TOOL_NAME}`"
     else:
         link_hint = f'`{LINK_IDENTITY_TOOL_NAME}` (provider="{alias}")'
     if rejected:
-        return ToolError(
+        return ActionRequiredError(
             f"{RELINK_DETAIL} Visit {url} to re-link it, or call {link_hint} "
-            "to get this link."
+            "to get this link.",
+            kind=ACTION_RELINK,
+            url=url,
+            prompt=prompt,
         )
-    return ToolError(
+    return ActionRequiredError(
         f"{type(provider).__name__} not linked. Visit {url} to connect it, "
         f"or call {link_hint} to get this link. Call "
         f"`{LIST_IDENTITIES_TOOL_NAME}` to see which identity provider this "
         f"service needs, or `{LIST_MCP_SERVERS_TOOL_NAME}` for this "
-        "service's current status."
+        "service's current status.",
+        kind=ACTION_LINK,
+        url=url,
+        prompt=prompt,
     )
 
 
-def _client_supports_elicitation(ctx: Context) -> bool:
-    """Best-effort check of whether the connected client declared elicitation support.
+def _unlock_required_error(url: str) -> ActionRequiredError:
+    """Build the "credential unlock required" error pointing at *url*, the portal page that takes the passphrase.
 
-    Mirrors the ``ClientCapabilities``-based introspection fastmcp's own
-    sampling code uses (``fastmcp.server.sampling.run.determine_handler_mode``)
-    to decide whether to even attempt a client round trip:
-    ``ctx.session.check_client_capability(...)`` inspects the
-    ``ClientCapabilities`` the client declared at MCP initialize time, so a
-    client that never declared elicitation support can be skipped before
-    ever calling ``ctx.elicit()`` -- a round trip such a client would just
-    error on anyway. Note this only confirms the client declared *some*
-    elicitation mode: the MCP spec's ``ElicitationCapability`` further
-    distinguishes "form" vs "url" mode, and ``check_client_capability``
-    (as pinned, mcp 2.2.0) does not drill into that distinction -- a
-    client that declared only URL-mode support (issue #194, not implemented
-    here) still passes this check. ``_require_linked``'s own ``except``
-    around the ``elicit()`` call is what actually catches that case, so this
-    function is purely an optimization to skip a doomed round trip, never
-    the sole safety net.
-
-    Returns True (attempt elicitation) if the session or its client params
-    aren't available for any reason, for the same "never the sole safety
-    net" reason.
+    The prompt tells the caller to enter the passphrase in the portal; the
+    broker never collects it through an MCP prompt.
     """
-    try:
-        return ctx.session.check_client_capability(
-            ClientCapabilities(elicitation=ElicitationCapability())
-        )
-    except Exception:  # noqa: BLE001 -- purely an optimization, see docstring
-        return True
-
-
-# The two elicitation response options _require_linked offers a not-linked
-# caller, kept as module constants so tests can assert against the exact
-# strings without duplicating them.
-_ELICIT_RETRY_OPTION = "I've linked it — try again"
-_ELICIT_CANCEL_OPTION = "Cancel"
+    return ActionRequiredError(
+        f"Credential unlock required. Visit the portal: {url}",
+        kind=ACTION_UNLOCK,
+        url=url,
+        prompt=(
+            f"Your credential needs to be unlocked. Open {url} and enter your "
+            "passphrase there (never in this chat), then confirm here to continue."
+        ),
+    )
 
 
 async def _require_linked(
@@ -344,71 +358,22 @@ async def _require_linked(
     target_to_alias: dict[str, str] | None,
     identity_provider_configs: dict[str, IdentityProviderConfig] | None = None,
 ) -> None:
-    """Gate a call on *principal* having linked *provider*, trying a real elicitation before giving up.
+    """Gate a call on *principal* having linked *provider*.
 
-    Shared by ``_bearer_call_client`` and ``_identity_token_call_client`` -- stage 2a of the
-    elicitation/link-identity design (following stage 1's plain-text
-    ``_not_linked_error``). Returns normally (proceed) if already linked --
-    the common case, and the only path that doesn't need a request context
-    at all. Otherwise, tries one form-mode ``ctx.elicit()`` round trip
-    asking the caller to link then retry, before falling back to stage 1's
-    plain ``ToolError``. There is no URL-mode elicitation in the pinned
-    fastmcp version (4.0.4) -- no way to have the client auto-open the
-    portal link for the caller -- so this is deliberately form-mode only;
-    true URL-mode elicitation is tracked separately (issue #194).
-
-    Never surfaces anything other than stage 1's ``ToolError`` or the
-    distinct "still not linked" one below: a client that doesn't declare
-    elicitation support (``_client_supports_elicitation``), or whose
-    ``elicit()`` call raises for any reason (declined transport, protocol
-    mismatch, anything), falls back to exactly stage 1's error rather than
-    a worse or different one. Exactly one elicitation attempt is made --
-    a caller who accepts but is still not linked afterward is told so, not
-    re-elicited.
+    Shared by every ``auth_type`` branch of ``_make_client_factory``. Returns
+    normally (proceed) if already linked -- the common case. Otherwise raises
+    ``ActionRequiredError`` (a ``ToolError``): plain text for most clients,
+    a multi-round-trip prompt for ones that support it (see
+    ``AuthorizationMiddleware``). The retry runs this check again, so linking
+    in between is all it takes to proceed.
     """
     if await provider.is_linked(principal):
         return
 
     alias = (target_to_alias or {}).get(spec.name)
     rejected = await provider.is_rejected(principal)
-    not_linked = _not_linked_error(provider, settings, alias, rejected=rejected)
-
-    ctx = get_context()
-    if not _client_supports_elicitation(ctx):
-        raise not_linked
-
-    display_name = _identity_display_name(provider, alias, identity_provider_configs)
-    url = _identity_link_url(settings, alias)
-    try:
-        result = await ctx.elicit(
-            f"Your linked {display_name} credential was rejected. Visit {url} "
-            "to re-link it, then let me know when you're done."
-            if rejected
-            else f"You need to link {display_name} before I can do this. Visit "
-            f"{url} to link it, then let me know when you're done.",
-            [_ELICIT_RETRY_OPTION, _ELICIT_CANCEL_OPTION],
-        )
-    except Exception:  # noqa: BLE001 -- fall back to stage 1, see docstring
-        raise not_linked from None
-
-    if (
-        not isinstance(result, AcceptedElicitation)
-        or result.data != _ELICIT_RETRY_OPTION
-    ):
-        # Declined, cancelled, or (defensively) accepted with the "Cancel"
-        # option -- one attempt only, no re-elicit loop.
-        raise not_linked
-
-    if await provider.is_linked(principal):
-        return
-
-    if rejected:
-        raise ToolError(
-            f"{display_name} is still rejected. Visit {url} to re-link it, then "
-            "try again."
-        )
-    raise ToolError(
-        f"{display_name} still not linked. Visit {url} to connect it, then try again."
+    raise _not_linked_error(
+        provider, settings, alias, identity_provider_configs, rejected=rejected
     )
 
 
@@ -420,9 +385,7 @@ class _LinkGate:
     live in one place. ``authorize`` gates on linkage BEFORE anything is
     minted: without it an unlinked caller would receive a credential and the
     failure would only surface as whatever generic error the service's own
-    redeem call produced, never a "go link your identity" message. It also
-    tries a real elicitation before giving up -- see ``_require_linked``'s
-    docstring.
+    redeem call produced, never a "go link your identity" message.
     """
 
     spec: ServiceSpec
@@ -501,10 +464,7 @@ async def _issue_call_credential(
         # The person reading this opens the link in a browser, so it names the
         # portal page where they unlock, not exc.unlock_endpoint: that is a
         # POST-only /v1 path for API clients.
-        raise ToolError(
-            f"Credential unlock required. Visit the portal: "
-            f"{_identity_link_url(settings, alias)}"
-        ) from exc
+        raise _unlock_required_error(_identity_link_url(settings, alias)) from exc
     except CredentialError as exc:
         # Providers raise CredentialError (401 session expired, 404 no
         # stored token, ...) rather than NeedsUnlockError -- surface its
@@ -667,9 +627,9 @@ def _make_client_factory(
         this ``auth_type`` (plumbing only, per the krb5-credentials-
         redeem plan).
       - "bearer" (default): resolves the caller's Principal from the
-        current request context, mints a credential in-process the same
-        way ``POST /v1/credential`` does (api/credentials.py's
-        ``issue_credential``), and injects it as ``Authorization: Bearer``.
+        current request context, mints a credential in-process through the
+        service's ``CredentialProvider.issue``, and injects it as
+        ``Authorization: Bearer``.
         This branch is async because minting a credential requires
         awaiting the credential provider; ``ProxyTool._get_client()``
         already awaits the factory's return value when it is awaitable.
@@ -756,9 +716,8 @@ def _make_client_factory(
 
 # Negative-cache TTL for a failed per-subject listing (issue #320): short
 # enough that an outage recovers quickly, long enough that a client hammering
-# tools/call (the SEP-2243 per-call listing path this cache exists
-# for) doesn't re-hit a backend that just 401'd or timed out on
-# every single call. Shared by all four listing kinds (tools, resources,
+# tools/list or reconnecting in a storm doesn't re-hit a backend that just
+# 401'd or timed out on every single listing. Shared by all four listing kinds (tools, resources,
 # resource templates, prompts) -- a failed listing is a failed listing
 # regardless of which kind fetched it.
 _NEGATIVE_LIST_CACHE_TTL_SECONDS: float = 30.0
@@ -832,7 +791,7 @@ class _ObservableProxyProvider(ProxyProvider):
     """ProxyProvider that structured-logs a classified reason when its ``tools/list`` fails, then re-raises so ``AggregateProvider``'s existing ``provider_error_strategy="warn"`` still drops this service's contribution and keeps every other service's listing unaffected -- exactly today's degrade-gracefully behavior, just with an ``aggregator.service_list_failed`` structlog event on record instead of only fastmcp's own unparseable stdlib WARNING (see issue #121).
 
     Overrides only the private ``_list_tools()`` extension hook that
-    ``fastmcp.server.providers.proxy.ProxyProvider`` (pinned at 4.0.4, see
+    ``fastmcp.server.providers.proxy.ProxyProvider`` (pinned at 4.2.6, see
     pixi.lock) itself documents as a subclassing point -- but it's still
     third-party internals, not a public contract fastmcp guarantees stable.
     If ``_list_tools()``'s signature, its call sites (``_get_tool()``'s
@@ -852,11 +811,15 @@ class _ObservableProxyProvider(ProxyProvider):
 
     ``_list_tools()`` additionally caches per (caller subject, this service)
     -- issue #320: fastmcp's own ``ProxyProvider._list_tools()`` never
-    consults ``_tools_cache`` (only ``_get_tool()`` does), and the mcp SDK's
-    SEP-2243 param-validation path runs a full server-side ``tools/list`` on
-    every ``tools/call`` that carries arguments, so an uncached listing meant
-    every tool call re-listed every backend -- redeeming a per-user
-    credential each time. Keyed per subject rather than one shared/merged
+    consults ``_tools_cache`` (only ``_get_tool()`` does), so every client
+    ``tools/list`` re-lists every backend, redeeming a per-user credential
+    for each, and a reconnect storm repeats that for every client. The cache
+    bounds those redemptions per user and hosts the negative cache. (It
+    originally also absorbed the mcp SDK's SEP-2243 ``Mcp-Param-*``
+    validation, which listed every backend before each argument-bearing
+    ``tools/call``; fastmcp >=4.2 serves the SDK's ``get_tool_input_schema``
+    hook from its own schema cache, so that path no longer lists at all.)
+    Keyed per subject rather than one shared/merged
     listing, because a listing's outcome can depend on the caller's
     credential (rucio-mcp 401s an unlinked caller); see ``_list_tools``'s own
     docstring for the caching mechanics.
@@ -1424,6 +1387,10 @@ def build_aggregator(
         name="af-mcp-aggregator",
         instructions=compose_agent_instructions(registry, job_credentials),
         backend_providers=backend_providers,
+        # None keeps the SDK's per-process key (no broker_state_key); with one,
+        # every replica seals request_state under the same key, so a portal
+        # prompt issued by one pod can be answered at another.
+        request_state_security=request_state_security(settings),
     )
     mcp.add_middleware(IdentityMiddleware())
     mcp.add_middleware(
@@ -1431,7 +1398,11 @@ def build_aggregator(
     )
     mcp.add_middleware(
         AuthorizationMiddleware(
-            registry, policy, shared_state=shared_state, metering=metering
+            registry,
+            policy,
+            shared_state=shared_state,
+            metering=metering,
+            input_required_state=build_input_required_state(settings),
         )
     )
     mcp.add_middleware(OutputSchemaMiddleware())

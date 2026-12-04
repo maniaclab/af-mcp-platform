@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 import structlog
 from fastmcp.exceptions import AuthorizationError, ToolError
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
+from mcp.shared.exceptions import MCPError
+from mcp_types import INVALID_PARAMS
 from opentelemetry.trace import SpanKind, Status, StatusCode
 
 from af_mcp_broker import metrics
@@ -22,9 +24,18 @@ from af_mcp_broker.authorization.errors import ToolRateLimitError
 from af_mcp_broker.authorization.rate_limit import check_rate_limits
 from af_mcp_broker.backend_errors import (
     ERROR_CLASS_TOOL_REPORTED,
+    ActionRequiredError,
     classify_backend_error,
 )
 from af_mcp_broker.logging import current_request_id
+from af_mcp_broker.mcp.input_required import (
+    InvalidInputRequiredStateError,
+    PromptRoute,
+    elicit_portal_action,
+    input_required_result,
+    prompt_route,
+    without_continuation,
+)
 from af_mcp_broker.retry_after import (
     RateLimiter,
     log_rate_limited,
@@ -42,6 +53,7 @@ if TYPE_CHECKING:
     import mcp.types as mt
     from fastmcp.tools.base import ToolResult
 
+    from af_mcp_broker.mcp.input_required import InputRequiredState
     from af_mcp_broker.metering import MeteringBackend
     from af_mcp_broker.principal import Principal
     from af_mcp_broker.service_registry import ServiceRegistry
@@ -62,12 +74,11 @@ logger = structlog.get_logger(__name__)
 # is a genuine tools/call for a specific service, not a tools/list
 # schema-cache refresh sharing the same factory.
 #
-# Calls in-process rather than looping back over HTTP to /v1/authorize and
-# /v1/credential, which would re-validate the same JWT per call even when
-# co-located with the broker. The /v1 route bodies (api/permissions.py's
-# authorize(), api/credentials.py's issue_credential()) remain the canonical
-# logic; this middleware and the client_factory call the same in-process
-# functions/classes those routes call, rather than looping back over HTTP.
+# The decision is taken in-process, through the same authorization/
+# functions the /v1 catalog routes use, so /mcp and the portal cannot
+# disagree; no /v1 route takes this decision for an outside caller. The
+# client_factory mints credentials through the credential providers
+# directly: no /v1 route hands a minted credential to a caller.
 #
 # Tracing (observability roadmap PR D): this middleware also opens the
 # broker's per-tool-call server span, enriched with identity/outcome
@@ -140,6 +151,7 @@ class AuthorizationMiddleware(Middleware):
         *,
         shared_state: SharedState,
         metering: MeteringBackend,
+        input_required_state: InputRequiredState | None = None,
     ) -> None:
         self.registry = registry
         self.policy = policy
@@ -154,6 +166,35 @@ class AuthorizationMiddleware(Middleware):
         )
         # Where success and error audit records go to be measured and written.
         self.metering = metering
+        # Seals the request_state of a portal prompt (see input_required.py).
+        # None means the broker cannot issue one, so every client gets the
+        # plain error.
+        self.input_required_state = input_required_state
+
+    @staticmethod
+    def _verify_retry_state(
+        codec: InputRequiredState,
+        token: str,
+        subject: str,
+        tool_name: str,
+        service_name: str,
+    ) -> None:
+        """Refuse a portal retry whose request_state was issued for another principal, tool or service, or has expired.
+
+        Same wire error the SDK's own request_state boundary uses, with the
+        reason kept out of it. Only called when *codec* owns *token*.
+        """
+        try:
+            codec.verify(token, subject=subject, tool=tool_name, service=service_name)
+        except InvalidInputRequiredStateError as exc:
+            logger.warning(
+                "mcp.input_required_state_refused", tool=tool_name, reason=str(exc)
+            )
+            raise MCPError(
+                code=INVALID_PARAMS,
+                message="Invalid or expired requestState",
+                data={"reason": "invalid_request_state"},
+            ) from exc
 
     def _denial_message(self, permission: str | None, reason: str) -> str:
         """Return the error text for a permission denial: *reason* plus, when they exist, the groups granting *permission*.
@@ -323,6 +364,25 @@ class AuthorizationMiddleware(Middleware):
                 )
                 raise AuthorizationError(self._denial_message(permission, reason))
 
+            # A request_state this broker sealed means this is the retry of a
+            # portal prompt it issued. Refuse an expired or misbound one before
+            # anything runs; the SDK's transport sealing has already rejected
+            # anything it did not mint, this checks what only the broker knows
+            # (principal, tool, service). A state it did not seal is a
+            # backend's own multi-round-trip continuation and passes through.
+            retry_state = fastmcp_context.request_state
+            codec = self.input_required_state
+            is_portal_retry = False
+            if (
+                retry_state is not None
+                and codec is not None
+                and codec.owns(retry_state)
+            ):
+                is_portal_retry = True
+                self._verify_retry_state(
+                    codec, retry_state, principal.subject, tool_name, service.name
+                )
+
             # After the entitlement check, so a caller refused above never
             # spends budget, and before any credential is minted or backend
             # contacted. A no-op without policy.rate_limits.
@@ -421,9 +481,77 @@ class AuthorizationMiddleware(Middleware):
             # duration_ms=None.
             started = time.perf_counter()
             try:
-                result = await call_next(context)
+                # On a portal retry the continuation params are the broker's,
+                # not the backend's, so the proxy must not relay them.
+                with (
+                    without_continuation()
+                    if is_portal_retry
+                    else contextlib.nullcontext()
+                ):
+                    try:
+                        result = await call_next(context)
+                    except ActionRequiredError as blocked:
+                        # A handshake-era client that can elicit is asked now,
+                        # and the call runs once more if the user says they
+                        # acted. The block precedes any backend request, so
+                        # re-running it repeats nothing. Still blocked the
+                        # second time, the plain error propagates: one prompt
+                        # per call.
+                        if is_portal_retry or (
+                            prompt_route(
+                                fastmcp_context,
+                                can_seal_state=self.input_required_state is not None,
+                            )
+                            is not PromptRoute.ELICIT
+                            or not await elicit_portal_action(
+                                fastmcp_context, blocked.prompt
+                            )
+                        ):
+                            raise
+                        result = await call_next(context)
             except Exception as exc:
                 duration = time.perf_counter() - started
+                # A call blocked on something only the user can do in the
+                # portal is answered with a prompt when the client can take
+                # one -- but never on a retry, so a user who confirmed without
+                # acting gets the plain error instead of a second prompt.
+                if (
+                    isinstance(exc, ActionRequiredError)
+                    and not is_portal_retry
+                    and self.input_required_state is not None
+                    and prompt_route(fastmcp_context, can_seal_state=True)
+                    is PromptRoute.INPUT_REQUIRED
+                ):
+                    _record_invocation(service.name, tool_name, action_type)
+                    span.set_attribute("af.outcome", "input_required")
+                    await write_audit(
+                        AuditRecord(
+                            subject=principal.subject,
+                            uid=principal.uid,
+                            permission=permission,
+                            target=service.name,
+                            action=tool_name,
+                            action_type=action_type,
+                            args_summary=args_summary,
+                            timestamp=time.time(),
+                            request_id=request_id,
+                            mcp_service=service.name,
+                            outcome="input_required",
+                            error=str(exc),
+                            permission_grant=_permission_grant_field(principal),
+                            token_id=principal.token_id,
+                            duration_ms=duration * 1000.0,
+                            trace_id=current_trace_id(),
+                        )
+                    )
+                    return input_required_result(
+                        exc.prompt,
+                        self.input_required_state.seal(
+                            subject=principal.subject,
+                            tool=tool_name,
+                            service=service.name,
+                        ),
+                    )
                 # An error downstream of authorization (credential resolution,
                 # the service call itself) is still an attempted invocation --
                 # authorization allowed it, so it's not a denial.

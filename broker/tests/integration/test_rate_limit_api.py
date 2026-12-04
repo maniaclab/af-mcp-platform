@@ -16,20 +16,20 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+import pytest
 from x509_fakes import FakeVomsClient, seed_x509_proxy
 
-from af_mcp_broker.credentials.errors import VomsServiceBadPassphraseError
+from af_mcp_broker.credentials.errors import (
+    NeedsUnlockError,
+    VomsServiceBadPassphraseError,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    import pytest
     from fastapi.testclient import TestClient
 
 _AUTH = {"Authorization": "Bearer test"}
-_UNLOCK_REQUIRED = {
-    "detail": {"error": "proxy_unlock_required", "unlock_endpoint": "/v1/x509/proxy"}
-}
 
 
 def _use_voms_outcome(client: TestClient, outcome: Exception | None = None) -> None:
@@ -47,14 +47,17 @@ def _seed_unrenewable_proxy(client: TestClient) -> None:
     seed_x509_proxy(client.app.state.broker.x509_provider.vault_store, remaining=100.0)
 
 
-def _probe(client: TestClient):
-    """POST /v1/credential for the x509 'ami' target with no passphrase.
+def _probe(client: TestClient, state: dict) -> None:
+    """Ask the app's X509Provider for the 'ami' proxy with no passphrase, on the app's own event loop.
 
-    Misses the (empty) cache and surfaces as 409 (NeedsUnlockError) once
+    Misses the (empty) cache and raises NeedsUnlockError once
     ``_seed_unrenewable_proxy`` has run -- the ordinary "not cached yet"
-    probe an MCP client makes before ever prompting for a passphrase.
+    lookup that precedes any passphrase prompt. Raising UnlockRateLimitError
+    instead would mean the miss consumed unlock budget.
     """
-    return client.post("/v1/credential", json={"target": "ami"}, headers=_AUTH)
+    provider = client.app.state.broker.x509_provider
+    with pytest.raises(NeedsUnlockError):
+        client.portal.call(provider.issue, state["principal"], "ami")
 
 
 def _unlock(client: TestClient, passphrase: str = "correct-horse-battery-staple"):
@@ -66,17 +69,15 @@ def test_needs_unlock_probes_never_trip_rate_limit(
     app_client_factory: Callable[..., object], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """N plain NeedsUnlockError probes must never consume unlock budget (issue #93):
-    every probe keeps surfacing 409, never degrading to 429."""
+    every probe keeps raising NeedsUnlockError, never UnlockRateLimitError."""
     monkeypatch.setenv("CREDENTIAL_UNLOCK_MAX_FAILURES", "2")
     monkeypatch.setenv("CREDENTIAL_UNLOCK_WINDOW_SECONDS", "60")
 
-    with app_client_factory() as (client, _state):
+    with app_client_factory() as (client, state):
         _seed_unrenewable_proxy(client)
         # Many more probes than max_failures -- none of them should count.
         for _ in range(10):
-            resp = _probe(client)
-            assert resp.status_code == 409, resp.text
-            assert resp.json() == _UNLOCK_REQUIRED
+            _probe(client, state)
 
 
 def test_correct_passphrase_succeeds_after_probes(
@@ -89,14 +90,12 @@ def test_correct_passphrase_succeeds_after_probes(
     monkeypatch.setenv("CREDENTIAL_UNLOCK_MAX_FAILURES", "2")
     monkeypatch.setenv("CREDENTIAL_UNLOCK_WINDOW_SECONDS", "60")
 
-    with app_client_factory() as (client, _state):
+    with app_client_factory() as (client, state):
         _seed_unrenewable_proxy(client)
         _use_voms_outcome(client)
 
         for _ in range(5):
-            probe = _probe(client)
-            assert probe.status_code == 409
-            assert probe.json() == _UNLOCK_REQUIRED
+            _probe(client, state)
 
         resp = _unlock(client)
         assert resp.status_code == 201, resp.text
@@ -226,13 +225,11 @@ def test_retry_after_matches_configured_window(
 def test_rate_limit_no_regression(
     app_client_factory: Callable[..., object], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Below the threshold, requests keep surfacing NeedsUnlockError as 409, not 429."""
+    """Below the threshold, lookups keep raising NeedsUnlockError, not UnlockRateLimitError."""
     monkeypatch.setenv("CREDENTIAL_UNLOCK_MAX_FAILURES", "5")
     monkeypatch.setenv("CREDENTIAL_UNLOCK_WINDOW_SECONDS", "900")
 
-    with app_client_factory() as (client, _state):
+    with app_client_factory() as (client, state):
         _seed_unrenewable_proxy(client)
         for _ in range(5):
-            resp = client.post("/v1/credential", json={"target": "ami"}, headers=_AUTH)
-            assert resp.status_code == 409, resp.text
-            assert resp.json() == _UNLOCK_REQUIRED
+            _probe(client, state)

@@ -74,6 +74,23 @@ SECRET_PARAM_RE = re.compile(
 )
 # U6: identity must come from the verified token, not from an argument.
 IDENTITY_PARAMS = {"user", "username", "user_name", "owner", "uid", "gid", "unixname"}
+# U6: nor may an argument claim a privilege or name the acting user; the
+# gateway authorizes the tool, the token names the actor.
+PRIVILEGE_PARAMS = {
+    "admin",
+    "is_admin",
+    "as_admin",
+    "role",
+    "roles",
+    "permission",
+    "permissions",
+    "sudo",
+    "impersonate",
+    "as_user",
+    "acting_user",
+    "on_behalf_of",
+    "run_as",
+}
 # U3: a credential in a result or error text.
 CREDENTIAL_RE = re.compile(
     r"-----BEGIN [A-Z ]*(PRIVATE KEY|CERTIFICATE)-----"
@@ -165,6 +182,13 @@ def audit_tool(tool: Any, prefix: str | None) -> list[Finding]:
                 "U6",
                 "MUST",
                 f"argument '{pname}' selects an identity; derive it from the token (heuristic)",
+            )
+        if pname.lower() in PRIVILEGE_PARAMS:
+            add(
+                "U6",
+                "MUST",
+                f"argument '{pname}' asserts a privilege or the acting user; "
+                "gate a separate tool with required_permission instead (heuristic)",
             )
 
     # O1: output schema

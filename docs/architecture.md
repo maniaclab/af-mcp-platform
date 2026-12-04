@@ -188,10 +188,11 @@ This section is for operators and for anyone who calls the broker directly.
 The `/v1` HTTP API is the contract the gateway offers; the aggregator, the
 backends and the credential providers behind it are implementation that can
 be replaced. The aggregator does not call `/v1` over HTTP: its middleware
-calls the same in-process functions as the `/v1` route bodies, so
-`POST /v1/authorize` and the permission check on `/mcp` cannot give different
-answers, and `POST /v1/credential` and `client_factory` mint credentials the
-same way.
+calls the same in-process functions as the `/v1` route bodies, so the catalog
+the portal shows and the permission check on `/mcp` cannot give different
+answers. No `/v1` route returns a minted credential to its caller: credentials
+reach a backend only through the aggregator, which mints them after the
+permission check, and through the backend redeem routes.
 
 `/v1` accepts only identity-provider JWTs. PATs are accepted on `/mcp` only,
 by design, so a PAT cannot mint further PATs or change the caller's linked
@@ -212,12 +213,11 @@ the routes that the maintenance gate does not apply to.
 | `DELETE /v1/identities/link/{provider}` | Unlink an identity. The broker unlinks `oauth21-direct`, `krb5-token` and `servicex-token` itself; `keycloak-brokered` and `x509` answer 501 | [Identity Providers](identity-providers.md) |
 | `GET /v1/permissions` | The caller's granted permissions | |
 | `GET /v1/entitlements` | The group-to-permission table | |
-| `POST /v1/authorize` | Check one entitlement | |
 | `GET /v1/catalog` | The services visible to the caller, each with a per-caller status | [Catalog status and listing failures](#catalog-status-and-listing-failures) |
 | `GET /v1/catalog/{service}/tools` | One service's tools as the caller would see them on `/mcp` | |
 | `GET /v1/rate-limits` | The tool rate limits, the caller's usage and the tools each covers | [Authentication](auth.md#tool-rate-limits) |
 | `GET /v1/usage` | The caller's own usage | [Observability](observability.md) |
-| `POST /v1/credential`, `DELETE /v1/credential` | Issue (or return a cached) credential for a target; discard cached credentials | |
+| `DELETE /v1/credential` | Discard the caller's cached credentials | |
 | `POST /v1/x509/proxy`, `GET /v1/x509/proxy/status`, `DELETE /v1/x509/proxy`, `GET /v1/x509/preflight` | Link and unlock an x509 identity, check it, revoke it, check readiness | [Authentication](auth.md#x509-proxies-link-renewal-and-re-link) |
 | `POST /v1/krb5/keytab`, `POST /v1/krb5/ticket` | Store a Kerberos keytab; mint a ticket | [Identity Providers](identity-providers.md) |
 | `POST /v1/servicex/link` | Link a ServiceX token | [Identity Providers](identity-providers.md) |
@@ -324,7 +324,7 @@ whole seconds and this body. What a user does about a rate-limit error is in
 |---|---|---|
 | Failed x509 unlocks | `POST /v1/x509/proxy`, credential issue | `CREDENTIAL_UNLOCK_MAX_FAILURES` per `CREDENTIAL_UNLOCK_WINDOW_SECONDS`, per uid |
 | PAT minting | `POST /v1/tokens` | 10 per hour per subject |
-| HTCondor token service | `POST /v1/credential` | The service's own limit, passed on |
+| HTCondor token service | `/mcp` `tools/call` to an HTCondor service | The service's own limit, passed on |
 | Kerberos token service | `POST /v1/krb5/ticket`, `POST /v1/krb5/keytab` | The service's own limit, passed on |
 | Tool rate limits | `/mcp` `tools/call` | The `rate_limits` rules in `policy.yaml` ([Authentication](auth.md#tool-rate-limits)) |
 
@@ -415,11 +415,11 @@ the metrics table and the tracing settings are on that page.
 
 **One audit record per call, at the point of decision.**
 `AuthorizationMiddleware` writes one structured record for every tool call,
-whatever the outcome (`success`, `denied`, `rate_limited`, `error`), including
-calls to the gateway's own `af_*` methods. It sits where authorization is
-decided, so it sees denied calls and knows the caller from the validated
-bearer and the directory, not from anything the client reports. The record
-carries the calling token's `token_id` (a PAT's public `lookup_id`, `null` for
+whatever the outcome (`success`, `denied`, `rate_limited`, `input_required`,
+`error`), including calls to the gateway's own `af_*` methods. It sits where
+authorization is decided, so it sees denied calls and knows the caller from the
+validated bearer and the directory, not from anything the client reports. The
+record carries the calling token's `token_id` (a PAT's public `lookup_id`, `null` for
 a JWT), so the calls of one leaked PAT can be found and that token revoked.
 `af_usage` is metered too, so each call to it appears in the usage it reports.
 
