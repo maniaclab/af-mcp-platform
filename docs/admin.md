@@ -377,6 +377,14 @@ on them through their own agents.
   While the inbox is off, every route answers 404 with `The feedback inbox is
   not enabled on this deployment.`
 
+- **Portal pages.** **Feedback** (`/feedback/`) is the reporter's form, list
+  and follow-ups, and the page a draft link opens. **Triage** (`/triage/`) is
+  the feedback managers' list and editor; `/triage/?report=<id>` is where a
+  notification's link lands. The portal shows each page in its navigation
+  when its `/config.json` has `features.feedback`, which the chart renders
+  from `broker.feedback.enabled`, and `GET /v1/permissions` lists
+  `report_feedback` or `manage_feedback` respectively. The broker checks both
+  again on every request.
 - **Scope comes from the credential.** No tool argument names the acting
   user. A report another user filed answers `Feedback report not found.`, the
   same as an id that does not exist (404 on `/v1`). The `reporter` argument
@@ -473,7 +481,8 @@ on them through their own agents.
    them in `broker.feedback.notify.channels`, so the triage group learns of new
    reports without polling the inbox.
 6. Deploy, then check with `af_whoami` as a member of the triage group that
-   `report_feedback` and `manage_feedback` are among your permissions.
+   `report_feedback` and `manage_feedback` are among your permissions, and
+   that the portal's navigation shows **Feedback** and **Triage**.
 
 ### 📖 Why report text is treated as untrusted
 

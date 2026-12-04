@@ -226,6 +226,36 @@ ADMIN_GROUP=atlas pixi run -e bypass broker
 `GET /v1/identities` then returns `"is_admin": true`, and the portal shows the
 Admin page.
 
+### View the Feedback and Triage pages
+
+The pages work when `features.feedback` in the portal's `/config.json` is
+`true`; in a deployment, the chart renders it from `broker.feedback.enabled`.
+Locally, set it in `portal/public/config.json` without committing the change:
+
+```json
+{
+  "features": { "feedback": true }
+}
+```
+
+Run the broker with the inbox on and a Postgres database for it. The
+development policy grants `report_feedback` to every user and
+`manage_feedback` to `af-admins`, so add `af-admins` to the development
+principal's groups to see the Triage page:
+
+```bash
+pixi run -e bypass env \
+  FEEDBACK_ENABLED=true \
+  FEEDBACK_POSTGRES_DSN=postgresql://postgres:postgres@localhost:5432/postgres \
+  BROKER_DEV_INSECURE_PRINCIPAL='{"uid":1000,"gid":1000,"unixname":"devuser","email":"dev@localhost","groups":["atlas","af-admins"]}' \
+  uvicorn af_mcp_broker.app:app --port 8080 --reload
+```
+
+The DSN is a placeholder for a local Postgres server. Open
+`http://localhost:4321/feedback/` and `http://localhost:4321/triage/`
+directly: without a sign-in session the portal does not reveal the
+navigation entries, as for the Admin page.
+
 ### Test the `/tokens` flow
 
 The portal's `/tokens` page mints a personal access token (PAT) with
