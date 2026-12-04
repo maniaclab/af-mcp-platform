@@ -1453,6 +1453,8 @@ export interface TriageChange {
   add_external_link?: string;
   internal_note?: string;
   followup?: string;
+  /** The report's updated_at as loaded; the broker answers 409 if it changed since. */
+  expected_updated_at?: number;
 }
 
 /** Sends a report owned by the caller; 429 within the submission interval (APIError carries the wait). */
@@ -1463,8 +1465,35 @@ export async function submitFeedback(submission: FeedbackSubmission): Promise<Fe
   });
 }
 
-export async function listFeedback(): Promise<{ reports: FeedbackSummary[] }> {
-  return apiFetch<{ reports: FeedbackSummary[] }>('/feedback');
+/** One page of a report list, with the open and closed totals for the same filters. */
+export interface ReportPage<T> {
+  reports: T[];
+  has_more: boolean;
+  open_count: number;
+  closed_count: number;
+}
+
+/** The broker's paging: an absent state lists both open and closed reports. */
+export interface ReportPageParams {
+  state?: 'open' | 'closed';
+  limit: number;
+  offset: number;
+}
+
+/** `?key=value&...` from the entries that are set, in order; '' when none is. */
+function feedbackQuery(params: Record<string, string | number | undefined>): string {
+  const query = new URLSearchParams(
+    Object.entries(params)
+      .filter(
+        (entry): entry is [string, string | number] => entry[1] !== undefined && entry[1] !== '',
+      )
+      .map(([key, value]) => [key, String(value)]),
+  ).toString();
+  return query ? `?${query}` : '';
+}
+
+export async function listFeedback(page: ReportPageParams): Promise<ReportPage<FeedbackSummary>> {
+  return apiFetch<ReportPage<FeedbackSummary>>(`/feedback${feedbackQuery({ ...page })}`);
 }
 
 export async function fetchFeedbackReport(reportId: string): Promise<FeedbackReport> {
@@ -1485,12 +1514,10 @@ export async function addFeedbackFollowup(reportId: string, body: string): Promi
 
 export async function listTriageFeedback(
   filters: TriageFilters,
-): Promise<{ notice: string; reports: TriageSummary[] }> {
-  const query = new URLSearchParams(
-    Object.entries(filters).filter((entry): entry is [string, string] => Boolean(entry[1])),
-  ).toString();
-  return apiFetch<{ notice: string; reports: TriageSummary[] }>(
-    `/triage/feedback${query ? `?${query}` : ''}`,
+  page: ReportPageParams,
+): Promise<ReportPage<TriageSummary> & { notice: string }> {
+  return apiFetch<ReportPage<TriageSummary> & { notice: string }>(
+    `/triage/feedback${feedbackQuery({ ...filters, ...page })}`,
   );
 }
 

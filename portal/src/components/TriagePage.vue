@@ -8,13 +8,20 @@
  * a user or their agent. It is rendered as plain text only and labelled as
  * the reporter's, never mixed into the page's own wording.
  *
- * A change sends only the fields the manager set. Setting `resolved` or
+ * The list opens on the open reports, page 1, and keeps its position (state,
+ * page and filters) in the query string beside `?report=`.
+ *
+ * A change sends only the fields the manager set, with the report's
+ * `updated_at` as loaded: if another change got there first the broker
+ * answers 409, and the page offers to reload the report while keeping what
+ * the manager typed. Setting `resolved` or
  * `closed` asks first, as the MCP tool does. The page shows itself only when
  * /config.json turns the inbox on and the caller holds manage_feedback; the
  * broker enforces both anyway.
  */
 import { onMounted, ref } from 'vue';
 import {
+  APIError,
   fetchPermissions,
   fetchTriageReport,
   listTriageFeedback,
@@ -30,34 +37,78 @@ import {
   categoryLabel,
   feedbackAccess,
   isFinalStatus,
+  listSearch,
+  pageParams,
+  readListPosition,
+  stateOptions,
   statusLabel,
 } from '../lib/feedback';
+import type { ListPosition, ListState } from '../lib/feedback';
 import { formatEpochSeconds } from '../lib/relativeTime';
 import { useAsyncAction } from '../lib/useAsyncAction';
 import { useLoadState } from '../lib/useLoadState';
 import AsyncState from './ui/AsyncState.vue';
 import ConfirmDialog from './ui/ConfirmDialog.vue';
+import Pager from './ui/Pager.vue';
+import SegmentedControl from './ui/SegmentedControl.vue';
 
 type Gate = 'checking' | 'off' | 'denied' | 'open';
 const gate = ref<Gate>('checking');
 
 // ── The list ─────────────────────────────────────────────────────────────
+const FILTER_KEYS = ['status', 'category', 'reporter'] as const;
+const listState = ref<ListState>('open');
+const page = ref(1);
 const statusFilter = ref('');
 const categoryFilter = ref('');
+const reporterFilter = ref('');
 const reports = ref<TriageSummary[]>([]);
-const listState = useLoadState();
+const hasMore = ref(false);
+const counts = ref({ open_count: 0, closed_count: 0 });
+const listLoad = useLoadState();
 
 function filters(): TriageFilters {
   return {
     ...(statusFilter.value ? { status: statusFilter.value } : {}),
     ...(categoryFilter.value ? { category: categoryFilter.value } : {}),
+    ...(reporterFilter.value.trim() ? { reporter: reporterFilter.value.trim() } : {}),
   };
 }
 
+function position(): ListPosition {
+  return { state: listState.value, page: page.value, filters: { ...filters() } };
+}
+
+/** Writes the list position, and the open report, into the URL. */
+function syncUrl(): void {
+  const search = listSearch(position(), selected.value?.report_id ?? openReportId);
+  window.history.replaceState({}, '', `${window.location.pathname}${search}`);
+}
+
 function loadReports(): Promise<void> {
-  return listState.run(async () => {
-    reports.value = (await listTriageFeedback(filters())).reports;
+  syncUrl();
+  return listLoad.run(async () => {
+    const result = await listTriageFeedback(filters(), pageParams(position()));
+    reports.value = result.reports;
+    hasMore.value = result.has_more;
+    counts.value = { open_count: result.open_count, closed_count: result.closed_count };
   }, 'Failed to load reports.');
+}
+
+/** A new state or filter starts again at page 1. */
+function refilter(): Promise<void> {
+  page.value = 1;
+  return loadReports();
+}
+
+function changeState(state: string): void {
+  listState.value = state as ListState;
+  void refilter();
+}
+
+function changePage(next: number): void {
+  page.value = next;
+  void loadReports();
 }
 
 // ── One report ───────────────────────────────────────────────────────────
@@ -71,6 +122,11 @@ const internalNote = ref('');
 const reply = ref('');
 const confirmOpen = ref(false);
 const formError = ref<string | null>(null);
+// The broker refused the last change because the report changed since it
+// was loaded (409); the page offers to reload it.
+const conflict = ref(false);
+// The report the URL names while it loads, so syncUrl() keeps it.
+let openReportId: string | null = null;
 const save = useAsyncAction((err) =>
   describeApiError(err, {
     sessionExpired: 'Your session has expired. Sign in again.',
@@ -87,16 +143,25 @@ function resetForm(report: TriageReport): void {
 }
 
 async function openReport(reportId: string): Promise<void> {
-  window.history.replaceState(
-    {},
-    '',
-    `${window.location.pathname}?report=${encodeURIComponent(reportId)}`,
-  );
+  openReportId = reportId;
+  syncUrl();
   formError.value = null;
   save.error.value = null;
+  conflict.value = false;
   await detailState.run(async () => {
     selected.value = await fetchTriageReport(reportId);
     resetForm(selected.value);
+  }, 'Failed to load the report.');
+}
+
+/** After a 409: the report as it is now, keeping what the manager typed. */
+async function reloadReport(): Promise<void> {
+  const report = selected.value;
+  if (!report) return;
+  save.error.value = null;
+  conflict.value = false;
+  await detailState.run(async () => {
+    selected.value = await fetchTriageReport(report.report_id);
   }, 'Failed to load the report.');
 }
 
@@ -115,9 +180,15 @@ function pendingChange(report: TriageReport): TriageChange {
 async function apply(): Promise<void> {
   const report = selected.value;
   if (!report) return;
-  const change = pendingChange(report);
+  const change = { ...pendingChange(report), expected_updated_at: report.updated_at };
+  conflict.value = false;
   const ok = await save.run(async () => {
-    selected.value = await updateTriageFeedback(report.report_id, change);
+    try {
+      selected.value = await updateTriageFeedback(report.report_id, change);
+    } catch (err) {
+      conflict.value = err instanceof APIError && err.status === 409;
+      throw err;
+    }
   });
   confirmOpen.value = false;
   if (!ok || !selected.value) return;
@@ -161,7 +232,15 @@ onMounted(async () => {
     return;
   }
   gate.value = 'open';
-  const reportId = new URLSearchParams(window.location.search).get('report');
+  const search = window.location.search;
+  const reportId = new URLSearchParams(search).get('report');
+  const start = readListPosition(search, FILTER_KEYS);
+  listState.value = start.state;
+  page.value = start.page;
+  statusFilter.value = start.filters.status ?? '';
+  categoryFilter.value = start.filters.category ?? '';
+  reporterFilter.value = start.filters.reporter ?? '';
+  openReportId = reportId;
   await loadReports();
   if (reportId) await openReport(reportId);
 });
@@ -184,12 +263,7 @@ onMounted(async () => {
         <div class="tr__filters">
           <div class="field">
             <label for="tr-filter-status">Status</label>
-            <select
-              id="tr-filter-status"
-              v-model="statusFilter"
-              class="select"
-              @change="loadReports"
-            >
+            <select id="tr-filter-status" v-model="statusFilter" class="select" @change="refilter">
               <option value="">Any</option>
               <option v-for="s in STATUS_OPTIONS" :key="s.value" :value="s.value">
                 {{ s.label }}
@@ -202,7 +276,7 @@ onMounted(async () => {
               id="tr-filter-category"
               v-model="categoryFilter"
               class="select"
-              @change="loadReports"
+              @change="refilter"
             >
               <option value="">Any</option>
               <option v-for="c in CATEGORY_OPTIONS" :key="c.value" :value="c.value">
@@ -210,15 +284,34 @@ onMounted(async () => {
               </option>
             </select>
           </div>
+          <div class="field af-narrow">
+            <label for="tr-filter-reporter">Reporter subject</label>
+            <input
+              id="tr-filter-reporter"
+              v-model="reporterFilter"
+              class="input"
+              type="search"
+              autocomplete="off"
+              @change="refilter"
+            />
+          </div>
+        </div>
+        <div data-af-state>
+          <SegmentedControl
+            :model-value="listState"
+            :options="stateOptions(counts)"
+            ariaLabel="Open or closed reports"
+            @update:model-value="changeState"
+          />
         </div>
 
         <AsyncState
           inline
-          :loading="listState.loading.value"
-          :error="listState.error.value"
+          :loading="listLoad.loading.value"
+          :error="listLoad.error.value"
           error-title="Could not load reports"
-          :session-expired="listState.sessionExpired.value"
-          :access-denied="listState.accessDenied.value"
+          :session-expired="listLoad.sessionExpired.value"
+          :access-denied="listLoad.accessDenied.value"
           :empty="reports.length === 0"
         >
           <template #empty>
@@ -258,6 +351,13 @@ onMounted(async () => {
             </table>
           </div>
         </AsyncState>
+        <Pager
+          :page="page"
+          :has-more="hasMore"
+          label="Report pages"
+          hide-single
+          @update:page="changePage"
+        />
       </section>
 
       <section
@@ -389,6 +489,17 @@ onMounted(async () => {
               <div v-if="formError || save.error.value" class="alert af-note bad" role="alert">
                 <span class="af-mark bad" aria-hidden="true"></span>
                 <span>{{ formError || save.error.value }}</span>
+                <button
+                  v-if="conflict"
+                  type="button"
+                  class="btn"
+                  data-variant="outline"
+                  data-size="sm"
+                  data-af-reload-report
+                  @click="reloadReport"
+                >
+                  Reload the report
+                </button>
               </div>
               <div>
                 <button type="submit" class="btn" :disabled="save.busy.value">Save</button>

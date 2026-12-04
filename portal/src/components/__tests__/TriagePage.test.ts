@@ -83,6 +83,15 @@ const REPORT: TriageReport = {
   ],
 };
 
+const PAGE = {
+  notice: REPORT.notice,
+  reports: [SUMMARY],
+  has_more: false,
+  open_count: 1,
+  closed_count: 2,
+};
+const FIRST_OPEN_PAGE = { state: 'open', limit: 25, offset: 0 };
+
 function setUrl(search: string): void {
   window.history.replaceState({}, '', `/triage/${search}`);
 }
@@ -96,7 +105,7 @@ async function mountPage(): Promise<VueWrapper> {
 beforeEach(() => {
   vi.mocked(isFeedbackEnabled).mockResolvedValue(true);
   vi.mocked(fetchPermissions).mockResolvedValue({ subject: 's', groups: [], grants: [MANAGER] });
-  vi.mocked(listTriageFeedback).mockResolvedValue({ notice: REPORT.notice, reports: [SUMMARY] });
+  vi.mocked(listTriageFeedback).mockResolvedValue(PAGE);
   vi.mocked(fetchTriageReport).mockResolvedValue(REPORT);
   vi.mocked(updateTriageFeedback).mockResolvedValue({ ...REPORT, status: 'acknowledged' });
   setUrl('');
@@ -129,13 +138,69 @@ describe('TriagePage', () => {
   it('lists every report and filters by status', async () => {
     const wrapper = await mountPage();
 
-    expect(listTriageFeedback).toHaveBeenCalledWith({});
+    expect(listTriageFeedback).toHaveBeenCalledWith({}, FIRST_OPEN_PAGE);
     expect(wrapper.get('[data-af-triage-list]').text()).toContain('sub-ada');
 
     await wrapper.get('#tr-filter-status').setValue('submitted');
     await flushPromises();
 
-    expect(listTriageFeedback).toHaveBeenLastCalledWith({ status: 'submitted' });
+    expect(listTriageFeedback).toHaveBeenLastCalledWith({ status: 'submitted' }, FIRST_OPEN_PAGE);
+    expect(window.location.search).toBe('?status=submitted');
+  });
+
+  it('opens on the open reports and switches state with the totals shown', async () => {
+    const wrapper = await mountPage();
+
+    const tabs = wrapper.get('[data-af-state]');
+    expect(tabs.text()).toContain('Open (1)');
+    expect(tabs.text()).toContain('All (3)');
+
+    await tabs
+      .findAll('button')
+      .find((b) => b.text() === 'Closed (2)')!
+      .trigger('click');
+    await flushPromises();
+
+    expect(listTriageFeedback).toHaveBeenLastCalledWith(
+      {},
+      { state: 'closed', limit: 25, offset: 0 },
+    );
+    expect(window.location.search).toBe('?state=closed');
+  });
+
+  it('pages forward while the broker says more follow, and a new filter starts at page 1', async () => {
+    vi.mocked(listTriageFeedback).mockResolvedValue({ ...PAGE, has_more: true });
+    const wrapper = await mountPage();
+
+    await wrapper.findAll('nav[aria-label="Report pages"] button').at(-1)!.trigger('click');
+    await flushPromises();
+
+    expect(listTriageFeedback).toHaveBeenLastCalledWith(
+      {},
+      { state: 'open', limit: 25, offset: 25 },
+    );
+    expect(window.location.search).toBe('?page=2');
+
+    await wrapper.get('#tr-filter-reporter').setValue('sub-ada');
+    await wrapper.get('#tr-filter-reporter').trigger('change');
+    await flushPromises();
+
+    expect(listTriageFeedback).toHaveBeenLastCalledWith({ reporter: 'sub-ada' }, FIRST_OPEN_PAGE);
+    expect(window.location.search).toBe('?reporter=sub-ada');
+  });
+
+  it('restores the list position from the URL and keeps it when a report opens', async () => {
+    setUrl(`?state=all&page=2&reporter=sub-ada&report=${REPORT_ID}`);
+
+    const wrapper = await mountPage();
+
+    expect(listTriageFeedback).toHaveBeenCalledWith(
+      { reporter: 'sub-ada' },
+      { limit: 25, offset: 25 },
+    );
+    expect((wrapper.get('#tr-filter-reporter').element as HTMLInputElement).value).toBe('sub-ada');
+    expect(fetchTriageReport).toHaveBeenCalledWith(REPORT_ID);
+    expect(window.location.search).toBe(`?state=all&page=2&reporter=sub-ada&report=${REPORT_ID}`);
   });
 
   it('shows the report the URL names, with internal notes and history', async () => {
@@ -164,6 +229,7 @@ describe('TriagePage', () => {
     expect(updateTriageFeedback).toHaveBeenCalledWith(REPORT_ID, {
       status: 'acknowledged',
       followup: 'Thanks, we are looking into it.',
+      expected_updated_at: REPORT.updated_at,
     });
     expect((wrapper.get('#tr-reply').element as HTMLTextAreaElement).value).toBe('');
   });
@@ -182,7 +248,10 @@ describe('TriagePage', () => {
     await dialog.findAll('button').at(-1)!.trigger('click');
     await flushPromises();
 
-    expect(updateTriageFeedback).toHaveBeenCalledWith(REPORT_ID, { status: 'closed' });
+    expect(updateTriageFeedback).toHaveBeenCalledWith(REPORT_ID, {
+      status: 'closed',
+      expected_updated_at: REPORT.updated_at,
+    });
   });
 
   it('shows the broker’s reason when a change is refused', async () => {
@@ -197,5 +266,32 @@ describe('TriagePage', () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain('Give at least one change.');
+  });
+
+  it('offers to reload a report another change got to first, keeping what was typed', async () => {
+    setUrl(`?report=${REPORT_ID}`);
+    vi.mocked(updateTriageFeedback).mockRejectedValue(
+      new APIError(
+        409,
+        'Conflict',
+        JSON.stringify({
+          detail: 'This report changed since you loaded it. Reload it and make your change again.',
+        }),
+      ),
+    );
+    const wrapper = await mountPage();
+
+    await wrapper.get('#tr-reply').setValue('Thanks!');
+    await wrapper.get('[data-af-triage-form]').trigger('submit');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('This report changed since you loaded it.');
+    vi.mocked(fetchTriageReport).mockClear();
+    await wrapper.get('[data-af-reload-report]').trigger('click');
+    await flushPromises();
+
+    expect(fetchTriageReport).toHaveBeenCalledWith(REPORT_ID);
+    expect((wrapper.get('#tr-reply').element as HTMLTextAreaElement).value).toBe('Thanks!');
+    expect(wrapper.find('[data-af-reload-report]').exists()).toBe(false);
   });
 });

@@ -23,5 +23,8 @@
       "created_at": "@unix-9d",
       "updated_at": "@unix-9d"
     }
-  ]
+  ],
+  "has_more": true,
+  "open_count": 27,
+  "closed_count": 41
 }

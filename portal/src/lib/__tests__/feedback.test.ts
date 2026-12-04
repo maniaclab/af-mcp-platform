@@ -6,11 +6,16 @@ import { describe, expect, it } from 'vitest';
 import type { PermissionGrant } from '../api';
 import {
   CATEGORY_OPTIONS,
+  PAGE_SIZE,
   STATUS_OPTIONS,
   categoryLabel,
   feedbackAccess,
   isFinalStatus,
+  listSearch,
+  pageParams,
+  readListPosition,
   revealFeedbackNav,
+  stateOptions,
   statusLabel,
 } from '../feedback';
 
@@ -81,5 +86,51 @@ describe('revealFeedbackNav()', () => {
     const [report, triage] = document.querySelectorAll<HTMLElement>('[data-af-feedback-nav]');
     expect(report.hidden).toBe(false);
     expect(triage.hidden).toBe(true);
+  });
+});
+
+describe('list positions', () => {
+  it('reads the state, page and named filters from the query string, defaulting to page 1 of open', () => {
+    expect(readListPosition('', ['category'])).toEqual({ state: 'open', page: 1, filters: {} });
+    expect(
+      readListPosition('?state=closed&page=3&category=documentation&other=x', ['category']),
+    ).toEqual({ state: 'closed', page: 3, filters: { category: 'documentation' } });
+  });
+
+  it('falls back to the defaults for a state or page it does not know', () => {
+    expect(readListPosition('?state=everything&page=-2', [])).toEqual({
+      state: 'open',
+      page: 1,
+      filters: {},
+    });
+    expect(readListPosition('?state=all&page=2.5', []).state).toBe('all');
+    expect(readListPosition('?page=2.5', []).page).toBe(1);
+  });
+
+  it('writes a position back, leaving out the defaults and empty filters', () => {
+    expect(listSearch({ state: 'open', page: 1, filters: { reporter: '' } }, null)).toBe('');
+    expect(
+      listSearch({ state: 'all', page: 2, filters: { category: 'documentation' } }, 'r-1'),
+    ).toBe('?state=all&page=2&category=documentation&report=r-1');
+  });
+
+  it('turns a position into the broker’s state, limit and offset', () => {
+    expect(pageParams({ state: 'open', page: 1, filters: {} })).toEqual({
+      state: 'open',
+      limit: PAGE_SIZE,
+      offset: 0,
+    });
+    expect(pageParams({ state: 'all', page: 3, filters: {} })).toEqual({
+      limit: PAGE_SIZE,
+      offset: 2 * PAGE_SIZE,
+    });
+  });
+
+  it('labels the state choices with the broker’s totals', () => {
+    expect(stateOptions({ open_count: 12, closed_count: 30 })).toEqual([
+      { value: 'open', label: 'Open (12)' },
+      { value: 'closed', label: 'Closed (30)' },
+      { value: 'all', label: 'All (42)' },
+    ]);
   });
 });

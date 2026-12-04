@@ -75,10 +75,13 @@ describe('feedback client', () => {
     });
   });
 
-  it('listFeedback() GETs the caller’s reports', async () => {
-    globalThis.fetch = mockJson(200, { reports: [] });
-    await expect(listFeedback()).resolves.toEqual({ reports: [] });
-    expect(lastCall()[0]).toMatch(/\/v1\/feedback$/);
+  it('listFeedback() GETs one page of the caller’s reports', async () => {
+    const page = { reports: [], has_more: false, open_count: 0, closed_count: 0 };
+    globalThis.fetch = mockJson(200, page);
+    await expect(listFeedback({ state: 'open', limit: 25, offset: 25 })).resolves.toEqual(page);
+    expect(lastCall()[0]).toMatch(/\/v1\/feedback\?state=open&limit=25&offset=25$/);
+    await listFeedback({ limit: 25, offset: 0 });
+    expect(lastCall()[0]).toMatch(/\/v1\/feedback\?limit=25&offset=0$/);
   });
 
   it('fetchFeedbackReport() and fetchFeedbackDraft() encode the id into the path', async () => {
@@ -98,12 +101,14 @@ describe('feedback client', () => {
     expect(JSON.parse(init.body as string)).toEqual({ body: 'more' });
   });
 
-  it('listTriageFeedback() passes only the filters that are set', async () => {
+  it('listTriageFeedback() passes only the filters that are set, and the page', async () => {
     globalThis.fetch = mockJson(200, { notice: 'n', reports: [] });
-    await listTriageFeedback({ status: 'submitted' });
-    expect(lastCall()[0]).toMatch(/\/v1\/triage\/feedback\?status=submitted$/);
-    await listTriageFeedback({});
-    expect(lastCall()[0]).toMatch(/\/v1\/triage\/feedback$/);
+    await listTriageFeedback({ status: 'submitted', reporter: '' }, { limit: 25, offset: 0 });
+    expect(lastCall()[0]).toMatch(/\/v1\/triage\/feedback\?status=submitted&limit=25&offset=0$/);
+    await listTriageFeedback({ reporter: 'sub 1' }, { state: 'closed', limit: 25, offset: 50 });
+    expect(lastCall()[0]).toMatch(
+      /\/v1\/triage\/feedback\?reporter=sub\+1&state=closed&limit=25&offset=50$/,
+    );
   });
 
   it('fetchTriageReport() and updateTriageFeedback() use the triage routes', async () => {

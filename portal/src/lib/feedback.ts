@@ -81,3 +81,77 @@ export function revealFeedbackNav(
     }
   });
 }
+
+// ── List positions ─────────────────────────────────────────────────────────
+// A list opens on its open reports, page 1, as an issue tracker does. The
+// position lives in the query string so a filtered page survives a reload
+// and can be linked to.
+
+export const PAGE_SIZE = 25;
+
+export type ListState = 'open' | 'closed' | 'all';
+const LIST_STATES: ReadonlySet<string> = new Set(['open', 'closed', 'all']);
+
+export interface ListPosition {
+  state: ListState;
+  page: number;
+  /** The page's own filters (category, reporter, ...); an empty value is no filter. */
+  filters: Record<string, string>;
+}
+
+/** The position in *search*; an unknown state or page reads as the default. */
+export function readListPosition(search: string, filterKeys: readonly string[]): ListPosition {
+  const params = new URLSearchParams(search);
+  const state = params.get('state') ?? '';
+  const page = Number(params.get('page'));
+  const filters: Record<string, string> = {};
+  for (const key of filterKeys) {
+    const value = params.get(key);
+    if (value) filters[key] = value;
+  }
+  return {
+    state: LIST_STATES.has(state) ? (state as ListState) : 'open',
+    page: Number.isInteger(page) && page > 1 ? page : 1,
+    filters,
+  };
+}
+
+/** The query string for *position* and an open report, without the defaults; '' when nothing is set. */
+export function listSearch(position: ListPosition, reportId: string | null): string {
+  const params = new URLSearchParams();
+  if (position.state !== 'open') params.set('state', position.state);
+  if (position.page > 1) params.set('page', String(position.page));
+  for (const [key, value] of Object.entries(position.filters)) {
+    if (value) params.set(key, value);
+  }
+  if (reportId) params.set('report', reportId);
+  const query = params.toString();
+  return query ? `?${query}` : '';
+}
+
+export interface PageParams {
+  state?: 'open' | 'closed';
+  limit: number;
+  offset: number;
+}
+
+/** The broker's paging for *position*: `all` sends no state. */
+export function pageParams(position: ListPosition): PageParams {
+  return {
+    ...(position.state === 'all' ? {} : { state: position.state }),
+    limit: PAGE_SIZE,
+    offset: (position.page - 1) * PAGE_SIZE,
+  };
+}
+
+/** The state choices, each labelled with how many reports it holds. */
+export function stateOptions(counts: {
+  open_count: number;
+  closed_count: number;
+}): { value: ListState; label: string }[] {
+  return [
+    { value: 'open', label: `Open (${counts.open_count})` },
+    { value: 'closed', label: `Closed (${counts.closed_count})` },
+    { value: 'all', label: `All (${counts.open_count + counts.closed_count})` },
+  ];
+}
