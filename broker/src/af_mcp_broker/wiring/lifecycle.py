@@ -12,7 +12,10 @@ from typing import TYPE_CHECKING
 import structlog
 from prometheus_client import start_http_server
 
+from af_mcp_broker._version import version as __version__
 from af_mcp_broker.credmon.factory import build_credmon_sync
+from af_mcp_broker.errors import require
+from af_mcp_broker.feedback import FeedbackService, PostgresFeedbackStore
 from af_mcp_broker.identity import get_jwks
 from af_mcp_broker.maintenance import build_maintenance_store
 from af_mcp_broker.metering import build_metering_backend
@@ -24,6 +27,7 @@ if TYPE_CHECKING:
 
     import httpx2
 
+    from af_mcp_broker.authorization import EntitlementPolicy
     from af_mcp_broker.config import Settings
     from af_mcp_broker.credentials import BrokerTokenIssuer, CredentialRegistry
     from af_mcp_broker.credentials.stores import VaultLinkStores
@@ -31,6 +35,7 @@ if TYPE_CHECKING:
     from af_mcp_broker.maintenance import MaintenanceModeStore
     from af_mcp_broker.metering import MeteringBackend
     from af_mcp_broker.principal_cache import PrincipalCache
+    from af_mcp_broker.service_registry import ServiceRegistry
     from af_mcp_broker.shared_state import SharedState
     from af_mcp_broker.usage import UsageStore
     from af_mcp_broker.vault_kv import VaultConnections
@@ -66,6 +71,34 @@ async def start_maintenance_store(
     await store.start()
     stack.push_async_callback(store.aclose)
     return store
+
+
+async def start_feedback_service(
+    settings: Settings,
+    policy: EntitlementPolicy,
+    service_registry: ServiceRegistry,
+    stack: AsyncExitStack,
+) -> FeedbackService | None:
+    """Start the feedback inbox's store (feedback/) and register its close on *stack*; None unless FEEDBACK_ENABLED.
+
+    Reached only from the tool-call path and the /v1 routes, both stopped
+    before shutdown closes it.
+    """
+    if not settings.feedback_enabled:
+        return None
+    dsn = require(
+        settings.feedback_effective_postgres_dsn,
+        "Settings' feedback validator requires a DSN when feedback is enabled",
+    )
+    store = PostgresFeedbackStore(dsn.get_secret_value())
+    await store.start()
+    stack.push_async_callback(store.aclose)
+    return FeedbackService(
+        store,
+        policy,
+        broker_version=__version__,
+        service_names=frozenset(spec.name for spec in service_registry.all_services()),
+    )
 
 
 async def start_usage_store(settings: Settings, stack: AsyncExitStack) -> UsageStore:

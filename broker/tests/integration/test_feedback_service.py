@@ -41,7 +41,12 @@ def service(store: PostgresFeedbackStore) -> FeedbackService:
     policy = EntitlementPolicy(
         group_permissions={"triage": ["manage_feedback"], "__authenticated__": []}
     )
-    return FeedbackService(store, policy, broker_version="9.9.9")
+    return FeedbackService(
+        store,
+        policy,
+        broker_version="9.9.9",
+        service_names=frozenset({"servicex_service", "gateway_service"}),
+    )
 
 
 @pytest.fixture
@@ -108,6 +113,18 @@ async def test_the_same_idempotency_key_from_another_user_is_a_new_report(
     first = await service.submit(user(), _draft(idempotency_key="shared"))
     second = await service.submit(user(), _draft(idempotency_key="shared"))
     assert second.report_id != first.report_id
+
+
+async def test_submit_refuses_a_service_that_is_not_registered(service, user) -> None:
+    with pytest.raises(FeedbackValidationError, match="no_such_service"):
+        await service.submit(user(), _draft(service="no_such_service"))
+
+
+async def test_submit_accepts_a_report_about_no_particular_service(
+    service, user
+) -> None:
+    report = await service.submit(user(), _draft(service=None))
+    assert report.service is None
 
 
 async def test_submit_validates_the_draft(service, user) -> None:

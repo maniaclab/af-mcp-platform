@@ -88,6 +88,7 @@ from af_mcp_broker.wiring.lifecycle import (
     open_shared_state,
     prime_jwks_cache,
     start_credmon_sync,
+    start_feedback_service,
     start_maintenance_store,
     start_metering_pipeline,
     start_metrics_server,
@@ -254,6 +255,9 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
         init_otel_metrics(settings)
         stack.callback(shutdown_otel_metrics)
         metering = await start_metering_pipeline(settings, usage_store, stack)
+        feedback = await start_feedback_service(
+            settings, catalog.entitlement_policy, catalog.service_registry, stack
+        )
         mcp_aggregator = build_mcp_aggregator(
             settings,
             catalog=catalog,
@@ -266,6 +270,7 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
             usage_store=usage_store,
             lint_observations=lint_observations,
             metering=metering,
+            feedback=feedback,
         )
         mcp_app = build_mcp_app(
             mcp_aggregator,

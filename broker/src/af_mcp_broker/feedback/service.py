@@ -70,10 +70,18 @@ class FeedbackService:
         policy: EntitlementPolicy,
         *,
         broker_version: str,
+        service_names: frozenset[str],
     ) -> None:
         self._store = store
         self._policy = policy
         self._broker_version = broker_version
+        # The registry is fixed at boot, so the names a report may cite are too.
+        self._service_names = service_names
+
+    @property
+    def broker_version(self) -> str:
+        """The version every report records; the confirmation prompt shows it too."""
+        return self._broker_version
 
     # -- the reporter's own reports ------------------------------------------
 
@@ -82,6 +90,11 @@ class FeedbackService:
     ) -> FeedbackReport:
         """Store *draft* as a report owned by *principal*; a repeated idempotency key returns the first report."""
         draft.validate()
+        if draft.service is not None and draft.service not in self._service_names:
+            raise FeedbackValidationError(
+                f"Unknown service '{draft.service}'; use a service name from "
+                "af_list_mcp_servers, or leave it out."
+            )
         context: dict[str, str] = {"broker_version": self._broker_version}
         if draft.client_name:
             context["client_name"] = draft.client_name
