@@ -236,6 +236,22 @@ async def test_an_unconfirmed_report_sends_nothing(
     assert listed.structured_content["reports"] == []
 
 
+async def test_the_list_tool_filters_by_state_and_says_what_is_left(
+    server, sign_in
+) -> None:
+    async with _client(server, sign_in(), handler=_Answer(confirm=True)) as client:
+        await client.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        opened = await client.call_tool("af_list_feedback", {"state": "open"})
+        closed = await client.call_tool("af_list_feedback", {"state": "closed"})
+
+    assert len(opened.structured_content["reports"]) == 1
+    assert closed.structured_content["reports"] == []
+    for listed in (opened, closed):
+        content = listed.structured_content
+        assert (content["open_count"], content["closed_count"]) == (1, 0)
+        assert content["has_more"] is False
+
+
 async def test_a_client_that_cannot_confirm_is_refused(server, sign_in) -> None:
     async with _client(server, sign_in(), mode="legacy", handler=None) as client:
         with pytest.raises(ToolError) as excinfo:

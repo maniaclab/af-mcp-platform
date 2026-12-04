@@ -28,12 +28,23 @@ _REPORT = {
 
 
 @pytest.fixture
+def submit_interval_seconds() -> int:
+    """The chart's default submission limit; a test parametrizes it to 0 to file several reports as one user."""
+    return 600
+
+
+@pytest.fixture
 def api(
-    app_client_factory, make_principal, monkeypatch, postgres_dsn
+    app_client_factory,
+    make_principal,
+    monkeypatch,
+    postgres_dsn,
+    submit_interval_seconds,
 ) -> Iterator[tuple[TestClient, Callable[..., Any]]]:
     """Yield ``(client, act_as)``; ``act_as(groups)`` makes later requests come from *subject* (default: a fresh one) in *groups* and returns that principal."""
     monkeypatch.setenv("FEEDBACK_ENABLED", "true")
     monkeypatch.setenv("FEEDBACK_POSTGRES_DSN", postgres_dsn)
+    monkeypatch.setenv("FEEDBACK_SUBMIT_INTERVAL_SECONDS", str(submit_interval_seconds))
     with app_client_factory() as (client, state):
 
         def act_as(
@@ -209,6 +220,59 @@ def test_a_manager_triages_and_the_reporter_sees_the_reply(api) -> None:
 
     assert mine["status"] == "acknowledged"
     assert [f["body"] for f in mine["followups"]] == ["Thanks, we are looking into it."]
+
+
+@pytest.mark.parametrize("submit_interval_seconds", [0])
+def test_the_lists_page_by_state_and_count_open_and_closed(api) -> None:
+    client, act_as = api
+    reporter = act_as()
+    kept = _submit(client)["report_id"]
+    done = _submit(client, summary="second")["report_id"]
+    act_as(["af-admins"])
+    client.patch(f"/v1/triage/feedback/{done}", json={"status": "resolved"})
+
+    triage = client.get(
+        "/v1/triage/feedback",
+        params={"reporter": reporter.subject, "state": "open", "limit": 1},
+    ).json()
+    act_as(subject=reporter.subject)
+    mine = client.get("/v1/feedback", params={"state": "closed"}).json()
+
+    assert [r["report_id"] for r in triage["reports"]] == [kept]
+    assert (triage["open_count"], triage["closed_count"]) == (1, 1)
+    assert triage["has_more"] is False
+    assert [r["report_id"] for r in mine["reports"]] == [done]
+    assert (mine["open_count"], mine["closed_count"], mine["has_more"]) == (1, 1, False)
+
+
+def test_an_unknown_state_is_422(api) -> None:
+    client, _act_as = api
+
+    resp = client.get("/v1/feedback", params={"state": "all"})
+
+    assert resp.status_code == 422
+    assert "Unknown state 'all'" in resp.json()["detail"]
+
+
+def test_a_triage_change_to_a_report_changed_since_it_was_read_is_409(api) -> None:
+    client, act_as = api
+    reporter = act_as()
+    report_id = _submit(client)["report_id"]
+    act_as(["af-admins"])
+    seen = client.get(f"/v1/triage/feedback/{report_id}").json()
+    act_as(subject=reporter.subject)
+    client.post(f"/v1/feedback/{report_id}/followups", json={"body": "More detail."})
+    act_as(["af-admins"])
+
+    stale = client.patch(
+        f"/v1/triage/feedback/{report_id}",
+        json={"status": "acknowledged", "expected_updated_at": seen["updated_at"]},
+    )
+
+    assert stale.status_code == 409
+    assert stale.json()["detail"] == (
+        "This report changed since you loaded it. Reload it and make your change again."
+    )
 
 
 def test_triage_of_a_missing_report_is_404(api) -> None:
