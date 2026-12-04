@@ -49,7 +49,7 @@ router = APIRouter(prefix="/usage", tags=["usage"])
         "Per-service, per-day and per-content-type aggregates of the caller's "
         "tool calls over a trailing window. "
         f"{TOKEN_ESTIMATE_CAVEAT} A caller "
-        "in the configured admin group may pass ``subject`` to view another "
+        "with the admin permission may pass ``subject`` to view another "
         "subject's usage instead of their own; anyone else passing it is "
         "rejected."
     ),

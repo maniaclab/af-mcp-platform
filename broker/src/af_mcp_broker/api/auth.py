@@ -123,7 +123,7 @@ def require_permission(
 
 
 def permission_required_detail(permission: str, policy: EntitlementPolicy) -> str:
-    """The 403 detail for a caller without *permission*: what is missing, and the groups that grant it."""
+    """Return the 403 detail for a caller without *permission*: what is missing, and the groups that grant it."""
     detail = f"This action requires the {permission} permission."
     groups = groups_granting_any(policy, {permission})
     if groups:
