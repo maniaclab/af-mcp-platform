@@ -9,6 +9,7 @@ from af_mcp_broker.constants import BUILTIN_SERVICE_NAME
 from af_mcp_broker.logging import current_request_id
 from af_mcp_broker.service_registry import (
     LIST_IDENTITIES_TOOL_NAME,
+    SERVICE_WIDE_LIST_FAILURES,
     WHOAMI_TOOL_NAME,
 )
 
@@ -162,10 +163,13 @@ async def service_status(
     if spec.auth_type == "none":
         # No permission gate (or one just satisfied) and no user credential
         # needed at all -- nothing left to block on except a backend that is
-        # down. Only the service-wide "unavailable" record applies: the
-        # caller-specific reasons are about a per-user credential this
-        # service has none of.
-        if registry.recent_list_failure(spec.name, principal.subject) == "unavailable":
+        # down. Only the service-wide "unavailable" or "timeout" record
+        # applies: the caller-specific reasons are about a per-user
+        # credential this service has none of.
+        if (
+            registry.recent_list_failure(spec.name, principal.subject)
+            in SERVICE_WIDE_LIST_FAILURES
+        ):
             return "unavailable", STATUS_DETAILS["unavailable"], None, None
         return "available", STATUS_DETAILS["available"], None, None
 
@@ -200,9 +204,10 @@ async def service_status(
     # waiting it out) is the fix. A provider that tracks rejection itself
     # already answered above through is_rejected(): its credential may have
     # been refreshed or re-linked since the 401 behind the record, so the
-    # record doesn't count for it.
+    # record doesn't count for it. A "timeout" record shows as "unavailable":
+    # the catalog has one status for a backend that did not answer.
     failure = registry.recent_list_failure(spec.name, principal.subject)
-    if failure == "unavailable":
+    if failure in SERVICE_WIDE_LIST_FAILURES:
         return "unavailable", STATUS_DETAILS["unavailable"], None, None
     if failure == "unauthorized" and not provider.tracks_rejection:
         return "link_required", RELINK_DETAIL, None, "rejected"

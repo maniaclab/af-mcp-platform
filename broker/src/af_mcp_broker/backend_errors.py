@@ -106,7 +106,7 @@ class BackendInvalidResponseError(BrokerError):
 class ListDeadlineExceededError(BrokerError):
     """A backend's tools/list (credential setup included) did not finish within ``Settings.mcp_list_timeout_seconds``.
 
-    ``_classify_list_failure`` maps it to ``"unavailable"`` regardless of what
+    ``_classify_list_failure`` maps it to ``"timeout"`` regardless of what
     credential state was recorded before the stall: the broker gave up on the
     backend, which says nothing about the caller's linkage.
     """

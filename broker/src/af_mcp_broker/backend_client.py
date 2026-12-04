@@ -318,7 +318,15 @@ def build_client(
 
 # Why a service's tool listing came back empty, shared by the /mcp listing
 # path and the /v1 per-service listing.
-ListFailure = Literal["not_linked", "unauthorized", "unavailable"]
+ListFailure = Literal["not_linked", "unauthorized", "unavailable", "timeout"]
+
+# Client-side timeouts classify_failure reports as "timeout". httpx2's timeout
+# exceptions derive from httpx2.TransportError, not from TimeoutError, so both
+# are listed.
+_CLIENT_TIMEOUTS: tuple[type[BaseException], ...] = (
+    TimeoutError,
+    httpx2.TimeoutException,
+)
 
 
 class ListTimeCredential(NamedTuple):
@@ -455,24 +463,24 @@ def classify_failure(
     "unavailable", an operational/config problem rather than a "go re-link"
     prompt.
 
-    A request that never got a correlated response within its deadline used
-    to be distinguished as "timeout" (``McpError`` with ``code ==
-    httpx.codes.REQUEST_TIMEOUT``) from "unavailable" (a connection-level
-    refusal/reset before the request was even sent) -- see #280, which also
-    explains why that distinction was never precise pre-mcp-v2: the same
-    code covered both a genuinely slow backend and one whose malformed
-    response orphaned the request. mcp SDK v2 fixed the latter (#292), but
-    also stopped producing ``REQUEST_TIMEOUT`` at all -- fastmcp v4's
-    ``server/providers/proxy.py._proxy_upstream_error`` normalizes
-    every proxy transport failure, timeouts included, to a plain
-    ``INTERNAL_ERROR``. That probe is dead code post-migration and has been
-    removed rather than kept as an unreachable branch; "timeout" is no
-    longer a ``classify_failure`` outcome, which makes
-    ``api/catalog_tools.py``'s dedicated "timeout" status message dead code
-    too -- flagged for a follow-up decision (retire the status, or detect a
-    real client-side timeout by chain-walking for ``TimeoutError`` instead,
-    which fastmcp still preserves on ``__cause__``) rather than silently
-    left as-is.
+    A request that hit a client-side timeout is "timeout" (issue #589),
+    distinct from "unavailable" (a refusal, a reset, or any other failure).
+    The error code cannot tell them apart: fastmcp v4's
+    ``server/providers/proxy.py._proxy_upstream_error`` normalizes every
+    proxy transport failure, timeouts included, to a plain
+    ``INTERNAL_ERROR``, and mcp SDK v2's request timeout is
+    ``REQUEST_TIMEOUT`` (-32001), not the HTTP 408 the pre-v2 probe matched
+    (#280). Both keep the original exception on the chain, so the chain is
+    walked for one of ``_CLIENT_TIMEOUTS`` instead: on ``__cause__`` for
+    fastmcp's ``raise _proxy_upstream_error(error) from error``, on
+    ``__context__`` for the SDK's ``raise MCPError(REQUEST_TIMEOUT) from
+    None`` (raised inside its ``except TimeoutError``), and inside an
+    ``ExceptionGroup`` for an httpx2 timeout from the transport's task group.
+    A timeout of fastmcp's initialize handshake is not detected: fastmcp
+    re-raises its ``RuntimeError("Failed to initialize server session")``
+    out of an exception group with ``from exc.__cause__``, which replaces
+    the ``TimeoutError`` cause with ``None``, so that failure stays
+    "unavailable".
 
     Note: httpx2, not httpx (1.x) -- fastmcp v4 / mcp SDK v2 are httpx2-only,
     and httpx2.HTTPStatusError is not a subclass of httpx (1.x)'s.
@@ -492,6 +500,8 @@ def classify_failure(
         for leaf in _iter_leaf_exceptions(exc)
     ):
         return "unauthorized"
+    if any(isinstance(leaf, _CLIENT_TIMEOUTS) for leaf in _iter_leaf_exceptions(exc)):
+        return "timeout"
     return "unavailable"
 
 
@@ -658,8 +668,8 @@ async def fetch_service_tool_listing(
 
     *credential* comes from ``resolve_list_time_credential``.
     Returns ``(status, tools)``: status is "ok" or a ``classify_failure``
-    reason ("not_linked" | "unauthorized" | "unavailable"), and tools are
-    ``ToolListingEntry``s with ``ServiceSpec.apply_namespace`` already
+    reason ("not_linked" | "unauthorized" | "unavailable" | "timeout"), and
+    tools are ``ToolListingEntry``s with ``ServiceSpec.apply_namespace`` already
     applied to the name -- the names a caller actually sees through /mcp.
     ``spec.exclude_tools`` (native names, issue #173) is filtered out here
     too, so this listing can never show a tool a real ``tools/list`` through

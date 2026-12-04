@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
 from conftest import TEST_SERVICES
 
 from af_mcp_broker.service_registry import (
@@ -141,12 +142,13 @@ def test_caller_specific_list_failure_is_scoped_to_its_service() -> None:
     assert registry.recent_list_failure("panda", "alice") is None
 
 
-def test_service_wide_list_failure_is_visible_to_every_subject() -> None:
-    """ "unavailable" is about the backend, true for every caller."""
+@pytest.mark.parametrize("reason", ["unavailable", "timeout"])
+def test_service_wide_list_failure_is_visible_to_every_subject(reason: str) -> None:
+    """ "unavailable" and "timeout" are about the backend, true for every caller."""
     registry = ServiceRegistry()
-    registry.record_list_failure("rucio", "unavailable", "alice")
-    assert registry.recent_list_failure("rucio", "alice") == "unavailable"
-    assert registry.recent_list_failure("rucio", "bob") == "unavailable"
+    registry.record_list_failure("rucio", reason, "alice")
+    assert registry.recent_list_failure("rucio", "alice") == reason
+    assert registry.recent_list_failure("rucio", "bob") == reason
 
 
 def test_successful_listing_clears_only_that_subjects_caller_specific_record() -> None:
