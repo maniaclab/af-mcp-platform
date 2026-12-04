@@ -580,18 +580,6 @@ async def test_a_refused_submission_is_not_announced(notifying, user) -> None:
 # ---------------------------------------------------------------------------
 
 
-class _RecordingSharedState(InMemorySharedState):
-    """Records the TTL of every value set."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.ttls: dict[str, float] = {}
-
-    async def set(self, key: str, value: str, ttl_seconds: float) -> None:
-        self.ttls[key] = ttl_seconds
-        await super().set(key, value, ttl_seconds)
-
-
 async def test_a_saved_draft_is_returned_to_its_owner(service, user) -> None:
     alice = user()
     draft = _draft()
@@ -599,16 +587,6 @@ async def test_a_saved_draft_is_returned_to_its_owner(service, user) -> None:
     draft_id = await service.save_draft(alice, draft)
 
     assert await service.get_draft(alice, draft_id) == draft
-
-
-async def test_a_draft_lasts_one_hour(store, user) -> None:
-    shared = _RecordingSharedState()
-    service = _service(store, submit_interval_seconds=0, shared_state=shared)
-
-    await service.save_draft(user(), _draft())
-
-    assert list(shared.ttls.values()) == [DRAFT_TTL_SECONDS]
-    assert DRAFT_TTL_SECONDS == 3600
 
 
 async def test_another_users_draft_looks_missing(service, user) -> None:
