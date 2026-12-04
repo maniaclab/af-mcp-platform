@@ -38,6 +38,7 @@ from af_mcp_broker.identity import (
     JwksUnavailableError,
     NotAPlatformMemberError,
     NotAuthenticatedError,
+    PermissionRequiredError,
     PrincipalDirectoryUnavailableError,
     TokenAudienceError,
     TokenExpiredError,
@@ -593,6 +594,7 @@ _IDENTITY_ERROR_RESPONSES: dict[
     ),
     JwksUnavailableError: (status.HTTP_502_BAD_GATEWAY, None),
     AdminRequiredError: (status.HTTP_403_FORBIDDEN, None),
+    PermissionRequiredError: (status.HTTP_403_FORBIDDEN, None),
     NotAPlatformMemberError: (status.HTTP_403_FORBIDDEN, None),
 }
 

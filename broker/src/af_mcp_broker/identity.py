@@ -252,6 +252,10 @@ class AdminRequiredError(IdentityError):
     """Raised by ``require_admin`` when the caller is not a member of the admin group."""
 
 
+class PermissionRequiredError(IdentityError):
+    """Raised by ``require_permission`` when the caller's current permissions lack the one a route needs."""
+
+
 class NotAPlatformMemberError(IdentityError):
     """Raised when an authenticated principal holds none of ``Settings.access_groups``.
 

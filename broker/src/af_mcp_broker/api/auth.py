@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import structlog
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from af_mcp_broker.authorization import is_admin
+from af_mcp_broker.authorization import (
+    get_principal_permissions,
+    groups_granting_any,
+    is_admin,
+)
 from af_mcp_broker.broker_state import get_broker_state, get_state_settings
 from af_mcp_broker.config import (
     Settings,  # noqa: TC001 -- FastAPI resolves the dependency annotations at runtime
@@ -17,10 +21,14 @@ from af_mcp_broker.identity import (
     AdminRequiredError,
     IdentityError,
     NotAuthenticatedError,
+    PermissionRequiredError,
     get_principal,
 )
 from af_mcp_broker.logging import bind_subject
 from af_mcp_broker.principal import Principal
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
 
 logger = structlog.get_logger(__name__)
 
@@ -100,6 +108,42 @@ async def require_admin(
     if not is_admin(principal, settings):
         raise AdminRequiredError("This action requires membership in the admin group.")
     return principal
+
+
+def require_permission(
+    permission: str,
+) -> Callable[..., Awaitable[Principal]]:
+    """Return a FastAPI dependency that 403s unless the caller currently holds *permission*.
+
+    The permission comes from the caller's groups in ``policy.yaml``, as on
+    ``/mcp``; the 403 names the groups that grant it, so the user knows
+    which membership to ask for. A feature whose service layer checks the
+    permission itself still uses this, so the route refuses before reading
+    the request body::
+
+        @router.get("/example")
+        async def example(
+            principal: Annotated[
+                Principal, Depends(require_permission("manage_feedback"))
+            ],
+        ):
+            ...
+    """
+
+    async def _require_permission(
+        request: Request,
+        principal: Annotated[Principal, Depends(keycloak_dependency)],
+    ) -> Principal:
+        policy = get_broker_state(request).entitlement_policy
+        if permission in get_principal_permissions(principal, policy):
+            return principal
+        detail = f"This action requires the {permission} permission."
+        groups = groups_granting_any(policy, {permission})
+        if groups:
+            detail = f"{detail} Granted by membership in: {', '.join(groups)}."
+        raise PermissionRequiredError(detail)
+
+    return _require_permission
 
 
 async def optional_admin(
