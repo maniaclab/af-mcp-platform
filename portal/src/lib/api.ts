@@ -1465,17 +1465,17 @@ export async function submitFeedback(submission: FeedbackSubmission): Promise<Fe
   });
 }
 
-/** One page of a report list, with the open and closed totals for the same filters. */
+/** One page of a report list, with the active and finished totals for the same filters. */
 export interface ReportPage<T> {
   reports: T[];
   has_more: boolean;
-  open_count: number;
-  closed_count: number;
+  active_count: number;
+  finished_count: number;
 }
 
-/** The broker's paging: an absent state lists both open and closed reports. */
+/** The broker's paging: an absent state lists both active and finished reports. */
 export interface ReportPageParams {
-  state?: 'open' | 'closed';
+  state?: 'active' | 'finished';
   limit: number;
   offset: number;
 }

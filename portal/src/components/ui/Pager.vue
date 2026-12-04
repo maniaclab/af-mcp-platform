@@ -1,13 +1,13 @@
 <script setup lang="ts">
 /**
  * Pager.vue — previous/next paging for a list the broker pages with
- * limit/offset. The broker reports only whether another page follows, not a
- * total, so there are no page numbers to jump to. With `hideSingle`, a list
- * that fits on its first page shows no pager at all.
+ * limit/offset, with "Page n of m" between the buttons. The caller works out
+ * *pageCount* from the broker's totals. With `hideSingle`, a list that fits
+ * on one page shows no pager at all.
  */
 const props = defineProps<{
   page: number;
-  hasMore: boolean;
+  pageCount: number;
   label: string;
   hideSingle?: boolean;
 }>();
@@ -17,7 +17,7 @@ const emit = defineEmits<{ 'update:page': [page: number] }>();
 
 <template>
   <nav
-    v-if="!(props.hideSingle && props.page === 1 && !props.hasMore)"
+    v-if="!(props.hideSingle && props.pageCount <= 1)"
     class="af-pager"
     :aria-label="props.label"
   >
@@ -31,13 +31,13 @@ const emit = defineEmits<{ 'update:page': [page: number] }>();
     >
       Previous
     </button>
-    <span class="af-sub">Page {{ props.page }}</span>
+    <span class="af-sub">Page {{ props.page }} of {{ props.pageCount }}</span>
     <button
       type="button"
       class="btn"
       data-variant="outline"
       data-size="sm"
-      :disabled="!props.hasMore"
+      :disabled="props.page >= props.pageCount"
       @click="emit('update:page', props.page + 1)"
     >
       Next

@@ -8,7 +8,7 @@
  * a user or their agent. It is rendered as plain text only and labelled as
  * the reporter's, never mixed into the page's own wording.
  *
- * The list opens on the open reports, page 1, and keeps its position (state,
+ * The list opens on the active reports, page 1, and keeps its position (state,
  * page and filters) in the query string beside `?report=`.
  *
  * A change sends only the fields the manager set, with the report's
@@ -38,6 +38,7 @@ import {
   feedbackAccess,
   isFinalStatus,
   listSearch,
+  pageCount,
   pageParams,
   readListPosition,
   stateOptions,
@@ -57,14 +58,13 @@ const gate = ref<Gate>('checking');
 
 // ── The list ─────────────────────────────────────────────────────────────
 const FILTER_KEYS = ['status', 'category', 'reporter'] as const;
-const listState = ref<ListState>('open');
+const listState = ref<ListState>('active');
 const page = ref(1);
 const statusFilter = ref('');
 const categoryFilter = ref('');
 const reporterFilter = ref('');
 const reports = ref<TriageSummary[]>([]);
-const hasMore = ref(false);
-const counts = ref({ open_count: 0, closed_count: 0 });
+const counts = ref({ active_count: 0, finished_count: 0 });
 const listLoad = useLoadState();
 
 function filters(): TriageFilters {
@@ -90,8 +90,10 @@ function loadReports(): Promise<void> {
   return listLoad.run(async () => {
     const result = await listTriageFeedback(filters(), pageParams(position()));
     reports.value = result.reports;
-    hasMore.value = result.has_more;
-    counts.value = { open_count: result.open_count, closed_count: result.closed_count };
+    counts.value = {
+      active_count: result.active_count,
+      finished_count: result.finished_count,
+    };
   }, 'Failed to load reports.');
 }
 
@@ -300,7 +302,7 @@ onMounted(async () => {
           <SegmentedControl
             :model-value="listState"
             :options="stateOptions(counts)"
-            ariaLabel="Open or closed reports"
+            ariaLabel="Active or finished reports"
             @update:model-value="changeState"
           />
         </div>
@@ -353,7 +355,7 @@ onMounted(async () => {
         </AsyncState>
         <Pager
           :page="page"
-          :has-more="hasMore"
+          :page-count="pageCount(listState, counts)"
           label="Report pages"
           hide-single
           @update:page="changePage"

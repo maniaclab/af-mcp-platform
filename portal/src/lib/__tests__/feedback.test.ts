@@ -12,6 +12,7 @@ import {
   feedbackAccess,
   isFinalStatus,
   listSearch,
+  pageCount,
   pageParams,
   readListPosition,
   revealFeedbackNav,
@@ -90,16 +91,16 @@ describe('revealFeedbackNav()', () => {
 });
 
 describe('list positions', () => {
-  it('reads the state, page and named filters from the query string, defaulting to page 1 of open', () => {
-    expect(readListPosition('', ['category'])).toEqual({ state: 'open', page: 1, filters: {} });
+  it('reads the state, page and named filters from the query string, defaulting to page 1 of the active reports', () => {
+    expect(readListPosition('', ['category'])).toEqual({ state: 'active', page: 1, filters: {} });
     expect(
-      readListPosition('?state=closed&page=3&category=documentation&other=x', ['category']),
-    ).toEqual({ state: 'closed', page: 3, filters: { category: 'documentation' } });
+      readListPosition('?state=finished&page=3&category=documentation&other=x', ['category']),
+    ).toEqual({ state: 'finished', page: 3, filters: { category: 'documentation' } });
   });
 
   it('falls back to the defaults for a state or page it does not know', () => {
     expect(readListPosition('?state=everything&page=-2', [])).toEqual({
-      state: 'open',
+      state: 'active',
       page: 1,
       filters: {},
     });
@@ -108,15 +109,15 @@ describe('list positions', () => {
   });
 
   it('writes a position back, leaving out the defaults and empty filters', () => {
-    expect(listSearch({ state: 'open', page: 1, filters: { reporter: '' } }, null)).toBe('');
+    expect(listSearch({ state: 'active', page: 1, filters: { reporter: '' } }, null)).toBe('');
     expect(
       listSearch({ state: 'all', page: 2, filters: { category: 'documentation' } }, 'r-1'),
     ).toBe('?state=all&page=2&category=documentation&report=r-1');
   });
 
   it('turns a position into the broker’s state, limit and offset', () => {
-    expect(pageParams({ state: 'open', page: 1, filters: {} })).toEqual({
-      state: 'open',
+    expect(pageParams({ state: 'active', page: 1, filters: {} })).toEqual({
+      state: 'active',
       limit: PAGE_SIZE,
       offset: 0,
     });
@@ -126,10 +127,17 @@ describe('list positions', () => {
     });
   });
 
+  it('counts the pages of the chosen state, at least one', () => {
+    const counts = { active_count: 26, finished_count: 0 };
+    expect(pageCount('active', counts)).toBe(2);
+    expect(pageCount('finished', counts)).toBe(1);
+    expect(pageCount('all', { active_count: 25, finished_count: 25 })).toBe(2);
+  });
+
   it('labels the state choices with the broker’s totals', () => {
-    expect(stateOptions({ open_count: 12, closed_count: 30 })).toEqual([
-      { value: 'open', label: 'Open (12)' },
-      { value: 'closed', label: 'Closed (30)' },
+    expect(stateOptions({ active_count: 12, finished_count: 30 })).toEqual([
+      { value: 'active', label: 'Active (12)' },
+      { value: 'finished', label: 'Finished (30)' },
       { value: 'all', label: 'All (42)' },
     ]);
   });

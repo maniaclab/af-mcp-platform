@@ -70,7 +70,7 @@ import Stage from '../Stage.astro';
     </div>
   </Stage>
   <Stage label="Paged, for Feedback and Triage">
-    <Pager page={2} hasMore={true} label="Report pages, example" />
+    <Pager page={2} pageCount={3} label="Report pages, example" />
   </Stage>
   <div class="design-prose">
     <ul>
@@ -84,7 +84,7 @@ import Stage from '../Stage.astro';
       <li>Header is unfilled, 13px, secondary colour and sentence case. Rows are 44px, compact rows 32px.</li>
       <li>Under 600px the table scrolls sideways inside its box; the page does not.</li>
       <li>
-        A list the broker pages has a pager below the table (<code>Pager</code>): Previous, the page number, Next. The broker says only whether another page follows, so there are no page numbers to jump to, and a list that fits on one page shows no pager.
+        A list the broker pages has a pager below the table (<code>Pager</code>): Previous, "Page 2 of 3", Next. A list that fits on one page shows no pager.
       </li>
     </ul>
   </div>

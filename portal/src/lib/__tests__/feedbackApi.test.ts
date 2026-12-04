@@ -76,10 +76,10 @@ describe('feedback client', () => {
   });
 
   it('listFeedback() GETs one page of the caller’s reports', async () => {
-    const page = { reports: [], has_more: false, open_count: 0, closed_count: 0 };
+    const page = { reports: [], has_more: false, active_count: 0, finished_count: 0 };
     globalThis.fetch = mockJson(200, page);
-    await expect(listFeedback({ state: 'open', limit: 25, offset: 25 })).resolves.toEqual(page);
-    expect(lastCall()[0]).toMatch(/\/v1\/feedback\?state=open&limit=25&offset=25$/);
+    await expect(listFeedback({ state: 'active', limit: 25, offset: 25 })).resolves.toEqual(page);
+    expect(lastCall()[0]).toMatch(/\/v1\/feedback\?state=active&limit=25&offset=25$/);
     await listFeedback({ limit: 25, offset: 0 });
     expect(lastCall()[0]).toMatch(/\/v1\/feedback\?limit=25&offset=0$/);
   });
@@ -105,9 +105,9 @@ describe('feedback client', () => {
     globalThis.fetch = mockJson(200, { notice: 'n', reports: [] });
     await listTriageFeedback({ status: 'submitted', reporter: '' }, { limit: 25, offset: 0 });
     expect(lastCall()[0]).toMatch(/\/v1\/triage\/feedback\?status=submitted&limit=25&offset=0$/);
-    await listTriageFeedback({ reporter: 'sub 1' }, { state: 'closed', limit: 25, offset: 50 });
+    await listTriageFeedback({ reporter: 'sub 1' }, { state: 'finished', limit: 25, offset: 50 });
     expect(lastCall()[0]).toMatch(
-      /\/v1\/triage\/feedback\?reporter=sub\+1&state=closed&limit=25&offset=50$/,
+      /\/v1\/triage\/feedback\?reporter=sub\+1&state=finished&limit=25&offset=50$/,
     );
   });
 

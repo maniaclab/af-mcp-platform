@@ -83,14 +83,16 @@ export function revealFeedbackNav(
 }
 
 // ── List positions ─────────────────────────────────────────────────────────
-// A list opens on its open reports, page 1, as an issue tracker does. The
+// A list opens on its active reports, page 1, as an issue tracker opens on
+// its open issues. Active is any status before resolved or closed; finished
+// is those two. The
 // position lives in the query string so a filtered page survives a reload
 // and can be linked to.
 
 export const PAGE_SIZE = 25;
 
-export type ListState = 'open' | 'closed' | 'all';
-const LIST_STATES: ReadonlySet<string> = new Set(['open', 'closed', 'all']);
+export type ListState = 'active' | 'finished' | 'all';
+const LIST_STATES: ReadonlySet<string> = new Set(['active', 'finished', 'all']);
 
 export interface ListPosition {
   state: ListState;
@@ -110,7 +112,7 @@ export function readListPosition(search: string, filterKeys: readonly string[]):
     if (value) filters[key] = value;
   }
   return {
-    state: LIST_STATES.has(state) ? (state as ListState) : 'open',
+    state: LIST_STATES.has(state) ? (state as ListState) : 'active',
     page: Number.isInteger(page) && page > 1 ? page : 1,
     filters,
   };
@@ -119,7 +121,7 @@ export function readListPosition(search: string, filterKeys: readonly string[]):
 /** The query string for *position* and an open report, without the defaults; '' when nothing is set. */
 export function listSearch(position: ListPosition, reportId: string | null): string {
   const params = new URLSearchParams();
-  if (position.state !== 'open') params.set('state', position.state);
+  if (position.state !== 'active') params.set('state', position.state);
   if (position.page > 1) params.set('page', String(position.page));
   for (const [key, value] of Object.entries(position.filters)) {
     if (value) params.set(key, value);
@@ -130,7 +132,7 @@ export function listSearch(position: ListPosition, reportId: string | null): str
 }
 
 export interface PageParams {
-  state?: 'open' | 'closed';
+  state?: 'active' | 'finished';
   limit: number;
   offset: number;
 }
@@ -144,14 +146,27 @@ export function pageParams(position: ListPosition): PageParams {
   };
 }
 
+export interface StateCounts {
+  active_count: number;
+  finished_count: number;
+}
+
+function stateTotal(state: ListState, counts: StateCounts): number {
+  if (state === 'active') return counts.active_count;
+  if (state === 'finished') return counts.finished_count;
+  return counts.active_count + counts.finished_count;
+}
+
 /** The state choices, each labelled with how many reports it holds. */
-export function stateOptions(counts: {
-  open_count: number;
-  closed_count: number;
-}): { value: ListState; label: string }[] {
+export function stateOptions(counts: StateCounts): { value: ListState; label: string }[] {
   return [
-    { value: 'open', label: `Open (${counts.open_count})` },
-    { value: 'closed', label: `Closed (${counts.closed_count})` },
-    { value: 'all', label: `All (${counts.open_count + counts.closed_count})` },
+    { value: 'active', label: `Active (${counts.active_count})` },
+    { value: 'finished', label: `Finished (${counts.finished_count})` },
+    { value: 'all', label: `All (${stateTotal('all', counts)})` },
   ];
+}
+
+/** How many pages *state* fills at PAGE_SIZE; at least one, so an empty list still has page 1. */
+export function pageCount(state: ListState, counts: StateCounts): number {
+  return Math.max(1, Math.ceil(stateTotal(state, counts) / PAGE_SIZE));
 }

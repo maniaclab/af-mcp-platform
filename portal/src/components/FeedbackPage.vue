@@ -13,7 +13,7 @@
  *   - `?report=<id>`: one report opened, with its replies and a follow-up
  *     form (a notification's or a reply's link).
  *
- * The list opens on the open reports, page 1, and keeps its state and page
+ * The list opens on the active reports, page 1, and keeps its state and page
  * in the query string beside those parameters.
  *
  * Nothing is sent without the confirmation dialog, which shows everything the
@@ -42,6 +42,7 @@ import {
   categoryLabel,
   feedbackAccess,
   listSearch,
+  pageCount,
   pageParams,
   readListPosition,
   stateOptions,
@@ -68,11 +69,10 @@ type Gate = 'checking' | 'off' | 'denied' | 'open';
 const gate = ref<Gate>('checking');
 
 // ── The caller's reports ─────────────────────────────────────────────────
-const listState = ref<ListState>('open');
+const listState = ref<ListState>('active');
 const page = ref(1);
 const reports = ref<FeedbackSummary[]>([]);
-const hasMore = ref(false);
-const counts = ref({ open_count: 0, closed_count: 0 });
+const counts = ref({ active_count: 0, finished_count: 0 });
 const listLoad = useLoadState();
 
 function position(): ListPosition {
@@ -84,8 +84,10 @@ function loadReports(): Promise<void> {
   return listLoad.run(async () => {
     const result = await listFeedback(pageParams(position()));
     reports.value = result.reports;
-    hasMore.value = result.has_more;
-    counts.value = { open_count: result.open_count, closed_count: result.closed_count };
+    counts.value = {
+      active_count: result.active_count,
+      finished_count: result.finished_count,
+    };
   }, 'Failed to load your reports.');
 }
 
@@ -392,7 +394,7 @@ onMounted(async () => {
           <SegmentedControl
             :model-value="listState"
             :options="stateOptions(counts)"
-            ariaLabel="Open or closed reports"
+            ariaLabel="Active or finished reports"
             @update:model-value="changeState"
           />
         </div>
@@ -439,7 +441,7 @@ onMounted(async () => {
         </AsyncState>
         <Pager
           :page="page"
-          :has-more="hasMore"
+          :page-count="pageCount(listState, counts)"
           label="Report pages"
           hide-single
           @update:page="changePage"
