@@ -9,21 +9,25 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
+import asyncpg
 import pytest
 import structlog.testing
 from shared_state_helpers import DownSharedState
 
 from af_mcp_broker.authorization import EntitlementPolicy
+from af_mcp_broker.config import NotificationChannelConfig
 from af_mcp_broker.feedback import (
     FeedbackDraft,
     FeedbackForbiddenError,
     FeedbackNotFoundError,
+    FeedbackNotify,
     FeedbackRateLimitedError,
     FeedbackService,
     FeedbackValidationError,
     PostgresFeedbackStore,
     TriageUpdate,
 )
+from af_mcp_broker.notifications.delivery import Notifier
 from af_mcp_broker.shared_state import InMemorySharedState, SharedState
 
 if TYPE_CHECKING:
@@ -44,6 +48,7 @@ def _service(
     store: PostgresFeedbackStore,
     submit_interval_seconds: int,
     shared_state: SharedState | None = None,
+    notify: FeedbackNotify | None = None,
 ) -> FeedbackService:
     policy = EntitlementPolicy(
         group_permissions={
@@ -58,6 +63,7 @@ def _service(
         broker_version="9.9.9",
         service_names=frozenset({"servicex_service", "gateway_service"}),
         submit_interval_seconds=submit_interval_seconds,
+        notify=notify,
     )
 
 
@@ -446,3 +452,121 @@ async def test_an_unreachable_store_degrades_the_limit_to_this_replica(
             await service.submit(alice, _draft(summary="another problem"))
 
     assert any(entry["event"] == "feedback.shared_state_unavailable" for entry in logs)
+
+
+# ---------------------------------------------------------------------------
+# Notifications
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def notifying(store, monkeypatch) -> Callable[..., FeedbackService]:
+    """A service announcing new reports on a Slack and a Mattermost channel."""
+    monkeypatch.setenv("NOTIFICATION_WEBHOOK_URL_OPS", "https://hooks.example/ops")
+    monkeypatch.setenv("NOTIFICATION_WEBHOOK_URL_CERN", "https://chat.example/cern")
+    channels = {
+        "ops": NotificationChannelConfig(name="ops", type="slack"),
+        "cern": NotificationChannelConfig(name="cern", type="mattermost"),
+    }
+
+    def _make(
+        events: frozenset[str] = frozenset({"submitted"}),
+        portal_url: str = "https://portal.example.org",
+        submit_interval_seconds: int = 0,
+    ) -> FeedbackService:
+        return _service(
+            store,
+            submit_interval_seconds=submit_interval_seconds,
+            notify=FeedbackNotify(
+                notifier=Notifier(channels),
+                channels=("ops", "cern"),
+                events=events,
+                portal_url=portal_url,
+            ),
+        )
+
+    return _make
+
+
+async def _outbox_texts(postgres_dsn: str, report_id: str) -> dict[str, str]:
+    conn = await asyncpg.connect(postgres_dsn)
+    try:
+        rows = await conn.fetch(
+            "SELECT channel, text FROM af_mcp_notification_outbox "
+            "WHERE text LIKE '%' || $1 || '%'",
+            report_id,
+        )
+    finally:
+        await conn.close()
+    return {row["channel"]: row["text"] for row in rows}
+
+
+async def test_a_new_report_is_enqueued_once_per_channel(
+    notifying, user, postgres_dsn
+) -> None:
+    report = await notifying().submit(user(), _draft())
+
+    texts = await _outbox_texts(postgres_dsn, report.report_id)
+
+    assert sorted(texts) == ["cern", "ops"]
+    assert texts["ops"] == (
+        "*New feedback report*\n"
+        "*Category:* broken_tool\n"
+        "*Service:* servicex_service\n"
+        f"*Report:* {report.report_id}\n"
+        "> servicex_get_structure fails\n"
+        f"<https://portal.example.org/triage?report={report.report_id}"
+        "|Open in the portal>"
+    )
+    assert "**Category:** broken\\_tool" in texts["cern"]
+
+
+async def test_without_a_portal_url_the_notice_has_no_link(
+    notifying, user, postgres_dsn
+) -> None:
+    report = await notifying(portal_url="").submit(user(), _draft())
+
+    texts = await _outbox_texts(postgres_dsn, report.report_id)
+
+    assert "triage?report=" not in texts["ops"]
+    assert f"*Report:* {report.report_id}" in texts["ops"]
+
+
+async def test_a_retried_submission_is_not_announced_again(
+    notifying, user, postgres_dsn
+) -> None:
+    service = notifying()
+    alice = user()
+    first = await service.submit(alice, _draft(idempotency_key="form-1"))
+    await service.submit(alice, _draft(idempotency_key="form-1"))
+
+    conn = await asyncpg.connect(postgres_dsn)
+    try:
+        count = await conn.fetchval(
+            "SELECT count(*) FROM af_mcp_feedback_reports r, "
+            "af_mcp_notification_outbox o WHERE r.report_id = $1 "
+            "AND o.text LIKE '%' || r.report_id::text || '%'",
+            uuid.UUID(first.report_id),
+        )
+    finally:
+        await conn.close()
+    assert count == 2  # one per channel, once
+
+
+async def test_without_the_submitted_event_nothing_is_enqueued(
+    notifying, user, postgres_dsn
+) -> None:
+    report = await notifying(events=frozenset()).submit(user(), _draft())
+
+    assert await _outbox_texts(postgres_dsn, report.report_id) == {}
+
+
+async def test_a_refused_submission_is_not_announced(notifying, user) -> None:
+    service = notifying(submit_interval_seconds=600)
+    alice = user()
+    await service.submit(alice, _draft())
+
+    with pytest.raises(FeedbackRateLimitedError):
+        await service.submit(alice, _draft(summary="another problem"))
+
+    assert len(await service.list_own(alice)) == 1

@@ -423,6 +423,7 @@ error bodies.
 | `audit_id` | The audit record's id. |
 | `lookup_id` | A personal access token's lookup id on token lines such as `token_registry.minted`, `token_registry.deleted` and `mcp_oauth.pat_minted`. Audit records and usage rows carry the same value as `token_id`. |
 | `uid`, `unixname` | POSIX identity. |
+| `channel`, `source`, `attempts` | On `notifications.*` lines: the notification channel's name, the event that caused the message (`feedback.submitted`), and how many sends it has taken. See [Notification channels](admin.md#notification-channels). |
 | `claimed_subject` | A `sub` read from a token whose signature was not verified (`jwt.expired`, `jwt.audience_mismatch`). The caller controls it, so it is never in `subject`. |
 
 Never logged: tokens (JWT, PAT, access, refresh), passphrases, passwords,

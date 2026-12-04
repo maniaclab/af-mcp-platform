@@ -23,6 +23,7 @@ from af_mcp_broker.feedback.models import (
     TriageUpdate,
     validate_followup_body,
 )
+from af_mcp_broker.feedback.notify import FeedbackNotify
 from af_mcp_broker.feedback.service import FeedbackService
 from af_mcp_broker.feedback.store import PostgresFeedbackStore
 
@@ -39,6 +40,7 @@ __all__ = [
     "FeedbackError",
     "FeedbackForbiddenError",
     "FeedbackNotFoundError",
+    "FeedbackNotify",
     "FeedbackRateLimitedError",
     "FeedbackReport",
     "FeedbackService",

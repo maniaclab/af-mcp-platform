@@ -15,10 +15,15 @@ from prometheus_client import start_http_server
 from af_mcp_broker._version import version as __version__
 from af_mcp_broker.credmon.factory import build_credmon_sync
 from af_mcp_broker.errors import require
-from af_mcp_broker.feedback import FeedbackService, PostgresFeedbackStore
+from af_mcp_broker.feedback import (
+    FeedbackNotify,
+    FeedbackService,
+    PostgresFeedbackStore,
+)
 from af_mcp_broker.identity import get_jwks
 from af_mcp_broker.maintenance import build_maintenance_store
 from af_mcp_broker.metering import build_metering_backend
+from af_mcp_broker.notifications.delivery import NotificationWorker, Notifier
 from af_mcp_broker.shared_state import build_shared_state
 from af_mcp_broker.usage import build_usage_store
 
@@ -78,12 +83,17 @@ async def start_feedback_service(
     policy: EntitlementPolicy,
     service_registry: ServiceRegistry,
     shared_state: SharedState,
+    http_client: httpx2.AsyncClient,
     stack: AsyncExitStack,
+    *,
+    notification_poll_interval_seconds: float = 5.0,
 ) -> FeedbackService | None:
     """Start the feedback inbox's store (feedback/) and register its close on *stack*; None unless FEEDBACK_ENABLED.
 
     Reached only from the tool-call path and the /v1 routes, both stopped
-    before shutdown closes it.
+    before shutdown closes it. With notification channels defined, also
+    starts this replica's notification worker over the inbox's outbox; it
+    stops before the store closes.
     """
     if not settings.feedback_enabled:
         return None
@@ -94,6 +104,24 @@ async def start_feedback_service(
     store = PostgresFeedbackStore(dsn.get_secret_value())
     await store.start()
     stack.push_async_callback(store.aclose)
+    channels = {channel.name: channel for channel in settings.notification_channels}
+    notify = None
+    if settings.feedback_notify_channels:
+        notify = FeedbackNotify(
+            notifier=Notifier(channels),
+            channels=tuple(settings.feedback_notify_channels),
+            events=frozenset(settings.feedback_notify_events),
+            portal_url=settings.portal_url,
+        )
+    if channels:
+        worker = NotificationWorker(
+            store.outbox(),
+            channels,
+            http_client,
+            poll_interval_seconds=notification_poll_interval_seconds,
+        )
+        worker.start()
+        stack.push_async_callback(worker.stop)
     return FeedbackService(
         store,
         policy,
@@ -101,6 +129,7 @@ async def start_feedback_service(
         broker_version=__version__,
         service_names=frozenset(spec.name for spec in service_registry.all_services()),
         submit_interval_seconds=settings.feedback_submit_interval_seconds,
+        notify=notify,
     )
 
 

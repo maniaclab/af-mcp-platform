@@ -683,6 +683,15 @@ broker:
     # and their agents together; 0 means no limit. Follow-ups are not
     # limited. Rendered as FEEDBACK_SUBMIT_INTERVAL_SECONDS.
     submitIntervalSeconds: 600
+    # Announcements of inbox events on broker.notifications.channels.
+    notify:
+      # Names of the broker.notifications.channels that announce inbox
+      # events; empty, the default, sends nothing. Rendered as
+      # FEEDBACK_NOTIFY_CHANNELS; naming an undefined channel refuses to boot.
+      channels: []
+      # Which inbox events are announced (only "submitted", a new report, so
+      # far). Rendered as FEEDBACK_NOTIFY_EVENTS.
+      events: [submitted]
     postgres:
       # Secret carrying the asyncpg DSN, same convention as
       # broker.maintenanceMode.postgres.existingSecret above. Leave `name`
@@ -692,6 +701,22 @@ broker:
       existingSecret:
         name: ""
         key: "uri"
+
+  # Named notification channels (docs/admin.md), defined once for the
+  # platform and named by the features that notify (today
+  # broker.feedback.notify). Each entry has a lowercase `name`, a `type`
+  # (slack or mattermost) and the Secret key holding its incoming-webhook
+  # URL; the URL is a credential and must be https. Rendered as
+  # NOTIFICATION_CHANNELS plus one NOTIFICATION_WEBHOOK_URL_<NAME> per
+  # channel. Webhooks on public port 443 are covered by the generated egress
+  # rule; any other port, or an in-cluster chat server, needs
+  # networkPolicy.egress.extraEgress. For example:
+  #   channels:
+  #     - name: slack-ops
+  #       type: slack
+  #       webhookSecret: {name: af-notify, key: slack-ops}
+  notifications:
+    channels: []
 
   # OTLP TRANSPORT shared by every OpenTelemetry signal the broker can emit
   # (traces, metrics; broker tracing.py / otel_metrics.py): the collector

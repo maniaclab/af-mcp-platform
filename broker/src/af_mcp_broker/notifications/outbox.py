@@ -1,0 +1,148 @@
+"""The notification outbox (issue #587): one row per message per channel, written in the notifying feature's own transaction.
+
+A feature calls ``enqueue`` on the connection that stores its own change, so
+a message exists exactly when that change was committed: a failed insert
+sends nothing, and a crash after the commit still sends. The table lives in
+the feature's own database (today the feedback inbox's); ``PostgresOutbox``
+is the worker's view of it.
+
+Every replica runs a worker. ``claim_due`` takes due rows with ``FOR UPDATE
+SKIP LOCKED`` and pushes their ``next_attempt_at`` past a lease in the same
+statement, so two replicas never send one message at the same time, and a
+replica that dies mid-send leaves the row to be retried when the lease ends.
+Delivery is therefore at least once.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    import asyncpg
+    from asyncpg.pool import PoolConnectionProxy
+
+OUTBOX_DDL = """
+CREATE TABLE IF NOT EXISTS af_mcp_notification_outbox (
+    id bigserial PRIMARY KEY,
+    channel text NOT NULL,
+    source text NOT NULL,
+    text text NOT NULL,
+    created_at double precision NOT NULL,
+    attempts integer NOT NULL DEFAULT 0,
+    next_attempt_at double precision NOT NULL,
+    delivered_at double precision,
+    abandoned_at double precision,
+    last_error text
+);
+CREATE INDEX IF NOT EXISTS af_mcp_notification_outbox_due
+    ON af_mcp_notification_outbox (next_attempt_at)
+    WHERE delivered_at IS NULL AND abandoned_at IS NULL;
+"""
+
+
+@dataclass(frozen=True)
+class OutboxMessage:
+    """One message to enqueue: the rendered *text* for *channel*; *source* names the event, for logs."""
+
+    channel: str
+    source: str
+    text: str
+
+
+@dataclass(frozen=True)
+class PendingMessage:
+    """A claimed message; *attempts* counts the earlier failed sends."""
+
+    message_id: int
+    channel: str
+    source: str
+    text: str
+    attempts: int
+
+
+async def enqueue(
+    conn: asyncpg.Connection | PoolConnectionProxy[asyncpg.Record],
+    messages: Sequence[OutboxMessage],
+) -> None:
+    """Add *messages* on *conn*, inside the caller's transaction."""
+    now = time.time()
+    await conn.executemany(
+        "INSERT INTO af_mcp_notification_outbox "
+        "(channel, source, text, created_at, next_attempt_at) "
+        "VALUES ($1, $2, $3, $4, $4)",
+        [(m.channel, m.source, m.text, now) for m in messages],
+    )
+
+
+class PostgresOutbox:
+    """The worker's operations on the outbox table, over the notifying feature's pool."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    async def claim_due(self, limit: int, lease_seconds: float) -> list[PendingMessage]:
+        """Return up to *limit* due messages, leased to this caller for *lease_seconds*."""
+        now = time.time()
+        rows = await self._pool.fetch(
+            """
+            UPDATE af_mcp_notification_outbox
+            SET next_attempt_at = $2
+            WHERE id IN (
+                SELECT id FROM af_mcp_notification_outbox
+                WHERE delivered_at IS NULL AND abandoned_at IS NULL
+                  AND next_attempt_at <= $1
+                ORDER BY next_attempt_at
+                LIMIT $3
+                FOR UPDATE SKIP LOCKED
+            )
+            RETURNING id, channel, source, text, attempts
+            """,
+            now,
+            now + lease_seconds,
+            limit,
+        )
+        return [
+            PendingMessage(
+                message_id=row["id"],
+                channel=row["channel"],
+                source=row["source"],
+                text=row["text"],
+                attempts=row["attempts"],
+            )
+            for row in rows
+        ]
+
+    async def mark_delivered(self, message_id: int) -> None:
+        """Record that *message_id* was accepted by its channel."""
+        await self._pool.execute(
+            "UPDATE af_mcp_notification_outbox SET delivered_at = $2 WHERE id = $1",
+            message_id,
+            time.time(),
+        )
+
+    async def mark_failed(
+        self, message_id: int, *, error: str, retry_at: float | None
+    ) -> None:
+        """Record a failed send; retry at *retry_at*, or abandon the message when it is None."""
+        if retry_at is None:
+            await self._pool.execute(
+                "UPDATE af_mcp_notification_outbox "
+                "SET attempts = attempts + 1, last_error = $2, abandoned_at = $3 "
+                "WHERE id = $1",
+                message_id,
+                error,
+                time.time(),
+            )
+            return
+        await self._pool.execute(
+            "UPDATE af_mcp_notification_outbox "
+            "SET attempts = attempts + 1, last_error = $2, next_attempt_at = $3 "
+            "WHERE id = $1",
+            message_id,
+            error,
+            retry_at,
+        )

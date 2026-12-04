@@ -365,6 +365,57 @@ def test_a_negative_feedback_submit_interval_is_rejected() -> None:
     )
 
 
+_NOTIFICATION_CHANNEL = (
+    '[{"name": "slack-ops", "type": "slack", '
+    '"webhookSecret": {"name": "af-notify", "key": "slack-ops"}}]'
+)
+
+
+def test_notification_channels_render_their_json_and_webhook_secrets() -> None:
+    result = _render_minimal(
+        "broker.feedback.enabled=true",
+        "broker.feedback.postgres.existingSecret.name=example-dsn",
+        "broker.feedback.notify.channels[0]=slack-ops",
+        set_jsons=(f"broker.notifications.channels={_NOTIFICATION_CHANNEL}",),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert re.search(
+        r'- name: NOTIFICATION_CHANNELS\n\s+value: "\[\{\\"name\\":\\"slack-ops\\",'
+        r'\\"type\\":\\"slack\\"\}\]"\n',
+        result.stdout,
+    ), result.stdout
+    assert re.search(
+        r"- name: NOTIFICATION_WEBHOOK_URL_SLACK_OPS\n\s+valueFrom:\n"
+        r'\s+secretKeyRef:\n\s+name: "af-notify"\n\s+key: "slack-ops"\n',
+        result.stdout,
+    )
+    assert re.search(
+        r'- name: FEEDBACK_NOTIFY_CHANNELS\n\s+value: "slack-ops"\n', result.stdout
+    )
+    assert re.search(
+        r'- name: FEEDBACK_NOTIFY_EVENTS\n\s+value: "submitted"\n', result.stdout
+    )
+
+
+@pytest.mark.parametrize(
+    "channel",
+    [
+        '[{"name": "slack-ops", "type": "email", '
+        '"webhookSecret": {"name": "s", "key": "k"}}]',
+        '[{"name": "Slack_Ops", "type": "slack", '
+        '"webhookSecret": {"name": "s", "key": "k"}}]',
+        '[{"name": "slack-ops", "type": "slack"}]',
+    ],
+    ids=["unknown-type", "bad-name", "no-webhook-secret"],
+)
+def test_a_malformed_notification_channel_is_rejected(channel: str) -> None:
+    result = _render_minimal(set_jsons=(f"broker.notifications.channels={channel}",))
+
+    assert result.returncode != 0
+    assert "notifications" in result.stderr
+
+
 def test_credmon_without_its_settings_is_rejected() -> None:
     result = _render_minimal("broker.credmon.enabled=true")
 
