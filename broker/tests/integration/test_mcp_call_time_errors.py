@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 import mcp.types as mt
@@ -102,7 +103,8 @@ async def test_upstream_mcp_level_error_passes_through_unchanged(
     faithfully rather than raising -- see the comment in fastmcp's
     ProxyTool.run(). The aggregator must not intercept or rewrap that
     content: the caller should see exactly the backend's own error text,
-    once, not double-wrapped with our own "Error calling tool" framing."""
+    once, not double-wrapped with our own "Error calling tool" framing. The
+    gateway adds only a separate block naming the call's audit_id (#587)."""
     principal_cache, _directory = static_principal_cache
     prime_jwks([sig_key.jwk])
     token = sig_key.sign(make_claims())
@@ -135,8 +137,54 @@ async def test_upstream_mcp_level_error_passes_through_unchanged(
             result = await client.call_tool_mcp("toy_boom", {})
 
     assert result.is_error is True
-    assert len(result.content) == 1
+    assert len(result.content) == 2
     assert result.content[0].text == "boom from backend"
+    assert re.fullmatch(r"\(audit_id: [0-9a-f-]{36}\)", result.content[1].text)
+
+
+async def test_denied_call_names_the_audit_id(
+    settings: Any, sig_key: Any, prime_jwks: Any, static_principal_cache: Any
+) -> None:
+    """A refused call's error names the audit_id of the denial's audit
+    record, so the caller can cite this exact call when reporting it
+    (#587). The backend is never contacted."""
+    principal_cache, _directory = static_principal_cache
+    prime_jwks([sig_key.jwk])
+    token = sig_key.sign(make_claims())
+
+    async with run_inprocess_server(
+        _toy_backend_with_failing_tool(), path="/mcp"
+    ) as url:
+        registry = ServiceRegistry()
+        registry.register(
+            ServiceSpec(
+                name="toy",
+                prefix="toy",
+                url=url,
+                transport="http",
+                required_permission="read_data",
+                auth_type="none",
+            )
+        )
+        policy = EntitlementPolicy()
+        mcp = build_aggregator(
+            registry, settings, policy, CredentialRegistry(), **aggregator_inputs()
+        )
+
+        async with (
+            run_aggregator_async(
+                mcp, path="/mcp", settings=settings, principal_cache=principal_cache
+            ) as server,
+            server.client(headers={"Authorization": f"Bearer {token}"}) as client,
+        ):
+            with pytest.raises(ToolError) as excinfo:
+                await client.call_tool("toy_boom", {})
+
+    assert re.fullmatch(
+        r"Authorization denied: target 'toy' requires permission 'read_data'"
+        r" \(audit_id: [0-9a-f-]{36}\)",
+        str(excinfo.value),
+    )
 
 
 def _toy_backend_with_slow_tool(entered: asyncio.Event) -> FastMCP:

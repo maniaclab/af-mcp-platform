@@ -501,7 +501,10 @@ client cannot choose it. The same id appears here:
 | Credential release when the backend redeems (`krb5_ticket_release`, and the x509 and servicex equivalents) | `parent_request_id` | The token's `rid`, so the release joins the tool call. The same line's `request_id` and `jti` identify the redeem request and the token. |
 
 1. Get the call's `request_id`: from a 5xx or error body, from an audit line,
-   or from the client's own `X-Request-ID` through `client_request_id`.
+   or from the client's own `X-Request-ID` through `client_request_id`. A
+   failed tool call names its audit record as `(audit_id: <id>)` at the end of
+   the error; search `audit_id=<id>` in the audit log, and that record's
+   `request_id` is the call's.
 2. Search `request_id=<id>` in the broker logs: the request lines, the audit
    record and every other broker line of the call.
 3. Query `request_id = '<id>'` in `af_mcp_usage_events` for its usage row.
