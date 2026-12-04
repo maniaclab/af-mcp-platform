@@ -66,9 +66,14 @@ stated reason. MAY items are optional and are never a finding.
 | U3 | MUST | No credentials in tool arguments, results or errors |
 | U4 | MUST | Fetch x509/krb5/ServiceX credentials from the broker's redeem routes, per call, deleted after; no secrets stored |
 | U5 | MUST | Read no permissions or groups from the token |
-| U6 | MUST | No tool takes a username or owner; derive it from the verified identity |
+| U6 | MUST | No tool takes a username, owner or privilege claim (`is_admin`, `role`, `as_user`); derive the actor from the verified identity |
 | U7 | SHOULD | Cache the broker JWKS with a TTL; refetch early only on an unknown `kid`, rate limited |
 | U8 | MUST | Take no identity, authorization or audit decision from `_meta`; every key in it may be client-set |
+| Z1 | MUST | Gateway permission and downstream authorization are separate: no group or permission logic in the backend, no reimplemented or skipped downstream check; a downstream refusal is a tool error, not retried |
+| Z2 | MUST | Call downstream with the caller's delegated credential; never substitute or fall back to a service or admin credential |
+| Z3 | MUST | Ownership of data the backend stores is checked against the verified identity; a target-user filter only on a separately authorized cross-user tool |
+| Z4 | MUST | A backend whose authority exceeds the caller's own accepts traffic only from the broker; a valid broker token is not proof the gateway authorized the call |
+| Z5 | MUST | When identity, a credential or an authorization input cannot be established, refuse; never an unfiltered result or fallback identity |
 | L1 | SHOULD | Log the `X-Request-ID` header as `request_id` on every line of the request |
 | L2 | SHOULD | One JSON object per line: `timestamp`, `level`, `logger`, `event`, `request_id`, `subject`, `tool`, `duration_ms`, `outcome` |
 | L3 | SHOULD | No access-log line for a successful health probe; failing probes stay |
@@ -80,6 +85,28 @@ stated reason. MAY items are optional and are never a finding.
 | P5 | SHOULD | A server with write tools can be started read-only |
 | I1 | SHOULD | Wrap the native client library; parse artifacts, never CLI prose |
 | T1 | SHOULD | Descriptions, examples, caps and error strings are tested against the real service |
+
+### Authorization: three decisions
+
+Every tool call passes three checks with three authorities: the broker
+authenticates the user; the broker decides, per `tools/call` and per tool,
+whether the user may call the tool (`required_permission`); the downstream
+service decides, from the user's delegated credential, whether the user may do
+this operation on this resource. Both authorization decisions must say yes, and
+neither implies the other. The backend preserves the identity, checks ownership
+of data it stores itself, and relies on the gateway decision only where the
+gateway cannot be bypassed. The guide's section "Authorization: three
+decisions" has the model, a responsibility matrix and ten test scenarios.
+
+Classify the server before auditing Z1 to Z5:
+
+- **Delegated authority**: it acts only with the caller's own credential (a
+  forwarded bearer, or a proxy, ticket or token redeemed per call). Going around
+  the gateway gains nothing the credential does not already allow. Z4 does not
+  apply.
+- **Backend-held authority**: a service or facility credential, `auth_type:
+  none` against shared infrastructure, or cross-user tools over data it stores.
+  Z4 applies: broker-only ingress, or no privileged tool.
 
 ## Starting a new server
 
@@ -106,7 +133,8 @@ unless `OTEL_*` is set.
    user for the prefix if the code does not make it obvious; N1 and P1 depend on
    it. Flag a legacy HTTP+SSE-only server (the mcp SDK's `sse_app()`, fastmcp
    `transport="sse"`, a `/sse` route, mcp-go `NewSSEServer`) as an X1 MUST: the
-   broker refuses it at startup.
+   broker refuses it at startup. Classify its authority (delegated or
+   backend-held, above) from the credentials it uses downstream.
 2. **Locate the tools.** See [references/locating-tools.md](references/locating-tools.md)
    for the registration patterns in each SDK. Produce the full list of tool names
    with `file:line` before checking anything. If the list from the source and the
@@ -156,7 +184,11 @@ unless `OTEL_*` is set.
    | X1, X2, X3 | How the HTTP app is built: stateless option, module-level state keyed by session or connection, caches keyed by identity. The auth verifier: does it run at the transport and answer 401? Does `tools/list` call downstream? |
    | U1, U2, U5, U8 | Token verification: JWKS source, `iss`, `exp`, and an exact `aud` check; any use of groups or permissions claims; any second way in, including identity, authorization or audit read from `_meta`; any outbound call that forwards the incoming `Authorization` header. |
    | U7, L1, L2, L3 | The verifier: is the JWKS fetched per request, or cached with a TTL and an early refetch only on an unknown `kid`? The logging setup: is `X-Request-ID` bound to `request_id` at the HTTP edge, are lines JSON with the standard fields, does a successful `/healthz` write an access line? A SHOULD row, never a MUST. L4 (spans) is optional: do not report its absence. The wire audit cannot see any of these. |
-   | U3, U4, U6 | Tool arguments and results for credentials and for owner or username parameters; where the server gets a proxy or ticket (the broker's redeem routes, or something else); whether the temporary file is deleted on failure too. |
+   | U3, U4, U6 | Tool arguments and results for credentials and for owner, username or privilege parameters; where the server gets a proxy or ticket (the broker's redeem routes, or something else); whether the temporary file is deleted on failure too. |
+   | Z1, Z2 | Every check on groups, roles or permissions (none belongs in the backend); any condition that decides from the user's downstream rights whether to call downstream; how a downstream 403 is returned. Every credential the server builds or loads (environment, mounted secret, config): is the downstream call made with the caller's credential on every path, including when it is missing or refused? |
+   | Z3 | For data the server stores: is every query scoped to the token's subject? Does another user's record get the same error as a missing one? Which tools take a target user, and how is each authorized? A scan for `username` arguments does not settle this; read the queries. |
+   | Z4 | For a backend-held-authority server: its deployment manifests (NetworkPolicy selecting its pods and admitting only the broker, no Ingress, Route, LoadBalancer or NodePort on the MCP port). Any code that treats "has a valid broker token" as "the gateway authorized this tool". Data behind a resource or prompt that a tool would gate. If the manifests are not available, list Z4 under "Needs confirmation". |
+   | Z5 | Every error path of the token verifier, the redeem call, the ownership lookup and the downstream authorization: does it refuse, or continue with fewer checks, an anonymous call or another credential? |
    | N3, N4, O3, I1, T1 | Descriptions for domain quirks and examples that were never run; the tool count and UI-only tools; raw backend rows and unconverted units; `subprocess` output parsed as text; tests that run against a real service. |
    | P1 to P5, X4 | The server's name handling (`apply_namespace`), and the service's `services.yaml` entry if the user has it: `agent_policy`, `trust_tier`, `exclude_tools`, a read-only mode. Client-specific behaviour. |
 5. **Report** in the format below. Fix nothing unless the user asks; findings
@@ -230,3 +262,9 @@ do not guess at gateway internals.
   small by construction. Say why in the row instead of dropping it.
 - A `user`-like parameter that names a resource (a Rucio `account` on a read),
   not the caller, is a case to confirm in the source, not an automatic U6 row.
+- A backend with no permission, group or administrator logic at all is correct
+  (Z1): the gateway makes that decision. Do not suggest adding one.
+- A delegated-authority backend that is reachable without the gateway is not a
+  Z4 finding; at most suggest broker-only ingress so every call is audited.
+- A downstream 403 returned as a tool error is the downstream authorization
+  working (Z1), not a failure of the server.

@@ -80,9 +80,14 @@ Each item has an ID, a level, and four parts.
 | [U3](#u3-never-accept-raw-user-credentials-as-tool-arguments) | MUST | No credentials in tool arguments or results |
 | [U4](#u4-redeem-credentials-through-the-broker) | MUST | Fetch x509, krb5 and ServiceX credentials from the broker's redeem routes |
 | [U5](#u5-take-no-authorization-decision-from-the-token) | MUST | Read no permissions or groups from the token |
-| [U6](#u6-identity-is-ambient-never-an-argument) | MUST | No tool takes a username or owner; derive it from the verified identity |
+| [U6](#u6-identity-is-ambient-never-an-argument) | MUST | No tool takes a username, owner or privilege claim; derive the actor from the verified identity |
 | [U7](#u7-cache-the-broker-jwks) | SHOULD | Cache the broker JWKS with a TTL; refetch early only on an unknown `kid` |
 | [U8](#u8-treat-_meta-as-caller-supplied) | MUST | Take no identity or authorization from a request's `_meta` |
+| [Z1](#z1-keep-gateway-and-downstream-authorization-separate) | MUST | Gateway permission and downstream authorization are separate decisions; neither replaces the other |
+| [Z2](#z2-act-downstream-as-the-caller) | MUST | Call the downstream service with the caller's delegated credential, never a substituted service credential |
+| [Z3](#z3-check-ownership-against-the-verified-identity) | MUST | Ownership checks use the verified identity; a target user is not the actor |
+| [Z4](#z4-rely-on-gateway-authorization-only-behind-a-boundary-callers-cannot-bypass) | MUST | A backend whose authority exceeds the caller's own is reachable only through the broker |
+| [Z5](#z5-fail-closed) | MUST | When an identity, credential or authorization decision cannot be established, refuse |
 | [L1](#l1-log-the-brokers-request-id) | SHOULD | Log `X-Request-ID` as `request_id` on every line of the request |
 | [L2](#l2-write-structured-json-logs-with-the-standard-fields) | SHOULD | One JSON object per line with `timestamp`, `level`, `logger`, `event`, `request_id`, `subject`, `tool`, `duration_ms`, `outcome` |
 | [L3](#l3-write-no-access-log-line-for-health-probes) | SHOULD | No access-log line for a successful health or readiness probe; failures stay |
@@ -709,8 +714,10 @@ a new token.
 Authorization is an attribute of the principal, decided per-call by the
 broker's entitlement check (see
 [Authorization is an attribute of the principal, not the token](auth.md#authorization-is-an-attribute-of-the-principal-not-the-token)
-and U5). A backend uses the token to answer "who is this and did the broker
-send them", nothing else.
+and U5). A backend uses the token to answer "who is this, as the broker
+vouches", nothing else. The token does not show that the request came through
+`/mcp`, or that the broker authorized a particular tool: see
+[When gateway authorization is enough](#when-gateway-authorization-is-enough).
 
 Consumers verify against the broker's JWKS at
 `GET /.well-known/jwks.json` (public, unauthenticated, served next to the
@@ -841,9 +848,11 @@ routes it calls are under [Redeeming credentials](#redeeming-credentials).
 
 The platform's trust boundary: the broker authenticates the human, checks
 authorization, and either forwards a credential for an external system or
-issues an identity assertion for an AF-native backend. A backend is told "who
-is this and did the broker send them", and nothing else. The full design is in
-[Authentication](auth.md#federated-and-facility-native-backends).
+issues an identity assertion for an AF-native backend. A backend is told who
+the caller is, and nothing else. The full design is in
+[Authentication](auth.md#federated-and-facility-native-backends); which
+authorization decisions stay with the backend is in
+[Authorization: three decisions](#authorization-three-decisions).
 
 ### U1: Trust only the broker identity token
 
@@ -855,8 +864,8 @@ is this and did the broker send them", and nothing else. The full design is in
   from a caller it has not placed behind the broker. Never forward the received
   token to another service: exchange it for a credential minted for that
   service, or redeem one (U4).
-- **Why.** The broker is the sole authorization decision point. A second way in
-  is a way around entitlement and audit, and the MCP specification forbids a
+- **Why.** The broker is where gateway authorization and audit happen. A
+  second way in is a way around both (Z4), and the MCP specification forbids a
   server from passing the token it received on to a downstream API.
 - **Verify.** Reading the auth wiring and every outbound HTTP call for the
   incoming `Authorization` header; then a request carrying a token signed by
@@ -963,14 +972,19 @@ is this and did the broker send them", and nothing else. The full design is in
   token (and the POSIX claims when `requires_posix`), and enforce it where the
   backend can: owner labels on a Kubernetes object, a kernel uid/gid on a
   subprocess, the nickname inside a redeemed proxy. State in the description
-  that the caller is always the owner.
+  that the caller is always the owner. No tool takes an argument that claims a
+  privilege or picks the acting user either (`is_admin`, `role`, `as_user`,
+  `on_behalf_of`): the gateway authorizes a tool by its name, not by its
+  arguments. A parameter that selects another user's data on a cross-user tool
+  names a target, not the actor; Z3 says when such a tool may exist.
 - **Why.** A model-supplied value can be hallucinated or injected. A schema with
   no owner parameter cannot express "read bob's files", so the whole class of
   mistake is unrepresentable. Do not expose dangerous parameters; derive them
   from verified identity.
 - **Verify.** Mechanical lead: parameters named `user`, `username`, `owner`,
-  `uid`, `gid` or `unixname` are reported. Reading for any parameter that selects
-  whose data a tool touches.
+  `uid`, `gid` or `unixname`, and privilege names such as `is_admin`, `role`,
+  `as_user` or `on_behalf_of`, are reported. Reading for any parameter that
+  selects whose data a tool touches.
 - **Spec.** Platform-specific.
 - **In this repo.** `create_jupyter_server` in af-jupyterhub-mcp takes no owner:
   the server belongs to the user the verified token names. af-filesystem-mcp
@@ -1028,6 +1042,479 @@ is this and did the broker send them", and nothing else. The full design is in
   aggregator uses unchanged (`broker/src/af_mcp_broker/mcp/aggregator.py`).
   [Headers and `_meta` a backend receives](#headers-and-_meta-a-backend-receives)
   lists everything the gateway sends.
+
+---
+
+## Authorization: three decisions
+
+This part is for developers of a backend, and for operators who register one.
+It separates three questions that the rest of the guide answers in different
+places, and says which component answers each.
+
+### 📖 Identity, gateway authorization and downstream authorization
+
+A tool call on this platform passes three separate checks. Each one answers a
+different question, and each one has its own authority.
+
+1. **Authentication and identity: who is the caller?** Keycloak authenticates
+   the user. The broker validates the user's Keycloak JWT or gateway personal
+   access token (PAT) and resolves the principal (subject, groups, POSIX
+   identity) from the directory. A backend learns the caller's identity only
+   from the credential the broker sends it (U1, U2): a broker identity token,
+   or a credential for an external system that names the user there. It never
+   learns it from a tool argument (U6) or from `_meta` (U8).
+2. **Gateway authorization: may this user call this tool at all?** The broker
+   maps the principal's groups to permissions (`policy.yaml`
+   `group_permissions`), restricts them by a permission PAT's grant when there
+   is one, and compares them with the tool's `required_permission` in
+   `services.yaml`. This decision is about access to a capability of the
+   gateway. It says nothing about whether the operation will succeed.
+3. **Downstream authorization: may this user do this operation on this
+   resource?** Rucio, GitLab, Kubernetes, HTCondor and similar services have
+   their own accounts, roles and access lists. They decide, from the user's
+   delegated credential, whether the user may delete this dataset, push to this
+   repository or remove this job. The downstream service stays authoritative
+   for its own resources.
+
+A user needs a yes from both authorization decisions. The two decisions are
+independent:
+
+- A downstream permission does not make a tool callable. A user whom Rucio
+  allows to delete a dataset still cannot call the delete tool when the
+  gateway's policy does not grant its permission.
+- A gateway permission does not grant anything downstream. A user who may call
+  the delete tool still receives Rucio's refusal for a dataset Rucio does not
+  let them delete.
+
+The rule that follows:
+
+> The gateway decides whether a user may invoke an MCP capability. The
+> downstream service decides whether that user's delegated identity may perform
+> the specific operation on the specific resource. The MCP server preserves the
+> identity, enforces the ownership rules for data it holds itself, and respects
+> the boundary through which gateway authorization is enforced.
+
+The credentials involved have different purposes, and none of them stands in
+for another:
+
+| Credential | Held by | Proves | Used for |
+|------------|---------|--------|----------|
+| Keycloak JWT | the user's client (portal, `/v1` callers) | the user signed in to the facility | authenticating to the broker |
+| Gateway PAT (`mcp_pat_…`) | the user's MCP client | which user it belongs to; a permission PAT also carries a grant that can only restrict | authenticating to `/mcp`; never sent to a backend |
+| Broker identity token | sent by the broker to one backend (`aud`) | the broker vouches for `sub` (and POSIX identity when `requires_posix`) | the backend's identity check (U1, U2) and the redeem routes (U4); never a permission |
+| Delegated downstream credential (brokered IAM token, `oauth21-direct` token, VOMS proxy, Kerberos ticket, ServiceX token) | the broker, which sends or releases it for one call | the user's identity at the downstream service | the downstream service's own authorization of the operation |
+
+The PAT's permissions authorize gateway capabilities; the delegated
+credential carries the user's identity and rights at the downstream service.
+Neither reaches the other's decision.
+
+### 📖 Example: deleting a Rucio dataset
+
+This example is for backend developers and operators. A facility exposes a
+Rucio backend with a destructive tool, `rucio_delete_dataset(dataset_scope,
+dataset_name)`. The tool name is illustrative; the same flow holds for any
+write tool of any service.
+
+```text
+user's MCP client
+  |  credential 1: gateway PAT (or Keycloak JWT)
+  v
+broker  -- authenticates the user, resolves groups from the directory
+  |
+  |  DECISION 1 (gateway): may this user call rucio_delete_dataset?
+  |    groups -> policy.yaml group_permissions -> permissions (∩ PAT grant)
+  |    required_permission for delete_dataset in services.yaml: manage_data
+  |    no  -> "Authorization denied: ..." ; Rucio is never contacted,
+  |           no credential is minted, audit outcome "denied"
+  |
+  |  credential 2: the user's Rucio credential, obtained by the broker
+  |    (brokered IAM token for auth_type bearer, or a broker identity token
+  |     the backend redeems for the user's VOMS proxy for auth_type x509)
+  v
+rucio backend  -- verifies credential 2, acts as the user, holds no policy
+  |  credential 2 (or the redeemed proxy)
+  v
+Rucio
+  |  DECISION 2 (downstream): may this account delete this dataset?
+  |    no  -> Rucio's refusal, returned to the user as a tool error
+  v
+dataset deleted
+```
+
+The operator sets up decision 1 with configuration only. The service entry
+gates the write tool more strictly than the reads, keyed by native tool names:
+
+```yaml
+# services.yaml (excerpt)
+- name: rucio
+  prefix: rucio
+  required_permission:
+    __default__: read_data
+    delete_dataset: manage_data
+```
+
+```yaml
+# policy.yaml (excerpt; the group name is an example)
+group_permissions:
+  data-managers: [read_data, manage_data]
+```
+
+The same permission can gate destructive tools of several services, so a
+facility states its rule for destructive capabilities once, not in each
+backend.
+
+What each side does not do:
+
+- The gateway does not reproduce Rucio's dataset-level rules (scopes, account
+  ownership, rule locks). It cannot see them, and a copy would drift from
+  Rucio's own.
+- Rucio is not expected to know the facility's policy for which users may run
+  destructive operations through an agent. That policy is the facility's, and
+  it applies across services.
+- The backend does neither. It verifies the credential it receives, calls
+  Rucio as the user, and passes Rucio's answer back (Z1, Z2).
+
+### 📋 Who is responsible for what
+
+The **Status** column says where the guarantee comes from: **Platform** (the
+broker enforces it in every deployment), **Deployment** (it holds when the
+operator configures it), **Backend** (the backend's own code), or **Not
+available** (no mechanism exists today).
+
+| Responsibility | Authoritative component | What the backend implements or assumes | Status |
+|----------------|-------------------------|----------------------------------------|--------|
+| User authentication | Keycloak; the broker validates the JWT or PAT on every `/v1` and `/mcp` request | Nothing. It never authenticates users itself | Platform |
+| Establishing the caller's identity | The broker: the principal from the directory, stated in the broker identity token's `sub` (and POSIX claims) | Verify the token (U1, U2); take the actor from it. A service with `auth_type: none` receives no identity and cannot act per user | Platform |
+| Gateway PAT validation | The broker (`/mcp` only; `/v1` accepts JWTs only) | Nothing. A PAT never reaches a backend | Platform |
+| Gateway permission check | The broker's `AuthorizationMiddleware`, on every `tools/call`, per tool (`required_permission`, including the dict form), before any credential is minted; `exclude_tools` names are refused at resolution | Nothing; do not duplicate it (Z1). `tools/list` filtering is presentation, not the check | Platform for `tools/call`. `resources/read` and `prompts/get` get at most a whole-service check and no audit record |
+| Group-to-permission mapping | `policy.yaml` `group_permissions`, groups from the directory, intersected with a permission PAT's grant | Nothing. The backend never sees groups or permissions (U5) | Deployment |
+| Delegated credential acquisition | The broker's credential providers: stored brokered token, `oauth21-direct`, `broker-issued`, and the redeem routes for x509, Kerberos and ServiceX | Use the credential the broker sends, or redeem per call (U4); never substitute another (Z2) | Platform; the user links the identity once |
+| Downstream authentication | The downstream service, against the delegated credential | Present the caller's credential (Z2) | Downstream service |
+| Downstream resource authorization | The downstream service | Pass its refusal through as a tool error; do not reimplement or pre-empt it (Z1) | Downstream service |
+| Ownership of data the backend holds | The backend | Scope every read and write to the verified actor (Z3) | Backend |
+| Privileged cross-user operations | The gateway gates a separate tool with its own permission; the backend serves it only behind a boundary callers cannot bypass (Z3, Z4) | Ingress from the broker only; the token check still applies | Deployment (network isolation). A per-call authorization assertion a backend could verify is Not available |
+| Audit and attribution | The broker writes one audit record per `tools/call` (subject, permission, outcome, `permission_grant`, `token_id`, `request_id`); the downstream service records the operation under the user's own identity | Log `subject` and `request_id` (L1, L2); never act under a shared identity that would erase the attribution (Z2) | Platform for `tools/call`; Backend for its own log |
+
+### 📖 When gateway authorization is enough
+
+This section is for backend developers and operators deciding whether a
+backend must check anything beyond the caller's identity. The broker's
+permission check runs on every `tools/call`, not only when it builds
+`tools/list`. A caller who never saw a tool and calls it by name is checked the
+same way. So for every call that goes through the broker, the gateway decision
+holds. The question is whether every call that reaches the backend went
+through the broker.
+
+What a backend can learn from the request does not answer that question:
+
+- A **broker identity token** shows that the broker vouched for the subject,
+  for this audience, recently. It does not show that a `tools/call` was
+  authorized: the broker also mints one for listings, and the token names no
+  tool. No `/v1` route hands one to a caller, but a token that leaks stays
+  valid for every tool of its audience until it expires
+  (`BROKER_TOKEN_TTL_SECONDS`, 10 minutes by default).
+- A **token for an external system** (a brokered IAM token, an `oauth21-direct`
+  token) shows only that the external system issued it to the user.
+- A service with **`auth_type: none`** receives no identity at all.
+
+The answer therefore depends on what authority the backend exercises.
+
+**The backend acts only with the caller's own delegated credential.** This
+covers bearer services that forward the user's own token and services that
+redeem the user's own proxy, ticket or token (`trust_tier: user-tier`). A
+caller who reaches such a backend without the gateway can do nothing their own
+credential does not already allow; they could do the same with the service's
+own client and the same credential. The gateway permission is then a policy on
+what agents may do through the gateway, not a privilege boundary, and the
+backend needs no further check. Restricting the backend's ingress to the
+broker is still recommended, so that every call appears in the broker's audit
+log.
+
+**The backend exercises authority the caller does not hold.** This covers a
+service account or other facility credential (`service-tier`), a service with
+`auth_type: none` that reaches shared infrastructure, cross-user operations on
+data the backend stores, and administrative views. The gateway permission is
+then the only thing between an ordinary user and that authority, and it holds
+only if the backend cannot be reached except through the broker (Z4):
+
+- A Kubernetes NetworkPolicy admits ingress to the backend's MCP port from the
+  broker pods only.
+- No Ingress, Route, LoadBalancer or NodePort exposes the MCP port.
+- The backend still verifies the broker identity token (U1, U2), which keeps a
+  request from another workload in the cluster from being taken for the
+  broker's.
+
+```yaml
+# NetworkPolicy for a backend whose authority exceeds the caller's own.
+# The broker pods carry these labels in the af-mcp-platform chart.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: feedback-mcp
+  namespace: mcp
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: feedback-mcp
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: broker
+              app.kubernetes.io/name: af-mcp-platform
+      ports:
+        - protocol: TCP
+          port: 8000
+```
+
+The chart's `networkPolicy` values cover the broker and portal pods only. Each
+backend's policy is deployed with the backend.
+
+Two things do not establish the boundary: an `admin` or `groups` claim in the
+broker identity token (the token carries none by design, U5, and a claim
+copied into it would be as stale as the token is long-lived), and a check that
+the request carries any valid broker token (see above). When network isolation
+cannot be guaranteed, the backend does not offer the privileged operation, or
+it takes the decision from an authority of its own (Z3). A broker-signed
+assertion bound to one authorized call (service, tool, subject, a short
+lifetime, a token type distinct from the identity token, never released
+through `/v1`) would let a backend verify the gateway decision itself. The
+platform does not issue one today.
+
+Gateway authorization covers tools only. For `resources/read` and
+`prompts/get`, the broker checks at most that the caller holds at least one
+permission the service can require (nothing at all for `auth_type: none`), and
+writes no audit record. Do not expose through a resource or a prompt anything a
+tool would gate.
+
+### 📖 User-scoped and privileged operations
+
+This section is for developers of a backend that stores data of its own on
+behalf of users. The example is a feedback server, prefix `feedback`, that
+keeps reports in its own database. An ordinary user sees only their own
+reports; a triager reads and updates everyone's.
+
+The ordinary tools take no user argument. The backend takes the actor from the
+verified token and scopes every query to it:
+
+| Tool | Behaviour |
+|------|-----------|
+| `submit_feedback(summary, body)` | Stores the report with `reporter` set to the token's `sub` |
+| `list_feedback(status, limit, cursor)` | Lists only reports whose `reporter` is the caller |
+| `get_feedback(feedback_id)` | Returns the report if its `reporter` is the caller; otherwise the same "not found" error as for an id that does not exist, so the result does not reveal that the report exists |
+| `update_feedback(feedback_id, ...)` | Same ownership check as `get_feedback` |
+
+Triage is cross-user, so it is a separate set of tools, each gated by its own
+permission:
+
+| Tool | Behaviour |
+|------|-----------|
+| `list_all_feedback(reporter, status, limit, cursor)` | Lists any user's reports; `reporter` is an optional filter, a target, not the actor |
+| `get_any_feedback(feedback_id)` | Returns any report |
+| `set_feedback_status(feedback_id, status)` | Changes any report's status; the backend logs the actor (`subject`) and the report's reporter |
+
+```yaml
+# services.yaml (excerpt)
+- name: feedback
+  prefix: feedback
+  trust_tier: service-tier
+  required_permission:
+    __default__: report_feedback
+    list_all_feedback: triage_feedback
+    get_any_feedback: triage_feedback
+    set_feedback_status: triage_feedback
+```
+
+```yaml
+# policy.yaml (excerpt; the group name is an example)
+custom_permissions:
+  report_feedback: state_change
+  triage_feedback: state_change
+group_permissions:
+  __authenticated__: [report_feedback]
+  feedback-triagers: [triage_feedback]
+```
+
+Why separate tools, and not one `list_feedback(reporter=...)`:
+
+- The gateway authorizes by tool name. It does not inspect arguments, so it
+  cannot allow `list_feedback` for one's own reports and refuse it for someone
+  else's. One shared tool would have to be open to everyone (then the backend
+  alone decides who may name another reporter) or gated by the triage
+  permission (then ordinary users lose their own listing).
+- The backend cannot make that decision itself from the token: the token
+  carries no groups or permissions (U5), and a backend that hard-codes a
+  Keycloak group duplicates the facility's policy where no one maintains it.
+
+The names say what the tools do, not who may call them; an `admin_` prefix
+adds nothing the permission does not already state. Separate tools are a
+consequence of where the decision is made, not a naming convention.
+
+The triage tools give the backend authority beyond the caller's own, so they
+need the boundary in Z4: ingress from the broker only. Without it, anyone who
+reaches the backend with a valid broker identity token for its audience, such
+as a leaked one, could call `list_all_feedback` without `triage_feedback`,
+because the token names no tool.
+
+A shared tool is the right design when the authority lives outside the
+gateway: when the backend, or the downstream service, keeps its own
+authoritative record of who may see what. A GitLab backend calls GitLab with
+the user's own token, and GitLab's project roles decide what the user sees;
+the backend needs no triage tool. A feedback backend that keeps its own list of
+triager subjects can do the same, at the cost of a second place where triagers
+are managed. Either way, the decision uses the verified identity, never an
+argument or `_meta`.
+
+### 📋 Test scenarios
+
+These are the cases a backend's tests and an operator's acceptance checks
+cover. "Broker" rows are already enforced by the broker and are checked once
+per deployment; "Backend" rows are the backend's own tests.
+
+| # | Scenario | Decided by | Expected result |
+|---|----------|------------|-----------------|
+| 1 | A user with `read_data` calls a read-only Rucio tool | Broker, then Rucio | The broker allows the call; the backend calls Rucio with the user's credential; Rucio answers; the result is returned |
+| 2 | A user without `manage_data` calls `rucio_delete_dataset` | Broker | A tool error starting `Authorization denied: target 'rucio' requires permission 'manage_data'`, followed by the groups that grant it when there are any; an audit record with outcome `denied`; no credential minted, nothing sent to the backend |
+| 3 | A user with `manage_data` deletes a dataset Rucio does not let them delete | Rucio | The broker allows and audits the call; the backend returns `isError: true` with a permission-denied category that names Rucio as the source and is not retried (Z1, E2, E3) |
+| 4 | A user with `manage_data` deletes a dataset Rucio lets them delete | Broker, then Rucio | Success; Rucio records the deletion under the user's own account |
+| 5 | An ordinary user calls `feedback_get_feedback` with another user's report id | Backend | The same "not found" error as for an unknown id; nothing of the report returned (Z3) |
+| 6 | A triager calls `feedback_list_all_feedback(reporter="someone")` | Broker, then backend | The broker allows it for `triage_feedback`; the backend returns that reporter's reports and logs the triager as `subject` |
+| 7 | A caller sends a request to the backend's address directly, with or without a broker identity token | Network, then backend | From anywhere but the broker pods, the connection is refused or times out (Z4). Without a valid token for this audience, HTTP 401 (X2) |
+| 8 | A caller adds `reporter`, `as_user` or `is_admin` to an ordinary tool's arguments, or `{"user": "someone-else"}` to `_meta` | Backend | The extra argument is rejected by the input schema or has no effect; the tool acts as the token's `sub` (U6, U8) |
+| 9 | An authorization input is unavailable: the JWKS cannot be fetched and no key is cached, the redeem route answers 502, the ownership lookup fails | Backend | HTTP 401, or a tool error; never an unfiltered result, an anonymous call or a fallback credential (Z5) |
+| 10 | The downstream credential represents a service account instead of the user | Backend | A test calls the service's identity endpoint (for Rucio, `whoami`) through the gateway as two different users and asserts two different identities (Z2) |
+
+---
+
+## 📋 Authorization rules
+
+The rules that follow from
+[Authorization: three decisions](#authorization-three-decisions). They extend
+U1 to U8 and replace none of them.
+
+### Z1: Keep gateway and downstream authorization separate
+
+**MUST.**
+
+- **Rule.** Do not implement the gateway's capability policy in the backend:
+  no group or permission checks, no hard-coded administrator group, no list of
+  which users may call which tool. Do not implement the downstream service's
+  resource authorization either, and do not skip it because the gateway
+  allowed the call: call the downstream service as the user and let it decide.
+  Return its refusal as a tool error (`isError: true`) with a stable
+  permission-denied category and a next step (E2), and do not retry it (E3).
+- **Why.** Each decision has one authority. The gateway cannot see a
+  downstream service's resource rules, the downstream service does not know
+  the facility's policy for agents, and a copy of either drifts from the
+  original. A backend with its own permission table also creates a second
+  place an operator must change.
+- **Verify.** Reading for any check on groups, roles or permissions, and for
+  any condition that decides whether to call the downstream service from the
+  user's rights there. Scenario 3 in
+  [Test scenarios](#test-scenarios): a downstream refusal arrives as a tool
+  error that names the downstream service.
+- **Spec.** Platform-specific.
+- **In this repo.** `required_permission` (including its dict form) in
+  [Adding a Service](adding-a-service.md); `policy.yaml` in
+  [Authentication](auth.md#authorization-is-an-attribute-of-the-principal-not-the-token).
+
+### Z2: Act downstream as the caller
+
+**MUST.**
+
+- **Rule.** Call the downstream service with the caller's delegated
+  credential: the one the broker sent, or the one redeemed with the broker
+  identity token (U4). Never substitute a service account, an administrator
+  credential or another user's credential, and never fall back to one when the
+  caller's credential is missing, expired or refused. A design in which the
+  backend acts with its own credential is a different service: it declares
+  `trust_tier: service-tier`, says so in its documentation, scopes every
+  operation to the verified actor itself (Z3) and needs the boundary in Z4.
+- **Why.** The downstream service authorizes whoever the credential names. A
+  substituted privileged credential silently replaces the user's rights with
+  the service account's, and the downstream audit trail then names the service
+  account instead of the user.
+- **Verify.** Reading for every credential the backend constructs or loads
+  (environment variables, mounted secrets, configuration). Scenario 10 in
+  [Test scenarios](#test-scenarios).
+- **Spec.** [Token handling](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#token-handling)
+  (a server uses a token issued for the downstream API, not the one it
+  received).
+- **In this repo.** [How credentials reach backends](auth.md#how-credentials-reach-backends);
+  [P3](#p3-declare-a-trust_tier) for the tiers.
+
+### Z3: Check ownership against the verified identity
+
+**MUST.**
+
+- **Rule.** For data the backend stores itself, take the actor from the
+  verified token and scope every read and write to it. A request for a record
+  the actor does not own gets the same error as a record that does not exist.
+  An argument that names another user (`reporter`, `owner` as a filter) is a
+  target, not the actor, and appears only on a tool whose cross-user scope is
+  authorized: by its own `required_permission` behind the boundary in Z4, or
+  by an authority the backend holds itself and evaluates against the verified
+  identity.
+- **Why.** The gateway authorizes the tool, not the record. Only the backend
+  knows who owns a record it stores, so only the backend can refuse the wrong
+  one, and only the verified identity makes that refusal trustworthy.
+- **Verify.** Scenarios 5, 6 and 8 in [Test scenarios](#test-scenarios), as
+  backend tests: two subjects, each sees only their own records through the
+  ordinary tools.
+- **Spec.** Platform-specific.
+- **In this repo.**
+  [User-scoped and privileged operations](#user-scoped-and-privileged-operations).
+
+### Z4: Rely on gateway authorization only behind a boundary callers cannot bypass
+
+**MUST.**
+
+- **Rule.** A backend that exercises authority the caller does not hold (a
+  service or facility credential, `auth_type: none` against shared
+  infrastructure, cross-user tools) accepts traffic on its MCP port only from
+  the broker: a NetworkPolicy admitting the broker pods only, and no Ingress,
+  Route, LoadBalancer or NodePort for that port. Do not treat a valid broker
+  identity token as proof that the gateway authorized the call. Where the
+  boundary cannot be guaranteed, do not offer the privileged tool.
+- **Why.** The gateway checks permissions on every `tools/call` it receives,
+  and only on those. A backend reached another way has no gateway decision to
+  rely on, and the token cannot replace it: it names no tool, and the broker
+  also mints one for listings. A backend that acts only with the caller's own
+  delegated credential is outside this rule, because going around the gateway
+  gains nothing the credential does not already allow.
+- **Verify.** In the deployment: list the NetworkPolicies that select the
+  backend's pods and the Ingresses and Services that expose it. Scenario 7 in
+  [Test scenarios](#test-scenarios), from a pod that is not the broker.
+- **Spec.** Platform-specific.
+- **In this repo.**
+  [When gateway authorization is enough](#when-gateway-authorization-is-enough).
+  The chart's `networkPolicy` values cover the broker and portal pods only.
+
+### Z5: Fail closed
+
+**MUST.**
+
+- **Rule.** When the backend cannot establish an input to an authorization
+  decision, it refuses. A token that cannot be verified, including when the
+  JWKS cannot be fetched and no key is cached, gets HTTP 401 (X2). A redeem
+  that fails, an ownership lookup that fails or finds no owner, and a
+  downstream authorization check that errors instead of answering, each end
+  the call with a tool error. None of them leads to an unfiltered result, an
+  anonymous call or a fallback credential. Report an unavailable check as
+  transient (E3), not as a denial.
+- **Why.** An error path that continues with fewer checks is the easiest
+  bypass to trigger: the caller only has to make a dependency fail. The broker
+  already fails closed on its side: a call with no principal, a tool the dict
+  form of `required_permission` does not list, and a directory outage longer
+  than the principal cache's staleness bound are all refused.
+- **Verify.** Scenario 9 in [Test scenarios](#test-scenarios): a test per
+  dependency (JWKS, redeem route, the backend's own store) that makes it fail
+  and asserts a refusal.
+- **Spec.** Platform-specific.
+- **In this repo.**
+  [Authorization is an attribute of the principal, not the token](auth.md#authorization-is-an-attribute-of-the-principal-not-the-token)
+  (the staleness bound).
 
 ---
 
@@ -1339,7 +1826,8 @@ flags a legacy HTTP+SSE-only endpoint as X1. The remaining items need the
 source and the deployment and are checked by reading, following the skill's
 procedure. That includes U7, U8 and L1 to L4: a JWKS cache, a read of `_meta`,
 a log field and a missing access-log line are not visible on the wire, so the
-script does not check them. The skill reports findings as a table of ID, level,
+script does not check them. It also includes Z1 to Z5, which depend on how the
+server calls downstream, how it scopes its own data and how it is deployed. The skill reports findings as a table of ID, level,
 location (`file:line`), and suggested change.
 
 ### 📋 A reference server
