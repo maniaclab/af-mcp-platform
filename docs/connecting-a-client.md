@@ -293,6 +293,28 @@ permission and no linked identity, so they work when other tools do not.
 
 Your client, or the assistant working for you, calls them like any other tool.
 
+## 🔧 Report a problem with the platform
+
+Use this when a tool or service behaves wrongly and troubleshooting, including
+other arguments or approaches, did not help. It is available only where your
+facility has turned on the feedback inbox.
+
+1. Ask your assistant to report it, or have it call `af_report_feedback` with a
+   category (`broken_tool`, `wrong_result`, `schema_problem`,
+   `platform_problem` or `documentation`), a one-line summary, the details,
+   the service, and the `audit_id` from the end of each failed call's error.
+2. Read the report your client shows you and confirm it. Nothing is sent
+   until you do, and a client that cannot show the confirmation cannot send
+   one.
+3. Follow it with `af_list_feedback` and `af_get_feedback`, which show the
+   status and the facility's replies. Add new findings with
+   `af_add_feedback_followup`; a report itself is never edited.
+
+Only you and the people who triage reports at your facility can read your
+reports. Do not put passwords, tokens or other secrets in one. Access
+requests, account problems and feature requests belong with your facility's
+usual support channel, not here.
+
 ## 📋 What tools you will see
 
 Your client's tool list contains only the tools of services whose permission

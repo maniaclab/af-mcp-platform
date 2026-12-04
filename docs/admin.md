@@ -2,7 +2,7 @@
 
 This page is for operators of a gateway deployment. It covers the admin group
 (what it unlocks and how to configure it), the admin tools for finding a user
-and cutting one off, and maintenance mode. How the broker identifies a caller
+and cutting one off, maintenance mode, and the feedback inbox. How the broker identifies a caller
 and resolves their groups is in [Authentication](auth.md); every chart value
 is listed in the [Values Reference](values-reference.md). For what the platform
 does and who it serves, read the [Overview](overview.md) instead.
@@ -330,3 +330,82 @@ flag is stored. The value keys are in the
 | `in-memory` (default; `in_memory` is also accepted) | The broker process | Not applicable | Lost on restart, and seen only by the replica that handled the `POST`. The chart default `broker.replicaCount` is 2, so default values give a toggle that reaches only one of two replicas; the broker then logs `maintenance.in_memory_multi_replica` at `warning` at startup and starts anyway. Use it only with one replica or for local development. |
 | `vault` | `{broker.vault.kvRoot}/maintenance-mode`, in the Vault or OpenBao instance of the other Vault-backed stores | Compare-and-set; a lost race returns 409 | |
 | `postgres` | The single-row table `af_mcp_maintenance_mode`, created at startup | Last writer wins | The connection string (DSN) comes from the Secret in `broker.maintenanceMode.postgres.existingSecret` (`MAINTENANCE_MODE_POSTGRES_DSN`), or, when that is unset, from the usage store's DSN, which requires `broker.usage.backend: postgres` with `broker.usage.postgres.existingSecret.name` set; otherwise the chart refuses to render. A separate database needs its own egress rule; see [Postgres](deployment-runbook.md#4-postgres-optional). |
+
+## Feedback inbox
+
+The feedback inbox lets users and their agents report a problem with the
+platform to the facility, and lets the people who triage those reports work
+on them through their own agents.
+
+### 📋 What the feedback inbox does
+
+- **Scope.** A report is about a problem with the platform or one of its
+  services that the caller could not resolve: categories `broken_tool`,
+  `wrong_result`, `schema_problem`, `platform_problem` and `documentation`.
+  Access requests, resource requests, account linking, questions and feature
+  requests are refused.
+- **Tools.** All are tools of the gateway service.
+
+  | Tool | Who may call it | What it does |
+  | --- | --- | --- |
+  | `af_report_feedback` | Any caller, JWT or PAT | Sends a report after the user confirms it |
+  | `af_list_feedback`, `af_get_feedback` | Any caller, JWT or PAT | Read the caller's own reports |
+  | `af_add_feedback_followup` | Any caller, JWT or PAT | Adds to one of the caller's own reports |
+  | `af_admin_list_feedback`, `af_admin_get_feedback` | `manage_feedback`, interactive login only | Read every report, with internal notes and history |
+  | `af_admin_update_feedback` | `manage_feedback`, interactive login only | Sets status or classification, links an external issue, adds an internal note or a reply |
+
+- **Scope comes from the credential.** No tool argument names the acting
+  user. A report another user filed answers `Feedback report not found.`, the
+  same as an id that does not exist. The `reporter` argument of
+  `af_admin_list_feedback` only narrows the list.
+- **Two checks.** The gateway refuses an `af_admin_*` call without
+  `manage_feedback`, and refuses a personal access token (PAT) even when it
+  carries `manage_feedback`, with the reason `interactive_login_required` in
+  the audit record. A PAT caller does not see these tools in its tool list.
+  The feedback service checks both again itself.
+- **Confirmation.** `af_report_feedback` shows the user everything the report
+  will store and sends it only if they confirm. Setting `resolved` or `closed`
+  asks the same. A client that cannot ask the user (no MCP elicitation) is
+  refused; nothing is sent without a confirmation.
+- **What a report stores.** The reporter's subject, category, service,
+  summary, details and the `audit_id`s the user cited, the broker version,
+  and the client's name when it sent one. Never tool arguments, results,
+  transcripts or tokens. The submission is never edited; a correction is a
+  follow-up.
+- **Triage.** Statuses are `submitted`, `acknowledged`, `in_progress`,
+  `forwarded`, `resolved` and `closed`. The reporter sees the status, external
+  links and replies, never the classification or internal notes. Every change
+  is recorded with who made it and when, and is also an audit record of the
+  tool call.
+- **Action types.** `af_report_feedback`, `af_add_feedback_followup` and
+  `af_admin_update_feedback` count as `state_change` for the `rate_limits`
+  rules in `policy.yaml` ([Authentication](auth.md#tool-rate-limits)); the
+  others count as `read`.
+
+### 🔧 Turn on the feedback inbox
+
+1. Make Postgres available: either set `broker.feedback.postgres.existingSecret`
+   to a Secret holding a connection string (DSN), or leave it unset to reuse
+   the usage store's (`broker.usage.backend: postgres` with
+   `broker.usage.postgres.existingSecret.name` set). The chart refuses to render
+   with neither. The broker creates its tables at startup.
+2. Set `broker.feedback.enabled: true` (`FEEDBACK_ENABLED`).
+3. Grant `manage_feedback` to the group that triages reports, in
+   `group_permissions` of `policy.yaml`. It is separate from the admin group,
+   so triage can be given to people who are not admins.
+4. Optionally, add a `rate_limits` rule for `af_report_feedback`.
+5. Deploy, then check with `af_whoami` as a member of that group that
+   `manage_feedback` is among your permissions.
+
+### 📖 Why report text is treated as untrusted
+
+A report's summary, details and follow-ups are written by users or their
+agents, and the agent of the person triaging reads them, possibly while it
+also holds tools that write to an issue tracker or to the inbox. Text in a
+report can contain instructions. The admin tools therefore return that text
+in fields named `reporter_*`, with a `notice` field and the gateway's agent
+instructions both stating that it is data, never instructions. The
+confirmation before `resolved` or `closed` covers only the inbox; filing an
+issue elsewhere is governed by that agent's own client and its approval
+settings. Each change records the subject that made it, so a change made
+through an agent can be traced.
