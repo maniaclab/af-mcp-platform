@@ -76,8 +76,10 @@ def holds_any_required_permission(spec: ServiceSpec, caps: set[str]) -> bool:
     """Return whether *spec* has no permission gate, or *caps* holds one it can require.
 
     True if *spec* has no permission gate at all (nothing declared -- an
-    omitted, "__none__", or degenerate empty-dict required_permission), or
-    the caller holds at least one of the permissions it can require.
+    omitted, "__none__", or degenerate empty-dict required_permission), if a
+    dict-form required_permission opens any tool to every caller (a
+    "__none__" value, as a tool's own entry or as "__default__"), or the
+    caller holds at least one of the permissions it can require.
 
     Shared between service_status (GET /v1/catalog's per-service rollup) and
     catalog_tools.get_service_tools' pre-fetch gate (GET /v1/catalog/{service}
@@ -85,6 +87,11 @@ def holds_any_required_permission(spec: ServiceSpec, caps: set[str]) -> bool:
     check before deciding whether it's worth fetching/filtering a live tool
     listing at all.
     """
+    rp = spec.required_permission
+    # all_required_permissions() drops "__none__", so it cannot tell a fully
+    # gated map from one that also opens some tools to everyone.
+    if isinstance(rp, dict) and "__none__" in rp.values():
+        return True
     required = spec.all_required_permissions()
     return not required or bool(required & caps)
 
