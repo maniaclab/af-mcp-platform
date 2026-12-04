@@ -40,13 +40,17 @@ from af_mcp_broker.feedback.store import parse_report_id
 from af_mcp_broker.shared_state import FallbackSharedState
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from af_mcp_broker.authorization import EntitlementPolicy
     from af_mcp_broker.feedback.models import (
         FeedbackDraft,
         FeedbackReport,
         TriageUpdate,
     )
+    from af_mcp_broker.feedback.notify import FeedbackNotify
     from af_mcp_broker.feedback.store import PostgresFeedbackStore
+    from af_mcp_broker.notifications.outbox import OutboxMessage
     from af_mcp_broker.principal import Principal
     from af_mcp_broker.shared_state import SharedState
 
@@ -97,6 +101,7 @@ class FeedbackService:
         broker_version: str,
         service_names: frozenset[str],
         submit_interval_seconds: int,
+        notify: FeedbackNotify | None = None,
     ) -> None:
         self._store = store
         self._policy = policy
@@ -109,6 +114,8 @@ class FeedbackService:
         )
         # 0 means no limit.
         self._submit_interval_seconds = submit_interval_seconds
+        # None: the inbox announces nothing (no FEEDBACK_NOTIFY_CHANNELS).
+        self._notify = notify
         self._broker_version = broker_version
         # The registry is fixed at boot, so the names a report may cite are too.
         self._service_names = service_names
@@ -141,12 +148,21 @@ class FeedbackService:
             audit_ids=draft.audit_ids,
             context=context,
             idempotency_key=draft.idempotency_key,
+            notifications=self._announcement(draft),
         )
         if self._submit_interval_seconds:
             await self._shared_state.incr_window(
                 submit_window_key(principal.subject), self._submit_interval_seconds
             )
         return await self._own_report(principal, report_id)
+
+    def _announcement(
+        self, draft: FeedbackDraft
+    ) -> Callable[[str], list[OutboxMessage]] | None:
+        notify = self._notify
+        if notify is None:
+            return None
+        return lambda report_id: notify.submitted(report_id, draft)
 
     async def check_can_submit(
         self, principal: Principal, draft: FeedbackDraft

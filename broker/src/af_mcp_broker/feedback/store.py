@@ -24,11 +24,15 @@ import asyncpg
 from af_mcp_broker.constants import POOL_MAX_SIZE, POOL_MIN_SIZE
 from af_mcp_broker.errors import require
 from af_mcp_broker.feedback.models import FeedbackReport, Followup, HistoryEntry
+from af_mcp_broker.notifications.outbox import OUTBOX_DDL, PostgresOutbox, enqueue
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
     from asyncpg.pool import PoolConnectionProxy
 
     from af_mcp_broker.feedback.models import AuthorRole
+    from af_mcp_broker.notifications.outbox import OutboxMessage
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS af_mcp_feedback_reports (
@@ -132,12 +136,17 @@ class PostgresFeedbackStore:
         )
         async with self._pool.acquire() as conn:
             await conn.execute(_DDL)
+            await conn.execute(OUTBOX_DDL)
 
     async def aclose(self) -> None:
         if self._pool is None:
             return
         await self._pool.close()
         self._pool = None
+
+    def outbox(self) -> PostgresOutbox:
+        """Return the notification outbox in this store's database, for the delivery worker."""
+        return PostgresOutbox(self._require_pool())
 
     def _require_pool(self) -> asyncpg.Pool:
         if self._pool is None:
@@ -155,11 +164,60 @@ class PostgresFeedbackStore:
         audit_ids: tuple[str, ...],
         context: dict[str, Any],
         idempotency_key: str | None,
+        notifications: Callable[[str], Sequence[OutboxMessage]] | None = None,
     ) -> str:
-        """Store a new report owned by *reporter_subject* and return its id; a repeated *idempotency_key* from the same reporter returns the first report's id instead."""
+        """Store a new report owned by *reporter_subject* and return its id; a repeated *idempotency_key* from the same reporter returns the first report's id instead.
+
+        *notifications*, given the new report's id, returns the messages
+        announcing it; they are enqueued in the same transaction, so they
+        exist exactly when the report does. A repeated key stores nothing and
+        enqueues nothing.
+        """
         now = time.time()
-        pool = self._require_pool()
-        report_id = await pool.fetchval(
+        report_uuid = uuid.uuid4()
+        async with self._require_pool().acquire() as conn, conn.transaction():
+            report_id = await self._insert_report(
+                conn,
+                report_uuid,
+                reporter_subject=reporter_subject,
+                category=category,
+                service=service,
+                summary=summary,
+                details=details,
+                audit_ids=audit_ids,
+                context=context,
+                idempotency_key=idempotency_key,
+                now=now,
+            )
+            if report_id is not None and notifications is not None:
+                messages = notifications(str(report_id))
+                if messages:
+                    await enqueue(conn, messages)
+        if report_id is None:
+            # The conflict means the key is set and already used.
+            existing = await self.report_id_for_idempotency_key(
+                reporter_subject, require(idempotency_key, "a conflict needs a key")
+            )
+            return require(existing, "the conflicting report exists")
+        return str(report_id)
+
+    @staticmethod
+    async def _insert_report(
+        conn: PoolConnectionProxy[asyncpg.Record],
+        report_uuid: uuid.UUID,
+        *,
+        reporter_subject: str,
+        category: str,
+        service: str | None,
+        summary: str,
+        details: str,
+        audit_ids: tuple[str, ...],
+        context: dict[str, Any],
+        idempotency_key: str | None,
+        now: float,
+    ) -> uuid.UUID | None:
+        """Insert the report row; None when *idempotency_key* was already used."""
+        return await conn.fetchval(
             """
             INSERT INTO af_mcp_feedback_reports (
                 report_id, reporter_subject, category, service, summary,
@@ -171,7 +229,7 @@ class PostgresFeedbackStore:
             ON CONFLICT (reporter_subject, idempotency_key) DO NOTHING
             RETURNING report_id
             """,
-            uuid.uuid4(),
+            report_uuid,
             reporter_subject,
             category,
             service,
@@ -182,13 +240,6 @@ class PostgresFeedbackStore:
             idempotency_key,
             now,
         )
-        if report_id is None:
-            # The conflict means the key is set and already used.
-            existing = await self.report_id_for_idempotency_key(
-                reporter_subject, require(idempotency_key, "a conflict needs a key")
-            )
-            return require(existing, "the conflicting report exists")
-        return str(report_id)
 
     async def report_id_for_idempotency_key(
         self, reporter_subject: str, idempotency_key: str

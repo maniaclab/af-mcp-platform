@@ -268,6 +268,7 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
             catalog.entitlement_policy,
             catalog.service_registry,
             shared_state,
+            http_client,
             stack,
         )
         mcp_aggregator = build_mcp_aggregator(
