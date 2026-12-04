@@ -361,17 +361,35 @@ on them through their own agents.
   reports; a PAT whose `permission_grant` leaves one out cannot use those
   tools.
 
+- **`/v1` routes.** The same functions, for the portal. They take a Keycloak
+  JWT only, like the rest of `/v1`.
+
+  | Route | Permission | What it does |
+  | --- | --- | --- |
+  | `POST /v1/feedback` | `report_feedback` | Sends a report |
+  | `GET /v1/feedback`, `GET /v1/feedback/{report_id}` | `report_feedback` | Read the caller's own reports |
+  | `POST /v1/feedback/{report_id}/followups` | `report_feedback` | Adds to one of the caller's own reports |
+  | `GET /v1/triage/feedback`, `GET /v1/triage/feedback/{report_id}` | `manage_feedback` | Read every report, with internal notes and history |
+  | `PATCH /v1/triage/feedback/{report_id}` | `manage_feedback` | Sets status or classification, links an external issue, adds an internal note or a reply |
+
+  While the inbox is off, every route answers 404 with `The feedback inbox is
+  not enabled on this deployment.`
+
 - **Scope comes from the credential.** No tool argument names the acting
   user. A report another user filed answers `Feedback report not found.`, the
-  same as an id that does not exist. The `reporter` argument of
-  `af_triage_list_feedback` only narrows the list.
-- **Two checks.** The gateway refuses a call without the tool's permission,
-  and a caller without it does not see the tool in its tool list. The
+  same as an id that does not exist (404 on `/v1`). The `reporter` argument
+  of `af_triage_list_feedback` and of `GET /v1/triage/feedback` only narrows
+  the list.
+- **Two checks.** The gateway refuses a tool call without the tool's
+  permission, and a caller without it does not see the tool in its tool list.
+  A `/v1` route without it answers 403 with the groups that grant it. The
   feedback service checks the permission again itself.
 - **Confirmation.** `af_report_feedback` shows the user everything the report
   will store and sends it only if they confirm. Setting `resolved` or `closed`
   asks the same. A client that cannot ask the user (no MCP elicitation) is
-  refused; nothing is sent without a confirmation.
+  refused; nothing is sent without a confirmation. The `/v1` routes ask
+  nothing: they accept only a user's own login, so a request there is the
+  user's own action, never an agent's.
 - **What a report stores.** The reporter's subject, category, service,
   summary, details and the `audit_id`s the user cited, the broker version,
   and the client's name when it sent one. Never tool arguments, results,
@@ -385,7 +403,17 @@ on them through their own agents.
 - **Action types.** `af_report_feedback`, `af_add_feedback_followup` and
   `af_triage_update_feedback` count as `state_change` for the `rate_limits`
   rules in `policy.yaml` ([Authentication](auth.md#tool-rate-limits)); the
-  others count as `read`.
+  others count as `read`. Those rules apply to tool calls only, not to the
+  `/v1` routes.
+- **Submission limit.** A user may send one report every
+  `broker.feedback.submitIntervalSeconds` (`FEEDBACK_SUBMIT_INTERVAL_SECONDS`,
+  default 600, that is 10 minutes; `0` turns the limit off), counted across
+  the portal and their agents together. A second report within the interval
+  is refused with 429 on `/v1` and a tool error on `/mcp`, both with the wait,
+  and logs `rate_limit.exceeded` with `limiter` `feedback_submit`. An agent's
+  tool call is refused before the user is asked to confirm. Follow-ups are not
+  limited, and resending with the same idempotency key returns the first
+  report.
 
 ### 🔧 Turn on the feedback inbox
 
@@ -394,7 +422,8 @@ on them through their own agents.
    the usage store's (`broker.usage.backend: postgres` with
    `broker.usage.postgres.existingSecret.name` set). The chart refuses to render
    with neither. The broker creates its tables at startup.
-2. Set `broker.feedback.enabled: true` (`FEEDBACK_ENABLED`).
+2. Set `broker.feedback.enabled: true` (`FEEDBACK_ENABLED`). Optionally,
+   change `broker.feedback.submitIntervalSeconds` from its default of 600.
 3. In `group_permissions` of `policy.yaml`, grant `report_feedback` to the
    groups that may report, and `manage_feedback` to the group that triages
    reports. The triage group need not be the admin group. For example, with a

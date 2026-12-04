@@ -554,6 +554,8 @@ spanning two selectors, so the schema cannot express it.
       name: {{ .Values.broker.feedback.postgres.existingSecret.name | quote }}
       key: {{ .Values.broker.feedback.postgres.existingSecret.key | quote }}
 {{- end }}
+- name: FEEDBACK_SUBMIT_INTERVAL_SECONDS
+  value: {{ .Values.broker.feedback.submitIntervalSeconds | quote }}
 {{- end }}
 {{- if .Values.broker.adminGroup }}
 # Admin group -- gates require_admin and every admin-only /v1 route. Only

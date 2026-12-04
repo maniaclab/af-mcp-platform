@@ -28,3 +28,11 @@ class FeedbackValidationError(FeedbackError):
 
 class FeedbackForbiddenError(FeedbackError):
     """The caller may not use a feedback manager function."""
+
+
+class FeedbackRateLimitedError(FeedbackError):
+    """The caller sent a report less than the submission interval ago; *retry_after_seconds* is the wait."""
+
+    def __init__(self, detail: str, *, retry_after_seconds: int) -> None:
+        super().__init__(detail)
+        self.retry_after_seconds = retry_after_seconds

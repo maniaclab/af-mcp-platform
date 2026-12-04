@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     )
     from af_mcp_broker.credentials.krb5_vault import Krb5VaultStore
     from af_mcp_broker.credmon.sync import CredmonSyncService
+    from af_mcp_broker.feedback import FeedbackService
     from af_mcp_broker.lint_observations import LintObservationStore
     from af_mcp_broker.maintenance import MaintenanceModeStore
     from af_mcp_broker.mcp_auth_codes import McpAuthCodeStore
@@ -61,7 +62,8 @@ class BrokerState:
     outbound client the lifespan opens and closes. *dev_bypass_principal* is set only
     while the local-dev auth bypass is active. *metrics_port* is the port the
     metrics server bound, or None when it is disabled. *mcp_app* is the ASGI
-    app serving *mcp_aggregator* at ``/mcp``.
+    app serving *mcp_aggregator* at ``/mcp``. *feedback* is None unless
+    ``FEEDBACK_ENABLED``.
     """
 
     settings: Settings
@@ -95,6 +97,7 @@ class BrokerState:
     krb5_vault_store: Krb5VaultStore | None
     servicex_vault_store: VaultServiceXStore | None
     credmon_sync: CredmonSyncService | None
+    feedback: FeedbackService | None
     tool_listing_cache: ToolListingCache
     mcp_aggregator: FastMCP
     mcp_app: ASGIApp

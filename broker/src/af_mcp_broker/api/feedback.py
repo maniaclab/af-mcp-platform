@@ -1,0 +1,264 @@
+"""The feedback inbox's ``/v1`` routes (issue #587): ``/v1/feedback`` for a user's own reports, ``/v1/triage/feedback`` for feedback managers.
+
+Thin adapters over ``FeedbackService``, which stays authoritative: it
+applies the caller's scope in every query and checks ``report_feedback`` or
+``manage_feedback`` itself. Each route also declares its permission with
+``require_permission``, so a caller without it is refused before the body
+is read, with the groups that grant it. No argument names the acting user;
+``reporter`` on the triage list only narrows it.
+
+There is no confirmation step: ``/v1`` accepts only a Keycloak JWT, so a
+request here is the user's own action in the portal, never an agent's. An
+agent reports through the MCP tools, which ask the user first.
+
+Every route answers 404 while the inbox is off (``FEEDBACK_ENABLED``).
+"""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel, ConfigDict, Field
+
+from af_mcp_broker.api.auth import require_permission
+from af_mcp_broker.broker_state import get_broker_state
+from af_mcp_broker.feedback import (
+    MAX_LIST_LIMIT,
+    FeedbackDraft,
+    FeedbackService,
+    TriageUpdate,
+)
+from af_mcp_broker.feedback.views import (
+    UNTRUSTED_NOTICE,
+    FeedbackReportView,
+    FeedbackSummaryView,
+    TriageReportView,
+    TriageSummaryView,
+    report_view,
+    summary_view,
+    triage_summary_view,
+    triage_view,
+)
+from af_mcp_broker.principal import Principal
+
+DISABLED_DETAIL = "The feedback inbox is not enabled on this deployment."
+
+ReporterPrincipal = Annotated[Principal, Depends(require_permission("report_feedback"))]
+ManagerPrincipal = Annotated[Principal, Depends(require_permission("manage_feedback"))]
+Limit = Annotated[int, Query(ge=1, le=MAX_LIST_LIMIT)]
+Offset = Annotated[int, Query(ge=0)]
+
+
+def _feedback_service(request: Request) -> FeedbackService:
+    """Return the running inbox, or 404 while it is off."""
+    feedback = get_broker_state(request).feedback
+    if feedback is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=DISABLED_DETAIL
+        )
+    return feedback
+
+
+Feedback = Annotated[FeedbackService, Depends(_feedback_service)]
+
+# The inbox check is the routers' own dependency, so it runs before any
+# route's permission check: a deployment without the inbox answers 404 to
+# everyone alike.
+router = APIRouter(
+    prefix="/feedback", tags=["feedback"], dependencies=[Depends(_feedback_service)]
+)
+triage_router = APIRouter(
+    prefix="/triage/feedback",
+    tags=["feedback"],
+    dependencies=[Depends(_feedback_service)],
+)
+
+
+class FeedbackSubmission(BaseModel):
+    """A new report; the service validates the values."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    category: str
+    summary: str
+    details: str
+    service: str | None = None
+    audit_ids: list[str] = Field(default_factory=list)
+    idempotency_key: str | None = None
+
+
+class FollowupSubmission(BaseModel):
+    """A follow-up to one of the caller's reports."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    body: str
+
+
+class FeedbackList(BaseModel):
+    """The caller's reports, newest first."""
+
+    reports: list[FeedbackSummaryView]
+
+
+class TriageList(BaseModel):
+    """Every user's matching reports, newest first."""
+
+    notice: str
+    reports: list[TriageSummaryView]
+
+
+class TriageChange(BaseModel):
+    """One triage change; at least one field is set."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: str | None = None
+    classification: str | None = None
+    add_external_link: str | None = None
+    internal_note: str | None = None
+    followup: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# The reporter's routes
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    response_model=FeedbackReportView,
+    summary="Report a problem with the platform",
+)
+async def submit_feedback(
+    submission: FeedbackSubmission, principal: ReporterPrincipal, feedback: Feedback
+) -> FeedbackReportView:
+    """Store a report owned by the caller; a repeated ``idempotency_key`` returns the first report."""
+    report = await feedback.submit(
+        principal,
+        FeedbackDraft(
+            category=submission.category,
+            summary=submission.summary,
+            details=submission.details,
+            service=submission.service,
+            audit_ids=tuple(submission.audit_ids),
+            client_name=None,
+            idempotency_key=submission.idempotency_key,
+        ),
+    )
+    return report_view(report)
+
+
+@router.get("", response_model=FeedbackList, summary="List my feedback reports")
+async def list_feedback(
+    principal: ReporterPrincipal,
+    feedback: Feedback,
+    status_filter: Annotated[str | None, Query(alias="status")] = None,
+    limit: Limit = 20,
+    offset: Offset = 0,
+) -> FeedbackList:
+    """Return the caller's own reports, newest first."""
+    reports = await feedback.list_own(
+        principal, status=status_filter, limit=limit, offset=offset
+    )
+    return FeedbackList(reports=[summary_view(r) for r in reports])
+
+
+@router.get(
+    "/{report_id}",
+    response_model=FeedbackReportView,
+    summary="Show one of my feedback reports",
+)
+async def get_feedback(
+    report_id: str, principal: ReporterPrincipal, feedback: Feedback
+) -> FeedbackReportView:
+    """Return one of the caller's reports; another user's answers 404."""
+    return report_view(await feedback.get_own(principal, report_id))
+
+
+@router.post(
+    "/{report_id}/followups",
+    status_code=status.HTTP_201_CREATED,
+    response_model=FeedbackReportView,
+    summary="Add to one of my feedback reports",
+)
+async def add_feedback_followup(
+    report_id: str,
+    submission: FollowupSubmission,
+    principal: ReporterPrincipal,
+    feedback: Feedback,
+) -> FeedbackReportView:
+    """Append a follow-up to one of the caller's reports and return the report."""
+    return report_view(
+        await feedback.add_own_followup(principal, report_id, submission.body)
+    )
+
+
+# ---------------------------------------------------------------------------
+# The triage routes
+# ---------------------------------------------------------------------------
+
+
+@triage_router.get("", response_model=TriageList, summary="List all feedback reports")
+async def triage_list_feedback(
+    principal: ManagerPrincipal,
+    feedback: Feedback,
+    status_filter: Annotated[str | None, Query(alias="status")] = None,
+    category: str | None = None,
+    service: str | None = None,
+    reporter: Annotated[
+        str | None,
+        Query(description="Only this reporter's subject; a filter, never an identity."),
+    ] = None,
+    limit: Limit = 20,
+    offset: Offset = 0,
+) -> TriageList:
+    """Return every user's reports, newest first, narrowed by any of the filters."""
+    reports = await feedback.triage_list(
+        principal,
+        status=status_filter,
+        category=category,
+        service=service,
+        reporter=reporter,
+        limit=limit,
+        offset=offset,
+    )
+    return TriageList(
+        notice=UNTRUSTED_NOTICE, reports=[triage_summary_view(r) for r in reports]
+    )
+
+
+@triage_router.get(
+    "/{report_id}", response_model=TriageReportView, summary="Show any feedback report"
+)
+async def triage_get_feedback(
+    report_id: str, principal: ManagerPrincipal, feedback: Feedback
+) -> TriageReportView:
+    """Return any user's report with its internal notes and history."""
+    return triage_view(await feedback.triage_get(principal, report_id))
+
+
+@triage_router.patch(
+    "/{report_id}", response_model=TriageReportView, summary="Triage a feedback report"
+)
+async def triage_update_feedback(
+    report_id: str,
+    change: TriageChange,
+    principal: ManagerPrincipal,
+    feedback: Feedback,
+) -> TriageReportView:
+    """Apply one triage change to any report and return the result."""
+    report = await feedback.triage_update(
+        principal,
+        report_id,
+        TriageUpdate(
+            status=change.status,
+            classification=change.classification,
+            add_external_link=change.add_external_link,
+            internal_note=change.internal_note,
+            followup=change.followup,
+        ),
+    )
+    return triage_view(report)

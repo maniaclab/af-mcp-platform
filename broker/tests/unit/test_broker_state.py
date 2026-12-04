@@ -48,6 +48,7 @@ _FIELDS = {
     "krb5_vault_store",
     "servicex_vault_store",
     "credmon_sync",
+    "feedback",
     "tool_listing_cache",
     "mcp_aggregator",
     "mcp_app",

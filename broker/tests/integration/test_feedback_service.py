@@ -10,17 +10,21 @@ import uuid
 from typing import TYPE_CHECKING
 
 import pytest
+import structlog.testing
+from shared_state_helpers import DownSharedState
 
 from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.feedback import (
     FeedbackDraft,
     FeedbackForbiddenError,
     FeedbackNotFoundError,
+    FeedbackRateLimitedError,
     FeedbackService,
     FeedbackValidationError,
     PostgresFeedbackStore,
     TriageUpdate,
 )
+from af_mcp_broker.shared_state import InMemorySharedState, SharedState
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
@@ -36,8 +40,11 @@ async def store(postgres_dsn: str) -> AsyncIterator[PostgresFeedbackStore]:
     await s.aclose()
 
 
-@pytest.fixture
-def service(store: PostgresFeedbackStore) -> FeedbackService:
+def _service(
+    store: PostgresFeedbackStore,
+    submit_interval_seconds: int,
+    shared_state: SharedState | None = None,
+) -> FeedbackService:
     policy = EntitlementPolicy(
         group_permissions={
             "triage": ["manage_feedback"],
@@ -47,9 +54,23 @@ def service(store: PostgresFeedbackStore) -> FeedbackService:
     return FeedbackService(
         store,
         policy,
+        shared_state or InMemorySharedState(),
         broker_version="9.9.9",
         service_names=frozenset({"servicex_service", "gateway_service"}),
+        submit_interval_seconds=submit_interval_seconds,
     )
+
+
+@pytest.fixture
+def service(store: PostgresFeedbackStore) -> FeedbackService:
+    """No submission limit, so a test may file several reports as one user."""
+    return _service(store, submit_interval_seconds=0)
+
+
+@pytest.fixture
+def limited(store: PostgresFeedbackStore) -> FeedbackService:
+    """One report per user every 10 minutes, the chart's default."""
+    return _service(store, submit_interval_seconds=600)
 
 
 @pytest.fixture
@@ -341,3 +362,87 @@ async def test_triage_update_of_a_missing_report_is_not_found(service, user) -> 
         await service.triage_update(
             user(groups=["triage"]), str(uuid.uuid4()), TriageUpdate(status="closed")
         )
+
+
+# ---------------------------------------------------------------------------
+# Submission limit
+# ---------------------------------------------------------------------------
+
+
+async def test_a_second_report_within_the_interval_is_refused(limited, user) -> None:
+    alice = user()
+    await limited.submit(alice, _draft())
+
+    with pytest.raises(FeedbackRateLimitedError) as excinfo:
+        await limited.submit(alice, _draft(summary="another problem"))
+
+    assert 0 < excinfo.value.retry_after_seconds <= 600
+    assert excinfo.value.detail == (
+        "Only one feedback report can be sent every 10 minutes; add new "
+        "findings to your last report as a follow-up instead."
+    )
+    assert len(await limited.list_own(alice)) == 1
+
+
+async def test_check_can_submit_refuses_before_anything_is_stored(
+    limited, user
+) -> None:
+    """The MCP tool asks it before showing the confirmation."""
+    alice = user()
+    await limited.check_can_submit(alice, _draft())
+    await limited.submit(alice, _draft())
+
+    with pytest.raises(FeedbackRateLimitedError):
+        await limited.check_can_submit(alice, _draft(summary="another problem"))
+
+
+async def test_a_retry_with_the_same_idempotency_key_is_not_refused(
+    limited, user
+) -> None:
+    alice = user()
+    first = await limited.submit(alice, _draft(idempotency_key="form-1"))
+
+    await limited.check_can_submit(alice, _draft(idempotency_key="form-1"))
+    again = await limited.submit(alice, _draft(idempotency_key="form-1"))
+
+    assert again.report_id == first.report_id
+
+
+async def test_the_limit_is_per_user(limited, user) -> None:
+    await limited.submit(user(), _draft())
+
+    await limited.submit(user(), _draft())
+
+
+async def test_followups_are_not_limited(limited, user) -> None:
+    alice = user()
+    report = await limited.submit(alice, _draft())
+
+    await limited.add_own_followup(alice, report.report_id, "first")
+    await limited.add_own_followup(alice, report.report_id, "second")
+
+
+async def test_an_interval_of_zero_means_no_limit(service, user) -> None:
+    alice = user()
+
+    await service.submit(alice, _draft())
+    await service.submit(alice, _draft(summary="another problem"))
+
+    assert len(await service.list_own(alice)) == 2
+
+
+async def test_an_unreachable_store_degrades_the_limit_to_this_replica(
+    store, user
+) -> None:
+    """Submissions keep working, still limited, and the outage is logged."""
+    service = _service(
+        store, submit_interval_seconds=600, shared_state=DownSharedState()
+    )
+    alice = user()
+
+    with structlog.testing.capture_logs() as logs:
+        await service.submit(alice, _draft())
+        with pytest.raises(FeedbackRateLimitedError):
+            await service.submit(alice, _draft(summary="another problem"))
+
+    assert any(entry["event"] == "feedback.shared_state_unavailable" for entry in logs)

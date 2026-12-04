@@ -834,6 +834,10 @@
             "enabled": {
               "type": "boolean"
             },
+            "submitIntervalSeconds": {
+              "type": "integer",
+              "minimum": 0
+            },
             "postgres": {
               "type": "object",
               "properties": {

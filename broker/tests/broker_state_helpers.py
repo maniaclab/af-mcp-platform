@@ -71,6 +71,7 @@ def make_broker_state(**overrides: Any) -> BrokerState:
         "krb5_vault_store": None,
         "servicex_vault_store": None,
         "credmon_sync": None,
+        "feedback": None,
         "tool_listing_cache": ToolListingCache(),
         "mcp_aggregator": mcp_aggregator,
         "mcp_app": mcp_aggregator.http_app(path="/"),

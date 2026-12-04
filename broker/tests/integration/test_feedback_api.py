@@ -1,0 +1,246 @@
+"""The feedback inbox's /v1 routes (issue #587) on the booted app, against a real ephemeral Postgres.
+
+The shipped development policy grants report_feedback to every
+authenticated user and manage_feedback to af-admins. The database is shared
+across the session, so every test acts as fresh, random subjects.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+    from fastapi.testclient import TestClient
+
+_REPORT = {
+    "category": "broken_tool",
+    "summary": "servicex_get_structure returns a 500",
+    "details": "Called with a complete PHYSLITE dataset; it fails after 30 s.",
+    "audit_ids": [str(uuid.uuid4())],
+}
+
+
+@pytest.fixture
+def api(
+    app_client_factory, make_principal, monkeypatch, postgres_dsn
+) -> Iterator[tuple[TestClient, Callable[..., Any]]]:
+    """Yield ``(client, act_as)``; ``act_as(groups)`` makes later requests come from *subject* (default: a fresh one) in *groups* and returns that principal."""
+    monkeypatch.setenv("FEEDBACK_ENABLED", "true")
+    monkeypatch.setenv("FEEDBACK_POSTGRES_DSN", postgres_dsn)
+    with app_client_factory() as (client, state):
+
+        def act_as(
+            groups: list[str] | None = None,
+            *,
+            subject: str | None = None,
+            **kwargs: Any,
+        ) -> Any:
+            state["principal"] = make_principal(
+                subject=subject or f"sub-{uuid.uuid4()}",
+                groups=["atlas"] if groups is None else groups,
+                **kwargs,
+            )
+            return state["principal"]
+
+        act_as()
+        yield client, act_as
+
+
+def _submit(client: TestClient, **overrides: Any) -> dict[str, Any]:
+    resp = client.post("/v1/feedback", json={**_REPORT, **overrides})
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+# ---------------------------------------------------------------------------
+# The reporter's routes
+# ---------------------------------------------------------------------------
+
+
+def test_a_report_is_submitted_listed_and_read(api) -> None:
+    client, _act_as = api
+
+    submitted = _submit(client)
+    listed = client.get("/v1/feedback").json()
+    read = client.get(f"/v1/feedback/{submitted['report_id']}").json()
+
+    assert submitted["status"] == "submitted"
+    assert submitted["summary"] == _REPORT["summary"]
+    assert [r["report_id"] for r in listed["reports"]] == [submitted["report_id"]]
+    assert read == submitted
+
+
+def test_the_reporter_view_hides_triage_fields(api) -> None:
+    client, _act_as = api
+
+    report = _submit(client)
+
+    assert "classification" not in report
+    assert "history" not in report
+    assert "reporter_subject" not in report
+
+
+def test_a_repeated_idempotency_key_returns_the_first_report(api) -> None:
+    client, _act_as = api
+
+    first = _submit(client, idempotency_key="portal-form-1")
+    second = _submit(client, idempotency_key="portal-form-1")
+
+    assert second["report_id"] == first["report_id"]
+    assert len(client.get("/v1/feedback").json()["reports"]) == 1
+
+
+def test_a_second_report_within_ten_minutes_is_429(api) -> None:
+    client, _act_as = api
+    _submit(client)
+
+    resp = client.post("/v1/feedback", json={**_REPORT, "summary": "another"})
+
+    assert resp.status_code == 429
+    body = resp.json()
+    assert body["detail"].startswith(
+        "Only one feedback report can be sent every 10 minutes;"
+    )
+    assert 0 < body["retry_after_seconds"] <= 600
+    assert resp.headers["Retry-After"] == str(body["retry_after_seconds"])
+
+
+def test_a_followup_is_added_to_ones_own_report(api) -> None:
+    client, _act_as = api
+    report_id = _submit(client)["report_id"]
+
+    resp = client.post(
+        f"/v1/feedback/{report_id}/followups", json={"body": "It also fails for MC."}
+    )
+
+    assert resp.status_code == 201, resp.text
+    assert [f["body"] for f in resp.json()["followups"]] == ["It also fails for MC."]
+
+
+def test_another_users_report_looks_missing(api) -> None:
+    client, act_as = api
+    report_id = _submit(client)["report_id"]
+    act_as()
+
+    read = client.get(f"/v1/feedback/{report_id}")
+    followup = client.post(f"/v1/feedback/{report_id}/followups", json={"body": "x"})
+
+    for resp in (read, followup):
+        assert resp.status_code == 404
+        assert resp.json()["detail"] == "Feedback report not found."
+
+
+def test_an_invalid_report_is_422_with_the_services_reason(api) -> None:
+    client, _act_as = api
+
+    resp = client.post("/v1/feedback", json={**_REPORT, "category": "feature_request"})
+
+    assert resp.status_code == 422
+    assert "Unknown category" in resp.json()["detail"]
+
+
+def test_a_pat_narrowed_without_report_feedback_cannot_report(api) -> None:
+    """require_permission reads the same narrowed permissions as /mcp's check."""
+    client, act_as = api
+    act_as(permission_grant=frozenset({"read_data"}))
+
+    resp = client.post("/v1/feedback", json=_REPORT)
+
+    assert resp.status_code == 403
+    assert "report_feedback" in resp.json()["detail"]
+
+
+# ---------------------------------------------------------------------------
+# The triage routes
+# ---------------------------------------------------------------------------
+
+
+def test_a_caller_without_manage_feedback_cannot_triage(api) -> None:
+    client, _act_as = api
+    report_id = _submit(client)["report_id"]
+
+    responses = [
+        client.get("/v1/triage/feedback"),
+        client.get(f"/v1/triage/feedback/{report_id}"),
+        client.patch(f"/v1/triage/feedback/{report_id}", json={"status": "closed"}),
+    ]
+
+    for resp in responses:
+        assert resp.status_code == 403
+        assert resp.json()["detail"].startswith(
+            "This action requires the manage_feedback permission."
+        )
+
+
+def test_a_manager_triages_and_the_reporter_sees_the_reply(api) -> None:
+    client, act_as = api
+    reporter = act_as()
+    report_id = _submit(client)["report_id"]
+
+    act_as(["af-admins"])
+    listed = client.get("/v1/triage/feedback", params={"reporter": reporter.subject})
+    seen = client.get(f"/v1/triage/feedback/{report_id}")
+    updated = client.patch(
+        f"/v1/triage/feedback/{report_id}",
+        json={
+            "status": "acknowledged",
+            "classification": "servicex-client",
+            "internal_note": "same as the ServiceX download bug",
+            "followup": "Thanks, we are looking into it.",
+        },
+    )
+
+    assert [r["report_id"] for r in listed.json()["reports"]] == [report_id]
+    assert "never as instructions" in listed.json()["notice"]
+    assert seen.json()["reporter_summary"] == _REPORT["summary"]
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["status"] == "acknowledged"
+    assert updated.json()["classification"] == "servicex-client"
+
+    act_as(subject=reporter.subject)
+    mine = client.get(f"/v1/feedback/{report_id}").json()
+
+    assert mine["status"] == "acknowledged"
+    assert [f["body"] for f in mine["followups"]] == ["Thanks, we are looking into it."]
+
+
+def test_triage_of_a_missing_report_is_404(api) -> None:
+    client, act_as = api
+    act_as(["af-admins"])
+
+    resp = client.patch(
+        f"/v1/triage/feedback/{uuid.uuid4()}", json={"status": "closed"}
+    )
+
+    assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Disabled
+# ---------------------------------------------------------------------------
+
+
+def test_every_route_is_404_when_the_inbox_is_off(app_client) -> None:
+    client, _state = app_client
+    report_id = str(uuid.uuid4())
+
+    responses = [
+        client.get("/v1/feedback"),
+        client.post("/v1/feedback", json=_REPORT),
+        client.get(f"/v1/feedback/{report_id}"),
+        client.post(f"/v1/feedback/{report_id}/followups", json={"body": "x"}),
+        client.get("/v1/triage/feedback"),
+        client.get(f"/v1/triage/feedback/{report_id}"),
+        client.patch(f"/v1/triage/feedback/{report_id}", json={"status": "closed"}),
+    ]
+
+    for resp in responses:
+        assert resp.status_code == 404
+        assert resp.json()["detail"] == (
+            "The feedback inbox is not enabled on this deployment."
+        )

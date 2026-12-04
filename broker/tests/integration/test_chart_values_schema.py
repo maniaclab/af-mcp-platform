@@ -9,6 +9,7 @@ assertions match key names, not sentences.
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -342,6 +343,26 @@ def test_feedback_with_a_dsn_renders(sets: tuple[str, ...]) -> None:
     result = _render_minimal("broker.feedback.enabled=true", *sets)
 
     assert result.returncode == 0, result.stderr
+
+
+def test_feedback_renders_its_submit_interval() -> None:
+    result = _render_minimal(
+        "broker.feedback.enabled=true",
+        "broker.feedback.postgres.existingSecret.name=example-dsn",
+        "broker.feedback.submitIntervalSeconds=0",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert re.search(
+        r'- name: FEEDBACK_SUBMIT_INTERVAL_SECONDS\n\s+value: "0"\n', result.stdout
+    )
+
+
+def test_a_negative_feedback_submit_interval_is_rejected() -> None:
+    _assert_rejected_naming(
+        _render_minimal("broker.feedback.submitIntervalSeconds=-1"),
+        ["submitIntervalSeconds"],
+    )
 
 
 def test_credmon_without_its_settings_is_rejected() -> None:

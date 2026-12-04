@@ -1058,3 +1058,12 @@ def test_admin_user_display_name_attributes_defaults_to_first_and_last_name():
 def test_admin_user_display_name_attributes_accepts_a_list_and_normalises_entries():
     settings = Settings(admin_user_display_name_attributes=[" a ", "", "b"])
     assert settings.admin_user_display_name_attributes == ["a", "b"]
+
+
+def test_feedback_allows_one_report_per_ten_minutes_by_default():
+    assert Settings().feedback_submit_interval_seconds == 600
+
+
+def test_a_negative_feedback_submit_interval_is_rejected():
+    with pytest.raises(ValueError, match="greater than or equal to 0"):
+        Settings(feedback_submit_interval_seconds=-1)

@@ -481,7 +481,7 @@ such line at `info`. On `/v1` it comes beside the `http.exception` line; on
 | Field | Value |
 |---|---|
 | `subject` | The caller, or `null` when no identity was bound yet. |
-| `limiter` | `x509_unlock` (too many failed passphrase attempts), `pat_mint` (PAT mint budget), `krb5_service` (krb5-token-service answered 429), `credential_service` (another credential service, such as condor-token-service, answered 429), `tool_rate_limit` (a `rate_limits` rule in `policy.yaml`). |
+| `limiter` | `x509_unlock` (too many failed passphrase attempts), `pat_mint` (PAT mint budget), `krb5_service` (krb5-token-service answered 429), `credential_service` (another credential service, such as condor-token-service, answered 429), `tool_rate_limit` (a `rate_limits` rule in `policy.yaml`), `feedback_submit` (the feedback inbox's submission limit). |
 | `rule` | For `tool_rate_limit`, the exceeded rule as `<limit>/<window_seconds>s`; `null` otherwise. |
 | `retry_after_seconds` | The wait returned to the caller, the same value as the `Retry-After` header. |
 

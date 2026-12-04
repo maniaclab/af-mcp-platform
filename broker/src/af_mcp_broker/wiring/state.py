@@ -20,6 +20,7 @@ if TYPE_CHECKING:
         X509Provider,
     )
     from af_mcp_broker.credmon.sync import CredmonSyncService
+    from af_mcp_broker.feedback import FeedbackService
     from af_mcp_broker.lint_observations import LintObservationStore
     from af_mcp_broker.maintenance import MaintenanceModeStore
     from af_mcp_broker.mcp_auth_codes import McpAuthCodeStore
@@ -53,6 +54,7 @@ def build_broker_state(
     lint_observations: LintObservationStore,
     shared_state: SharedState,
     credmon_sync: CredmonSyncService | None,
+    feedback: FeedbackService | None,
     mcp_aggregator: FastMCP,
     mcp_app: ASGIApp,
     dev_bypass_principal: Principal | None,
@@ -91,6 +93,7 @@ def build_broker_state(
         krb5_vault_store=providers.link_stores.krb5,
         servicex_vault_store=providers.link_stores.servicex,
         credmon_sync=credmon_sync,
+        feedback=feedback,
         tool_listing_cache=ToolListingCache(),
         mcp_aggregator=mcp_aggregator,
         mcp_app=mcp_app,

@@ -608,6 +608,9 @@ class Settings(BaseSettings):
     # allows.
     feedback_enabled: bool = False
     feedback_postgres_dsn: SecretStr | None = None
+    # A user may send one report per this many seconds, on /v1 and /mcp
+    # together; 0 means no limit.
+    feedback_submit_interval_seconds: int = Field(default=600, ge=0)
 
     # How long each replica caches the maintenance flag in-process before
     # re-reading the backing store (maintenance.CachingMaintenanceModeStore).

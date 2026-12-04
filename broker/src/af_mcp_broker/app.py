@@ -31,6 +31,13 @@ from af_mcp_broker.credentials.errors import (
     CredentialServiceError,
     UnlockRateLimitError,
 )
+from af_mcp_broker.feedback import (
+    FeedbackError,
+    FeedbackForbiddenError,
+    FeedbackNotFoundError,
+    FeedbackRateLimitedError,
+    FeedbackValidationError,
+)
 from af_mcp_broker.identity import (
     AdminRequiredError,
     IdentityError,
@@ -38,6 +45,7 @@ from af_mcp_broker.identity import (
     JwksUnavailableError,
     NotAPlatformMemberError,
     NotAuthenticatedError,
+    PermissionRequiredError,
     PrincipalDirectoryUnavailableError,
     TokenAudienceError,
     TokenExpiredError,
@@ -256,7 +264,11 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
         stack.callback(shutdown_otel_metrics)
         metering = await start_metering_pipeline(settings, usage_store, stack)
         feedback = await start_feedback_service(
-            settings, catalog.entitlement_policy, catalog.service_registry, stack
+            settings,
+            catalog.entitlement_policy,
+            catalog.service_registry,
+            shared_state,
+            stack,
         )
         mcp_aggregator = build_mcp_aggregator(
             settings,
@@ -313,6 +325,7 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
             lint_observations=lint_observations,
             shared_state=shared_state,
             credmon_sync=credmon_sync,
+            feedback=feedback,
             mcp_aggregator=mcp_aggregator,
             mcp_app=mcp_app,
             dev_bypass_principal=dev_principal,
@@ -593,6 +606,7 @@ _IDENTITY_ERROR_RESPONSES: dict[
     ),
     JwksUnavailableError: (status.HTTP_502_BAD_GATEWAY, None),
     AdminRequiredError: (status.HTTP_403_FORBIDDEN, None),
+    PermissionRequiredError: (status.HTTP_403_FORBIDDEN, None),
     NotAPlatformMemberError: (status.HTTP_403_FORBIDDEN, None),
 }
 
@@ -630,6 +644,30 @@ async def _credential_error_handler(request: Request, exc: CredentialError) -> R
         HTTPException(
             status_code=_CREDENTIAL_ERROR_STATUS[type(exc)], detail=exc.detail
         ),
+    )
+
+
+_FEEDBACK_ERROR_STATUS: dict[type[FeedbackError], int] = {
+    FeedbackNotFoundError: status.HTTP_404_NOT_FOUND,
+    FeedbackValidationError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    FeedbackForbiddenError: status.HTTP_403_FORBIDDEN,
+}
+
+
+@app.exception_handler(FeedbackError)
+async def _feedback_error_handler(request: Request, exc: FeedbackError) -> Response:
+    if isinstance(exc, FeedbackRateLimitedError):
+        return await _http_exception_handler(
+            request,
+            RateLimitedHTTPException(
+                exc.detail,
+                limiter=RateLimiter.FEEDBACK_SUBMIT,
+                retry_after_seconds=exc.retry_after_seconds,
+            ),
+        )
+    return await _http_exception_handler(
+        request,
+        HTTPException(status_code=_FEEDBACK_ERROR_STATUS[type(exc)], detail=exc.detail),
     )
 
 

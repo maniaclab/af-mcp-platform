@@ -217,6 +217,8 @@ the routes that the maintenance gate does not apply to.
 | `GET /v1/catalog/{service}/tools` | One service's tools as the caller would see them on `/mcp` | |
 | `GET /v1/rate-limits` | The tool rate limits, the caller's usage and the tools each covers | [Authentication](auth.md#tool-rate-limits) |
 | `GET /v1/usage` | The caller's own usage | [Observability](observability.md) |
+| `/v1/feedback` | Report a problem; list, read and add to the caller's own reports. Needs `report_feedback`; 404 while the feedback inbox is off | [Admin](admin.md#feedback-inbox) |
+| `/v1/triage/feedback` | List, read and triage every report. Needs `manage_feedback`; 404 while the feedback inbox is off | [Admin](admin.md#feedback-inbox) |
 | `DELETE /v1/credential` | Discard the caller's cached credentials | |
 | `POST /v1/x509/proxy`, `GET /v1/x509/proxy/status`, `DELETE /v1/x509/proxy`, `GET /v1/x509/preflight` | Link and unlock an x509 identity, check it, revoke it, check readiness | [Authentication](auth.md#x509-proxies-link-renewal-and-re-link) |
 | `POST /v1/krb5/keytab`, `POST /v1/krb5/ticket` | Store a Kerberos keytab; mint a ticket | [Identity Providers](identity-providers.md) |
@@ -324,6 +326,7 @@ whole seconds and this body. What a user does about a rate-limit error is in
 |---|---|---|
 | Failed x509 unlocks | `POST /v1/x509/proxy`, credential issue | `CREDENTIAL_UNLOCK_MAX_FAILURES` per `CREDENTIAL_UNLOCK_WINDOW_SECONDS`, per uid |
 | PAT minting | `POST /v1/tokens` | 10 per hour per subject |
+| Feedback submissions | `POST /v1/feedback`, `/mcp` `af_report_feedback` | One per `FEEDBACK_SUBMIT_INTERVAL_SECONDS` (default 600) per subject, both surfaces together |
 | HTCondor token service | `/mcp` `tools/call` to an HTCondor service | The service's own limit, passed on |
 | Kerberos token service | `POST /v1/krb5/ticket`, `POST /v1/krb5/keytab` | The service's own limit, passed on |
 | Tool rate limits | `/mcp` `tools/call` | The `rate_limits` rules in `policy.yaml` ([Authentication](auth.md#tool-rate-limits)) |
@@ -593,6 +596,7 @@ observation.
 | Failed x509 unlocks (per uid) | `credentials/cache.py` | Budget multiplied by the replica count | Counts per replica; logs `credential_cache.shared_state_unavailable` |
 | Tool rate limits (`rate_limits` in `policy.yaml`) | `authorization/rate_limit.py`, `mcp/middleware/authorization_mw.py` | Budget multiplied by the replica count | Counts per replica; logs `tool_rate_limit.shared_state_unavailable` |
 | PAT mint cap (10 per hour per subject) | `token_registry.py` | Cap multiplied by the replica count | Counts per replica; logs `token_registry.shared_state_unavailable` |
+| Feedback submission limit (per subject) | `feedback/service.py` | Limit multiplied by the replica count | Counts per replica; logs `feedback.shared_state_unavailable` |
 | Per-(subject, service) `tools/list` cache, 30-second negative cache | `mcp/aggregator.py`, `mcp/cache_invalidation.py` | A link or revoke clears only the replica that handled it | Local drop still happens; logs `list_cache_invalidation.shared_state_unavailable`; other replicas wait for the time-to-live |
 | Caller listing-failure records | `service_registry.py` | Status differs by replica until each lists again | Cleared with the listing cache; fails open |
 | Admin lint tables | `lint_observations.py` | Each replica reports only what it observed | Reports this replica's observations; logs `lint_observations.shared_state_unavailable` |

@@ -7,10 +7,18 @@ function checks its permission itself (``report_feedback`` for the user
 functions, ``manage_feedback`` for the triage ones), even though the gateway
 already checks it on ``/mcp``, so a new caller of this layer cannot skip the
 check by forgetting a dependency.
+
+A user may send one report per submission interval
+(``FEEDBACK_SUBMIT_INTERVAL_SECONDS``), on ``/v1`` and ``/mcp`` together;
+the window is in shared state, so it holds across replicas, and falls back
+to a per-replica count while that store is unreachable. Follow-ups are
+not limited, and a retry with an earlier report's idempotency key returns
+that report rather than counting as a new one.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -19,6 +27,7 @@ from af_mcp_broker.errors import require
 from af_mcp_broker.feedback.errors import (
     FeedbackForbiddenError,
     FeedbackNotFoundError,
+    FeedbackRateLimitedError,
     FeedbackValidationError,
 )
 from af_mcp_broker.feedback.models import (
@@ -28,6 +37,7 @@ from af_mcp_broker.feedback.models import (
     validate_followup_body,
 )
 from af_mcp_broker.feedback.store import parse_report_id
+from af_mcp_broker.shared_state import FallbackSharedState
 
 if TYPE_CHECKING:
     from af_mcp_broker.authorization import EntitlementPolicy
@@ -38,9 +48,22 @@ if TYPE_CHECKING:
     )
     from af_mcp_broker.feedback.store import PostgresFeedbackStore
     from af_mcp_broker.principal import Principal
+    from af_mcp_broker.shared_state import SharedState
 
 REPORT_FEEDBACK_PERMISSION = "report_feedback"
 MANAGE_FEEDBACK_PERMISSION = "manage_feedback"
+
+
+def submit_window_key(subject: str) -> str:
+    """Shared-state key of *subject*'s feedback submission window."""
+    return f"feedback-submit:{subject}"
+
+
+def _interval_text(seconds: int) -> str:
+    if seconds % 60:
+        return f"{seconds} seconds"
+    minutes = seconds // 60
+    return "minute" if minutes == 1 else f"{minutes} minutes"
 
 
 def _check_page(limit: int, offset: int) -> None:
@@ -69,12 +92,23 @@ class FeedbackService:
         self,
         store: PostgresFeedbackStore,
         policy: EntitlementPolicy,
+        shared_state: SharedState,
         *,
         broker_version: str,
         service_names: frozenset[str],
+        submit_interval_seconds: int,
     ) -> None:
         self._store = store
         self._policy = policy
+        # An outage of the shared store degrades the limit to a per-replica
+        # count rather than refusing every submission.
+        self._shared_state = FallbackSharedState(
+            shared_state,
+            component="feedback",
+            effect="feedback submission limit is per-replica until the store recovers",
+        )
+        # 0 means no limit.
+        self._submit_interval_seconds = submit_interval_seconds
         self._broker_version = broker_version
         # The registry is fixed at boot, so the names a report may cite are too.
         self._service_names = service_names
@@ -90,13 +124,11 @@ class FeedbackService:
         self, principal: Principal, draft: FeedbackDraft
     ) -> FeedbackReport:
         """Store *draft* as a report owned by *principal*; a repeated idempotency key returns the first report."""
-        self._require(principal, REPORT_FEEDBACK_PERMISSION)
-        draft.validate()
-        if draft.service is not None and draft.service not in self._service_names:
-            raise FeedbackValidationError(
-                f"Unknown service '{draft.service}'; use a service name from "
-                "af_list_mcp_servers, or leave it out."
-            )
+        self._check_draft(principal, draft)
+        existing = await self._earlier_report_id(principal, draft)
+        if existing is not None:
+            return await self._own_report(principal, existing)
+        await self._check_submit_window(principal)
         context: dict[str, str] = {"broker_version": self._broker_version}
         if draft.client_name:
             context["client_name"] = draft.client_name
@@ -110,7 +142,57 @@ class FeedbackService:
             context=context,
             idempotency_key=draft.idempotency_key,
         )
+        if self._submit_interval_seconds:
+            await self._shared_state.incr_window(
+                submit_window_key(principal.subject), self._submit_interval_seconds
+            )
         return await self._own_report(principal, report_id)
+
+    async def check_can_submit(
+        self, principal: Principal, draft: FeedbackDraft
+    ) -> None:
+        """Raise the error ``submit`` would raise for *draft* now, without storing anything.
+
+        For a caller that asks the user to confirm first, so the user is
+        never asked about a report that would then be refused.
+        """
+        self._check_draft(principal, draft)
+        if await self._earlier_report_id(principal, draft) is None:
+            await self._check_submit_window(principal)
+
+    def _check_draft(self, principal: Principal, draft: FeedbackDraft) -> None:
+        self._require(principal, REPORT_FEEDBACK_PERMISSION)
+        draft.validate()
+        if draft.service is not None and draft.service not in self._service_names:
+            raise FeedbackValidationError(
+                f"Unknown service '{draft.service}'; use a service name from "
+                "af_list_mcp_servers, or leave it out."
+            )
+
+    async def _earlier_report_id(
+        self, principal: Principal, draft: FeedbackDraft
+    ) -> str | None:
+        """Return the id of the report an earlier submission of *draft*'s idempotency key stored, if any."""
+        if draft.idempotency_key is None:
+            return None
+        return await self._store.report_id_for_idempotency_key(
+            principal.subject, draft.idempotency_key
+        )
+
+    async def _check_submit_window(self, principal: Principal) -> None:
+        if not self._submit_interval_seconds:
+            return
+        window = await self._shared_state.get_window(
+            submit_window_key(principal.subject)
+        )
+        if window is None:
+            return
+        raise FeedbackRateLimitedError(
+            "Only one feedback report can be sent every "
+            f"{_interval_text(self._submit_interval_seconds)}; add new findings "
+            "to your last report as a follow-up instead.",
+            retry_after_seconds=max(1, math.ceil(window.ttl_seconds)),
+        )
 
     async def get_own(self, principal: Principal, report_id: str) -> FeedbackReport:
         """Return one of *principal*'s reports; another user's report is not found."""

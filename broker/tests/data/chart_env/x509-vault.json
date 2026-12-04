@@ -69,6 +69,7 @@
     "dev_insecure_principal": null,
     "feedback_enabled": false,
     "feedback_postgres_dsn": null,
+    "feedback_submit_interval_seconds": 600,
     "identity_providers": [
       {
         "alias": "x509-example",

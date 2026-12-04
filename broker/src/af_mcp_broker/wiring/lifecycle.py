@@ -77,6 +77,7 @@ async def start_feedback_service(
     settings: Settings,
     policy: EntitlementPolicy,
     service_registry: ServiceRegistry,
+    shared_state: SharedState,
     stack: AsyncExitStack,
 ) -> FeedbackService | None:
     """Start the feedback inbox's store (feedback/) and register its close on *stack*; None unless FEEDBACK_ENABLED.
@@ -96,8 +97,10 @@ async def start_feedback_service(
     return FeedbackService(
         store,
         policy,
+        shared_state,
         broker_version=__version__,
         service_names=frozenset(spec.name for spec in service_registry.all_services()),
+        submit_interval_seconds=settings.feedback_submit_interval_seconds,
     )
 
 
