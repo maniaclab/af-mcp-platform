@@ -1001,6 +1001,36 @@ async def test_dict_form_permission_required_when_caller_holds_none_of_them(
     assert body["tools"] == []
 
 
+async def test_dict_form_open_tool_listed_when_caller_holds_no_permission(
+    make_principal: Callable[..., Any],
+    condor_like_backend_url: str,
+) -> None:
+    """A "__none__" entry opens that tool to every caller, so a caller
+    holding none of the map's real permissions still gets the service's
+    open tool instead of permission_required."""
+    policy = EntitlementPolicy(group_permissions={"__authenticated__": []})
+    registry = ServiceRegistry()
+    registry.register(
+        _spec(
+            "condor_service",
+            condor_like_backend_url,
+            prefix="condor",
+            required_permission={
+                "__default__": "manage_jobs",
+                "query_jobs": "__none__",
+            },
+        )
+    )
+    app, state = _make_app(registry, policy)
+    state["principal"] = make_principal(groups=[])
+
+    resp = await _get_tools(app, "condor_service")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "ok"
+    assert {t["name"] for t in body["tools"]} == {"condor_query_jobs"}
+
+
 async def test_dict_form_permission_holder_of_default_sees_default_tool(
     make_principal: Callable[..., Any],
     condor_like_backend_url: str,
