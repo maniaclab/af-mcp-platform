@@ -420,9 +420,10 @@ on them through their own agents.
   tool call.
 - **Lists.** Every list is newest first and pages with `limit` (1 to 100,
   default 20) and `offset`; `has_more` says whether a later page exists.
-  `state=open` keeps the reports not yet `resolved` or `closed`, `state=closed`
-  keeps those that are. Each list also returns `open_count` and
-  `closed_count`, the totals for its other filters, whatever its state.
+  `state=active` keeps the reports not yet `resolved` or `closed`,
+  `state=finished` keeps those that are. Each list also returns
+  `active_count` and `finished_count`, the totals for its other filters,
+  whatever its state, read in the same snapshot as the page.
 - **Concurrent changes.** A triage change may carry `expected_updated_at`, the
   report's `updated_at` as the manager read it. If the report changed since,
   the change is refused with `This report changed since you loaded it. Reload
