@@ -307,11 +307,17 @@ add later findings to your last report as a follow-up instead.
    `platform_problem` or `documentation`), a one-line summary, the details,
    the service, and the `audit_id` from the end of each failed call's error.
 2. Read the report your client shows you and confirm it. Nothing is sent
-   until you do, and a client that cannot show the confirmation cannot send
-   one.
+   until you do. If your client cannot show the confirmation, the assistant
+   gives you a link to the portal's **Feedback** page instead, where you
+   review the report, change it if needed, and send it. The link works for
+   one hour and only for you.
 3. Follow it with `af_list_feedback` and `af_get_feedback`, which show the
-   status and the facility's replies. Add new findings with
-   `af_add_feedback_followup`; a report itself is never edited.
+   status and the facility's replies, or on the portal's **Feedback** page.
+   Add new findings with `af_add_feedback_followup` or on that page; a report
+   itself is never edited.
+
+You can also write a report yourself on the portal's **Feedback** page, which
+appears in the navigation when your facility has turned the inbox on.
 
 Only you and the people who triage reports at your facility can read your
 reports. Do not put passwords, tokens or other secrets in one. Access

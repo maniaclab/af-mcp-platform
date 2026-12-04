@@ -23,6 +23,11 @@
       "action_types": ["read", "state_change"]
     },
     {
+      "permission": "manage_feedback",
+      "targets": [],
+      "action_types": ["state_change"]
+    },
+    {
       "permission": "manage_gitlab",
       "targets": ["example-service"],
       "action_types": ["read", "state_change"]
@@ -36,6 +41,11 @@
       "permission": "manage_jupyter",
       "targets": ["example-service"],
       "action_types": ["read", "state_change"]
+    },
+    {
+      "permission": "report_feedback",
+      "targets": [],
+      "action_types": ["state_change"]
     },
     {
       "permission": "read_data",

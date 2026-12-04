@@ -82,6 +82,30 @@ describe('auth — OIDC not configured (dev-bypass mode)', () => {
   });
 });
 
+describe('auth — isFeedbackEnabled()', () => {
+  it('is true when /config.json turns the feedback inbox on', async () => {
+    mockConfig({
+      oidc: { issuer: '', clientId: '', scope: 'openid' },
+      brokerOrigin: '',
+      features: { feedback: true },
+    });
+    const { isFeedbackEnabled } = await import('../auth');
+    await expect(isFeedbackEnabled()).resolves.toBe(true);
+  });
+
+  it('is false when /config.json has no features field', async () => {
+    mockConfig({ oidc: { issuer: '', clientId: '', scope: 'openid' }, brokerOrigin: '' });
+    const { isFeedbackEnabled } = await import('../auth');
+    await expect(isFeedbackEnabled()).resolves.toBe(false);
+  });
+
+  it('is false when /config.json is unreachable', async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new Error('network down'));
+    const { isFeedbackEnabled } = await import('../auth');
+    await expect(isFeedbackEnabled()).resolves.toBe(false);
+  });
+});
+
 describe('auth — /config.json unreachable', () => {
   it('degrades to unconfigured instead of throwing', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue(new Response('', { status: 500 }));

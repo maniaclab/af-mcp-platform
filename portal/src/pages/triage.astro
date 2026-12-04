@@ -1,0 +1,15 @@
+---
+import Base from '../layouts/Base.astro';
+import TriagePage from '../components/TriagePage.vue';
+---
+
+<Base title="Triage">
+  <div class="af-page-head">
+    <div>
+      <h1>Triage</h1>
+      <p>Every user's feedback reports, for the feedback managers.</p>
+    </div>
+  </div>
+
+  <TriagePage client:load />
+</Base>

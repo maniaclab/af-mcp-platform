@@ -40,6 +40,8 @@ interface RuntimeConfig {
   /** Optional -- absent in older ConfigMaps and the dev stub; getBranding() fills in DEFAULT_BRANDING for any missing/empty field. */
   branding?: Partial<BrandingConfig>;
   brokerOrigin: string;
+  /** Optional -- which optional broker features this deployment runs, rendered by the chart from the same values the broker reads. Absent means off. */
+  features?: { feedback?: boolean };
 }
 
 /** Custom OIDC state round-tripped through Keycloak so callback.astro knows where to send the user back. */
@@ -163,6 +165,22 @@ export async function getBranding(): Promise<BrandingConfig> {
     };
   } catch {
     return DEFAULT_BRANDING;
+  }
+}
+
+/**
+ * Whether this deployment runs the feedback inbox (`/config.json`'s
+ * `features.feedback`, rendered by the chart from `broker.feedback.enabled`).
+ * Deployment configuration, not a property of the user: what the user may do
+ * in the inbox comes from their permissions (GET /v1/permissions). Never
+ * throws: a missing field or an unreachable config.json means off.
+ */
+export async function isFeedbackEnabled(): Promise<boolean> {
+  try {
+    const cfg = await loadConfig();
+    return cfg.features?.feedback === true;
+  } catch {
+    return false;
   }
 }
 

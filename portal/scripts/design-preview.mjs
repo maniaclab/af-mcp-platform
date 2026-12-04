@@ -267,6 +267,7 @@ function handleConfig(req, res, defaultAccent) {
       facilityName: 'Example Analysis Facility',
       ...(HEX6.test(accent ?? '') ? { accentColor: `#${accent}` } : {}),
     },
+    features: { feedback: true },
   };
   sendJson(res, 200, config);
 }
