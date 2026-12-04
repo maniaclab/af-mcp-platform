@@ -370,6 +370,7 @@ on them through their own agents.
   | `POST /v1/feedback` | `report_feedback` | Sends a report |
   | `GET /v1/feedback`, `GET /v1/feedback/{report_id}` | `report_feedback` | Read the caller's own reports |
   | `POST /v1/feedback/{report_id}/followups` | `report_feedback` | Adds to one of the caller's own reports |
+  | `GET /v1/feedback/drafts/{draft_id}` | `report_feedback` | Reads a draft an agent saved for the caller (see Confirmation) |
   | `GET /v1/triage/feedback`, `GET /v1/triage/feedback/{report_id}` | `manage_feedback` | Read every report, with internal notes and history |
   | `PATCH /v1/triage/feedback/{report_id}` | `manage_feedback` | Sets status or classification, links an external issue, adds an internal note or a reply |
 
@@ -387,10 +388,22 @@ on them through their own agents.
   feedback service checks the permission again itself.
 - **Confirmation.** `af_report_feedback` shows the user everything the report
   will store and sends it only if they confirm. Setting `resolved` or `closed`
-  asks the same. A client that cannot ask the user (no MCP elicitation) is
-  refused; nothing is sent without a confirmation. The `/v1` routes ask
+  asks the same. Nothing is sent without a confirmation. When a client cannot
+  ask the user (no MCP elicitation), `af_report_feedback` instead saves the
+  report as a draft and returns a `review_url` in the portal
+  (`PORTAL_URL/feedback/?draft=<id>`) for the agent to give the user. The
+  user reviews the draft there, may edit it, and sends it with
+  `POST /v1/feedback` and its `draft_id`; the report then records the
+  agent's client name, and sending one draft twice stores one report. A
+  draft is kept in shared state for one hour, only its owner can read or
+  send it, and it is deleted once sent. Without `PORTAL_URL`, and for
+  `resolved` or `closed`, such a client is refused. The `/v1` routes ask
   nothing: they accept only a user's own login, so a request there is the
   user's own action, never an agent's.
+- **What the portal shows.** `GET /v1/identities` carries `feedback` with
+  `enabled`, `can_report` (`report_feedback`) and `can_triage`
+  (`manage_feedback`); the portal shows the inbox pages from these flags. All
+  three are `false` while the inbox is off.
 - **What a report stores.** The reporter's subject, category, service,
   summary, details and the `audit_id`s the user cited, the broker version,
   and the client's name when it sent one. Never tool arguments, results,
