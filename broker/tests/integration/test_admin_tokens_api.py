@@ -24,7 +24,6 @@ _OTHER_SUB = "other-sub"
 @pytest.fixture
 def admin_tokens(app_client_factory, make_principal, monkeypatch):
     """Yield ``(client, as_principal)``; ``as_principal(sub, admin=False)`` switches the caller."""
-    monkeypatch.setenv("ADMIN_GROUP", "af-admins")
     with app_client_factory() as (client, state):
 
         def as_principal(subject: str, *, admin: bool = False) -> None:

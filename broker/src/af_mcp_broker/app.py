@@ -40,7 +40,6 @@ from af_mcp_broker.feedback import (
     FeedbackValidationError,
 )
 from af_mcp_broker.identity import (
-    AdminRequiredError,
     IdentityError,
     InvalidTokenError,
     JwksUnavailableError,
@@ -293,6 +292,7 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
             principal_cache=principal_cache,
             maintenance_mode_store=maintenance_mode_store,
             http_client=http_client,
+            policy=catalog.entitlement_policy,
         )
 
         metrics_port = start_metrics_server(settings, stack)
@@ -607,7 +607,6 @@ _IDENTITY_ERROR_RESPONSES: dict[
         {"WWW-Authenticate": "Bearer"},
     ),
     JwksUnavailableError: (status.HTTP_502_BAD_GATEWAY, None),
-    AdminRequiredError: (status.HTTP_403_FORBIDDEN, None),
     PermissionRequiredError: (status.HTTP_403_FORBIDDEN, None),
     NotAPlatformMemberError: (status.HTTP_403_FORBIDDEN, None),
 }

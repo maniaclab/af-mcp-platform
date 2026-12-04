@@ -248,10 +248,6 @@ class NotAuthenticatedError(IdentityError):
     """Raised by ``keycloak_dependency`` when a /v1 request carries no bearer credential at all."""
 
 
-class AdminRequiredError(IdentityError):
-    """Raised by ``require_admin`` when the caller is not a member of the admin group."""
-
-
 class PermissionRequiredError(IdentityError):
     """Raised by ``require_permission`` when the caller's current permissions lack the one a route needs."""
 

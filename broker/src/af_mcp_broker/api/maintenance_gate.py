@@ -5,10 +5,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 
 from af_mcp_broker.api.auth import keycloak_dependency
-from af_mcp_broker.broker_state import get_broker_state, get_state_settings
-from af_mcp_broker.config import (
-    Settings,  # noqa: TC001 -- FastAPI resolves the dependency annotations at runtime
-)
+from af_mcp_broker.broker_state import get_broker_state
 from af_mcp_broker.maintenance import check_not_maintenance_or_fail_open
 from af_mcp_broker.principal import Principal
 
@@ -16,7 +13,6 @@ from af_mcp_broker.principal import Principal
 async def require_not_in_maintenance(
     request: Request,
     principal: Annotated[Principal, Depends(keycloak_dependency)],
-    settings: Annotated[Settings, Depends(get_state_settings)],
 ) -> Principal:
     """FastAPI dependency: 503s when maintenance mode is on and the caller isn't an admin.
 
@@ -63,8 +59,10 @@ async def require_not_in_maintenance(
     maintenance convenience feature; it is not, and should not be treated
     as, an incident-response kill switch.
     """
-    store = get_broker_state(request).maintenance_mode_store
-    exc = await check_not_maintenance_or_fail_open(principal, settings, store)
+    state = get_broker_state(request)
+    exc = await check_not_maintenance_or_fail_open(
+        principal, state.entitlement_policy, state.maintenance_mode_store
+    )
     if exc is not None:
         raise exc
     return principal

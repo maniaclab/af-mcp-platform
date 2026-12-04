@@ -1445,6 +1445,7 @@ def build_asgi_middleware(
     principal_cache: PrincipalCache | None,
     maintenance_mode_store: MaintenanceModeStore,
     http_client: httpx2.AsyncClient,
+    policy: EntitlementPolicy,
 ) -> list[Middleware]:
     """Return the Starlette middleware specs that gate /mcp at the ASGI layer, outermost first.
 
@@ -1468,7 +1469,7 @@ def build_asgi_middleware(
         ),
         Middleware(
             AsgiMaintenanceMiddleware,
-            settings=settings,
+            policy=policy,
             maintenance_mode_store=maintenance_mode_store,
         ),
     ]

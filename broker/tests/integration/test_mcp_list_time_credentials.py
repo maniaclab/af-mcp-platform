@@ -628,6 +628,7 @@ async def test_replica_split_session_continuity(
                 principal_cache,
                 InMemoryMaintenanceModeStore(),
                 httpx2.AsyncClient(),
+                policy,
             ),
         )
 

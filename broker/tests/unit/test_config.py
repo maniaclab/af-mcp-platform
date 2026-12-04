@@ -762,13 +762,20 @@ def test_usage_store_rejects_unknown_backend():
 
 
 # ---------------------------------------------------------------------------
-# Admin group (admin gating)
+# Admin access is the admin permission in policy.yaml; ADMIN_GROUP is gone
 # ---------------------------------------------------------------------------
 
 
-def test_admin_group_defaults_to_empty():
-    settings = Settings()
-    assert settings.admin_group == ""
+def test_a_leftover_admin_group_refuses_to_boot(monkeypatch):
+    monkeypatch.setenv("ADMIN_GROUP", "af-admins")
+    with pytest.raises(ValueError, match=r"ADMIN_GROUP .* was removed") as exc_info:
+        Settings()
+    assert "group_permissions" in str(exc_info.value)
+
+
+def test_an_empty_admin_group_is_not_a_leftover(monkeypatch):
+    monkeypatch.setenv("ADMIN_GROUP", "")
+    Settings()
 
 
 # ---------------------------------------------------------------------------

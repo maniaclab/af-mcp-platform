@@ -2,7 +2,7 @@
 
 Serves the calling user their own tool-call usage -- the subject comes from
 the authenticated principal by default, never a parameter, unless the caller
-is in ``settings.admin_group``, in which case ``?subject=`` overrides which
+holds the ``admin`` permission, in which case ``?subject=`` overrides which
 subject's usage is returned (see ``is_admin()``) -- aggregated by the
 UsageStore (``usage/``).
 
@@ -23,8 +23,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
-from af_mcp_broker.api.auth import keycloak_dependency
-from af_mcp_broker.authorization import is_admin
+from af_mcp_broker.api.auth import keycloak_dependency, permission_required_detail
+from af_mcp_broker.authorization import ADMIN_PERMISSION, is_admin
 from af_mcp_broker.broker_state import get_broker_state
 from af_mcp_broker.principal import Principal
 from af_mcp_broker.usage.summary import (
@@ -63,7 +63,7 @@ async def get_usage(
         Query(
             description=(
                 "View this subject's usage instead of the caller's own. "
-                "Requires the caller to be in the configured admin group."
+                "Requires the admin permission."
             )
         ),
     ] = None,
@@ -76,16 +76,16 @@ async def get_usage(
     Token counts are ESTIMATES of tool-result context injection only (see
     the module docstring's honesty caveats).
     """
-    settings = get_broker_state(request).settings
+    policy = get_broker_state(request).entitlement_policy
 
     # Authz check must run before `subject` is used for anything below --
     # do not reorder this past the effective_subject assignment, or a
     # non-admin's `subject=` would silently become a read oracle for other
     # users' usage instead of being rejected.
-    if subject is not None and not is_admin(principal, settings):
+    if subject is not None and not is_admin(principal, policy):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="This action requires membership in the admin group.",
+            detail=permission_required_detail(ADMIN_PERMISSION, policy),
         )
     effective_subject = subject if subject is not None else principal.subject
 

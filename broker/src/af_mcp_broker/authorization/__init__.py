@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from af_mcp_broker.authorization.base import (
+    ADMIN_PERMISSION,
     DISABLED_PERMISSION,
     PERMISSIONS,
     ActionType,
@@ -19,6 +20,7 @@ from af_mcp_broker.authorization.base import (
 )
 
 __all__ = [
+    "ADMIN_PERMISSION",
     "DISABLED_PERMISSION",
     "PERMISSIONS",
     "ActionType",

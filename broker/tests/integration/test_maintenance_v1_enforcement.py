@@ -56,7 +56,6 @@ def test_lifespan_constructs_the_default_in_memory_store(app_client_factory):
 
 
 def test_non_admin_blocked_when_maintenance_enabled(app_client_factory, monkeypatch):
-    monkeypatch.setenv("ADMIN_GROUP", "af-admins")
     with app_client_factory() as (client, _state):
         set_broker_state(
             client.app, maintenance_mode_store=InMemoryMaintenanceModeStore()
@@ -76,7 +75,6 @@ def test_non_admin_blocked_when_maintenance_enabled(app_client_factory, monkeypa
 def test_admin_not_blocked_when_maintenance_enabled(
     app_client_factory, monkeypatch, make_principal
 ):
-    monkeypatch.setenv("ADMIN_GROUP", "af-admins")
     with app_client_factory() as (client, state):
         state["principal"] = make_principal(groups=["af-admins"])
         set_broker_state(

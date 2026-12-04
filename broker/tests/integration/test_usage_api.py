@@ -1,7 +1,7 @@
 """Tests for ``GET /v1/usage`` -- self-service usage accounting.
 
 The endpoint is self-scoped by default (a caller sees only their own
-subject's aggregates) with one override: a caller in ``settings.admin_group``
+subject's aggregates) with one override: a caller holding the ``admin`` permission
 may pass ``?subject=`` to view another subject's usage instead of their own
 (see the admin-override tests below). It reports stored token ESTIMATES
 (counts only; the broker attaches no monetary figure to them).
@@ -209,7 +209,6 @@ def test_usage_subject_override_requires_admin(
 ) -> None:
     """A non-admin caller passing ?subject= is rejected -- it never silently
     falls back to serving their own usage instead."""
-    monkeypatch.setenv("ADMIN_GROUP", "af-admins")
 
     with app_client_factory() as (client, state):
         state["principal"] = make_principal(groups=["atlas"])
@@ -224,7 +223,6 @@ def test_usage_subject_override_for_admin_returns_that_subjects_usage(
     app_client_factory: Callable[..., object],
     make_principal: Callable[..., object],
 ) -> None:
-    monkeypatch.setenv("ADMIN_GROUP", "af-admins")
 
     with app_client_factory() as (client, state):
         state["principal"] = make_principal(groups=["atlas", "af-admins"])
@@ -251,7 +249,6 @@ def test_usage_subject_override_for_admin_matching_own_subject_is_a_noop(
     """An admin passing their own subject back gets the same result as
     omitting the parameter entirely -- the override is not a special path
     when it happens to match the caller."""
-    monkeypatch.setenv("ADMIN_GROUP", "af-admins")
 
     with app_client_factory() as (client, state):
         state["principal"] = make_principal(groups=["atlas", "af-admins"])
@@ -286,7 +283,6 @@ def test_usage_subjects_route_is_gone(
     app_client_factory, monkeypatch, make_principal
 ) -> None:
     """The per-user dropdown it fed was replaced by GET /v1/admin/users."""
-    monkeypatch.setenv("ADMIN_GROUP", "af-admins")
     with app_client_factory() as (client, state):
         state["principal"] = make_principal(groups=["atlas", "af-admins"])
 

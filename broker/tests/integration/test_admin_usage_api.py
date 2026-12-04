@@ -36,7 +36,6 @@ def _record(subject: str, service: str, timestamp: float) -> AuditRecord:
 @pytest.fixture
 def summary_client(app_client_factory, make_principal, monkeypatch):
     """Yield ``(client, as_principal)`` with usage spread over the windows."""
-    monkeypatch.setenv("ADMIN_GROUP", "af-admins")
     with app_client_factory() as (client, state):
         store = client.app.state.broker.usage_store
         now = time.time()
@@ -113,7 +112,6 @@ def test_response_carries_no_subjects(summary_client) -> None:
 def test_retention_window_is_added_once_and_only_when_set(
     app_client_factory, make_principal, monkeypatch, retention: str, expected: list[int]
 ) -> None:
-    monkeypatch.setenv("ADMIN_GROUP", "af-admins")
     monkeypatch.setenv("USAGE_RETENTION_DAYS", retention)
     with app_client_factory() as (client, state):
         state["principal"] = make_principal(

@@ -39,7 +39,6 @@ class _FakeStorer:
 
 @pytest.fixture
 def credmon_client(app_client_factory, monkeypatch, make_principal):
-    monkeypatch.setenv("ADMIN_GROUP", "af-admins")
     with app_client_factory() as (client, state):
         sync_state = InMemoryCredmonSyncState()
         storer = _FakeStorer()
@@ -65,14 +64,14 @@ def test_get_requires_admin(credmon_client, make_principal) -> None:
     resp = client.get("/v1/admin/credmon")
     assert resp.status_code == 403
     assert (
-        resp.json()["detail"] == "This action requires membership in the admin group."
+        resp.json()["detail"]
+        == "This action requires the admin permission. Granted by membership in: af-admins."
     )
 
 
 def test_get_reports_disabled_when_not_configured(
     app_client_factory, monkeypatch, make_principal
 ) -> None:
-    monkeypatch.setenv("ADMIN_GROUP", "af-admins")
     with app_client_factory() as (client, state):
         state["principal"] = make_principal(groups=["af-admins"])
         resp = client.get("/v1/admin/credmon")
@@ -133,7 +132,6 @@ async def test_post_sync_is_409_while_another_replica_holds_the_lease(
 def test_post_sync_is_404_when_not_configured(
     app_client_factory, monkeypatch, make_principal
 ) -> None:
-    monkeypatch.setenv("ADMIN_GROUP", "af-admins")
     with app_client_factory() as (client, state):
         state["principal"] = make_principal(groups=["af-admins"])
         resp = client.post("/v1/admin/credmon/sync")

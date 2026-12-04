@@ -552,12 +552,6 @@ class Settings(BaseSettings):
     # constants.BUILTIN_SERVICE_NAME.
     builtin_service_name: str = BUILTIN_SERVICE_NAME
 
-    # Keycloak group whose members see and can use every admin-only broker
-    # surface (require_admin dependency, authorization/base.py's is_admin).
-    # Empty means no admin surface is reachable by anyone: fail closed, no
-    # magic default group name.
-    admin_group: str = ""
-
     # Groups that gate the whole platform (identity.require_platform_member):
     # a principal holding ANY listed group, compared case-insensitively and
     # exactly (a subgroup is not a member of its parent), may use /v1 and
@@ -1291,6 +1285,24 @@ class Settings(BaseSettings):
                 )
             case _:
                 assert_never(backend)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_admin_group(cls, data: Any) -> Any:
+        """Refuse to boot while ADMIN_GROUP is still set, so a forgotten value fails loudly instead of granting nothing.
+
+        Admin access is the ``admin`` permission, granted in policy.yaml's
+        ``group_permissions`` like any other. The variable is no longer a
+        field, so pydantic-settings would ignore it; this reads the
+        environment itself.
+        """
+        if os.environ.get("ADMIN_GROUP"):
+            raise ValueError(
+                "ADMIN_GROUP (chart value broker.adminGroup) was removed: grant "
+                "the admin permission to that group in policy.yaml's "
+                "group_permissions instead, then unset ADMIN_GROUP."
+            )
+        return data
 
     @model_validator(mode="after")
     def _validate_credmon_config(self) -> Settings:

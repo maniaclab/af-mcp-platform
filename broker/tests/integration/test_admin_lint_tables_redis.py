@@ -38,7 +38,6 @@ def test_an_observation_made_by_another_replica_shows_on_this_replicas_admin_pag
     make_principal: Callable[..., Any],
 ) -> None:
     monkeypatch.setenv("SHARED_STATE_URL", shared_state_url)
-    monkeypatch.setenv("ADMIN_GROUP", "af-admins")
 
     async def observe_on_another_replica(*, clean: bool) -> None:
         state = RedisSharedState(shared_state_url)
