@@ -476,11 +476,12 @@ def classify_failure(
     ``__context__`` for the SDK's ``raise MCPError(REQUEST_TIMEOUT) from
     None`` (raised inside its ``except TimeoutError``), and inside an
     ``ExceptionGroup`` for an httpx2 timeout from the transport's task group.
-    A timeout of fastmcp's initialize handshake is not detected: fastmcp
-    re-raises its ``RuntimeError("Failed to initialize server session")``
-    out of an exception group with ``from exc.__cause__``, which replaces
-    the ``TimeoutError`` cause with ``None``, so that failure stays
-    "unavailable".
+    A timeout of fastmcp's initialize handshake is found on ``__cause__``
+    of its ``RuntimeError("Failed to initialize server session")``. fastmcp
+    re-raises that error out of the task group through exceptiongroup's
+    ``catch()``, and exceptiongroup before 1.3.2 replaced its cause with the
+    group's (``None``) on the way out, which left that failure "unavailable";
+    pixi.toml therefore requires exceptiongroup >=1.3.2.
 
     Note: httpx2, not httpx (1.x) -- fastmcp v4 / mcp SDK v2 are httpx2-only,
     and httpx2.HTTPStatusError is not a subclass of httpx (1.x)'s.
