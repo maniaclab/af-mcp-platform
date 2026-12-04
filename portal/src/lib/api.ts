@@ -1326,3 +1326,184 @@ export async function fetchCredmonStatus(): Promise<CredmonStatus> {
 export async function runCredmonSync(): Promise<CredmonRun> {
   return apiFetch<CredmonRun>('/admin/credmon/sync', { method: 'POST' });
 }
+
+// ---------------------------------------------------------------------------
+// Feedback inbox — /v1/feedback (the caller's own reports) and
+// /v1/triage/feedback (every report, for feedback managers). Mirrors
+// broker/src/af_mcp_broker/feedback/views.py and api/feedback.py. Every route
+// answers 404 while the inbox is off; the portal only reaches them when
+// /config.json says it is on (auth.ts isFeedbackEnabled()).
+// ---------------------------------------------------------------------------
+
+export interface FeedbackFollowup {
+  author_role: 'reporter' | 'manager';
+  body: string;
+  /** Epoch seconds. */
+  created_at: number;
+}
+
+export interface FeedbackReport {
+  report_id: string;
+  status: string;
+  category: string;
+  service: string | null;
+  summary: string;
+  details: string;
+  audit_ids: string[];
+  external_links: string[];
+  created_at: number;
+  updated_at: number;
+  followups: FeedbackFollowup[];
+}
+
+export interface FeedbackSummary {
+  report_id: string;
+  status: string;
+  category: string;
+  service: string | null;
+  summary: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface FeedbackSubmission {
+  category: string;
+  summary: string;
+  details: string;
+  service: string | null;
+  audit_ids: string[];
+  /** Set when the user is sending a draft an agent saved for them. */
+  draft_id?: string;
+}
+
+/** A report an agent prepared for the user, whose client could not ask them to confirm it. */
+export interface FeedbackDraft {
+  draft_id: string;
+  category: string;
+  summary: string;
+  details: string;
+  service: string | null;
+  audit_ids: string[];
+  client_name: string | null;
+}
+
+/**
+ * The triage views carry the reporter's text in `reporter_*` fields: it was
+ * written by the reporter or their agent. The portal renders it as plain text
+ * only (Vue interpolation, never v-html).
+ */
+export interface TriageFollowup {
+  author_subject: string;
+  author_role: 'reporter' | 'manager';
+  internal: boolean;
+  reporter_body: string;
+  created_at: number;
+}
+
+export interface TriageHistoryEntry {
+  actor_subject: string;
+  field: string;
+  old_value: string | null;
+  new_value: string | null;
+  at: number;
+}
+
+export interface TriageReport {
+  notice: string;
+  report_id: string;
+  reporter_subject: string;
+  status: string;
+  classification: string | null;
+  category: string;
+  service: string | null;
+  reporter_summary: string;
+  reporter_details: string;
+  audit_ids: string[];
+  context: Record<string, unknown>;
+  external_links: string[];
+  created_at: number;
+  updated_at: number;
+  followups: TriageFollowup[];
+  history: TriageHistoryEntry[];
+}
+
+export interface TriageSummary {
+  report_id: string;
+  reporter_subject: string;
+  status: string;
+  classification: string | null;
+  category: string;
+  service: string | null;
+  reporter_summary: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface TriageFilters {
+  status?: string;
+  category?: string;
+  service?: string;
+  reporter?: string;
+}
+
+/** One triage change; the broker requires at least one field. */
+export interface TriageChange {
+  status?: string;
+  classification?: string;
+  add_external_link?: string;
+  internal_note?: string;
+  followup?: string;
+}
+
+/** Sends a report owned by the caller; 429 within the submission interval (APIError carries the wait). */
+export async function submitFeedback(submission: FeedbackSubmission): Promise<FeedbackReport> {
+  return apiFetch<FeedbackReport>('/feedback', {
+    method: 'POST',
+    body: JSON.stringify(submission),
+  });
+}
+
+export async function listFeedback(): Promise<{ reports: FeedbackSummary[] }> {
+  return apiFetch<{ reports: FeedbackSummary[] }>('/feedback');
+}
+
+export async function fetchFeedbackReport(reportId: string): Promise<FeedbackReport> {
+  return apiFetch<FeedbackReport>(`/feedback/${encodeURIComponent(reportId)}`);
+}
+
+/** 404 when the draft is another user's, expired, unknown, or already sent. */
+export async function fetchFeedbackDraft(draftId: string): Promise<FeedbackDraft> {
+  return apiFetch<FeedbackDraft>(`/feedback/drafts/${encodeURIComponent(draftId)}`);
+}
+
+export async function addFeedbackFollowup(reportId: string, body: string): Promise<FeedbackReport> {
+  return apiFetch<FeedbackReport>(`/feedback/${encodeURIComponent(reportId)}/followups`, {
+    method: 'POST',
+    body: JSON.stringify({ body }),
+  });
+}
+
+export async function listTriageFeedback(
+  filters: TriageFilters,
+): Promise<{ notice: string; reports: TriageSummary[] }> {
+  const query = new URLSearchParams(
+    Object.entries(filters).filter((entry): entry is [string, string] => Boolean(entry[1])),
+  ).toString();
+  return apiFetch<{ notice: string; reports: TriageSummary[] }>(
+    `/triage/feedback${query ? `?${query}` : ''}`,
+  );
+}
+
+export async function fetchTriageReport(reportId: string): Promise<TriageReport> {
+  return apiFetch<TriageReport>(`/triage/feedback/${encodeURIComponent(reportId)}`);
+}
+
+export async function updateTriageFeedback(
+  reportId: string,
+  change: TriageChange,
+): Promise<TriageReport> {
+  return apiFetch<TriageReport>(`/triage/feedback/${encodeURIComponent(reportId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(change),
+  });
+}
