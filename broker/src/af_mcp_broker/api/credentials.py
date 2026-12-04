@@ -13,7 +13,6 @@ from af_mcp_broker.api.errors import CorrelatedHTTPException, RateLimitedHTTPExc
 from af_mcp_broker.audit.logger import AuditRecord, write_audit
 from af_mcp_broker.broker_state import get_broker_state
 from af_mcp_broker.credentials import (
-    CredentialKind,
     KrbTokenProvider,
     ServiceXProvider,
     X509Provider,
@@ -39,7 +38,7 @@ from af_mcp_broker.logging import (
     bind_subject,
     current_request_id,
 )
-from af_mcp_broker.principal import PosixPrincipal, Principal
+from af_mcp_broker.principal import Principal
 from af_mcp_broker.retry_after import RateLimiter, retry_after_seconds
 
 if TYPE_CHECKING:
@@ -63,30 +62,6 @@ backend_router = APIRouter(tags=["credentials"])
 # ---------------------------------------------------------------------------
 # Models
 # ---------------------------------------------------------------------------
-
-
-class CredentialRequest(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    target: str
-    # Minimum seconds remaining before the caller considers the credential stale.
-    min_remaining_seconds: int = 300
-
-
-class IssuedCredential(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    target: str
-    kind: str  # a CredentialKind value
-    credential_type: str  # provider cred_class
-    # ISO-8601; both None when the issuing AS reported no expiry
-    # (non-expiring oauth21 tokens, issue #344)
-    expires_at: str | None
-    remaining_seconds: int | None
-    # bearer credentials carry a token the aggregator injects server-side.
-    # x509 credentials return only handle metadata — never the PEM.
-    token: str | None = None
-    proxy_handle: str | None = None
 
 
 class ProxyRequest(BaseModel):
@@ -428,107 +403,9 @@ def _resolve_servicex_target(request: Request, target: str | None) -> str:
     return targets[0]
 
 
-def _to_response(cred: _IssuedCredential) -> IssuedCredential:
-    if cred.expires_at is None:
-        expires_at: str | None = None
-        remaining: int | None = None
-    else:
-        expires_at = _iso(cred.expires_at)
-        remaining = max(0, int(cred.expires_at - time.time()))
-    common: dict[str, Any] = {
-        "target": cred.target,
-        "kind": cred.kind.value,
-        "credential_type": cred.cred_class,
-        "expires_at": expires_at,
-        "remaining_seconds": remaining,
-    }
-    if cred.kind == CredentialKind.BEARER:
-        return IssuedCredential(token=cred.payload.get("access_token"), **common)
-    if cred.kind == CredentialKind.X509_PROXY_REDEEM:
-        # The PEM lives in Vault and backends fetch it via
-        # POST /v1/credentials/x509/redeem.
-        return IssuedCredential(
-            proxy_handle=cred.payload.get("proxy_handle"),
-            **common,
-        )
-    return IssuedCredential(**common)
-
-
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
-
-
-@router.post(
-    "/credential",
-    response_model=IssuedCredential,
-    summary="Issue or retrieve a cached credential",
-)
-async def issue_credential(
-    body: CredentialRequest,
-    request: Request,
-    principal: Annotated[Principal, Depends(keycloak_dependency)],
-) -> IssuedCredential:
-    registry = get_broker_state(request).credential_registry
-    try:
-        provider = await registry.resolve(body.target)
-    except KeyError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No credential provider registered for target '{body.target}'",
-        ) from exc
-
-    # X509Provider.is_linked() returns a plain False for a principal with no
-    # POSIX identity (safe for best-effort status probing elsewhere -- see
-    # its docstring), which would otherwise fall through to the generic
-    # "not linked" 404 below and lose the more actionable, backend-naming
-    # message issue() itself would raise. Surface that message here too,
-    # before the generic gate, rather than only reaching it via the
-    # POST /v1/x509/proxy route below.
-    if (
-        isinstance(provider, X509Provider)
-        and PosixPrincipal.from_principal(principal) is None
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(
-                PosixIdentityRequiredError(body.target, settings=provider.settings)
-            ),
-        )
-
-    # Gate on linkage BEFORE issue() so an unlinked user gets a clean 404
-    # instead of an opaque failure surfacing from inside the provider. Every
-    # provider benefits uniformly from this one check rather than each
-    # duplicating its own pre-check.
-    if not await provider.is_linked(principal):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=(
-                f"{type(provider).__name__} not linked. "
-                "Visit the portal Identities page to connect it."
-            ),
-        )
-
-    try:
-        cred = await provider.issue(
-            principal,
-            body.target,
-            min_remaining_seconds=body.min_remaining_seconds,
-        )
-    except NeedsUnlockError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error": "proxy_unlock_required",
-                "unlock_endpoint": exc.unlock_endpoint,
-            },
-        ) from exc
-    except PosixIdentityRequiredError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(exc),
-        ) from exc
-    return _to_response(cred)
 
 
 @router.delete(
@@ -695,9 +572,7 @@ async def create_krb5_ticket(
         # repopulation, renew, keytab remint) could produce a ticket with no
         # credential -- i.e. a genuine hands-free attempt failed. The portal
         # sends this shape first, before ever asking the user for a
-        # password; a 409 here tells it to fall back to the password form,
-        # mirroring the generic POST /v1/credential handler's own
-        # NeedsUnlockError -> 409 mapping.
+        # password; a 409 here tells it to fall back to the password form.
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={

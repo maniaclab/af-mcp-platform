@@ -74,12 +74,12 @@ logger = structlog.get_logger(__name__)
 # is a genuine tools/call for a specific service, not a tools/list
 # schema-cache refresh sharing the same factory.
 #
-# Calls in-process rather than looping back over HTTP to /v1/authorize and
-# /v1/credential, which would re-validate the same JWT per call even when
-# co-located with the broker. The /v1 route bodies (api/permissions.py's
-# authorize(), api/credentials.py's issue_credential()) remain the canonical
-# logic; this middleware and the client_factory call the same in-process
-# functions/classes those routes call, rather than looping back over HTTP.
+# Calls in-process rather than looping back over HTTP to /v1/authorize,
+# which would re-validate the same JWT per call even when co-located with
+# the broker. That route's body (api/permissions.py's authorize()) remains
+# the canonical logic; this middleware calls the same in-process functions
+# it calls. The client_factory mints credentials through the credential
+# providers directly: no /v1 route hands a minted credential to a caller.
 #
 # Tracing (observability roadmap PR D): this middleware also opens the
 # broker's per-tool-call server span, enriched with identity/outcome

@@ -627,9 +627,9 @@ def _make_client_factory(
         this ``auth_type`` (plumbing only, per the krb5-credentials-
         redeem plan).
       - "bearer" (default): resolves the caller's Principal from the
-        current request context, mints a credential in-process the same
-        way ``POST /v1/credential`` does (api/credentials.py's
-        ``issue_credential``), and injects it as ``Authorization: Bearer``.
+        current request context, mints a credential in-process through the
+        service's ``CredentialProvider.issue``, and injects it as
+        ``Authorization: Bearer``.
         This branch is async because minting a credential requires
         awaiting the credential provider; ``ProxyTool._get_client()``
         already awaits the factory's return value when it is awaitable.

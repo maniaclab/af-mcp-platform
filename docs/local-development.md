@@ -265,9 +265,16 @@ With a key set, the broker also needs `BROKER_TOKEN_ISSUER` or
 fields are in
 [Configuring broker-issued identity tokens](identity-providers.md#configuring-broker-issued-identity-tokens)).
 The token's `aud` is the service's `audience`, or its `name` when `audience`
-is not set. Mint a token with `POST /v1/credential` and the body
-`{"target": "<service name>"}`; under the bypass no bearer is needed, and the
-response's `token` field holds the JWT. Check its signature against
+is not set. The broker sends such a token only to the backend, on a tool call.
+To call a backend directly with one, mint it from the same key:
+
+```bash
+pixi run -e dev python scripts/mint-broker-token.py \
+    --audience <service audience> --subject <a Keycloak sub>
+```
+
+Add `--uid`, `--gid` and `--unixname` for a service that sets
+`requires_posix`. Check the token's signature against
 <http://localhost:8080/.well-known/jwks.json>.
 
 Without a key, the broker starts and the JWKS endpoint answers 503, unless

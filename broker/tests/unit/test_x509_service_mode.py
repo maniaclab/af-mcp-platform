@@ -30,7 +30,6 @@ from prometheus_client import REGISTRY
 from pydantic import SecretBytes, SecretStr
 from x509_fakes import DN, PEM, VOMS_ATTRS, FakeVomsClient, FakeX509Store, minted
 
-from af_mcp_broker.api.credentials import _to_response
 from af_mcp_broker.credentials.base import CredentialKind
 from af_mcp_broker.credentials.cache import CredentialCache, unlock_failures_key
 from af_mcp_broker.credentials.errors import (
@@ -481,26 +480,6 @@ class TestRevoke:
 
         assert await store.get_proxy("user-123") is None
         assert await store.get_link("user-123") is None
-
-
-# ---------------------------------------------------------------------------
-# API response rendering for the redeem credential kind
-# ---------------------------------------------------------------------------
-
-
-class TestToResponse:
-    async def test_redeem_kind_renders_proxy_handle(self) -> None:
-
-        provider, _, _, _ = _make_provider()
-        cred = await provider.issue(
-            _principal("auser"), "ami", passphrase=SecretBytes(b"hunter2")
-        )
-
-        response = _to_response(cred)
-
-        assert response.kind == "x509_proxy_redeem"
-        assert response.proxy_handle == cred.payload["proxy_handle"]
-        assert response.token is None
 
 
 # ---------------------------------------------------------------------------

@@ -1,19 +1,17 @@
 from __future__ import annotations
 
 import json
-import time
 from typing import TYPE_CHECKING
 
 import pytest
 import structlog.testing
 from broker_state_helpers import set_broker_state
 from cryptography.fernet import Fernet
-from x509_fakes import seed_x509_link, seed_x509_proxy
+from x509_fakes import seed_x509_link
 
 from af_mcp_broker.app import app
 from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.constants import BUILTIN_SERVICE_NAME
-from af_mcp_broker.credentials.base import CredentialKind, IssuedCredential
 from af_mcp_broker.credentials.oidc import OIDCProvider
 from af_mcp_broker.credentials.x509 import X509Provider
 from af_mcp_broker.service_registry import (
@@ -859,124 +857,21 @@ def test_catalog_credential_provider_oauth21_direct(
     assert servers["rucio"]["credential_provider"] == "rucio-mcp-atlas"
 
 
-def test_credential_unknown_target_404(app_client: tuple[TestClient, dict]) -> None:
-    client, _ = app_client
-    resp = client.post(
-        "/v1/credential", json={"target": "no-such-target"}, headers=_AUTH
-    )
-    assert resp.status_code == 404, resp.text
-    assert resp.json()["detail"] == (
-        "No credential provider registered for target 'no-such-target'"
-    )
-
-
-def test_credential_x509_needs_unlock_409(app_client: tuple[TestClient, dict]) -> None:
-    client, _ = app_client
-    # ami is x509. A stored proxy about to expire with no stored passphrase
-    # (a remember=false link) makes is_linked() report True, but nothing can
-    # renew it: with an empty cache and no passphrase the provider raises
-    # NeedsUnlockError, which the endpoint maps to 409 + unlock_endpoint.
-    seed_x509_proxy(client.app.state.broker.x509_provider.vault_store, remaining=100.0)
-    resp = client.post("/v1/credential", json={"target": "ami"}, headers=_AUTH)
-    assert resp.status_code == 409, resp.text
-    detail = resp.json()["detail"]
-    assert detail["error"] == "proxy_unlock_required"
-    assert detail["unlock_endpoint"] == "/v1/x509/proxy"
-
-
-def test_credential_unlinked_provider_404(
-    app_client: tuple[TestClient, dict], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A provider whose is_linked() reports False must 404 before issue()."""
-
-    async def _not_linked(self, principal) -> bool:
-        return False
-
-    monkeypatch.setattr(OIDCProvider, "is_linked", _not_linked)
-
+def test_post_credential_is_not_routed(app_client: tuple[TestClient, dict]) -> None:
+    """``POST /v1/credential`` handed a caller's minted credential to any
+    signed-in user with no ``required_permission`` check; credentials reach
+    backends only through the aggregator and the backend redeem routes."""
     client, _ = app_client
     resp = client.post("/v1/credential", json={"target": "rucio"}, headers=_AUTH)
-
-    assert resp.status_code == 404, resp.text
-    detail = resp.json()["detail"]
-    assert "OIDCProvider not linked" in detail
-    assert "Visit the portal Identities page to connect it." in detail
+    assert resp.status_code == 405, resp.text
+    assert set(client.app.openapi()["paths"]["/v1/credential"]) == {"delete"}
 
 
-def test_credential_linked_provider_proceeds_to_issue(
-    app_client: tuple[TestClient, dict], monkeypatch: pytest.MonkeyPatch
+def test_delete_credential_burns_the_callers_cache(
+    app_client: tuple[TestClient, dict],
 ) -> None:
-    """A provider whose is_linked() reports True must reach issue()."""
-
-    async def _linked(self, principal) -> bool:
-        return True
-
-    async def _fake_issue(
-        self,
-        principal,
-        target: str,
-        min_remaining_seconds: int = 300,
-        passphrase=None,
-    ) -> IssuedCredential:
-        return IssuedCredential(
-            cred_class=self.cred_class,
-            target=target,
-            kind=CredentialKind.BEARER,
-            expires_at=time.time() + 3600,
-            payload={"access_token": "fake-iam-token", "token_type": "Bearer"},
-            audit_id="test-audit",
-            source="test",
-            execution_model=self.execution_model,
-        )
-
-    monkeypatch.setattr(OIDCProvider, "is_linked", _linked)
-    monkeypatch.setattr(OIDCProvider, "issue", _fake_issue)
-
     client, _ = app_client
-    resp = client.post("/v1/credential", json={"target": "rucio"}, headers=_AUTH)
-
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["token"] == "fake-iam-token"
-
-
-def test_credential_without_expiry_reports_null_expiry(
-    app_client: tuple[TestClient, dict], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A credential the issuing AS reported no expiry for (non-expiring
-    oauth21 tokens, issue #344) has no expiry or remaining time to render."""
-
-    async def _linked(self, principal) -> bool:
-        return True
-
-    async def _fake_issue(
-        self,
-        principal,
-        target: str,
-        min_remaining_seconds: int = 300,
-        passphrase=None,
-    ) -> IssuedCredential:
-        return IssuedCredential(
-            cred_class=self.cred_class,
-            target=target,
-            kind=CredentialKind.BEARER,
-            expires_at=None,
-            payload={"access_token": "non-expiring-token", "token_type": "Bearer"},
-            audit_id="test-audit",
-            source="test",
-            execution_model=self.execution_model,
-        )
-
-    monkeypatch.setattr(OIDCProvider, "is_linked", _linked)
-    monkeypatch.setattr(OIDCProvider, "issue", _fake_issue)
-
-    client, _ = app_client
-    resp = client.post("/v1/credential", json={"target": "rucio"}, headers=_AUTH)
-
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["token"] == "non-expiring-token"
-    assert body["expires_at"] is None
-    assert body["remaining_seconds"] is None
+    assert client.delete("/v1/credential", headers=_AUTH).status_code == 204
 
 
 # --- docs_url / granting_groups on catalog entries (issue #395) --
