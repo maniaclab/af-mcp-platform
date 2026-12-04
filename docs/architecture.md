@@ -188,8 +188,8 @@ This section is for operators and for anyone who calls the broker directly.
 The `/v1` HTTP API is the contract the gateway offers; the aggregator, the
 backends and the credential providers behind it are implementation that can
 be replaced. The aggregator does not call `/v1` over HTTP: its middleware
-calls the same in-process functions as the `/v1` route bodies, so
-`POST /v1/authorize` and the permission check on `/mcp` cannot give different
+calls the same in-process functions as the `/v1` route bodies, so the catalog
+the portal shows and the permission check on `/mcp` cannot give different
 answers. No `/v1` route returns a minted credential to its caller: credentials
 reach a backend only through the aggregator, which mints them after the
 permission check, and through the backend redeem routes.
@@ -213,7 +213,6 @@ the routes that the maintenance gate does not apply to.
 | `DELETE /v1/identities/link/{provider}` | Unlink an identity. The broker unlinks `oauth21-direct`, `krb5-token` and `servicex-token` itself; `keycloak-brokered` and `x509` answer 501 | [Identity Providers](identity-providers.md) |
 | `GET /v1/permissions` | The caller's granted permissions | |
 | `GET /v1/entitlements` | The group-to-permission table | |
-| `POST /v1/authorize` | Check one entitlement | |
 | `GET /v1/catalog` | The services visible to the caller, each with a per-caller status | [Catalog status and listing failures](#catalog-status-and-listing-failures) |
 | `GET /v1/catalog/{service}/tools` | One service's tools as the caller would see them on `/mcp` | |
 | `GET /v1/rate-limits` | The tool rate limits, the caller's usage and the tools each covers | [Authentication](auth.md#tool-rate-limits) |

@@ -1001,6 +1001,20 @@ backends that build on `af-credentials` called it.
 
 A caller of the removed route now receives HTTP 405.
 
+#### `POST /v1/authorize` is removed
+
+The route answered whether the caller held the permission one tool needs, for
+an external aggregator that now runs inside the broker. Nothing called it. The
+broker takes that decision itself on every `/mcp` `tools/call`, and records it
+in that call's audit line.
+
+- To see what a caller may use, call `GET /v1/catalog` (each service's status)
+  or `GET /v1/catalog/{service}/tools` (each tool's permission).
+- The `authorization.decision` log event, which only this route wrote, is gone.
+  Each `/mcp` decision is in the `audit` line, with `outcome` `denied` for a refused call and the `permission` it required.
+
+A caller of the removed route now receives HTTP 404.
+
 ### 📋 Removed values
 
 Values the schema now rejects, and what replaces them:

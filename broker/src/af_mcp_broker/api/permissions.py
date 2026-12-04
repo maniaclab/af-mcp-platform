@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated
 
-import structlog
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict
 
@@ -11,7 +10,6 @@ from af_mcp_broker.authorization import (
     PERMISSIONS,
     ActionType,
     EntitlementPolicy,
-    check_entitlement,
     get_action_type,
     get_principal_permissions,
 )
@@ -26,8 +24,6 @@ from af_mcp_broker.service_status import (
 
 if TYPE_CHECKING:
     from af_mcp_broker.service_registry import ServiceRegistry, ServiceSpec
-
-logger = structlog.get_logger(__name__)
 
 router = APIRouter(tags=["permissions"])
 
@@ -83,24 +79,6 @@ class EntitlementsResponse(BaseModel):
     # name only group_permissions grants. Lets the portal show each one's
     # kind and description without a hard-coded copy of this list.
     permissions: list[PermissionCatalogEntry]
-
-
-class AuthorizeRequest(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    target: str
-    # The concrete tool name being invoked; used to resolve the action type.
-    action: str
-    context: dict[str, Any] = {}
-
-
-class AuthorizeResponse(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    allow: bool
-    reason: str
-    action_type: ActionType
-    obligations: list[str] = []
 
 
 class CatalogServer(BaseModel):
@@ -300,55 +278,6 @@ async def get_entitlements(
     return EntitlementsResponse(
         group_permissions=policy.group_permissions,
         permissions=_permission_catalog(policy),
-    )
-
-
-@router.post(
-    "/authorize",
-    response_model=AuthorizeResponse,
-    summary="Check a single entitlement",
-)
-async def authorize(
-    body: AuthorizeRequest,
-    request: Request,
-    principal: Annotated[Principal, Depends(keycloak_dependency)],
-) -> AuthorizeResponse:
-    """Derive the required permission server-side from the service registry (``body.target``/``body.action`` -> ``ServiceRegistry.required_permission_for``) rather than trusting a permission supplied by the caller -- a client used to be able to claim any permission for any target and have it evaluated at face value (see issue #60)."""
-    policy = get_broker_state(request).entitlement_policy
-    registry = get_broker_state(request).service_registry
-    service = registry.get(body.target)
-    if service is None:
-        reason = f"target '{body.target}' is not a registered service"
-        logger.info(
-            "authorization.decision",
-            subject=principal.subject,
-            target=body.target,
-            action=body.action,
-            allow=False,
-            reason=reason,
-        )
-        return AuthorizeResponse(
-            allow=False, reason=reason, action_type="read", obligations=[]
-        )
-
-    permission = registry.required_permission_for(body.action, service)
-    allow, reason = check_entitlement(principal, permission, service.name, policy)
-    action_type = get_action_type(service.name, body.action, permission, policy)
-    logger.info(
-        "authorization.decision",
-        subject=principal.subject,
-        permission=permission,
-        target=body.target,
-        action=body.action,
-        action_type=action_type,
-        allow=allow,
-        reason=reason,
-    )
-    return AuthorizeResponse(
-        allow=allow,
-        reason=reason,
-        action_type=action_type,
-        obligations=[],
     )
 
 
