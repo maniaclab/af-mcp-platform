@@ -109,7 +109,7 @@ again shortly fills the gap). Each row has:
 | `subject` | The Keycloak `sub`. |
 | `username` | The POSIX unix name when the user has one, else the Keycloak username. |
 | `email` | The Keycloak email. |
-| `display_name` | The Keycloak user fields or attributes named in `broker.admin.userDisplayName.attributes` (`ADMIN_USER_DISPLAY_NAME_ATTRIBUTES`; default `[firstName, lastName]`), joined with spaces; the username when none is set. |
+| `display_name` | The platform's display name for the user: the Keycloak user fields or attributes named in `broker.displayNameAttributes` (`DISPLAY_NAME_ATTRIBUTES`; default `[firstName, lastName]`), joined with spaces; the username when none is set. See [Display names](auth.md#display-names-a-label-not-an-identity). |
 | `last_seen` | The user's most recent recorded usage. |
 | `pat_count` | The user's PATs that are neither revoked nor expired. |
 
@@ -213,8 +213,8 @@ maintenance window.
 - **Status route.** `GET /v1/admin/maintenance` needs no credential and
   returns `enabled`, `reason` and `enabled_at` (Unix time in seconds). Only a
   caller with a valid bearer that holds `admin` also gets `enabled_by` (the
-  admin's Keycloak subject), `enabled_by_unixname` and `enabled_by_email`;
-  for everyone else they are null. A missing or non-admin bearer never turns
+  admin's Keycloak subject), `enabled_by_unixname`, `enabled_by_email` and
+  `enabled_by_display_name`; for everyone else they are null. A missing or non-admin bearer never turns
   the route into a 401 or 403. If the store cannot be read, it reports
   maintenance mode as off.
 - **Portal banner.** Every portal visitor, signed in or not, sees
@@ -442,7 +442,7 @@ on them through their own agents.
   `reporter_name`, each follow-up's `author_name` and each history entry's
   `actor_name`. The broker resolves them when it answers, from the same
   Keycloak profile cache as the admin user search (`GET /v1/admin/users`),
-  using the display name built from `ADMIN_USER_DISPLAY_NAME_ATTRIBUTES`. The
+  using the display name built from `DISPLAY_NAME_ATTRIBUTES`. The
   inbox stores no names. A subject Keycloak does not know, or one whose lookup
   failed, is shown as the subject itself. The reporter's own views carry no
   names.
@@ -476,9 +476,14 @@ on them through their own agents.
   [notification channels](#notification-channels), each new report is
   announced there. The message holds the category, the service, the report
   id, its status, the summary and, when `PORTAL_URL` is set, a link to the
-  report's Triage page in the portal (`/triage/?report=<id>`). It never holds the details, follow-ups, cited
-  `audit_id`s or the reporter's identity; the inbox shows those only to
-  someone with `manage_feedback`. The message is written in the same database
+  report's Triage page in the portal (`/triage/?report=<id>`). It never holds the details, follow-ups or cited
+  `audit_id`s; the inbox shows those only to someone with
+  `manage_feedback`. It names the reporter, by display name (see
+  `broker.displayNameAttributes`), only when
+  `broker.feedback.notify.includeReporter`
+  (`FEEDBACK_NOTIFY_INCLUDE_REPORTER`) is `true`. That is off by default,
+  because a name is personal data and a chat is a third party; turn it on
+  only for a channel your team controls. The message is written in the same database
   transaction as the report, so a report that was not stored is never
   announced, and resending with the same idempotency key does not announce it
   again. `broker.feedback.notify.events` (`FEEDBACK_NOTIFY_EVENTS`) selects the

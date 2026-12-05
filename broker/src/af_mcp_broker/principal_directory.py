@@ -26,7 +26,9 @@ implementation, backed by Keycloak's Admin REST API:
   attributes, just read directly instead of via a minted JWT's mapped
   claims). Each attribute value comes back as a list of strings (Keycloak's
   user-attributes are multi-valued by design); this only ever reads the
-  first. Which attribute *keys* to read are configurable
+  first. ``display_name`` is built from the same representation (see
+  ``_display_name``), so a person's name costs no extra request. Which
+  attribute *keys* to read are configurable
   (``Settings.posix_uid_attribute``/``posix_gid_attribute``/
   ``posix_unixname_attribute``, default ``uid``/``gid``/``unixname``) --
   issue #148 -- since a site whose POSIX identity is LDAP-federated may
@@ -90,6 +92,10 @@ class PrincipalAttributes:
     failure, only a principal with no filesystem identity -- the same
     "resolve when available, leave unset otherwise" contract `identity.py`'s
     JWT path already follows.
+
+    ``display_name`` is what the platform shows as this person's name (see
+    ``_display_name``); empty only when no directory filled it in. It is
+    personal data, for display only: records and logs keep the subject.
     """
 
     uid: int | None
@@ -97,14 +103,15 @@ class PrincipalAttributes:
     unixname: str | None
     groups: list[str]
     email: str
+    display_name: str = ""
 
 
 @dataclass(frozen=True)
 class UserProfile:
     """What an admin needs to recognise a user: the directory's username, POSIX unix name, email and display name.
 
-    ``display_name`` is built from ``Settings.admin_user_display_name_attributes``
-    and falls back to ``username``.
+    ``display_name`` is built by ``_display_name``, the same name
+    ``PrincipalAttributes.display_name`` carries.
     """
 
     username: str
@@ -189,6 +196,26 @@ class UserProfileDirectory(ABC):
         disabled user. Raises ``PrincipalNotFoundError`` if the directory has
         no such principal; any other failure propagates.
         """
+
+
+def _display_name(user: dict[str, Any], settings: Settings) -> str:
+    """Return the name the platform shows for the Keycloak user representation *user*.
+
+    Each of ``Settings.display_name_attributes`` is a top-level user field
+    (``username``, ``email``, ``firstName``) or, failing that, a custom user
+    attribute (a list; the first value wins), such as the one
+    ``posix_unixname_attribute`` names. The values that are set are joined
+    with spaces; a user with none of them set is shown by ``username``.
+    """
+    attributes: dict[str, list[str]] = user.get("attributes") or {}
+    name_parts: list[str] = []
+    for name in settings.display_name_attributes:
+        value = user.get(name)
+        if not value and attributes.get(name):
+            value = attributes[name][0]
+        if value:
+            name_parts.append(str(value))
+    return " ".join(name_parts) or str(user.get("username") or "")
 
 
 def _admin_base_url(realm_url: str) -> str:
@@ -278,6 +305,7 @@ class KeycloakPrincipalDirectory(PrincipalDirectory, UserProfileDirectory):
             unixname=str(unixname_values[0]) if unixname_values else None,
             groups=groups,
             email=str(user.get("email") or ""),
+            display_name=_display_name(user, self._settings),
         )
 
     async def profile(self, principal_id: str) -> UserProfile:
@@ -293,24 +321,13 @@ class KeycloakPrincipalDirectory(PrincipalDirectory, UserProfileDirectory):
         user = user_resp.json()
 
         attributes: dict[str, list[str]] = user.get("attributes") or {}
-        username = str(user.get("username") or "")
         unixname_values = attributes.get(self._settings.posix_unixname_attribute)
 
-        # A configured name is a top-level Keycloak user field (firstName) or,
-        # failing that, a custom user attribute (a list; the first value wins).
-        name_parts: list[str] = []
-        for name in self._settings.admin_user_display_name_attributes:
-            value = user.get(name)
-            if not value and attributes.get(name):
-                value = attributes[name][0]
-            if value:
-                name_parts.append(str(value))
-
         return UserProfile(
-            username=username,
+            username=str(user.get("username") or ""),
             unixname=str(unixname_values[0]) if unixname_values else None,
             email=str(user.get("email") or ""),
-            display_name=" ".join(name_parts) or username,
+            display_name=_display_name(user, self._settings),
         )
 
     async def _get_admin_token(self) -> str:

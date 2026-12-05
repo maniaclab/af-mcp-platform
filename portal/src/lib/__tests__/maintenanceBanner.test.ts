@@ -17,6 +17,7 @@ describe('maintenanceBannerText', () => {
       enabled_at: null,
       enabled_by_unixname: null,
       enabled_by_email: '',
+      enabled_by_display_name: null,
     };
     expect(maintenanceBannerText(disabled)).toBeNull();
   });
@@ -29,6 +30,7 @@ describe('maintenanceBannerText', () => {
       enabled_at: 1756450000,
       enabled_by_unixname: null,
       enabled_by_email: '',
+      enabled_by_display_name: null,
     };
     expect(maintenanceBannerText(enabled)).toBe(
       'Maintenance mode is enabled: Scheduled Postgres upgrade, back by 14:00 UTC',
@@ -43,6 +45,7 @@ describe('maintenanceBannerText', () => {
       enabled_at: 1756450000,
       enabled_by_unixname: null,
       enabled_by_email: '',
+      enabled_by_display_name: null,
     };
     expect(maintenanceBannerText(enabled)).toBe('Maintenance mode is enabled.');
   });

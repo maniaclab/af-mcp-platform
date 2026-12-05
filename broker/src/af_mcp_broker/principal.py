@@ -56,6 +56,11 @@ class Principal:
     # attributing separately from ``subject``. NEVER secret material or the
     # full token.
     token_id: str | None = None
+    # The name the platform shows for this person (Settings.
+    # display_name_attributes), from the same principal-cache entry as
+    # groups; empty when no directory resolved one. Display only: records,
+    # cache keys and logs use ``subject``.
+    display_name: str = ""
 
     @property
     def authenticated_by_pat(self) -> bool:

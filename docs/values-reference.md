@@ -78,7 +78,7 @@ each entry must set the field.
 | `broker.replicaCount` | integer | `2` | no | Number of broker pods. More than one needs broker.sharedState (or sharedState.allowPerReplicaState) so the replicas agree on shared state. |
 | `broker.builtinServiceName` | string | `""` | no | Name of the builtin gateway service -- the entry the registry self-registers for the broker's own af_* methods (af_whoami, af_usage, ...), used as its catalog identity and its audit/usage `mcp_service` label. |
 | `broker.accessGroups` | array | `[]` | no | Groups that gate the whole platform: a user holding ANY listed group (case insensitive, exact match -- a subgroup member must be listed explicitly, because the directory reports only direct memberships) may use the portal, /v1 and /mcp; everyone else gets a 403 naming these groups. |
-| `broker.admin.userDisplayName.attributes` | array | `[firstName, lastName]` | no | Keycloak user fields (e.g. firstName, lastName) or custom user attributes joined with spaces into the name the search shows and matches on. |
+| `broker.displayNameAttributes` | array | `[firstName, lastName]` | no | Keycloak user fields joined with spaces into the name the platform shows for a person: af_whoami, the admin user search and maintenance status, and the feedback triage pages. |
 | `broker.mcpStatelessHttp` | boolean | `true` | no | Whether the /mcp aggregator runs Streamable HTTP statelessly. |
 | `broker.resources.requests.cpu` | string | `"100m"` | no | CPU and memory requests and limits of the broker container. |
 | `broker.resources.requests.memory` | string | `"256Mi"` | no | CPU and memory requests and limits of the broker container. |
@@ -166,6 +166,7 @@ each entry must set the field.
 | `broker.feedback.submitIntervalSeconds` | integer | `600` | no | A user may send one report per this many seconds, through the portal and their agents together; 0 means no limit. |
 | `broker.feedback.notify.channels` | array | `[]` | no | Names of the broker.notifications.channels that announce inbox events; empty, the default, sends nothing. |
 | `broker.feedback.notify.events` | array | `[submitted]` | no | Which inbox events are announced (only "submitted", a new report, so far). |
+| `broker.feedback.notify.includeReporter` | boolean | `false` | no | Name the reporter (their display name, see broker.displayNameAttributes) in each announcement. |
 | `broker.feedback.postgres.existingSecret.name` | string | `""` | no | Secret carrying the asyncpg DSN, same convention as broker.maintenanceMode.postgres.existingSecret above. |
 | `broker.feedback.postgres.existingSecret.key` | string | `"uri"` | no | Secret carrying the asyncpg DSN, same convention as broker.maintenanceMode.postgres.existingSecret above. |
 | `broker.notifications.channels` | array | `[]` | no | Named notification channels (docs/admin.md), defined once for the platform and named by the features that notify (today broker.feedback.notify). |

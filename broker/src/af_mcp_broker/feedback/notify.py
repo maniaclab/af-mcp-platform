@@ -2,9 +2,11 @@
 
 Only enough for a feedback manager to decide to look: the category, the
 service, the report id and status, the reporter's one-line summary and a
-link to the report in the portal's Triage page.
-Never the details, the reporter's identity or the attached context; the
-portal shows those to someone allowed to see them.
+link to the report in the portal's Triage page, plus the reporter's display
+name when the deployment allows it (FEEDBACK_NOTIFY_INCLUDE_REPORTER: a
+name is personal data, and a chat is a third party).
+Never the details or the attached context; the portal shows those to
+someone allowed to see them.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ if TYPE_CHECKING:
     from af_mcp_broker.feedback.models import FeedbackDraft
     from af_mcp_broker.notifications.delivery import Notifier
     from af_mcp_broker.notifications.outbox import OutboxMessage
+    from af_mcp_broker.principal import Principal
 
 SUBMITTED_EVENT = "submitted"
 # The portal's triage page for one report.
@@ -30,14 +33,18 @@ class FeedbackNotify:
 
     *portal_url* is ``PORTAL_URL``; without it a notice carries the report id
     but no link, since a host-relative path is no use in a chat.
+    *include_reporter* is ``FEEDBACK_NOTIFY_INCLUDE_REPORTER``.
     """
 
     notifier: Notifier
     channels: tuple[str, ...]
     events: frozenset[str]
     portal_url: str
+    include_reporter: bool = False
 
-    def submitted(self, report_id: str, draft: FeedbackDraft) -> list[OutboxMessage]:
+    def submitted(
+        self, report_id: str, draft: FeedbackDraft, reporter: Principal
+    ) -> list[OutboxMessage]:
         """Return the messages announcing a new report, or none when that event is off."""
         if SUBMITTED_EVENT not in self.events:
             return []
@@ -46,9 +53,18 @@ class FeedbackNotify:
             if self.portal_url
             else None
         )
+        # The display name is user-editable text: it goes in as a field value,
+        # which every renderer escapes. The subject stands in for a user with
+        # no name.
+        named = (
+            (("Reporter", reporter.display_name or reporter.subject),)
+            if self.include_reporter
+            else ()
+        )
         notice = Notice(
             title="New feedback report",
             fields=(
+                *named,
                 ("Category", draft.category),
                 ("Service", draft.service or "none"),
                 ("Report", report_id),

@@ -93,6 +93,9 @@ class WhoamiResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     subject: str
+    # The name the platform shows for the caller (DISPLAY_NAME_ATTRIBUTES);
+    # the subject when the directory has none.
+    display_name: str
     groups: list[str]
     permissions: list[str]
 
@@ -398,7 +401,7 @@ def register_diagnostic_tools(
         ),
     )
     async def _whoami() -> WhoamiResult:
-        """Return the caller's own subject, groups, and effective permissions.
+        """Return the caller's own subject, display name, groups, and effective permissions.
 
         Call this when a tool call fails with a permission/permission error
         (e.g. "requires permission '...'") to see exactly which groups and
@@ -411,6 +414,7 @@ def register_diagnostic_tools(
         caps = get_principal_permissions(principal, policy)
         return WhoamiResult(
             subject=principal.subject,
+            display_name=principal.display_name or principal.subject,
             groups=sorted(principal.groups),
             permissions=sorted(caps),
         )

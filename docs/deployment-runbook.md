@@ -1092,6 +1092,25 @@ whose backend serves resources or prompts:
   admin page's tool mapping drift panel lists it
   ([Tool-mapping drift](adding-a-service.md#tool-mapping-drift)).
 
+#### `broker.admin.userDisplayName.attributes` is `broker.displayNameAttributes`
+
+The attribute list that named people in the admin user search now names them
+everywhere the platform shows a person, so it moved to the top of `broker`.
+Rename the value; its contents and default (`[firstName, lastName]`) are
+unchanged:
+
+```yaml
+broker:
+  displayNameAttributes: [firstName, lastName]
+```
+
+- The schema rejects `broker.admin`, and the broker refuses to start while
+  `ADMIN_USER_DISPLAY_NAME_ATTRIBUTES` is set. Outside the chart, set
+  `DISPLAY_NAME_ATTRIBUTES` instead.
+- `af_whoami` gains `display_name`, and `GET /v1/admin/maintenance` gains
+  `enabled_by_display_name` for an admin caller
+  ([Display names](auth.md#display-names-a-label-not-an-identity)).
+
 ### 📋 Removed values
 
 Values the schema now rejects, and what replaces them:
@@ -1107,6 +1126,7 @@ Values the schema now rejects, and what replaces them:
 | `broker.cimd.idpAliases` | nothing; derived from the `oauth21-direct` entries |
 | `broker.identitiesLinkClientId` | nothing; the portal links `keycloak-brokered` providers with its own client |
 | `broker.adminGroup` | `admin` in that group's `entitlements.group_permissions` list; see [`broker.adminGroup` is replaced by the `admin` permission](#brokeradmingroup-is-replaced-by-the-admin-permission) |
+| `broker.admin.userDisplayName.attributes` | `broker.displayNameAttributes`, the same list; see [`broker.admin.userDisplayName.attributes` is `broker.displayNameAttributes`](#brokeradminuserdisplaynameattributes-is-brokerdisplaynameattributes) |
 | `broker.existingServiceTokenSecret` | nothing; the broker never read it. Delete the Secret it named. |
 
 ### 📋 Renamed log and audit fields

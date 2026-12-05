@@ -1,9 +1,9 @@
 {
   "env": {
-    "ADMIN_USER_DISPLAY_NAME_ATTRIBUTES": "firstName,lastName",
     "ALLOW_PER_REPLICA_STATE": "true",
     "BROKER_SIGNING_KEY_FILE": "/etc/af-mcp/identity-token/signing-key.pem",
     "BROKER_TOKEN_ISSUER": "https://mcp.example.com",
+    "DISPLAY_NAME_ATTRIBUTES": "firstName,lastName",
     "FEEDBACK_ENABLED": "false",
     "IDENTITY_PROVIDERS": "[{\"alias\":\"krb5-example\",\"audience\":\"krb5-token-service\",\"display_name\":\"CERN Kerberos ticket (example)\",\"enables\":\"Example Kerberos-authenticated access\",\"service_url\":\"http://krb5-token-service.example.svc.cluster.local:8080\",\"targets\":[],\"type\":\"krb5-token\"}]",
     "KEYCLOAK_ADMIN_CLIENT_ID": "example-keycloak-admin-client",
@@ -36,10 +36,6 @@
   },
   "settings": {
     "access_groups": [],
-    "admin_user_display_name_attributes": [
-      "firstName",
-      "lastName"
-    ],
     "allow_per_replica_state": true,
     "audit_log_file": "-",
     "broker_additional_public_keys_dir": "",
@@ -66,11 +62,16 @@
     "credmon_top_token_ttl_seconds": 86400,
     "credmon_user_domain": null,
     "dev_insecure_principal": null,
+    "display_name_attributes": [
+      "firstName",
+      "lastName"
+    ],
     "feedback_enabled": false,
     "feedback_notify_channels": [],
     "feedback_notify_events": [
       "submitted"
     ],
+    "feedback_notify_include_reporter": false,
     "feedback_postgres_dsn": null,
     "feedback_submit_interval_seconds": 600,
     "identity_providers": [

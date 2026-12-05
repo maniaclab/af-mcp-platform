@@ -90,6 +90,7 @@ def _attrs(**overrides) -> PrincipalAttributes:
         "unixname": "auser",
         "groups": ["atlas"],
         "email": "auser@example.org",
+        "display_name": "A User",
     }
     defaults.update(overrides)
     return PrincipalAttributes(**defaults)

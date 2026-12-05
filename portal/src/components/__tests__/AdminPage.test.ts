@@ -84,6 +84,7 @@ const DISABLED: MaintenanceStatus = {
   enabled_at: null,
   enabled_by_unixname: null,
   enabled_by_email: '',
+  enabled_by_display_name: '',
 };
 
 const ENABLED: MaintenanceStatus = {
@@ -93,6 +94,7 @@ const ENABLED: MaintenanceStatus = {
   enabled_at: 1756450000,
   enabled_by_unixname: 'gstark',
   enabled_by_email: 'gstark@example.org',
+  enabled_by_display_name: '',
 };
 
 const CREDMON_DISABLED: CredmonStatus = {
@@ -301,11 +303,23 @@ describe('AdminPage maintenance mode', () => {
     expect(wrapper.text()).toContain('gstark');
   });
 
+  it('names who enabled it by display name when the broker has one', async () => {
+    vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue({
+      ...ENABLED,
+      enabled_by_display_name: 'Ada Admin',
+    });
+    const wrapper = mount(AdminPage);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Ada Admin');
+  });
+
   it('falls back to the bare enabled_by subject when the principal cache could not resolve it', async () => {
     vi.mocked(fetchAdminMaintenanceStatus).mockResolvedValue({
       ...ENABLED,
       enabled_by_unixname: null,
       enabled_by_email: '',
+      enabled_by_display_name: '',
     });
     const wrapper = mount(AdminPage);
     await flushPromises();

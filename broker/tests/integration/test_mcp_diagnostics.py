@@ -188,6 +188,7 @@ async def test_af_whoami_returns_subject_groups_and_permissions(
 ) -> None:
     principal_cache, directory = static_principal_cache
     directory.groups_by_subject["user-123"] = ["atlas"]
+    directory.display_names_by_subject["user-123"] = "Ada Lovelace"
     prime_jwks([sig_key.jwk])
     token = sig_key.sign(make_claims())
     policy = EntitlementPolicy(group_permissions={"atlas": ["read_data"]})
@@ -205,6 +206,7 @@ async def test_af_whoami_returns_subject_groups_and_permissions(
         result = await client.call_tool(WHOAMI_TOOL_NAME, {})
 
     assert result.structured_content["subject"] == "user-123"
+    assert result.structured_content["display_name"] == "Ada Lovelace"
     assert result.structured_content["groups"] == ["atlas"]
     assert result.structured_content["permissions"] == ["read_data"]
 

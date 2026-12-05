@@ -25,6 +25,25 @@ from af_mcp_broker.vault_config import VaultConfig
 
 log = structlog.get_logger(__name__)
 
+# Environment variables the broker refuses to boot with (see
+# Settings._refuse_removed_env_vars), each with what to do instead.
+_REMOVED_ENV_VARS = {
+    # Admin access is the ``admin`` permission, granted in policy.yaml's
+    # ``group_permissions`` like any other.
+    "ADMIN_GROUP": (
+        "ADMIN_GROUP (chart value broker.adminGroup) was removed: grant "
+        "the admin permission to that group in policy.yaml's "
+        "group_permissions instead, then unset ADMIN_GROUP."
+    ),
+    # The display name is platform-wide, no longer the admin search's own.
+    "ADMIN_USER_DISPLAY_NAME_ATTRIBUTES": (
+        "ADMIN_USER_DISPLAY_NAME_ATTRIBUTES (chart value "
+        "broker.admin.userDisplayName.attributes) was renamed: set "
+        "DISPLAY_NAME_ATTRIBUTES (chart value broker.displayNameAttributes) "
+        "instead, then unset ADMIN_USER_DISPLAY_NAME_ATTRIBUTES."
+    ),
+}
+
 # ---------------------------------------------------------------------------
 # Identity provider config (issue #66 PR4) — one entry per identity provider
 # the broker can link a user's account to. Unifies the two linking
@@ -564,12 +583,15 @@ class Settings(BaseSettings):
     # env value.
     access_groups: Annotated[list[str], NoDecode] = Field(default_factory=list)
 
-    # Keycloak user fields (top-level, e.g. `firstName`, or custom user
-    # attributes) joined with spaces into the display name the admin user
-    # search shows and matches on. A user with none of them set is shown by
-    # username.
+    # Keycloak user fields joined with spaces into the name the platform shows
+    # for a person: af_whoami, the admin user search and the maintenance
+    # status, and the feedback triage views. Each entry is a top-level user
+    # field (`username`, `email`, `firstName`, `lastName`) or, failing that,
+    # a custom user attribute, such as the POSIX unix name attribute
+    # posix_unixname_attribute names. A user with none of them set is shown
+    # by username. Display only: records and logs keep the subject.
     # Env form is a comma-separated list, like access_groups.
-    admin_user_display_name_attributes: Annotated[list[str], NoDecode] = Field(
+    display_name_attributes: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["firstName", "lastName"]
     )
 
@@ -671,6 +693,9 @@ class Settings(BaseSettings):
     feedback_notify_events: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["submitted"]
     )
+    # Name the reporter (their display name) in the announcements. Off by
+    # default: a name is personal data, and a chat is a third party.
+    feedback_notify_include_reporter: bool = False
 
     # Named notification channels, defined once for the platform and named by
     # the features that notify (feedback_notify_channels). JSON list of
@@ -1288,20 +1313,16 @@ class Settings(BaseSettings):
 
     @model_validator(mode="before")
     @classmethod
-    def _refuse_admin_group(cls, data: Any) -> Any:
-        """Refuse to boot while ADMIN_GROUP is still set, so a forgotten value fails loudly instead of granting nothing.
+    def _refuse_removed_env_vars(cls, data: Any) -> Any:
+        """Refuse to boot while a removed or renamed variable is still set, so a forgotten value fails loudly instead of being ignored.
 
-        Admin access is the ``admin`` permission, granted in policy.yaml's
-        ``group_permissions`` like any other. The variable is no longer a
-        field, so pydantic-settings would ignore it; this reads the
-        environment itself.
+        The variables in ``_REMOVED_ENV_VARS`` are no longer fields, so
+        pydantic-settings would ignore them; this reads the environment
+        itself.
         """
-        if os.environ.get("ADMIN_GROUP"):
-            raise ValueError(
-                "ADMIN_GROUP (chart value broker.adminGroup) was removed: grant "
-                "the admin permission to that group in policy.yaml's "
-                "group_permissions instead, then unset ADMIN_GROUP."
-            )
+        for name, detail in _REMOVED_ENV_VARS.items():
+            if os.environ.get(name):
+                raise ValueError(detail)
         return data
 
     @model_validator(mode="after")
@@ -1344,7 +1365,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "access_groups",
-        "admin_user_display_name_attributes",
+        "display_name_attributes",
         "feedback_notify_channels",
         "feedback_notify_events",
         mode="before",

@@ -560,6 +560,8 @@ spanning two selectors, so the schema cannot express it.
   value: {{ join "," .Values.broker.feedback.notify.channels | quote }}
 - name: FEEDBACK_NOTIFY_EVENTS
   value: {{ join "," .Values.broker.feedback.notify.events | quote }}
+- name: FEEDBACK_NOTIFY_INCLUDE_REPORTER
+  value: {{ .Values.broker.feedback.notify.includeReporter | quote }}
 {{- end }}
 {{- with .Values.broker.notifications.channels }}
 {{- /*
@@ -590,10 +592,10 @@ NotificationChannelConfig.webhook_env_var (broker config.py).
 - name: ACCESS_GROUPS
   value: {{ join "," .Values.broker.accessGroups | quote }}
 {{- end }}
-# Keycloak user fields the admin user search joins into a display name -- always
-# set, same visibility rationale as POSIX_UID_ATTRIBUTE below.
-- name: ADMIN_USER_DISPLAY_NAME_ATTRIBUTES
-  value: {{ join "," .Values.broker.admin.userDisplayName.attributes | quote }}
+# Keycloak user fields the platform joins into a person's display name --
+# always set, same visibility rationale as POSIX_UID_ATTRIBUTE below.
+- name: DISPLAY_NAME_ATTRIBUTES
+  value: {{ join "," .Values.broker.displayNameAttributes | quote }}
 {{- include "af-mcp-platform.validateOtlp" . }}
 {{- if or .Values.broker.tracing.enabled .Values.broker.metrics.otlp.enabled .Values.broker.usageEvents.otlp.enabled }}
 # OTLP transport (broker.otlp), rendered once for every enabled OpenTelemetry

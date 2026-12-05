@@ -308,7 +308,7 @@ _INVALID_TOKEN_DETAIL = "Invalid or expired token"  # noqa: S105 -- error messag
 async def _resolve_current_attributes(
     principal: Principal, principal_cache: PrincipalCache | None
 ) -> Principal:
-    """Replace *principal*'s placeholder groups/POSIX fields with the ``PrincipalDirectory``'s current answer for its subject, via *principal_cache* -- the single point where a validated JWT's authority and POSIX identity are resolved (issue #144 steps 3 and 3b; see ``_extract_principal``'s docstring for why neither is ever read from the token itself).
+    """Replace *principal*'s placeholder groups/POSIX/display-name fields with the ``PrincipalDirectory``'s current answer for its subject, via *principal_cache* -- the single point where a validated JWT's authority and POSIX identity are resolved (issue #144 steps 3 and 3b; see ``_extract_principal``'s docstring for why neither is ever read from the token itself).
 
     *principal_cache* being ``None`` means no directory is configured at
     all -- a startup misconfiguration ``app.py``'s lifespan is meant to
@@ -336,6 +336,7 @@ async def _resolve_current_attributes(
         gid=attributes.gid,
         unixname=attributes.unixname,
         groups=attributes.groups,
+        display_name=attributes.display_name,
     )
 
 

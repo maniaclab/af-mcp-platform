@@ -93,17 +93,17 @@ broker:
   # user is a member. Rendered comma-separated as ACCESS_GROUPS.
   accessGroups: []
 
-  # Settings for the admin user search (GET /v1/admin/users, the portal's user
-  # picker).
-  admin:
-    userDisplayName:
-      # Keycloak user fields (e.g. firstName, lastName) or custom user
-      # attributes joined with spaces into the name the search shows and
-      # matches on. A user with none of them set is shown by username.
-      # Rendered comma-separated as ADMIN_USER_DISPLAY_NAME_ATTRIBUTES.
-      attributes:
-        - firstName
-        - lastName
+  # Keycloak user fields joined with spaces into the name the platform shows
+  # for a person: af_whoami, the admin user search and maintenance status, and
+  # the feedback triage pages. Each entry is a top-level user field (username,
+  # email, firstName, lastName) or, failing that, a custom user attribute, such
+  # as the POSIX unix name attribute (broker.posixAttributes.unixname). A user
+  # with none of them set is shown by username. Display only: audit, usage and
+  # feedback records keep the Keycloak subject. Rendered comma-separated as
+  # DISPLAY_NAME_ATTRIBUTES.
+  displayNameAttributes:
+    - firstName
+    - lastName
 
   # Whether the /mcp aggregator runs Streamable HTTP statelessly.
   # Streamable-HTTP sessions
@@ -687,6 +687,10 @@ broker:
       # Which inbox events are announced (only "submitted", a new report, so
       # far). Rendered as FEEDBACK_NOTIFY_EVENTS.
       events: [submitted]
+      # Name the reporter (their display name, see broker.displayNameAttributes)
+      # in each announcement. Off by default: a name is personal data, and a
+      # chat is a third party. Rendered as FEEDBACK_NOTIFY_INCLUDE_REPORTER.
+      includeReporter: false
     postgres:
       # Secret carrying the asyncpg DSN, same convention as
       # broker.maintenanceMode.postgres.existingSecret above. Leave `name`

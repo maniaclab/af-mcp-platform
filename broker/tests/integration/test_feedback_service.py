@@ -573,6 +573,7 @@ def notifying(store, monkeypatch) -> Callable[..., FeedbackService]:
         events: frozenset[str] = frozenset({"submitted"}),
         portal_url: str = "https://portal.example.org",
         submit_interval_seconds: int = 0,
+        include_reporter: bool = False,
     ) -> FeedbackService:
         return _service(
             store,
@@ -582,6 +583,7 @@ def notifying(store, monkeypatch) -> Callable[..., FeedbackService]:
                 channels=("ops", "cern"),
                 events=events,
                 portal_url=portal_url,
+                include_reporter=include_reporter,
             ),
         )
 
@@ -620,6 +622,42 @@ async def test_a_new_report_is_enqueued_once_per_channel(
         "|Open in Triage>"
     )
     assert "**Category:** broken\\_tool" in texts["cern"]
+
+
+async def test_the_reporter_is_not_named_by_default(
+    notifying, user, postgres_dsn
+) -> None:
+    report = await notifying().submit(user(display_name="Ada Example"), _draft())
+
+    texts = await _outbox_texts(postgres_dsn, report.report_id)
+
+    assert "Reporter" not in texts["ops"]
+    assert "Ada Example" not in texts["ops"]
+
+
+async def test_the_reporter_is_named_when_the_deployment_allows_it(
+    notifying, user, postgres_dsn
+) -> None:
+    report = await notifying(include_reporter=True).submit(
+        user(display_name="Ada <!channel> Example"), _draft()
+    )
+
+    texts = await _outbox_texts(postgres_dsn, report.report_id)
+
+    # A display name is user-editable text, so it is escaped like any value.
+    assert "*Reporter:* Ada &lt;!channel&gt; Example" in texts["ops"]
+    assert "**Reporter:** Ada \\<\\!channel\\> Example" in texts["cern"]
+
+
+async def test_a_reporter_without_a_display_name_is_named_by_subject(
+    notifying, user, postgres_dsn
+) -> None:
+    alice = user()
+    report = await notifying(include_reporter=True).submit(alice, _draft())
+
+    texts = await _outbox_texts(postgres_dsn, report.report_id)
+
+    assert f"*Reporter:* {alice.subject}" in texts["ops"]
 
 
 async def test_without_a_portal_url_the_notice_has_no_link(

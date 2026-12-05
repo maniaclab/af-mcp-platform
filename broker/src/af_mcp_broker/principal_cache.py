@@ -272,6 +272,7 @@ def _record_to_fields(record: PersistedPrincipalRecord) -> dict[str, Any]:
         "unixname": record.attributes.unixname,
         "groups": list(record.attributes.groups),
         "email": record.attributes.email,
+        "display_name": record.attributes.display_name,
         "resolved_at": record.resolved_at,
         "rejected_reason": record.rejected_reason,
     }
@@ -285,6 +286,7 @@ def _record_from_fields(fields: dict[str, Any]) -> PersistedPrincipalRecord:
             unixname=fields.get("unixname"),
             groups=list(fields.get("groups") or []),
             email=str(fields.get("email") or ""),
+            display_name=str(fields.get("display_name") or ""),
         ),
         resolved_at=float(fields["resolved_at"]),
         rejected_reason=fields.get("rejected_reason"),

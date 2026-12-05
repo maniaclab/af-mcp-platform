@@ -112,6 +112,7 @@ async def start_feedback_service(
             channels=tuple(settings.feedback_notify_channels),
             events=frozenset(settings.feedback_notify_events),
             portal_url=settings.portal_url,
+            include_reporter=settings.feedback_notify_include_reporter,
         )
     if channels:
         worker = NotificationWorker(

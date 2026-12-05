@@ -445,8 +445,9 @@ error bodies.
 Never logged: tokens (JWT, PAT, access, refresh), passphrases, passwords,
 keytabs, proxies, private keys, `Authorization` and cookie headers, request or
 response bodies, query strings, and tool argument values. Personal data (a
-certificate DN, an email) appears only on `debug` lines, such as
-`x509.proxy_dn`.
+certificate DN, an email, a display name) appears only on `debug` lines, such as
+`x509.proxy_dn`. A person is identified by `subject`; no line carries their
+[display name](auth.md#display-names-a-label-not-an-identity).
 
 ### 📋 HTTP request lines
 

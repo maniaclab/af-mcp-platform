@@ -226,8 +226,39 @@ last write is older than `PRINCIPAL_CACHE_HEARTBEAT_SECONDS` (default 3 hours),
 which keeps a stable user's record inside the staleness bound without a write
 on every refresh. A Vault failure falls back to in-memory behavior rather than
 failing the request. Persistence helps only principals that some replica
-resolved before an outage started. The persisted records hold the user's groups
-and POSIX identity, the same data Keycloak holds.
+resolved before an outage started. The persisted records hold the user's groups,
+POSIX identity, email and display name, the same data Keycloak holds.
+
+## 📖 Display names: a label, not an identity
+
+The broker identifies a person by their Keycloak subject (`sub`) everywhere it
+stores or logs something: audit records, usage rows, feedback reports, PAT
+records, cache keys and log lines. A subject is unique and never changes. A
+username can be renamed, or later given to a different person, so keying
+records on one would split a person's history or join two people's.
+
+What a person is *shown as* is a separate, configurable label. The chart value
+`broker.displayNameAttributes` (`DISPLAY_NAME_ATTRIBUTES`, default
+`[firstName, lastName]`) lists Keycloak user fields to join with spaces. Each
+entry is a top-level field of the Keycloak user (`username`, `email`,
+`firstName`, `lastName`) or, failing that, a custom user attribute, such as the
+attribute `broker.posixAttributes.unixname` names for the POSIX unix name. A
+user with none of them set is shown by username. For example, `[username]`
+shows Keycloak usernames and `[unixname]` shows POSIX unix names when that is
+the attribute's key.
+
+The display name is resolved without extra requests to Keycloak:
+
+- **The caller's own name** comes from the principal cache entry that also
+  holds their groups, filled by the same directory request. `af_whoami` returns
+  it as `display_name`.
+- **Someone else's name** comes from the admin user search's profile cache
+  (one Keycloak user lookup per person per hour per replica). The feedback
+  triage views and the admin user search use it. The maintenance status names
+  the admin who enabled it from the principal cache.
+
+Names are personal data. Log lines carry the subject and never a display name.
+Feedback notifications to Slack or Mattermost name no person.
 
 ## 📖 Personal access tokens
 

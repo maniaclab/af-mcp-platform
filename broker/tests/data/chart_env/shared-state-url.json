@@ -1,7 +1,7 @@
 {
   "env": {
-    "ADMIN_USER_DISPLAY_NAME_ATTRIBUTES": "firstName,lastName",
     "BROKER_TOKEN_ISSUER": "https://mcp.example.com",
+    "DISPLAY_NAME_ATTRIBUTES": "firstName,lastName",
     "FEEDBACK_ENABLED": "false",
     "KEYCLOAK_ADMIN_CLIENT_ID": "example-keycloak-admin-client",
     "KEYCLOAK_ADMIN_CLIENT_SECRET": "<secret:example-keycloak-admin-client-secret/keycloak-admin-client-secret>",
@@ -30,10 +30,6 @@
   },
   "settings": {
     "access_groups": [],
-    "admin_user_display_name_attributes": [
-      "firstName",
-      "lastName"
-    ],
     "allow_per_replica_state": false,
     "audit_log_file": "-",
     "broker_additional_public_keys_dir": "",
@@ -60,11 +56,16 @@
     "credmon_top_token_ttl_seconds": 86400,
     "credmon_user_domain": null,
     "dev_insecure_principal": null,
+    "display_name_attributes": [
+      "firstName",
+      "lastName"
+    ],
     "feedback_enabled": false,
     "feedback_notify_channels": [],
     "feedback_notify_events": [
       "submitted"
     ],
+    "feedback_notify_include_reporter": false,
     "feedback_postgres_dsn": null,
     "feedback_submit_interval_seconds": 600,
     "identity_providers": [],

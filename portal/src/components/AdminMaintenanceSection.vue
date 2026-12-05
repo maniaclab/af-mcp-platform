@@ -13,10 +13,16 @@ import AsyncState from './ui/AsyncState.vue';
 import ConfirmDialog from './ui/ConfirmDialog.vue';
 import StatusMark from './ui/StatusMark.vue';
 
-/** The most recognizable label for who enabled maintenance mode: unix name,
- * then email, then the bare subject. */
+/** The most recognizable label for who enabled maintenance mode: display
+ * name, then unix name, then email, then the bare subject. */
 function enabledByLabel(status: MaintenanceStatus): string {
-  return status.enabled_by_unixname || status.enabled_by_email || status.enabled_by || '';
+  return (
+    status.enabled_by_display_name ||
+    status.enabled_by_unixname ||
+    status.enabled_by_email ||
+    status.enabled_by ||
+    ''
+  );
 }
 
 const maintenanceState = useLoadState();
