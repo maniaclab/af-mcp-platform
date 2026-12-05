@@ -1,10 +1,11 @@
 /**
  * markdown.ts — renders Markdown from backend MCP servers (tool and service
- * descriptions) to HTML that is safe to bind with `v-html`.
+ * descriptions) and from the feedback inbox (report details, follow-ups,
+ * replies and internal notes) to HTML that is safe to bind with `v-html`.
  *
- * Backend text is untrusted, so rendering is two layers deep: marked turns raw
- * HTML and images into plain text before they can become elements, then
- * DOMPurify allows only the formatting tags below and http(s)/mailto links.
+ * Backend and reporter text is untrusted, so rendering is two layers deep:
+ * marked turns raw HTML and images into plain text before they can become
+ * elements, then DOMPurify allows only the formatting tags below and http(s)/mailto links.
  * The output carries no inline `style` or event-handler attributes, so it
  * needs nothing beyond the portal's hash-pinned CSP (no 'unsafe-inline').
  */
