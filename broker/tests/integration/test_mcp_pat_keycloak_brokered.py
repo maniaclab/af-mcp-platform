@@ -61,6 +61,12 @@ def _rucio_backend() -> FastMCP:
         """Return the Authorization header this backend received."""
         return get_http_headers(include={"authorization"}).get("authorization", "")
 
+    @mcp.resource("docs://seen-authorization/{label}")
+    def seen_authorization_template(label: str) -> str:
+        """Return the Authorization header this backend received, under *label*."""
+        header = get_http_headers(include={"authorization"}).get("authorization", "")
+        return f"{label}: {header}"
+
     @mcp.prompt
     def seen_authorization_prompt() -> str:
         """Return the Authorization header this backend received."""
@@ -314,4 +320,70 @@ async def test_jwt_resource_read_and_prompt_get_send_the_brokered_token(
     assert "docs://rucio/seen-authorization" in listed
     assert contents.text == "Bearer iam-token"
     assert prompt.messages[0].content.text == "Bearer iam-token"
+    assert set(keycloak.bearers()) == {f"Bearer {jwt}"}
+
+
+class _RucioListing:
+    """What one caller's tools/list, resources/list, resources/templates/list and prompts/list show of the keycloak-brokered service."""
+
+    def __init__(
+        self,
+        tools: list[str],
+        resources: list[str],
+        templates: list[str],
+        prompts: list[str],
+    ) -> None:
+        self.tools = tools
+        self.resources = resources
+        self.templates = templates
+        self.prompts = prompts
+
+    def is_empty(self) -> bool:
+        return not (self.tools or self.resources or self.templates or self.prompts)
+
+    def is_full(self) -> bool:
+        return bool(self.tools and self.resources and self.templates and self.prompts)
+
+
+async def _list_rucio(server: ASGIServer, bearer: str) -> _RucioListing:
+    async with server.client(headers={"Authorization": f"Bearer {bearer}"}) as client:
+        tools = await client.list_tools()
+        resources = await client.list_resources()
+        templates = await client.list_resource_templates()
+        prompts = await client.list_prompts()
+    return _RucioListing(
+        tools=[t.name for t in tools if t.name.startswith("rucio_")],
+        resources=[
+            str(r.uri) for r in resources if str(r.uri).startswith("docs://rucio/")
+        ],
+        templates=[
+            t.uri_template
+            for t in templates
+            if t.uri_template.startswith("docs://rucio/")
+        ],
+        prompts=[p.name for p in prompts if p.name.startswith("rucio_")],
+    )
+
+
+async def test_jwt_listing_after_pat_listing_is_not_served_the_pats_failure(
+    server: ASGIServer, pat: str, jwt: str, keycloak: _RecordingKeycloak
+) -> None:
+    """A PAT caller's session_required listing failure is not replayed to the same user's JWT session within the cache lifetime (#621)."""
+    assert (await _list_rucio(server, pat)).is_empty()
+
+    listing = await _list_rucio(server, jwt)
+
+    assert listing.is_full(), vars(listing)
+    assert set(keycloak.bearers()) == {f"Bearer {jwt}"}
+
+
+async def test_pat_listing_after_jwt_listing_is_not_served_the_jwts_listing(
+    server: ASGIServer, pat: str, jwt: str, keycloak: _RecordingKeycloak
+) -> None:
+    """The reverse of the test above: a JWT session's listing is not replayed to the same user's PAT within the cache lifetime (#621)."""
+    assert (await _list_rucio(server, jwt)).is_full()
+
+    listing = await _list_rucio(server, pat)
+
+    assert listing.is_empty(), vars(listing)
     assert set(keycloak.bearers()) == {f"Bearer {jwt}"}

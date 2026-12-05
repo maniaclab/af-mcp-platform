@@ -12,10 +12,19 @@ from af_mcp_broker.mcp import aggregator as aggregator_module
 
 
 def _seed_negative_entry(provider: Any, subject: str) -> None:
-    """Cache a failed tools listing for *subject*, as an unlinked caller's would be."""
-    provider._subject_list_cache[("tools", subject)] = aggregator_module._CachedFailure(
-        error=RuntimeError("not linked"), timestamp=time.monotonic()
-    )
+    """Cache a failed tools listing for *subject*, as an unlinked caller's would be, for both their Keycloak session and a PAT."""
+    for by_pat in (False, True):
+        key = aggregator_module._SubjectListCacheKey(
+            kind="tools", subject=subject, by_pat=by_pat
+        )
+        provider._subject_list_cache[key] = aggregator_module._CachedFailure(
+            error=RuntimeError("not linked"), timestamp=time.monotonic()
+        )
+
+
+def _has_entry(provider: Any, subject: str) -> bool:
+    """Whether *provider* still caches any listing for *subject*, under either credential kind."""
+    return any(key.subject == subject for key in provider._subject_list_cache)
 
 
 def test_lifespan_wires_on_link_to_the_targeted_service_and_subject_only(
@@ -35,11 +44,11 @@ def test_lifespan_wires_on_link_to_the_targeted_service_and_subject_only(
 
         client.app.state.broker.credential_cache.notify_linked("alice", "rucio")
 
-        assert ("tools", "alice") not in rucio._subject_list_cache
+        assert not _has_entry(rucio, "alice")
         assert registry.recent_list_failure("rucio", "alice") is None
-        assert ("tools", "bob") in rucio._subject_list_cache
+        assert _has_entry(rucio, "bob")
         assert registry.recent_list_failure("rucio", "bob") == "not_linked"
-        assert ("tools", "alice") in ami._subject_list_cache
+        assert _has_entry(ami, "alice")
         assert registry.recent_list_failure("ami", "alice") == "not_linked"
 
 
@@ -54,7 +63,7 @@ async def test_lifespan_revoke_also_drops_the_per_caller_record(
 
         await client.app.state.broker.credential_cache.revoke("alice", "rucio")
 
-        assert ("tools", "alice") not in rucio._subject_list_cache
+        assert not _has_entry(rucio, "alice")
         assert registry.recent_list_failure("rucio", "alice") is None
 
 
