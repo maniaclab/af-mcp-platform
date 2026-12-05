@@ -7,7 +7,9 @@ depends on an argument being ``None``, so forgetting an argument cannot
 widen a query. Deciding which one a caller may use is the service layer's
 job (``FeedbackService``).
 
-Submission columns appear in no ``UPDATE``: a correction is a follow-up.
+Submission columns appear in no ``UPDATE`` except ``service``, which a
+feedback manager may correct (``apply_triage``, with a history entry); any
+other correction is a follow-up.
 Tables are created with ``CREATE TABLE IF NOT EXISTS``, like the usage and
 maintenance stores.
 """
@@ -422,9 +424,13 @@ class PostgresFeedbackStore:
         add_external_link: str | None,
         internal_note: str | None,
         followup: str | None,
+        service: str | None = None,
         expected_updated_at: float | None = None,
     ) -> bool:
         """Apply one manager change and its history entries in one transaction; False when the report does not exist.
+
+        *service* corrects the service the report names; ``""`` clears it and
+        None leaves it as it is.
 
         Raises ``FeedbackConflictError``, changing nothing, when
         *expected_updated_at* is given and the report's ``updated_at`` differs.
@@ -432,7 +438,7 @@ class PostgresFeedbackStore:
         now = time.time()
         async with self._require_pool().acquire() as conn, conn.transaction():
             current = await conn.fetchrow(
-                "SELECT status, classification, updated_at "
+                "SELECT status, classification, service, updated_at "
                 "FROM af_mcp_feedback_reports WHERE report_id = $1 FOR UPDATE",
                 report_id,
             )
@@ -456,6 +462,10 @@ class PostgresFeedbackStore:
                 changes.append(
                     ("classification", current["classification"], classification)
                 )
+            # None leaves the service alone; "" means no particular service.
+            new_service = current["service"] if service is None else service or None
+            if new_service != current["service"]:
+                changes.append(("service", current["service"], new_service))
             if add_external_link is not None:
                 changes.append(("external_link", None, add_external_link))
             await conn.execute(
@@ -466,7 +476,8 @@ class PostgresFeedbackStore:
                     external_links = CASE WHEN $4::text IS NULL
                         THEN external_links
                         ELSE array_append(external_links, $4::text) END,
-                    updated_at = $5
+                    updated_at = $5,
+                    service = $6
                 WHERE report_id = $1
                 """,
                 report_id,
@@ -474,6 +485,7 @@ class PostgresFeedbackStore:
                 classification,
                 add_external_link,
                 now,
+                new_service,
             )
             for field, old_value, new_value in changes:
                 await self._insert_history(

@@ -463,6 +463,96 @@ async def test_triage_update_applies_when_the_report_is_unchanged(
     assert updated.status == "acknowledged"
 
 
+async def test_triage_corrects_the_service_and_history_keeps_the_reporters(
+    service, user
+) -> None:
+    alice, manager = user(), user(groups=["triage"])
+    report = await service.submit(alice, _draft(service="servicex_service"))
+
+    await service.triage_update(
+        manager, report.report_id, TriageUpdate(service="gateway_service")
+    )
+    seen = await service.triage_get(manager, report.report_id)
+    listed = await service.triage_list(
+        manager, reporter=alice.subject, service="gateway_service"
+    )
+
+    assert seen.service == "gateway_service"
+    assert [r.report_id for r in listed.reports] == [report.report_id]
+    assert [
+        (h.actor_subject, h.field, h.old_value, h.new_value) for h in seen.history
+    ] == [(manager.subject, "service", "servicex_service", "gateway_service")]
+    assert (await service.get_own(alice, report.report_id)).service == (
+        "gateway_service"
+    )
+
+
+async def test_triage_corrects_the_service_to_none_with_an_empty_string(
+    service, user
+) -> None:
+    manager = user(groups=["triage"])
+    report = await service.submit(user(), _draft(service="servicex_service"))
+
+    await service.triage_update(manager, report.report_id, TriageUpdate(service=""))
+    seen = await service.triage_get(manager, report.report_id)
+
+    assert seen.service is None
+    assert [(h.field, h.old_value, h.new_value) for h in seen.history] == [
+        ("service", "servicex_service", None)
+    ]
+
+
+async def test_triage_setting_the_same_service_records_no_history(
+    service, user
+) -> None:
+    manager = user(groups=["triage"])
+    report = await service.submit(user(), _draft(service="servicex_service"))
+
+    await service.triage_update(
+        manager, report.report_id, TriageUpdate(service="servicex_service")
+    )
+    seen = await service.triage_get(manager, report.report_id)
+
+    assert seen.history == ()
+
+
+async def test_triage_refuses_a_service_that_is_not_registered(service, user) -> None:
+    manager = user(groups=["triage"])
+    report = await service.submit(user(), _draft(service="servicex_service"))
+
+    with pytest.raises(FeedbackValidationError) as excinfo:
+        await service.triage_update(
+            manager, report.report_id, TriageUpdate(service="af-credmon")
+        )
+    assert excinfo.value.detail == (
+        "Unknown service 'af-credmon'; use a service name from "
+        "af_list_mcp_servers, or an empty string for no particular service."
+    )
+    unchanged = await service.triage_get(manager, report.report_id)
+    assert unchanged.service == "servicex_service"
+    assert unchanged.history == ()
+
+
+async def test_a_service_correction_to_a_report_changed_since_it_was_read_is_refused(
+    service, user
+) -> None:
+    alice, manager = user(), user(groups=["triage"])
+    report = await service.submit(alice, _draft(service="servicex_service"))
+    seen = await service.triage_get(manager, report.report_id)
+    await service.add_own_followup(alice, report.report_id, "It fails for MC too.")
+
+    with pytest.raises(FeedbackConflictError):
+        await service.triage_update(
+            manager,
+            report.report_id,
+            TriageUpdate(
+                service="gateway_service", expected_updated_at=seen.updated_at
+            ),
+        )
+    unchanged = await service.triage_get(manager, report.report_id)
+    assert unchanged.service == "servicex_service"
+
+
 async def test_triage_update_of_a_missing_report_is_not_found(service, user) -> None:
     with pytest.raises(FeedbackNotFoundError):
         await service.triage_update(

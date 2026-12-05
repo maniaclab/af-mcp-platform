@@ -364,6 +364,11 @@ class FeedbackService:
         """Apply one triage change to any report and return the result."""
         self._require(principal, MANAGE_FEEDBACK_PERMISSION)
         update.validate()
+        if update.service and update.service not in self._service_names:
+            raise FeedbackValidationError(
+                f"Unknown service '{update.service}'; use a service name from "
+                "af_list_mcp_servers, or an empty string for no particular service."
+            )
         parsed = parse_report_id(report_id)
         if parsed is None or not await self._store.apply_triage(
             parsed,
@@ -373,6 +378,7 @@ class FeedbackService:
             add_external_link=update.add_external_link,
             internal_note=update.internal_note,
             followup=update.followup,
+            service=update.service,
             expected_updated_at=update.expected_updated_at,
         ):
             raise FeedbackNotFoundError

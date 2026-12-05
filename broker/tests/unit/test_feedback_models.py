@@ -111,3 +111,9 @@ def test_a_status_change_with_a_link_and_note_validates() -> None:
         add_external_link="https://github.com/example-org/example/issues/1",
         internal_note="Same root cause as the ServiceX download bug.",
     ).validate()
+
+
+@pytest.mark.parametrize("service", ["servicex_service", ""])
+def test_a_service_correction_alone_is_a_change(service: str) -> None:
+    """An empty string corrects the report to no particular service."""
+    TriageUpdate(service=service).validate()
