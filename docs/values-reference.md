@@ -200,7 +200,7 @@ each entry must set the field.
 | `aggregator.services[].prefix` | string |  | no | Prefix of the service's tool names (`<prefix>_<tool>`); defaults to `name`. |
 | `aggregator.services[].url` | string |  | yes | URL of the backend's MCP endpoint. |
 | `aggregator.services[].transport` | `http` |  | no | Transport the broker speaks to the backend; only Streamable HTTP is supported. |
-| `aggregator.services[].required_permission` | string / object / null |  | no | Permission a caller needs to call the service's tools: a name, `__none__` for any authenticated user, a map from native tool name to permission, or unset to gate on the linked credential alone. |
+| `aggregator.services[].required_permission` | string / object / null |  | no | Permission a caller needs to call the service's tools and read its resources and prompts: a name, `__none__` for any authenticated user, a map from native tool name to permission, or unset to gate on the linked credential alone. In a map, `__default__` covers every tool not listed and the service's resources and prompts, `__resource__` overrides it for resources and resource templates, and `__prompt__` for prompts. |
 | `aggregator.services[].auth_type` | `bearer`, `x509`, `krb5`, `servicex`, `none` |  | no | Which credential the broker sends the backend; the broker's default is `bearer`. |
 | `aggregator.services[].audience` | string |  | no | The exact `aud` the backend validates the broker's identity token against; defaults to `name`. |
 | `aggregator.services[].description` | string |  | no | What the service does, shown in the portal catalog. |
