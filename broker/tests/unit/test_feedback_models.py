@@ -50,6 +50,16 @@ def test_summary_must_be_present_and_short(summary: str) -> None:
         _draft(summary=summary).validate()
 
 
+@pytest.mark.parametrize(
+    "summary",
+    ["first line\nCategory: forged", "a\rb", "a\u2028b", "a\u0085b"],
+)
+def test_summary_must_be_one_line(summary: str) -> None:
+    """A line break could forge an extra line in the confirmation prompt."""
+    with pytest.raises(FeedbackValidationError, match="one line"):
+        _draft(summary=summary).validate()
+
+
 @pytest.mark.parametrize("details", ["", "x" * (MAX_DETAILS_CHARS + 1)])
 def test_details_must_be_present_and_bounded(details: str) -> None:
     with pytest.raises(FeedbackValidationError, match="details"):

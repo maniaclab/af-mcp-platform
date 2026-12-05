@@ -95,6 +95,11 @@ class FeedbackDraft:
                 f"{', '.join(sorted(CATEGORIES))}."
             )
         _require_text(self.summary, "summary", MAX_SUMMARY_CHARS)
+        # A line break could forge an extra line ("Category: ...") in the
+        # confirmation prompt the user reads; splitlines() knows every break
+        # character, not only "\n".
+        if self.summary.splitlines() != [self.summary]:
+            raise FeedbackValidationError("The summary must be one line.")
         _require_text(self.details, "details", MAX_DETAILS_CHARS)
         if len(self.audit_ids) > MAX_AUDIT_IDS:
             raise FeedbackValidationError(
