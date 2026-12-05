@@ -23,7 +23,14 @@ import asyncpg
 
 from af_mcp_broker.constants import POOL_MAX_SIZE, POOL_MIN_SIZE
 from af_mcp_broker.errors import require
-from af_mcp_broker.feedback.models import FeedbackReport, Followup, HistoryEntry
+from af_mcp_broker.feedback.errors import FeedbackConflictError
+from af_mcp_broker.feedback.models import (
+    FINAL_STATUSES,
+    FeedbackPage,
+    FeedbackReport,
+    Followup,
+    HistoryEntry,
+)
 from af_mcp_broker.notifications.outbox import OUTBOX_DDL, PostgresOutbox, enqueue
 
 if TYPE_CHECKING:
@@ -89,6 +96,8 @@ _REPORT_COLUMNS = """
     audit_ids, context::text AS context, created_at, status, classification,
     external_links, updated_at
 """
+
+_FINAL_STATUSES = sorted(FINAL_STATUSES)
 
 
 def parse_report_id(report_id: str) -> uuid.UUID | None:
@@ -285,46 +294,95 @@ class PostgresFeedbackStore:
         )
 
     async def list_own_reports(
-        self, reporter_subject: str, *, status: str | None, limit: int, offset: int
-    ) -> list[FeedbackReport]:
-        """Return *reporter_subject*'s reports, newest first, without follow-ups."""
-        rows = await self._require_pool().fetch(
-            f"SELECT {_REPORT_COLUMNS} FROM af_mcp_feedback_reports "  # noqa: S608
-            "WHERE reporter_subject = $1 AND ($2::text IS NULL OR status = $2) "
-            "ORDER BY created_at DESC, report_id LIMIT $3 OFFSET $4",
-            reporter_subject,
-            status,
-            limit,
-            offset,
+        self,
+        reporter_subject: str,
+        *,
+        status: str | None,
+        state: str | None,
+        limit: int,
+        offset: int,
+    ) -> FeedbackPage:
+        """Return a page of *reporter_subject*'s reports, newest first, without follow-ups."""
+        return await self._page(
+            "reporter_subject = $1 AND ($2::text IS NULL OR status = $2)",
+            [reporter_subject, status],
+            state=state,
+            limit=limit,
+            offset=offset,
         )
-        return [_report(row) for row in rows]
 
     async def list_all_reports(
         self,
         *,
         reporter_subject: str | None,
         status: str | None,
+        state: str | None,
         category: str | None,
         service: str | None,
         limit: int,
         offset: int,
-    ) -> list[FeedbackReport]:
-        """Return every user's reports matching the filters, newest first, without follow-ups. Each filter only narrows; ``None`` leaves it out."""
-        rows = await self._require_pool().fetch(
-            f"SELECT {_REPORT_COLUMNS} FROM af_mcp_feedback_reports "  # noqa: S608
-            "WHERE ($1::text IS NULL OR reporter_subject = $1) "
+    ) -> FeedbackPage:
+        """Return a page of every user's reports matching the filters, newest first, without follow-ups. Each filter only narrows; ``None`` leaves it out."""
+        return await self._page(
+            "($1::text IS NULL OR reporter_subject = $1) "
             "AND ($2::text IS NULL OR status = $2) "
             "AND ($3::text IS NULL OR category = $3) "
-            "AND ($4::text IS NULL OR service = $4) "
-            "ORDER BY created_at DESC, report_id LIMIT $5 OFFSET $6",
-            reporter_subject,
-            status,
-            category,
-            service,
-            limit,
-            offset,
+            "AND ($4::text IS NULL OR service = $4)",
+            [reporter_subject, status, category, service],
+            state=state,
+            limit=limit,
+            offset=offset,
         )
-        return [_report(row) for row in rows]
+
+    async def _page(
+        self,
+        where: str,
+        args: list[Any],
+        *,
+        state: str | None,
+        limit: int,
+        offset: int,
+    ) -> FeedbackPage:
+        """Return one page of the reports matching *where* (a constant clause over ``$1..$len(args)``) and *state*, with the active and finished totals for *where*.
+
+        Both reads run in one read-only ``REPEATABLE READ`` transaction, so
+        they see one snapshot: the totals always agree with the page.
+        """
+        n = len(args)
+        final, state_param = f"${n + 1}::text[]", f"${n + 2}::text"
+        async with (
+            self._require_pool().acquire() as conn,
+            conn.transaction(isolation="repeatable_read", readonly=True),
+        ):
+            # One row past the page says whether another page follows.
+            rows = await conn.fetch(
+                f"SELECT {_REPORT_COLUMNS} FROM af_mcp_feedback_reports "  # noqa: S608
+                f"WHERE {where} AND ({state_param} IS NULL "
+                f"OR (status = ANY({final})) = ({state_param} = 'finished')) "
+                f"ORDER BY created_at DESC, report_id LIMIT ${n + 3} OFFSET ${n + 4}",
+                *args,
+                _FINAL_STATUSES,
+                state,
+                limit + 1,
+                offset,
+            )
+            counts = require(
+                await conn.fetchrow(
+                    "SELECT count(*) FILTER (WHERE NOT status = ANY("  # noqa: S608
+                    f"{final})) AS active_count, "
+                    f"count(*) FILTER (WHERE status = ANY({final})) AS finished_count "
+                    f"FROM af_mcp_feedback_reports WHERE {where}",
+                    *args,
+                    _FINAL_STATUSES,
+                ),
+                "an aggregate query returns one row",
+            )
+        return FeedbackPage(
+            reports=tuple(_report(row) for row in rows[:limit]),
+            has_more=len(rows) > limit,
+            active_count=counts["active_count"],
+            finished_count=counts["finished_count"],
+        )
 
     async def append_followup(
         self,
@@ -364,17 +422,30 @@ class PostgresFeedbackStore:
         add_external_link: str | None,
         internal_note: str | None,
         followup: str | None,
+        expected_updated_at: float | None = None,
     ) -> bool:
-        """Apply one manager change and its history entries in one transaction; False when the report does not exist."""
+        """Apply one manager change and its history entries in one transaction; False when the report does not exist.
+
+        Raises ``FeedbackConflictError``, changing nothing, when
+        *expected_updated_at* is given and the report's ``updated_at`` differs.
+        """
         now = time.time()
         async with self._require_pool().acquire() as conn, conn.transaction():
             current = await conn.fetchrow(
-                "SELECT status, classification FROM af_mcp_feedback_reports "
-                "WHERE report_id = $1 FOR UPDATE",
+                "SELECT status, classification, updated_at "
+                "FROM af_mcp_feedback_reports WHERE report_id = $1 FOR UPDATE",
                 report_id,
             )
             if current is None:
                 return False
+            # updated_at is a double precision value the caller read back
+            # through JSON, which round-trips a float exactly, so equality
+            # is the right test.
+            if (
+                expected_updated_at is not None
+                and current["updated_at"] != expected_updated_at
+            ):
+                raise FeedbackConflictError
             changes: list[tuple[str, str | None, str | None]] = []
             if status is not None and status != current["status"]:
                 changes.append(("status", current["status"], status))

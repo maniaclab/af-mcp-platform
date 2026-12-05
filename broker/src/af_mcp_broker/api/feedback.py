@@ -53,6 +53,12 @@ ReporterPrincipal = Annotated[Principal, Depends(require_permission("report_feed
 ManagerPrincipal = Annotated[Principal, Depends(require_permission("manage_feedback"))]
 Limit = Annotated[int, Query(ge=1, le=MAX_LIST_LIMIT)]
 Offset = Annotated[int, Query(ge=0)]
+StateFilter = Annotated[
+    str | None,
+    Query(
+        description="active (not yet resolved or closed) or finished (resolved or closed); omit for both."
+    ),
+]
 
 
 def _feedback_service(request: Request) -> FeedbackService:
@@ -117,16 +123,22 @@ class FollowupSubmission(BaseModel):
 
 
 class FeedbackList(BaseModel):
-    """The caller's reports, newest first."""
+    """A page of the caller's reports, newest first, with the active and finished totals for the same filters."""
 
     reports: list[FeedbackSummaryView]
+    has_more: bool
+    active_count: int
+    finished_count: int
 
 
 class TriageList(BaseModel):
-    """Every user's matching reports, newest first."""
+    """A page of every user's matching reports, newest first, with the active and finished totals for the same filters."""
 
     notice: str
     reports: list[TriageSummaryView]
+    has_more: bool
+    active_count: int
+    finished_count: int
 
 
 class TriageChange(BaseModel):
@@ -139,6 +151,8 @@ class TriageChange(BaseModel):
     add_external_link: str | None = None
     internal_note: str | None = None
     followup: str | None = None
+    # The report's updated_at as the manager read it; 409 if it changed since.
+    expected_updated_at: float | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -198,14 +212,20 @@ async def list_feedback(
     principal: ReporterPrincipal,
     feedback: Feedback,
     status_filter: Annotated[str | None, Query(alias="status")] = None,
+    state: StateFilter = None,
     limit: Limit = 20,
     offset: Offset = 0,
 ) -> FeedbackList:
-    """Return the caller's own reports, newest first."""
-    reports = await feedback.list_own(
-        principal, status=status_filter, limit=limit, offset=offset
+    """Return a page of the caller's own reports, newest first."""
+    page = await feedback.list_own(
+        principal, status=status_filter, state=state, limit=limit, offset=offset
     )
-    return FeedbackList(reports=[summary_view(r) for r in reports])
+    return FeedbackList(
+        reports=[summary_view(r) for r in page.reports],
+        has_more=page.has_more,
+        active_count=page.active_count,
+        finished_count=page.finished_count,
+    )
 
 
 @router.get(
@@ -248,6 +268,7 @@ async def triage_list_feedback(
     principal: ManagerPrincipal,
     feedback: Feedback,
     status_filter: Annotated[str | None, Query(alias="status")] = None,
+    state: StateFilter = None,
     category: str | None = None,
     service: str | None = None,
     reporter: Annotated[
@@ -257,10 +278,11 @@ async def triage_list_feedback(
     limit: Limit = 20,
     offset: Offset = 0,
 ) -> TriageList:
-    """Return every user's reports, newest first, narrowed by any of the filters."""
-    reports = await feedback.triage_list(
+    """Return a page of every user's reports, newest first, narrowed by any of the filters."""
+    page = await feedback.triage_list(
         principal,
         status=status_filter,
+        state=state,
         category=category,
         service=service,
         reporter=reporter,
@@ -268,7 +290,11 @@ async def triage_list_feedback(
         offset=offset,
     )
     return TriageList(
-        notice=UNTRUSTED_NOTICE, reports=[triage_summary_view(r) for r in reports]
+        notice=UNTRUSTED_NOTICE,
+        reports=[triage_summary_view(r) for r in page.reports],
+        has_more=page.has_more,
+        active_count=page.active_count,
+        finished_count=page.finished_count,
     )
 
 
@@ -301,6 +327,7 @@ async def triage_update_feedback(
             add_external_link=change.add_external_link,
             internal_note=change.internal_note,
             followup=change.followup,
+            expected_updated_at=change.expected_updated_at,
         ),
     )
     return triage_view(report)

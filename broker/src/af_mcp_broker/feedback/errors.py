@@ -39,6 +39,16 @@ class FeedbackForbiddenError(FeedbackError):
     """The caller may not use a feedback manager function."""
 
 
+class FeedbackConflictError(FeedbackError):
+    """A triage change named the report's ``updated_at`` as read, and the report has changed since."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This report changed since you loaded it. "
+            "Reload it and make your change again."
+        )
+
+
 class FeedbackRateLimitedError(FeedbackError):
     """The caller sent a report less than the submission interval ago; *retry_after_seconds* is the wait."""
 

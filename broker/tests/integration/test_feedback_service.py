@@ -18,6 +18,7 @@ from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.config import NotificationChannelConfig
 from af_mcp_broker.feedback import (
     DRAFT_TTL_SECONDS,
+    FeedbackConflictError,
     FeedbackDraft,
     FeedbackDraftNotFoundError,
     FeedbackForbiddenError,
@@ -137,7 +138,9 @@ async def test_resubmitting_with_the_same_idempotency_key_returns_the_first(
 
     assert second.report_id == first.report_id
     assert second.summary == first.summary
-    assert [r.report_id for r in await service.list_own(alice)] == [first.report_id]
+    assert [r.report_id for r in (await service.list_own(alice)).reports] == [
+        first.report_id
+    ]
 
 
 async def test_the_same_idempotency_key_from_another_user_is_a_new_report(
@@ -210,7 +213,7 @@ async def test_list_own_returns_only_the_callers_reports_newest_first(
     newer = await service.submit(alice, _draft(summary="newer"))
     await service.submit(bob, _draft())
 
-    listed = await service.list_own(alice)
+    listed = (await service.list_own(alice)).reports
 
     assert [r.report_id for r in listed] == [newer.report_id, older.report_id]
 
@@ -218,7 +221,49 @@ async def test_list_own_returns_only_the_callers_reports_newest_first(
 async def test_list_own_filters_by_status(service, user) -> None:
     alice = user()
     await service.submit(alice, _draft())
-    assert await service.list_own(alice, status="resolved") == []
+    assert (await service.list_own(alice, status="resolved")).reports == ()
+
+
+async def _finish(service, manager, report_id: str, status: str = "resolved") -> None:
+    await service.triage_update(manager, report_id, TriageUpdate(status=status))
+
+
+async def test_list_own_filters_by_state_and_counts_both(service, user) -> None:
+    alice, manager = user(), user(groups=["triage"])
+    active_report = await service.submit(alice, _draft(summary="open"))
+    done = await service.submit(alice, _draft(summary="done"))
+    await _finish(service, manager, done.report_id)
+
+    active = await service.list_own(alice, state="active")
+    finished = await service.list_own(alice, state="finished")
+    every = await service.list_own(alice)
+
+    assert [r.report_id for r in active.reports] == [active_report.report_id]
+    assert [r.report_id for r in finished.reports] == [done.report_id]
+    assert len(every.reports) == 2
+    for page in (active, finished, every):
+        assert (page.active_count, page.finished_count) == (1, 1)
+
+
+async def test_list_own_says_whether_another_page_follows(service, user) -> None:
+    alice = user()
+    reports = [await service.submit(alice, _draft(summary=f"r{i}")) for i in range(3)]
+    newest_first = [r.report_id for r in reversed(reports)]
+
+    first = await service.list_own(alice, limit=2)
+    last = await service.list_own(alice, limit=2, offset=2)
+
+    assert [r.report_id for r in first.reports] == newest_first[:2]
+    assert first.has_more is True
+    assert [r.report_id for r in last.reports] == newest_first[2:]
+    assert last.has_more is False
+
+
+async def test_an_unknown_state_is_refused(service, user) -> None:
+    with pytest.raises(FeedbackValidationError, match="Unknown state 'all'"):
+        await service.list_own(user(), state="all")
+    with pytest.raises(FeedbackValidationError, match="Unknown state 'all'"):
+        await service.triage_list(user(groups=["triage"]), state="all")
 
 
 async def test_a_followup_on_another_users_report_looks_missing(service, user) -> None:
@@ -312,8 +357,25 @@ async def test_triage_list_reporter_argument_only_narrows(service, user) -> None
     narrowed = await service.triage_list(manager, reporter=alice.subject)
     everything = await service.triage_list(manager, limit=100)
 
-    assert [r.report_id for r in narrowed] == [a.report_id]
-    assert {a.report_id, b.report_id} <= {r.report_id for r in everything}
+    assert [r.report_id for r in narrowed.reports] == [a.report_id]
+    assert {a.report_id, b.report_id} <= {r.report_id for r in everything.reports}
+
+
+async def test_triage_list_counts_active_and_finished_within_the_other_filters(
+    service, user
+) -> None:
+    alice, manager = user(), user(groups=["triage"])
+    await service.submit(alice, _draft())
+    done = await service.submit(alice, _draft())
+    await _finish(service, manager, done.report_id, status="closed")
+
+    finished = await service.triage_list(
+        manager, reporter=alice.subject, state="finished"
+    )
+
+    assert [r.report_id for r in finished.reports] == [done.report_id]
+    assert (finished.active_count, finished.finished_count) == (1, 1)
+    assert finished.has_more is False
 
 
 async def test_triage_update_records_history_and_never_touches_the_submission(
@@ -366,6 +428,41 @@ async def test_admin_sees_internal_notes(service, user) -> None:
     ]
 
 
+async def test_triage_update_refuses_a_report_changed_since_it_was_read(
+    service, user
+) -> None:
+    alice, manager = user(), user(groups=["triage"])
+    report = await service.submit(alice, _draft())
+    seen = await service.triage_get(manager, report.report_id)
+    await service.add_own_followup(alice, report.report_id, "It fails for MC too.")
+
+    with pytest.raises(FeedbackConflictError, match="changed since you loaded it"):
+        await service.triage_update(
+            manager,
+            report.report_id,
+            TriageUpdate(status="acknowledged", expected_updated_at=seen.updated_at),
+        )
+    unchanged = await service.triage_get(manager, report.report_id)
+    assert unchanged.status == "submitted"
+    assert [h.field for h in unchanged.history] == ["followup"]
+
+
+async def test_triage_update_applies_when_the_report_is_unchanged(
+    service, user
+) -> None:
+    manager = user(groups=["triage"])
+    report = await service.submit(user(), _draft())
+    seen = await service.triage_get(manager, report.report_id)
+
+    updated = await service.triage_update(
+        manager,
+        report.report_id,
+        TriageUpdate(status="acknowledged", expected_updated_at=seen.updated_at),
+    )
+
+    assert updated.status == "acknowledged"
+
+
 async def test_triage_update_of_a_missing_report_is_not_found(service, user) -> None:
     with pytest.raises(FeedbackNotFoundError):
         await service.triage_update(
@@ -390,7 +487,7 @@ async def test_a_second_report_within_the_interval_is_refused(limited, user) -> 
         "Only one feedback report can be sent every 10 minutes; add new "
         "findings to your last report as a follow-up instead."
     )
-    assert len(await limited.list_own(alice)) == 1
+    assert len((await limited.list_own(alice)).reports) == 1
 
 
 async def test_check_can_submit_refuses_before_anything_is_stored(
@@ -437,7 +534,7 @@ async def test_an_interval_of_zero_means_no_limit(service, user) -> None:
     await service.submit(alice, _draft())
     await service.submit(alice, _draft(summary="another problem"))
 
-    assert len(await service.list_own(alice)) == 2
+    assert len((await service.list_own(alice)).reports) == 2
 
 
 async def test_an_unreachable_store_degrades_the_limit_to_this_replica(
@@ -572,7 +669,7 @@ async def test_a_refused_submission_is_not_announced(notifying, user) -> None:
     with pytest.raises(FeedbackRateLimitedError):
         await service.submit(alice, _draft(summary="another problem"))
 
-    assert len(await service.list_own(alice)) == 1
+    assert len((await service.list_own(alice)).reports) == 1
 
 
 # ---------------------------------------------------------------------------

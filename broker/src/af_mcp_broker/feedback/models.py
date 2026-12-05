@@ -39,6 +39,11 @@ STATUSES: frozenset[str] = frozenset(get_args(Status))
 # Setting one of these asks the manager to confirm first (the MCP tool's
 # elicitation); the inbox treats the report as finished.
 FINAL_STATUSES: frozenset[str] = frozenset({"resolved", "closed"})
+# A list's state groups the statuses the way an issue tracker groups issues:
+# a report is active until it reaches a final status, then finished. The
+# names differ from every status, so a filter never means two things.
+State = Literal["active", "finished"]
+STATES: frozenset[str] = frozenset(get_args(State))
 
 AuthorRole = Literal["reporter", "manager"]
 
@@ -124,6 +129,10 @@ class TriageUpdate:
     internal_note: str | None = None
     # Visible to the reporter too.
     followup: str | None = None
+    # The report's updated_at when the manager read it; the change is refused
+    # if the report changed since, so one manager never silently overwrites
+    # another's. Not a change itself.
+    expected_updated_at: float | None = None
 
     def validate(self) -> None:
         """Raise ``FeedbackValidationError`` for the first rule this update breaks."""
@@ -204,3 +213,17 @@ class FeedbackReport:
     updated_at: float
     followups: tuple[Followup, ...] = field(default=())
     history: tuple[HistoryEntry, ...] = field(default=())
+
+
+@dataclass(frozen=True)
+class FeedbackPage:
+    """One page of a report list, newest first.
+
+    ``active_count`` and ``finished_count`` total every report matching the
+    list's other filters, whatever its state, so a page can show both tabs.
+    """
+
+    reports: tuple[FeedbackReport, ...]
+    has_more: bool
+    active_count: int
+    finished_count: int

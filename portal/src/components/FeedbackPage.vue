@@ -13,6 +13,9 @@
  *   - `?report=<id>`: one report opened, with its replies and a follow-up
  *     form (a notification's or a reply's link).
  *
+ * The list opens on the active reports, page 1, and keeps its state and page
+ * in the query string beside those parameters.
+ *
  * Nothing is sent without the confirmation dialog, which shows everything the
  * report stores. The page shows itself only when /config.json turns the inbox
  * on and the caller holds report_feedback; the broker enforces both anyway.
@@ -38,13 +41,21 @@ import {
   MAX_SUMMARY_CHARS,
   categoryLabel,
   feedbackAccess,
+  listSearch,
+  pageCount,
+  pageParams,
+  readListPosition,
+  stateOptions,
   statusLabel,
 } from '../lib/feedback';
+import type { ListPosition, ListState } from '../lib/feedback';
 import { formatEpochSeconds } from '../lib/relativeTime';
 import { useAsyncAction } from '../lib/useAsyncAction';
 import { useLoadState } from '../lib/useLoadState';
 import AsyncState from './ui/AsyncState.vue';
 import ConfirmDialog from './ui/ConfirmDialog.vue';
+import Pager from './ui/Pager.vue';
+import SegmentedControl from './ui/SegmentedControl.vue';
 
 function describe(err: unknown, fallback: string): string {
   return describeApiError(err, {
@@ -58,13 +69,37 @@ type Gate = 'checking' | 'off' | 'denied' | 'open';
 const gate = ref<Gate>('checking');
 
 // ── The caller's reports ─────────────────────────────────────────────────
+const listState = ref<ListState>('active');
+const page = ref(1);
 const reports = ref<FeedbackSummary[]>([]);
-const listState = useLoadState();
+const counts = ref({ active_count: 0, finished_count: 0 });
+const listLoad = useLoadState();
+
+function position(): ListPosition {
+  return { state: listState.value, page: page.value, filters: {} };
+}
 
 function loadReports(): Promise<void> {
-  return listState.run(async () => {
-    reports.value = (await listFeedback()).reports;
+  syncUrl();
+  return listLoad.run(async () => {
+    const result = await listFeedback(pageParams(position()));
+    reports.value = result.reports;
+    counts.value = {
+      active_count: result.active_count,
+      finished_count: result.finished_count,
+    };
   }, 'Failed to load your reports.');
+}
+
+function changeState(state: string): void {
+  listState.value = state as ListState;
+  page.value = 1;
+  void loadReports();
+}
+
+function changePage(next: number): void {
+  page.value = next;
+  void loadReports();
 }
 
 // ── The form ─────────────────────────────────────────────────────────────
@@ -153,13 +188,20 @@ const detailState = useLoadState();
 const followup = ref('');
 const addFollowup = useAsyncAction((err) => describe(err, 'Could not add the follow-up.'));
 
-function setUrl(params: Record<string, string>): void {
-  const query = new URLSearchParams(params).toString();
+// The report the URL names, kept by syncUrl() from the moment it is opened.
+let openReportId: string | null = null;
+
+/** Writes the list position, the open report and a loaded draft into the URL. */
+function syncUrl(): void {
+  const params = new URLSearchParams(listSearch(position(), openReportId));
+  if (draft.value) params.set('draft', draft.value.draft_id);
+  const query = params.toString();
   window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
 }
 
 async function openReport(reportId: string): Promise<void> {
-  setUrl({ report: reportId });
+  openReportId = reportId;
+  syncUrl();
   followup.value = '';
   addFollowup.error.value = null;
   await detailState.run(async () => {
@@ -205,6 +247,9 @@ onMounted(async () => {
   const params = new URLSearchParams(window.location.search);
   const draftId = params.get('draft');
   const reportId = params.get('report');
+  const start = readListPosition(window.location.search, []);
+  listState.value = start.state;
+  page.value = start.page;
   await loadReports();
   if (draftId) {
     try {
@@ -345,17 +390,26 @@ onMounted(async () => {
 
       <section class="af-sect" aria-labelledby="fb-mine-title">
         <h2 id="fb-mine-title">My reports</h2>
+        <div data-af-state>
+          <SegmentedControl
+            :model-value="listState"
+            :options="stateOptions(counts)"
+            ariaLabel="Active or finished reports"
+            @update:model-value="changeState"
+          />
+        </div>
         <AsyncState
           inline
-          :loading="listState.loading.value"
-          :error="listState.error.value"
+          :loading="listLoad.loading.value"
+          :error="listLoad.error.value"
           error-title="Could not load your reports"
-          :session-expired="listState.sessionExpired.value"
-          :access-denied="listState.accessDenied.value"
+          :session-expired="listLoad.sessionExpired.value"
+          :access-denied="listLoad.accessDenied.value"
           :empty="reports.length === 0"
         >
           <template #empty>
-            <p>You have not sent any reports.</p>
+            <p v-if="listState === 'all'">You have not sent any reports.</p>
+            <p v-else>You have no {{ listState }} reports.</p>
           </template>
           <div class="table-container af-box" data-af-feedback-list>
             <table class="table">
@@ -385,6 +439,13 @@ onMounted(async () => {
             </table>
           </div>
         </AsyncState>
+        <Pager
+          :page="page"
+          :page-count="pageCount(listState, counts)"
+          label="Report pages"
+          hide-single
+          @update:page="changePage"
+        />
       </section>
 
       <section
