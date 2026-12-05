@@ -204,6 +204,7 @@ function mutationResponse(method, path, body) {
         enabled_at: Math.floor(nowMs / 1000),
         enabled_by_unixname: 'example-user-1',
         enabled_by_email: 'example-user-1@example-facility.org',
+        enabled_by_display_name: 'Example User One',
       },
     ];
   }

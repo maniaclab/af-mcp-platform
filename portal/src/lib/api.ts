@@ -1130,9 +1130,9 @@ export async function revokeAllUserTokens(subject: string): Promise<string[]> {
 export interface MaintenanceStatus {
   enabled: boolean;
   reason: string | null;
-  // The enabling admin's subject. The broker returns it, and the two fields
+  // The enabling admin's subject. The broker returns it, and the three fields
   // resolved from it below, only to an admin's Bearer
-  // (fetchAdminMaintenanceStatus); for everyone else all three are null.
+  // (fetchAdminMaintenanceStatus); for everyone else all four are null.
   enabled_by: string | null;
   enabled_at: number | null;
   // Resolved from enabled_by via the broker's principal cache -- null/""
@@ -1141,6 +1141,8 @@ export interface MaintenanceStatus {
   // to the bare enabled_by subject only when both are empty.
   enabled_by_unixname: string | null;
   enabled_by_email: string | null;
+  // The broker's display name for enabled_by (DISPLAY_NAME_ATTRIBUTES).
+  enabled_by_display_name: string | null;
 }
 
 /**
@@ -1164,7 +1166,7 @@ export async function fetchMaintenanceStatus(): Promise<MaintenanceStatus> {
 
 /**
  * GET /v1/admin/maintenance with the caller's Bearer, for the admin page.
- * The broker fills in enabled_by/enabled_by_unixname/enabled_by_email only
+ * The broker fills in enabled_by and the enabled_by_* fields only
  * when that Bearer belongs to an admin; fetchMaintenanceStatus's anonymous
  * request always gets them back null.
  */

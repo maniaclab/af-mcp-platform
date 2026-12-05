@@ -1373,6 +1373,7 @@ describe('fetchAdminMaintenanceStatus()', () => {
       enabled_at: 123.4,
       enabled_by_unixname: 'gstark',
       enabled_by_email: 'gstark@example.org',
+      enabled_by_display_name: 'Ada Admin',
     };
     globalThis.fetch = mockJson(200, body);
     await expect(fetchAdminMaintenanceStatus()).resolves.toEqual(body);
