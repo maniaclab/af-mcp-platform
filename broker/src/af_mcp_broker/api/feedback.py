@@ -80,7 +80,7 @@ Feedback = Annotated[FeedbackService, Depends(_feedback_service)]
 
 
 def _names(request: Request) -> SubjectNames:
-    """The display-name lookup the triage views use: the admin user search's profile cache."""
+    """Return the display-name lookup the triage views use: the admin user search's profile cache."""
     return get_broker_state(request).user_search.display_names
 
 

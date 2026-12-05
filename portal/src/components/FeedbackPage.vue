@@ -567,7 +567,11 @@ onMounted(async () => {
               <h3 class="fb__label">Conversation</h3>
               <FeedbackConversation :entries="conversation" label="Conversation" />
 
-              <form class="fb__form fb__reply" data-af-followup-form @submit.prevent="handleFollowup">
+              <form
+                class="fb__form fb__reply"
+                data-af-followup-form
+                @submit.prevent="handleFollowup"
+              >
                 <div class="field">
                   <label for="fb-followup">Add a follow-up</label>
                   <textarea

@@ -433,9 +433,11 @@ onMounted(async () => {
               <dt>Reporter</dt>
               <dd data-af-reporter>
                 {{ selected.reporter_name }}
-                <code v-if="selected.reporter_name !== selected.reporter_subject" class="tr__subject">{{
-                  selected.reporter_subject
-                }}</code>
+                <code
+                  v-if="selected.reporter_name !== selected.reporter_subject"
+                  class="tr__subject"
+                  >{{ selected.reporter_subject }}</code
+                >
               </dd>
               <dt>Report id</dt>
               <dd>
