@@ -487,11 +487,14 @@ def test_a_malformed_notification_channel_is_rejected(channel: str) -> None:
 def _broker_env(rendered: str) -> dict[str, dict[str, object]]:
     """The broker container's env entries in *rendered*, keyed by name."""
     for doc in yaml.safe_load_all(rendered):
-        if doc and doc["kind"] == "Deployment" and doc["metadata"]["name"].endswith(
-            "broker"
+        if (
+            doc
+            and doc["kind"] == "Deployment"
+            and doc["metadata"]["name"].endswith("broker")
         ):
             [container] = [
-                c for c in doc["spec"]["template"]["spec"]["containers"]
+                c
+                for c in doc["spec"]["template"]["spec"]["containers"]
                 if c["name"] == "broker"
             ]
             return {var["name"]: var for var in container["env"]}
