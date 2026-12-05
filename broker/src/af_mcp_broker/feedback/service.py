@@ -39,6 +39,7 @@ from af_mcp_broker.feedback.errors import (
 from af_mcp_broker.feedback.models import (
     CATEGORIES,
     MAX_LIST_LIMIT,
+    STATES,
     STATUSES,
     validate_followup_body,
 )
@@ -51,6 +52,7 @@ if TYPE_CHECKING:
     from af_mcp_broker.authorization import EntitlementPolicy
     from af_mcp_broker.feedback.models import (
         FeedbackDraft,
+        FeedbackPage,
         FeedbackReport,
         TriageUpdate,
     )
@@ -276,17 +278,21 @@ class FeedbackService:
         principal: Principal,
         *,
         status: str | None = None,
+        state: str | None = None,
         limit: int = 20,
         offset: int = 0,
-    ) -> list[FeedbackReport]:
-        """Return *principal*'s reports, newest first."""
+    ) -> FeedbackPage:
+        """Return a page of *principal*'s reports, newest first; *state* is ``active`` or ``finished``."""
         self._require(principal, REPORT_FEEDBACK_PERMISSION)
         _check_filter(status, STATUSES, "status")
+        _check_filter(state, STATES, "state")
         _check_page(limit, offset)
-        reports = await self._store.list_own_reports(
-            principal.subject, status=status, limit=limit, offset=offset
+        page = await self._store.list_own_reports(
+            principal.subject, status=status, state=state, limit=limit, offset=offset
         )
-        return [_reporter_view(report) for report in reports]
+        return replace(
+            page, reports=tuple(_reporter_view(report) for report in page.reports)
+        )
 
     async def add_own_followup(
         self, principal: Principal, report_id: str, body: str
@@ -329,20 +335,23 @@ class FeedbackService:
         principal: Principal,
         *,
         status: str | None = None,
+        state: str | None = None,
         category: str | None = None,
         service: str | None = None,
         reporter: str | None = None,
         limit: int = 20,
         offset: int = 0,
-    ) -> list[FeedbackReport]:
-        """Return every user's reports, newest first; *reporter* only narrows the list."""
+    ) -> FeedbackPage:
+        """Return a page of every user's reports, newest first; *reporter* only narrows the list."""
         self._require(principal, MANAGE_FEEDBACK_PERMISSION)
         _check_filter(status, STATUSES, "status")
+        _check_filter(state, STATES, "state")
         _check_filter(category, CATEGORIES, "category")
         _check_page(limit, offset)
         return await self._store.list_all_reports(
             reporter_subject=reporter,
             status=status,
+            state=state,
             category=category,
             service=service,
             limit=limit,
@@ -364,6 +373,7 @@ class FeedbackService:
             add_external_link=update.add_external_link,
             internal_note=update.internal_note,
             followup=update.followup,
+            expected_updated_at=update.expected_updated_at,
         ):
             raise FeedbackNotFoundError
         return await self.triage_get(principal, report_id)

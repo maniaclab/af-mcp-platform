@@ -1,4 +1,5 @@
 ---
+import Pager from '../../ui/Pager.vue';
 import StatusMark from '../../ui/StatusMark.vue';
 import DesignSection from '../DesignSection.astro';
 import Stage from '../Stage.astro';
@@ -68,6 +69,9 @@ import Stage from '../Stage.astro';
       </table>
     </div>
   </Stage>
+  <Stage label="Paged, for Feedback and Triage">
+    <Pager page={2} pageCount={3} label="Report pages, example" />
+  </Stage>
   <div class="design-prose">
     <ul>
       <li>First column is the name, in the text face at normal weight and full ink. It is the darkest thing in the row.</li>
@@ -79,7 +83,10 @@ import Stage from '../Stage.astro';
       </li>
       <li>Header is unfilled, 13px, secondary colour and sentence case. Rows are 44px, compact rows 32px.</li>
       <li>Under 600px the table scrolls sideways inside its box; the page does not.</li>
+      <li>
+        A list the broker pages has a pager below the table (<code>Pager</code>): Previous, "Page 2 of 3", Next. A list that fits on one page shows no pager.
+      </li>
     </ul>
   </div>
-  <p class="af-help">Used on: Tokens, Usage, Entitlements, Admin. Services and Identities are row lists (one bordered list, a rule between rows, a name and a status on each), not tables.</p>
+  <p class="af-help">Used on: Tokens, Usage, Entitlements, Admin, Feedback, Triage. Services and Identities are row lists (one bordered list, a rule between rows, a name and a status on each), not tables.</p>
 </DesignSection>

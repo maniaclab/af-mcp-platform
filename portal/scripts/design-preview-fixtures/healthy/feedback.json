@@ -18,5 +18,8 @@
       "created_at": "@unix-9d",
       "updated_at": "@unix-6d"
     }
-  ]
+  ],
+  "has_more": false,
+  "active_count": 1,
+  "finished_count": 1
 }

@@ -89,7 +89,12 @@ beforeEach(() => {
   vi.mocked(fetchCatalog).mockResolvedValue({
     servers: [{ name: 'servicex_service', display_name: 'ServiceX' }],
   } as never);
-  vi.mocked(listFeedback).mockResolvedValue({ reports: [SUMMARY] });
+  vi.mocked(listFeedback).mockResolvedValue({
+    reports: [SUMMARY],
+    has_more: false,
+    active_count: 1,
+    finished_count: 4,
+  });
   vi.mocked(fetchFeedbackReport).mockResolvedValue(REPORT);
   setUrl('');
 });
@@ -118,11 +123,46 @@ describe('FeedbackPage', () => {
     expect(listFeedback).not.toHaveBeenCalled();
   });
 
-  it('lists the caller’s reports', async () => {
+  it('lists the caller’s active reports first', async () => {
     const wrapper = await mountPage();
 
+    expect(listFeedback).toHaveBeenCalledWith({ state: 'active', limit: 25, offset: 0 });
     expect(wrapper.get('[data-af-feedback-list]').text()).toContain('servicex_get_structure fails');
     expect(wrapper.get('[data-af-feedback-list]').text()).toContain('Acknowledged');
+    expect(wrapper.get('[data-af-state]').text()).toContain('Finished (4)');
+  });
+
+  it('switches to finished reports and pages on, keeping a draft in the URL', async () => {
+    vi.mocked(fetchFeedbackDraft).mockResolvedValue({
+      draft_id: 'draft-1',
+      category: 'broken_tool',
+      summary: 'A draft',
+      details: 'Saved by an agent.',
+      service: null,
+      audit_ids: [],
+      client_name: null,
+    });
+    vi.mocked(listFeedback).mockResolvedValue({
+      reports: [],
+      has_more: true,
+      active_count: 0,
+      finished_count: 30,
+    });
+    setUrl('?draft=draft-1');
+    const wrapper = await mountPage();
+
+    expect(wrapper.text()).toContain('You have no active reports.');
+    await wrapper
+      .get('[data-af-state]')
+      .findAll('button')
+      .find((b) => b.text() === 'Finished (30)')!
+      .trigger('click');
+    await flushPromises();
+    await wrapper.findAll('nav[aria-label="Report pages"] button').at(-1)!.trigger('click');
+    await flushPromises();
+
+    expect(listFeedback).toHaveBeenLastCalledWith({ state: 'finished', limit: 25, offset: 25 });
+    expect(window.location.search).toBe('?state=finished&page=2&draft=draft-1');
   });
 
   it('sends nothing until the user confirms, then sends the form', async () => {
