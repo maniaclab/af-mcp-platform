@@ -104,10 +104,29 @@ async def test_a_new_report_is_posted_to_every_feedback_channel(
 
     slack = posts[_SLACK_URL]["text"]
     mattermost = posts[_MATTERMOST_URL]["text"]
-    link = f"https://portal.example.org/triage?report={report.report_id}"
-    assert f"<{link}|Open in the portal>" in slack
-    assert f"[Open in the portal]({link})" in mattermost
+    link = f"https://portal.example.org/triage/?report={report.report_id}"
+    assert f"<{link}|Open in Triage>" in slack
+    assert f"[Open in Triage]({link})" in mattermost
     assert "<!channel>" not in slack
     assert "@channel" not in mattermost
     for text in (slack, mattermost):
         assert "Not in the notification." not in text
+
+    blocks = posts[_SLACK_URL]["blocks"]
+    assert [block["type"] for block in blocks] == [
+        "header",
+        "section",
+        "context",
+        "actions",
+    ]
+    assert blocks[2]["elements"] == [
+        {"type": "plain_text", "text": "hi @channel &lt;!channel&gt;"}
+    ]
+    [button] = blocks[3]["elements"]
+    assert button == {
+        "type": "button",
+        "text": {"type": "plain_text", "text": "Open in Triage"},
+        "url": link,
+    }
+    assert "blocks" not in posts[_MATTERMOST_URL]
+    assert "Not in the notification." not in json.dumps(blocks)

@@ -57,8 +57,8 @@ class KeycloakBrokeredProviderConfig(BaseModel):
 # (and so far only) feature that notifies.
 FEEDBACK_NOTIFY_EVENTS = frozenset({"submitted"})
 
-# Both accept a JSON body {"text": ...}; each has its own formatter
-# (notifications/formatting.py).
+# Both accept a JSON body {"text": ...}, Slack also {"blocks": [...]}; each
+# has its own formatter (notifications/formatting.py).
 NotificationChannelType = Literal["slack", "mattermost"]
 
 
