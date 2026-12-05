@@ -43,6 +43,27 @@ def test_permissions_groups_empty_for_no_group_membership(
     assert resp.json()["groups"] == []
 
 
+def test_permissions_lists_admin_for_a_group_that_grants_it(
+    app_client, make_principal
+) -> None:
+    """The portal reveals its Admin page from this listing."""
+    client, state = app_client
+    set_broker_state(
+        client.app,
+        entitlement_policy=EntitlementPolicy(group_permissions={"admins": ["admin"]}),
+    )
+
+    state["principal"] = make_principal(groups=["admins"])
+    admin = client.get("/v1/permissions").json()
+    state["principal"] = make_principal(
+        groups=["admins"], permission_grant=frozenset({"read_data"})
+    )
+    narrowed = client.get("/v1/permissions").json()
+
+    assert [g["permission"] for g in admin["grants"]] == ["admin"]
+    assert narrowed["grants"] == []
+
+
 def test_entitlements_returns_the_full_policy_table(app_client) -> None:
     client, _state = app_client
     set_broker_state(

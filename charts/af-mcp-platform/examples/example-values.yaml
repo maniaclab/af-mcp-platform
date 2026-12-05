@@ -42,8 +42,6 @@ entitlements:
     __authenticated__: [read_metadata, read_monitoring]
 
 broker:
-  # Keycloak group whose members administer the broker.
-  adminGroup: /example/admins
   accessGroups:
     - /example/users
   # Confidential client the broker reads group and POSIX attributes with.

@@ -1,54 +1,55 @@
 # Admin Capabilities
 
-This page is for operators of a gateway deployment. It covers the admin group
-(what it unlocks and how to configure it), the admin tools for finding a user
+This page is for operators of a gateway deployment. It covers the `admin`
+permission (what it unlocks and how to grant it), the admin tools for finding a user
 and cutting one off, maintenance mode, the feedback inbox, and notification
 channels. How the broker identifies a caller
 and resolves their groups is in [Authentication](auth.md); every chart value
 is listed in the [Values Reference](values-reference.md). For what the platform
 does and who it serves, read the [Overview](overview.md) instead.
 
-## 📖 Why admin access is one group
+## 📖 Why admin access is one permission
 
-Most authorization in the broker answers "may this caller use this tool?":
-`policy.yaml` maps groups to permissions, and each service names the
-permission it requires. Admin access answers a different question, "may this
-caller manage the platform?", so it does not go through `policy.yaml`. It is
-membership in one Keycloak group, checked by `is_admin()` in
-`authorization/base.py`. Maintenance mode needs the same check: admins pass a
-gate that refuses every other caller, and a permission in `policy.yaml` cannot
-express an exemption from a gate.
+Admin access is the `admin` permission. `policy.yaml` grants it to groups in
+`group_permissions`, in the same way it grants service permissions, and
+`is_admin()` in `authorization/base.py` checks for it. The `/v1/admin/` routes
+and the maintenance-mode bypass use that one check, so one grant in one file
+decides who manages the platform.
 
-The check is all or nothing. A member of the admin group can use every admin
-route, and no admin route can be granted to a narrower group. Issue #546
-tracks platform roles, which would grant named permissions for each admin
-route to groups, in the way `policy.yaml` grants service permissions.
+`admin` implies no other permission. An admin who also uses services needs
+those permissions granted as well; the example policy lists `admin` next to
+the service permissions of its `admins` group.
 
-## 🔧 Configure the admin group
+The check is all or nothing. A holder of `admin` can use every admin route,
+and no admin route can be granted on its own. Issue #546 tracks platform
+roles, which would split `admin` into a named permission for each admin
+route.
+
+## 🔧 Grant the admin permission
 
 1. In Keycloak, create the group, or choose an existing one, and add each
    admin as a direct member. Membership of a subgroup does not count, because
    the broker's directory reports only direct memberships.
-2. Set `broker.adminGroup` to the group as the broker sees it: the bare name
-   by default, or the full path when `broker.groupFullPath` is `true`. The
-   comparison is exact and case-sensitive.
+2. Grant `admin` to the group in `group_permissions`, the chart value
+   `entitlements.group_permissions`. Name the group as the broker sees it: the
+   bare name by default, or the full path when `broker.groupFullPath` is
+   `true`.
 
    ```yaml
-   broker:
-     adminGroup: "platform-admins"
+   entitlements:
+     group_permissions:
+       platform-admins: [admin]
    ```
 
-   The chart renders the value as the broker's `ADMIN_GROUP` environment
-   variable.
 3. If `broker.accessGroups` is set, make sure each admin also holds one of
    those groups. Platform membership is checked before the admin check, and a
    caller outside it is refused with 403 everywhere; see
    [Platform membership](auth.md#platform-membership-access_groups).
 4. Deploy, then sign in to the portal as an admin. The navigation shows an
-   **Admin** link when `GET /v1/identities` reports `is_admin: true`.
+   **Admin** link when `GET /v1/permissions` lists `admin`.
 
-The default, an empty string, means that nobody is an admin and every admin
-route answers 403. Set the group before you rely on maintenance mode; see
+When no group holds `admin`, nobody is an admin and every admin route answers
+403. Grant it before you rely on maintenance mode; see
 [Recover when no one is an admin](#recover-when-no-one-is-an-admin).
 
 Membership is read from the directory on each request, through the principal
@@ -58,12 +59,16 @@ removing an admin takes effect within one principal-cache refresh
 value for it, so the default applies); see
 [Authorization is an attribute of the principal](auth.md#authorization-is-an-attribute-of-the-principal-not-the-token).
 
-## 📋 What the admin group gates
+A personal access token (PAT) holds `admin` only when its owner does and the
+token's grant does not leave it out. Such a PAT passes maintenance mode on
+`/mcp`; it never reaches an admin route, because `/v1` does not accept PATs.
+
+## 📋 What the admin permission gates
 
 Each route below takes a Keycloak access token (`/v1` does not accept
-personal access tokens, PATs) and answers 403 with
-`This action requires membership in the admin group.` to a caller outside
-the admin group.
+personal access tokens, PATs) and answers 403 to a caller without `admin`, with a detail that names the groups
+granting it, for example
+`This action requires the admin permission. Granted by membership in: platform-admins.`
 
 | Route | Purpose |
 | --- | --- |
@@ -80,7 +85,7 @@ The portal's Admin page (`/admin/`) calls these routes. Its panels are
 **Usage across users**, **User tokens**, **Maintenance mode**, **Annotation
 mismatches**, **Tool mapping drift** and **HTCondor credmon sync**. The portal
 is a static site, so hiding the **Admin** link from non-admins protects
-nothing; the broker checks the admin group on every API call the page makes.
+nothing; the broker checks the `admin` permission on every API call the page makes.
 
 ### User search
 
@@ -190,13 +195,14 @@ cannot delete a token's row; the owner clears revoked rows with
 
 ## Maintenance mode
 
-Maintenance mode refuses every caller outside the admin group, for a planned
+Maintenance mode refuses every caller without the `admin` permission, for a
+planned
 maintenance window.
 
 ### 📋 What maintenance mode does
 
 - **Scope.** One flag for the whole broker. While it is on, every caller
-  outside the admin group gets 503 on `/v1` and `/mcp`, with the detail
+  without the `admin` permission gets 503 on `/v1` and `/mcp`, with the detail
   `The broker is in maintenance mode.`, followed by
   `Reason: <reason>` when a reason was given. Admins pass on both surfaces.
 - **Routes it does not gate.** The health probes, so that Kubernetes does not
@@ -206,7 +212,7 @@ maintenance window.
   [`/v1` endpoints](architecture.md#v1-endpoints) table marks each one.
 - **Status route.** `GET /v1/admin/maintenance` needs no credential and
   returns `enabled`, `reason` and `enabled_at` (Unix time in seconds). Only a
-  caller with a valid bearer in the admin group also gets `enabled_by` (the
+  caller with a valid bearer that holds `admin` also gets `enabled_by` (the
   admin's Keycloak subject), `enabled_by_unixname` and `enabled_by_email`;
   for everyone else they are null. A missing or non-admin bearer never turns
   the route into a 401 or 403. If the store cannot be read, it reports
@@ -244,7 +250,7 @@ curl -sS -X POST "https://mcp.example.org/v1/admin/maintenance" \
   -d '{"enabled": false}'
 ```
 
-- A caller outside the admin group gets 403.
+- A caller without the `admin` permission gets 403.
 - The broker sets `enabled_by` and `enabled_at` from the caller and the
   current time; the request body cannot set them. Disabling clears `reason`,
   `enabled_by` and `enabled_at`.
@@ -262,7 +268,7 @@ curl -sS -X POST "https://mcp.example.org/v1/admin/maintenance" \
 
 To check that maintenance mode is on, wait `cacheTtlSeconds`, then confirm
 that `GET /v1/admin/maintenance` returns `"enabled": true` and that a request
-from a user outside the admin group gets 503. If such requests still succeed,
+from a user without the `admin` permission gets 503. If such requests still succeed,
 check `af_mcp_maintenance_store_unavailable_total`.
 
 ### 📖 Propagation across replicas
@@ -305,15 +311,15 @@ broker's stores, such as an ingress rule or a network policy.
 
 ### 🔧 Recover when no one is an admin
 
-If `broker.adminGroup` is empty or names the wrong group while maintenance
-mode is on, nobody is an admin. Every `POST /v1/admin/maintenance` answers 403,
+If no group you belong to holds `admin` in `entitlements.group_permissions`
+while maintenance mode is on, nobody can act as an admin. Every `POST /v1/admin/maintenance` answers 403,
 so the API cannot turn maintenance mode off.
 
 1. Confirm the state with `GET /v1/admin/maintenance`, which needs no
    credential.
-2. Set `broker.adminGroup` to the correct group and deploy. The value is a
-   setting of the broker, not part of the maintenance store, so this works
-   with every backend.
+2. Grant `admin` to the correct group in `entitlements.group_permissions` and
+   deploy. The policy is a setting of the broker, not part of the maintenance
+   store, so this works with every backend.
 3. Turn maintenance mode off as an admin, as in
    [Toggle maintenance mode](#toggle-maintenance-mode).
 
@@ -467,7 +473,7 @@ on them through their own agents.
    change `broker.feedback.submitIntervalSeconds` from its default of 600.
 3. In `group_permissions` of `policy.yaml`, grant `report_feedback` to the
    groups that may report, and `manage_feedback` to the group that triages
-   reports. The triage group need not be the admin group. For example, with a
+   reports. The triage group need not hold `admin`. For example, with a
    Keycloak group `triage`:
 
    ```yaml

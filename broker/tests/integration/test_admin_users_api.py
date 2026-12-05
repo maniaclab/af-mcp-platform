@@ -60,7 +60,6 @@ def _record(subject: str, timestamp: float) -> AuditRecord:
 @pytest.fixture
 def users_client(app_client_factory, make_principal, monkeypatch):
     """Yield ``(client, as_principal, profiles)`` with three seen users, grace most recent."""
-    monkeypatch.setenv("ADMIN_GROUP", "af-admins")
     profiles = _Profiles(
         {
             "sub-ada": UserProfile("ada", None, "ada@example.org", "Ada Lovelace"),

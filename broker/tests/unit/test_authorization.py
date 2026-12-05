@@ -340,31 +340,46 @@ def test_disabled_permission_action_type_defaults_to_read(
     )
 
 
+_ADMIN_POLICY = EntitlementPolicy(
+    group_permissions={"af-admins": ["admin"], "atlas": ["read_data"]}
+)
+
+
 @pytest.mark.parametrize(
-    ("admin_group", "groups", "expected"),
+    ("groups", "permission_grant", "expected"),
     [
+        pytest.param(["atlas", "af-admins"], None, True, id="a_group_grants_admin"),
+        pytest.param(["atlas"], None, False, id="no_group_grants_admin"),
+        pytest.param([], None, False, id="no_groups"),
         pytest.param(
-            "af-admins",
-            ["atlas", "af-admins"],
+            ["af-admins"],
+            frozenset({"admin"}),
             True,
-            id="true_when_member_of_configured_admin_group",
+            id="a_pat_whose_grant_keeps_admin",
         ),
-        pytest.param("af-admins", ["atlas"], False, id="false_when_not_a_member"),
         pytest.param(
-            "", ["af-admins"], False, id="false_when_admin_group_unconfigured"
+            ["af-admins"],
+            frozenset({"read_data"}),
+            False,
+            id="a_pat_whose_grant_leaves_admin_out",
         ),
-        pytest.param("af-admins", [], False, id="false_when_principal_has_no_groups"),
     ],
 )
-def test_is_admin(
+def test_is_admin_is_the_admin_permission(
     make_principal: Callable[..., object],
-    admin_group: str,
     groups: list[str],
+    permission_grant: frozenset[str] | None,
     expected: bool,
 ) -> None:
-    settings = Settings(admin_group=admin_group)
-    principal = make_principal(groups=groups)
-    assert is_admin(principal, settings) is expected
+    principal = make_principal(groups=groups, permission_grant=permission_grant)
+    assert is_admin(principal, _ADMIN_POLICY) is expected
+
+
+def test_admin_implies_no_other_permission(
+    make_principal: Callable[..., object],
+) -> None:
+    principal = make_principal(groups=["af-admins"])
+    assert get_principal_permissions(principal, _ADMIN_POLICY) == {"admin"}
 
 
 @pytest.mark.parametrize(

@@ -668,7 +668,7 @@ describe('AdminPage banner', () => {
     expect(wrapper.find('[data-af-admin-banner]').exists()).toBe(false);
     const section = wrapper.get('#ap-maintenance');
     expect(section.text()).toContain('Scheduled Postgres upgrade');
-    expect(section.text()).toContain('Everyone outside the admin group is refused');
+    expect(section.text()).toContain('Everyone without the admin permission is refused');
   });
 
   it('is a warning with the count when mismatches or drift are found', async () => {

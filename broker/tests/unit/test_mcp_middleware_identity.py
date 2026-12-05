@@ -19,6 +19,7 @@ from mcp_middleware_identity_support import (
 )
 from prometheus_client import REGISTRY
 
+from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.maintenance import (
     InMemoryMaintenanceModeStore,
     MaintenanceModeStore,
@@ -564,10 +565,11 @@ def _gated(
     settings: Settings,
     pat_backend: TokenRegistryBackend | None = None,
     principal_cache: PrincipalCache | None = None,
+    policy: EntitlementPolicy | None = None,
 ) -> AsgiAuthMiddleware:
-    """Compose the /mcp ASGI stack the way ``build_asgi_middleware`` does: identity outermost, maintenance inside it."""
+    """Compose the /mcp ASGI stack the way ``build_asgi_middleware`` does: identity outermost, maintenance inside it; *policy* (default: no one is an admin) decides the bypass."""
     return asgi_auth_middleware(
-        AsgiMaintenanceMiddleware(inner, settings, store),
+        AsgiMaintenanceMiddleware(inner, policy or EntitlementPolicy(), store),
         settings,
         pat_backend,
         principal_cache,
@@ -651,7 +653,6 @@ async def test_mcp_allows_admin_during_maintenance(
     principal_cache, directory = static_principal_cache
     directory.posix_by_subject["user-123"] = {"uid": 50123, "unixname": "auser"}
     directory.groups_by_subject["user-123"] = ["af-admins"]
-    admin_settings = settings.model_copy(update={"admin_group": "af-admins"})
     prime_jwks([sig_key.jwk])
     token = sig_key.sign(make_claims())
 
@@ -661,7 +662,13 @@ async def test_mcp_allows_admin_during_maintenance(
     )
 
     inner = _InnerApp()
-    middleware = _gated(inner, store, admin_settings, principal_cache=principal_cache)
+    middleware = _gated(
+        inner,
+        store,
+        settings,
+        principal_cache=principal_cache,
+        policy=EntitlementPolicy(group_permissions={"af-admins": ["admin"]}),
+    )
 
     messages = await _run(middleware, _http_scope({"authorization": f"Bearer {token}"}))
 

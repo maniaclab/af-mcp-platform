@@ -281,10 +281,6 @@ export interface IdentitiesResponse {
   gid: number | null;
   groups: string[];
   providers: IdentityProvider[];
-  /** True when the caller is a member of the broker's configured admin
-   * group -- gates the portal's Admin nav entry and admin-only views. False
-   * whenever the broker has no admin group configured. */
-  is_admin: boolean;
 }
 
 // Identity data (providers[].linked) changes only when the user completes a
@@ -1054,8 +1050,8 @@ export interface UsageResponse {
 /**
  * The caller's own tool-call usage over a trailing window (default 30
  * days). Passing *subject* asks for another subject's usage instead — the
- * broker rejects this with a 403 unless the caller is in the configured
- * admin group (see api/usage.py::get_usage).
+ * broker rejects this with a 403 unless the caller holds the `admin`
+ * permission (see api/usage.py::get_usage).
  */
 export async function fetchUsage(days = 30, subject?: string): Promise<UsageResponse> {
   const query = subject ? `days=${days}&subject=${encodeURIComponent(subject)}` : `days=${days}`;

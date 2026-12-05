@@ -581,7 +581,7 @@ recent listing.
 
 | Where | What it shows |
 | --- | --- |
-| `GET /v1/admin/tool-mapping-drift`, and the portal's Admin page (members of `broker.adminGroup` only; empty means nobody) | Per service: `prefix`, `advertised` and `routable` counts, and the `unmapped`, `stale` and `unroutable` tool names. |
+| `GET /v1/admin/tool-mapping-drift`, and the portal's Admin page (callers with the `admin` permission only) | Per service: `prefix`, `advertised` and `routable` counts, and the `unmapped`, `stale` and `unroutable` tool names. |
 | `GET /v1/catalog` and `af_list_mcp_servers` | Status `misconfigured` ("No routable tools ...") when the backend advertises tools and none can be routed. If only some are unroutable, the status stays `available`. |
 | Metrics | `af_mcp_service_tools_advertised` and `af_mcp_service_tools_routable` (gauges, label `service`); `af_mcp_tool_mapping_drift_total` (counter, labels `service` and `kind`). |
 | Alert | `AfMcpServiceNoRoutableTools`, from the chart's optional PrometheusRule (`prometheusRule.enabled: true`), when routable stays at 0 while advertised is above 0 for 15 minutes. |

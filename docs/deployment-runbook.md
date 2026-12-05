@@ -29,7 +29,7 @@ Companion pages:
 - [`examples/example-values.yaml`](https://github.com/maniaclab/af-mcp-platform/blob/main/charts/af-mcp-platform/examples/example-values.yaml): the facility-specific values the chart has no default for.
 - [Authentication](auth.md): how the broker authenticates and authorizes a request.
 - [Adding a Service](adding-a-service.md): the `aggregator.services` and `identityProviders` entries.
-- [Admin Capabilities](admin.md): the admin group and maintenance mode.
+- [Admin Capabilities](admin.md): the `admin` permission and maintenance mode.
 - [Connecting a Client](connecting-a-client.md): for the users of a deployment.
 
 ## 📖 How the broker uses Keycloak
@@ -257,12 +257,12 @@ Setting `broker.tokenMint.clientId` also makes `broker.publicOrigin` and
 Create the groups that receive permissions, and assign users to them. The
 broker grants permissions per group through `entitlements.group_permissions`;
 [Group-to-Permission Mapping Example](#group-to-permission-mapping-example)
-under step 7 shows the values. Three more values name groups:
+under step 7 shows the values; the `admin` permission there makes a group's
+members platform admins ([Admin Capabilities](admin.md)). Two more values name
+groups:
 
 - `broker.accessGroups`: the groups whose members may use the platform at all
   (empty admits every authenticated user; see step 7).
-- `broker.adminGroup`: the group whose members are platform admins
-  ([Admin Capabilities](admin.md)).
 - `broker.groupFullPath`: `false` (default) matches a group by its name
   (`users`); `true` matches its full path (`/example/users`). Use `true` when
   names alone are ambiguous in your realm. The keys of `group_permissions` must
@@ -618,9 +618,10 @@ permission that no group grants, and names the service and the permission.
   memberships only, so list subgroups too) is admitted; everyone else gets a
   `403` that names the groups. See
   [Platform membership](auth.md#platform-membership-access_groups).
-- **`broker.adminGroup`.** Empty means nobody is an admin. Set it before you
-  rely on maintenance mode, which a broker without admins cannot turn off
-  through the API.
+- **The `admin` permission.** Until `entitlements.group_permissions` grants
+  `admin` to a group, nobody is an admin. Grant it before you rely on
+  maintenance mode, which a broker without admins cannot turn off through the
+  API.
 
 #### Network policy values
 
@@ -1001,6 +1002,31 @@ backends that build on `af-credentials` called it.
 
 A caller of the removed route now receives HTTP 405.
 
+#### `broker.adminGroup` is replaced by the `admin` permission
+
+Admin access is the `admin` permission in `policy.yaml`, not membership in the
+group that `broker.adminGroup` (`ADMIN_GROUP`) named. Before you upgrade, add
+`admin` to that group's list in `entitlements.group_permissions`, then remove
+`broker.adminGroup` from your values:
+
+```yaml
+entitlements:
+  group_permissions:
+    platform-admins: [admin]
+```
+
+- The schema rejects `broker.adminGroup`, and the broker refuses to start while
+  `ADMIN_GROUP` is set, so an old value cannot silently leave the deployment
+  without admins.
+- `admin` implies no other permission. Keep the group's service permissions in
+  its list.
+- `GET /v1/identities` no longer returns `is_admin`. A client that read it
+  calls `GET /v1/permissions` and looks for `admin` instead.
+- A PAT whose grant includes `admin` passes maintenance mode on `/mcp`; a PAT
+  whose grant leaves it out does not.
+- The 403 detail of an admin route is now
+  `This action requires the admin permission. Granted by membership in: <groups>.`
+
 #### `POST /v1/authorize` is removed
 
 The route answered whether the caller held the permission one tool needs, for
@@ -1029,6 +1055,7 @@ Values the schema now rejects, and what replaces them:
 | `broker.oauth21.providers` | `oauth21-direct` entries in `broker.identityProviders` (same fields, still camelCase) |
 | `broker.cimd.idpAliases` | nothing; derived from the `oauth21-direct` entries |
 | `broker.identitiesLinkClientId` | nothing; the portal links `keycloak-brokered` providers with its own client |
+| `broker.adminGroup` | `admin` in that group's `entitlements.group_permissions` list; see [`broker.adminGroup` is replaced by the `admin` permission](#brokeradmingroup-is-replaced-by-the-admin-permission) |
 | `broker.existingServiceTokenSecret` | nothing; the broker never read it. Delete the Secret it named. |
 
 ### 📋 Renamed log and audit fields

@@ -123,9 +123,6 @@
         "builtinServiceName": {
           "type": "string"
         },
-        "adminGroup": {
-          "type": "string"
-        },
         "accessGroups": {
           "type": "array",
           "items": {

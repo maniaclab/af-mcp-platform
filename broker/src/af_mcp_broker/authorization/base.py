@@ -61,6 +61,10 @@ class Permission:
     description: str
 
 
+# Platform administration: the /v1/admin/* routes and the maintenance bypass.
+# Granted in policy.yaml like every other permission.
+ADMIN_PERMISSION = "admin"
+
 PERMISSIONS: dict[str, Permission] = {
     "read_data": Permission("read_data", "read", "Read datasets from data stores"),
     "read_metadata": Permission("read_metadata", "read", "Read metadata catalogs"),
@@ -89,7 +93,9 @@ PERMISSIONS: dict[str, Permission] = {
     "manage_data": Permission(
         "manage_data", "state_change", "Write or delete data (gated)"
     ),
-    "admin": Permission("admin", "state_change", "Platform administration"),
+    ADMIN_PERMISSION: Permission(
+        ADMIN_PERMISSION, "state_change", "Platform administration"
+    ),
     # The gateway's feedback tools (issue #587): report_feedback for a
     # caller's own reports, manage_feedback to read and triage everyone's.
     # The tools declare their own action types (ServiceSpec.tool_action_types),
@@ -257,17 +263,16 @@ def groups_granting_any(policy: EntitlementPolicy, permissions: set[str]) -> lis
     )
 
 
-def is_admin(principal: Principal, settings: Settings) -> bool:
-    """Return True when *principal* belongs to the configured admin group.
+def is_admin(principal: Principal, policy: EntitlementPolicy) -> bool:
+    """Return True when *principal*'s effective permissions include ``admin``.
 
-    Deliberately separate from the permission engine's ``group_permissions``
-    -- "can this principal manage the platform" is a different axis than "can
-    this principal call this tool", and maintenance mode (see maintenance.py)
-    needs this same check to bypass an otherwise-universal gate, which
-    doesn't fit the permission model. An empty ``admin_group`` (the default)
-    means no admin surface is reachable by anyone.
+    The one admin predicate: the ``/v1/admin/*`` routes, the maintenance
+    bypass on ``/v1`` and ``/mcp``, and ``/v1/usage?subject=`` all ask it.
+    It is the plain permission check, so a PAT whose ``permission_grant``
+    leaves ``admin`` out is not an admin, and ``admin`` implies no other
+    permission.
     """
-    return bool(settings.admin_group) and settings.admin_group in principal.groups
+    return ADMIN_PERMISSION in get_principal_permissions(principal, policy)
 
 
 def is_platform_member(principal: Principal, settings: Settings) -> bool:

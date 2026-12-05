@@ -114,7 +114,6 @@ class TestV1GateOrdering:
     def test_authenticated_non_admin_gets_503_naming_the_reason(
         self, app_client_factory, monkeypatch
     ):
-        monkeypatch.setenv("ADMIN_GROUP", "af-admins")
         with app_client_factory() as (client, _state):
             store = InMemoryMaintenanceModeStore()
             asyncio.run(store.set(_MAINTENANCE_ON))
@@ -192,10 +191,15 @@ async def _serve_mcp(
     principal_cache: Any,
     store: MaintenanceModeStore,
 ) -> Any:
+    # af-admins holds the admin permission, which is what the maintenance
+    # gate's bypass checks.
+    policy = EntitlementPolicy(
+        group_permissions={"__authenticated__": [], "af-admins": ["admin"]}
+    )
     mcp = build_aggregator(
         registry,
         settings,
-        EntitlementPolicy(group_permissions={"__authenticated__": []}),
+        policy,
         CredentialRegistry(),
         **aggregator_inputs(),
     )
@@ -205,6 +209,7 @@ async def _serve_mcp(
         maintenance_mode_store=store,
         settings=settings,
         principal_cache=principal_cache,
+        policy=policy,
     )
 
 
@@ -261,12 +266,11 @@ async def test_mcp_admin_is_not_blocked_during_maintenance(
 ):
     principal_cache, directory = static_principal_cache
     directory.groups_by_subject["user-123"] = ["af-admins"]
-    admin_settings = settings.model_copy(update={"admin_group": "af-admins"})
     prime_jwks([sig_key.jwk])
     token = sig_key.sign(make_claims())
 
     async with await _serve_mcp(
-        admin_settings, registry, principal_cache, maintenance_store
+        settings, registry, principal_cache, maintenance_store
     ) as server:
         resp = await _post_initialize(server, {"Authorization": f"Bearer {token}"})
 

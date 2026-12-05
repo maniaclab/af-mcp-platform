@@ -9,6 +9,8 @@ from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from af_mcp_broker.authorization import (
+    ADMIN_PERMISSION,
+    EntitlementPolicy,
     get_principal_permissions,
     groups_granting_any,
     is_admin,
@@ -18,7 +20,6 @@ from af_mcp_broker.config import (
     Settings,  # noqa: TC001 -- FastAPI resolves the dependency annotations at runtime
 )
 from af_mcp_broker.identity import (
-    AdminRequiredError,
     IdentityError,
     NotAuthenticatedError,
     PermissionRequiredError,
@@ -89,27 +90,6 @@ async def keycloak_dependency(
     )
 
 
-async def require_admin(
-    principal: Annotated[Principal, Depends(keycloak_dependency)],
-    settings: Annotated[Settings, Depends(get_state_settings)],
-) -> Principal:
-    """FastAPI dependency: 403s unless *principal* is in ``settings.admin_group``.
-
-    Depends on ``keycloak_dependency`` so every admin route gets identity
-    resolution AND admin-group enforcement from one dependency -- inject this
-    in place of ``keycloak_dependency`` on any admin-only route:
-
-        @router.post("/admin/example")
-        async def example(
-            principal: Annotated[Principal, Depends(require_admin)],
-        ):
-            ...
-    """
-    if not is_admin(principal, settings):
-        raise AdminRequiredError("This action requires membership in the admin group.")
-    return principal
-
-
 def require_permission(
     permission: str,
 ) -> Callable[..., Awaitable[Principal]]:
@@ -137,13 +117,23 @@ def require_permission(
         policy = get_broker_state(request).entitlement_policy
         if permission in get_principal_permissions(principal, policy):
             return principal
-        detail = f"This action requires the {permission} permission."
-        groups = groups_granting_any(policy, {permission})
-        if groups:
-            detail = f"{detail} Granted by membership in: {', '.join(groups)}."
-        raise PermissionRequiredError(detail)
+        raise PermissionRequiredError(permission_required_detail(permission, policy))
 
     return _require_permission
+
+
+def permission_required_detail(permission: str, policy: EntitlementPolicy) -> str:
+    """Return the 403 detail for a caller without *permission*: what is missing, and the groups that grant it."""
+    detail = f"This action requires the {permission} permission."
+    groups = groups_granting_any(policy, {permission})
+    if groups:
+        detail = f"{detail} Granted by membership in: {', '.join(groups)}."
+    return detail
+
+
+# Every /v1/admin/* route: identity resolution and the admin permission in one
+# dependency, used in place of keycloak_dependency.
+require_admin = require_permission(ADMIN_PERMISSION)
 
 
 async def optional_admin(
@@ -165,4 +155,5 @@ async def optional_admin(
         principal = await keycloak_dependency(request, credentials, settings)
     except IdentityError:
         return None
-    return principal if is_admin(principal, settings) else None
+    policy = get_broker_state(request).entitlement_policy
+    return principal if is_admin(principal, policy) else None

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * AdminPage.vue -- body of the /admin page, reachable only once GET
- * /v1/identities reports `is_admin: true` (gated client-side in
+ * /v1/permissions lists the `admin` permission (gated client-side in
  * Base.astro's nav script -- this is a static build with no per-request
  * server auth state).
  *

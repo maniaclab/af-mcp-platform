@@ -43,7 +43,7 @@ from af_mcp_broker import backend_client, identity, lint_observations
 from af_mcp_broker.api.auth import keycloak_dependency
 from af_mcp_broker.app import app as broker_app
 from af_mcp_broker.audit import measure
-from af_mcp_broker.authorization import load_policy
+from af_mcp_broker.authorization import EntitlementPolicy, load_policy
 from af_mcp_broker.config import Settings, get_settings
 from af_mcp_broker.credentials import stores as credential_stores_module
 from af_mcp_broker.credmon.state import CredmonSyncState
@@ -648,6 +648,7 @@ async def run_aggregator_async(
     settings: Settings,
     pat_backend: TokenRegistryBackend | None = None,
     principal_cache: PrincipalCache | None = None,
+    policy: EntitlementPolicy | None = None,
 ) -> AsyncIterator[ASGIServer]:
     """Serve an aggregator built by mcp.aggregator.build_aggregator() in-process
     through fastmcp's asgi_server (no socket, no uvicorn), and yield the
@@ -672,6 +673,8 @@ async def run_aggregator_async(
             principal_cache,
             maintenance_mode_store or InMemoryMaintenanceModeStore(),
             httpx2.AsyncClient(),
+            # The maintenance gate's admin check; empty means no one is an admin.
+            policy or EntitlementPolicy(),
         ),
     ) as server:
         yield server

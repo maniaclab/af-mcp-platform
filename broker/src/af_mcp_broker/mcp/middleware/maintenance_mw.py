@@ -10,7 +10,7 @@ from af_mcp_broker.mcp.middleware.identity_mw import send_error
 if TYPE_CHECKING:
     from starlette.types import Receive, Scope, Send
 
-    from af_mcp_broker.config import Settings
+    from af_mcp_broker.authorization import EntitlementPolicy
     from af_mcp_broker.maintenance import MaintenanceModeStore
 
 
@@ -33,11 +33,11 @@ class AsgiMaintenanceMiddleware:
     def __init__(
         self,
         app: Any,
-        settings: Settings,
+        policy: EntitlementPolicy,
         maintenance_mode_store: MaintenanceModeStore,
     ) -> None:
         self.app = app
-        self._settings = settings
+        self._policy = policy
         self._maintenance_mode_store = maintenance_mode_store
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -56,7 +56,7 @@ class AsgiMaintenanceMiddleware:
             )
 
         maintenance_exc = await check_not_maintenance_or_fail_open(
-            principal, self._settings, self._maintenance_mode_store
+            principal, self._policy, self._maintenance_mode_store
         )
         if maintenance_exc is not None:
             await send_error(

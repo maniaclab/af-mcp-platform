@@ -157,9 +157,9 @@ able to create tables in its schema, or startup fails
 (Keycloak subjects) with recorded tool calls and the calls per service, with no
 per-user data, so the response can be copied into a report. The response
 carries no date and every window ends today (UTC), so record the date of the
-query with a copied figure. The route requires membership of the admin group
-(`ADMIN_GROUP`, chart `broker.adminGroup`); the default is empty, and then no
-caller is an admin and the route answers 403 to everyone. Prometheus cannot
+query with a copied figure. The route requires the `admin` permission
+([Grant the admin permission](admin.md#grant-the-admin-permission)); until a
+group holds it, the route answers 403 to everyone. Prometheus cannot
 answer this question, because no metric carries a subject. The response is
 `{"windows": [...]}`:
 

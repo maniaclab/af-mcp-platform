@@ -6,7 +6,7 @@ currently blocked by it -- it must stay reachable precisely when everything
 else is refusing traffic. Who enabled it (``enabled_by`` and the unixname and
 email resolved from it) is personal data, so GET returns those fields only to
 a caller whose optional bearer resolves to an admin (``optional_admin``); for
-everyone else they are null. POST requires admin-group membership
+everyone else they are null. POST requires the admin permission
 (require_admin); enabled_by/enabled_at are stamped server-side, never taken
 from the request body, so an admin can't misattribute a toggle to someone
 else.
@@ -127,8 +127,8 @@ async def _resolve_enabled_by(
         "on every other /v1 route. enabled, reason and enabled_at are "
         "returned to every caller. enabled_by, enabled_by_unixname and "
         "enabled_by_email identify the admin who enabled it, so they are "
-        "returned only when the request carries a valid bearer for a member "
-        "of the admin group, and are null otherwise; a missing, invalid or "
+        "returned only when the request carries a valid bearer that holds "
+        "the admin permission, and are null otherwise; a missing, invalid or "
         "non-admin bearer is never refused. Fails open (reports disabled) "
         "rather than 500ing if the backing store itself is unreachable, "
         "consistent with the rest of the maintenance-mode subsystem's "
@@ -180,7 +180,7 @@ async def get_maintenance_status(
     response_model=MaintenanceStatusResponse,
     summary="Toggle maintenance mode (admin only)",
     description=(
-        "Requires membership in the configured admin group (403 otherwise). "
+        "Requires the admin permission (403 otherwise). "
         "reason/enabled_by/enabled_at are all cleared to null when disabling "
         "-- enabled_by/enabled_at are stamped server-side from the caller's "
         "own principal and the current time, never taken from the request "

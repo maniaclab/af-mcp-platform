@@ -34,7 +34,6 @@ from af_mcp_broker.service_registry import (
 
 @pytest.fixture
 def maintenance_client(app_client_factory, monkeypatch):
-    monkeypatch.setenv("ADMIN_GROUP", "af-admins")
     with app_client_factory() as (client, state):
         set_broker_state(
             client.app, maintenance_mode_store=InMemoryMaintenanceModeStore()
@@ -173,7 +172,8 @@ def test_post_requires_admin(maintenance_client):
     resp = client.post("/v1/admin/maintenance", json={"enabled": True, "reason": "r"})
     assert resp.status_code == 403
     assert (
-        resp.json()["detail"] == "This action requires membership in the admin group."
+        resp.json()["detail"]
+        == "This action requires the admin permission. Granted by membership in: af-admins."
     )
     # The refused request left maintenance mode off.
     assert client.get("/v1/admin/maintenance").json()["enabled"] is False
@@ -473,7 +473,8 @@ def test_lint_tables_require_admin(maintenance_client, path):
     resp = client.get(f"/v1/admin/{path}")
     assert resp.status_code == 403
     assert (
-        resp.json()["detail"] == "This action requires membership in the admin group."
+        resp.json()["detail"]
+        == "This action requires the admin permission. Granted by membership in: af-admins."
     )
 
 

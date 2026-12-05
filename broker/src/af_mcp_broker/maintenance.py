@@ -43,6 +43,7 @@ from af_mcp_broker.vault_kv import CasConflictError, VaultConnections, VaultKV
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from af_mcp_broker.authorization import EntitlementPolicy
     from af_mcp_broker.config import Settings
     from af_mcp_broker.principal import Principal
 
@@ -336,7 +337,7 @@ class CachingMaintenanceModeStore(MaintenanceModeStore):
 
 async def check_not_maintenance(
     principal: Principal,
-    settings: Settings,
+    policy: EntitlementPolicy,
     store: MaintenanceModeStore,
 ) -> None:
     """Raise ``MaintenanceModeError`` when maintenance mode is on and *principal* is not an admin.
@@ -365,7 +366,7 @@ async def check_not_maintenance(
     # Postgres outage), an admin must still be able to get through to fix
     # things. This function has no error handling around store.get() -- an
     # outage there surfaces as an unclassified exception, not a clean 503.
-    if is_admin(principal, settings):
+    if is_admin(principal, policy):
         return
     state = await store.get()
     if not state.enabled:
@@ -378,7 +379,7 @@ async def check_not_maintenance(
 
 async def check_not_maintenance_or_fail_open(
     principal: Principal,
-    settings: Settings,
+    policy: EntitlementPolicy,
     store: MaintenanceModeStore,
 ) -> MaintenanceModeError | None:
     """Run ``check_not_maintenance``, converting its store-unavailability fail-open behavior into a return value instead of a raise.
@@ -397,7 +398,7 @@ async def check_not_maintenance_or_fail_open(
     for the full reasoning and the resulting limitation).
     """
     try:
-        await check_not_maintenance(principal, settings, store)
+        await check_not_maintenance(principal, policy, store)
     except MaintenanceModeError as exc:
         return exc
     except Exception:

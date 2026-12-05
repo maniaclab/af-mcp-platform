@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     import httpx2
     from fastmcp.server.http import StarletteWithLifespan
 
+    from af_mcp_broker.authorization import EntitlementPolicy
     from af_mcp_broker.config import Settings
     from af_mcp_broker.credentials import BrokerTokenIssuer
     from af_mcp_broker.feedback import FeedbackService
@@ -92,6 +93,7 @@ def build_mcp_app(
     principal_cache: PrincipalCache | None,
     maintenance_mode_store: MaintenanceModeStore,
     http_client: httpx2.AsyncClient,
+    policy: EntitlementPolicy,
 ) -> StarletteWithLifespan:
     """Build the ASGI app serving *aggregator* at ``/mcp``, gated by the identity and maintenance middleware.
 
@@ -112,5 +114,6 @@ def build_mcp_app(
             principal_cache,
             maintenance_mode_store,
             http_client,
+            policy,
         ),
     )
