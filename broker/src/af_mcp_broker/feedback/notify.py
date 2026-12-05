@@ -74,6 +74,7 @@ class FeedbackNotify:
             quote=draft.summary,
             link=link,
             link_text="Open in Triage",
+            reference=report_id,
         )
         return self.notifier.messages(
             self.channels, notice, source=f"feedback.{SUBMITTED_EVENT}"
