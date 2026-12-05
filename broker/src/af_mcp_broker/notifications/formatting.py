@@ -137,10 +137,12 @@ def _slack_blocks(notice: Notice) -> list[Block]:
         for start in range(0, len(fields), _SLACK_FIELDS_PER_SECTION)
     )
     if notice.quote is not None:
+        # A section, not a context block: context text renders small and grey,
+        # and the summary is what a reader needs first.
         blocks.append(
             {
-                "type": "context",
-                "elements": [_plain_text(_slack_fit(notice.quote, _SLACK_TEXT_CHARS))],
+                "type": "section",
+                "text": _plain_text(_slack_fit(notice.quote, _SLACK_TEXT_CHARS)),
             }
         )
     if notice.link is not None:

@@ -134,13 +134,11 @@ def test_slack_blocks_layout() -> None:
             ],
         },
         {
-            "type": "context",
-            "elements": [
-                {
-                    "type": "plain_text",
-                    "text": "servicex_get_structure returns a 500",
-                }
-            ],
+            "type": "section",
+            "text": {
+                "type": "plain_text",
+                "text": "servicex_get_structure returns a 500",
+            },
         },
         {
             "type": "actions",
@@ -195,7 +193,7 @@ def test_slack_blocks_keep_untrusted_values_inert(hostile: str) -> None:
     assert [block["type"] for block in blocks] == [
         "header",
         "section",
-        "context",
+        "section",
         "actions",
     ]
     texts = _text_objects(blocks)
@@ -210,7 +208,7 @@ def test_slack_blocks_keep_untrusted_values_inert(hostile: str) -> None:
         {"type": "plain_text", "text": f"Category: {escaped}"},
         {"type": "plain_text", "text": f"Service: {escaped}"},
     ]
-    assert blocks[2]["elements"] == [{"type": "plain_text", "text": escaped}]
+    assert blocks[2]["text"] == {"type": "plain_text", "text": escaped}
     for text in texts:
         assert "<" not in text["text"]
         assert ">" not in text["text"]
@@ -230,7 +228,7 @@ def test_slack_header_is_cut_to_150_characters() -> None:
 def test_slack_quote_is_cut_to_3000_characters() -> None:
     blocks = _slack_blocks(Notice(title="T", fields=(), quote="q" * 5000, link=None))
 
-    quote = blocks[1]["elements"][0]["text"]
+    quote = blocks[1]["text"]["text"]
     assert len(quote) == 3000
     assert quote == "q" * 2999 + "…"
 
@@ -239,7 +237,7 @@ def test_slack_truncation_never_splits_an_escape() -> None:
     """A cut lands between whole entities, so no '&l' fragment is left behind."""
     blocks = _slack_blocks(Notice(title="T", fields=(), quote="<" * 2000, link=None))
 
-    quote = blocks[1]["elements"][0]["text"]
+    quote = blocks[1]["text"]["text"]
     assert len(quote) <= 3000
     assert quote.endswith("…")
     body = quote.removesuffix("…")

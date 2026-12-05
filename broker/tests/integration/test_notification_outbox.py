@@ -187,18 +187,6 @@ async def test_the_worker_posts_blocks_beside_the_fallback_text(pool, channels) 
     assert json.loads(body) == {"text": "hello", "blocks": _BLOCKS}
 
 
-async def test_the_ddl_adds_the_blocks_column_to_an_existing_outbox(pool) -> None:
-    """A table without the blocks column gains it; its rows post text only."""
-    async with pool.acquire() as conn:
-        await conn.execute("ALTER TABLE af_mcp_notification_outbox DROP COLUMN blocks")
-        await conn.execute(OUTBOX_DDL)
-    await _enqueue(pool, _MESSAGE)
-
-    [claimed] = await PostgresOutbox(pool).claim_due(10, lease_seconds=60)
-
-    assert claimed.blocks is None
-
-
 async def test_a_failed_send_is_retried_later_and_logged_without_the_url(
     pool, channels
 ) -> None:

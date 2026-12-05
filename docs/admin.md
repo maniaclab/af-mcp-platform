@@ -540,7 +540,7 @@ notification channels once; a feature that notifies, today the
 - **Formatting.** A `mattermost` message is plain text in Mattermost's
   Markdown. A `slack` message is a set of
   [Block Kit](https://docs.slack.dev/block-kit/) blocks (a header, a section
-  of labeled fields, the reporter's summary in a context block, and an
+  of labeled fields, the reporter's summary as its own section, and an
   "Open in Triage" link button when `PORTAL_URL` is set), together with the
   same content as mrkdwn text, which Slack uses for notifications. Text a
   user wrote is escaped so that it cannot mention people or groups

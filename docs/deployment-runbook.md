@@ -1002,6 +1002,19 @@ backends that build on `af-credentials` called it.
 
 A caller of the removed route now receives HTTP 405.
 
+#### The notification outbox gains a `blocks` column
+
+Only for a deployment that ran the feedback inbox before Slack messages used
+Block Kit. The broker creates the outbox table with a `blocks` column but does
+not add the column to an existing table, so add it once, before or right after
+the upgrade, in the database that holds the feedback tables:
+
+```sql
+ALTER TABLE af_mcp_notification_outbox ADD COLUMN IF NOT EXISTS blocks jsonb;
+```
+
+Until then, enqueuing a notification fails.
+
 #### `broker.adminGroup` is replaced by the `admin` permission
 
 Admin access is the `admin` permission in `policy.yaml`, not membership in the

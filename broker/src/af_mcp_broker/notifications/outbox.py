@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS af_mcp_notification_outbox (
     channel text NOT NULL,
     source text NOT NULL,
     text text NOT NULL,
+    -- Slack Block Kit blocks; NULL for a type without them, which posts its
+    -- text only.
+    blocks jsonb,
     created_at double precision NOT NULL,
     attempts integer NOT NULL DEFAULT 0,
     next_attempt_at double precision NOT NULL,
@@ -41,9 +44,6 @@ CREATE TABLE IF NOT EXISTS af_mcp_notification_outbox (
     abandoned_at double precision,
     last_error text
 );
--- An existing table without the column gains it; a row without blocks posts
--- its text only.
-ALTER TABLE af_mcp_notification_outbox ADD COLUMN IF NOT EXISTS blocks jsonb;
 CREATE INDEX IF NOT EXISTS af_mcp_notification_outbox_due
     ON af_mcp_notification_outbox (next_attempt_at)
     WHERE delivered_at IS NULL AND abandoned_at IS NULL;

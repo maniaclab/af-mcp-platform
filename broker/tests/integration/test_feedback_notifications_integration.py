@@ -116,12 +116,13 @@ async def test_a_new_report_is_posted_to_every_feedback_channel(
     assert [block["type"] for block in blocks] == [
         "header",
         "section",
-        "context",
+        "section",
         "actions",
     ]
-    assert blocks[2]["elements"] == [
-        {"type": "plain_text", "text": "hi @channel &lt;!channel&gt;"}
-    ]
+    assert blocks[2]["text"] == {
+        "type": "plain_text",
+        "text": "hi @channel &lt;!channel&gt;",
+    }
     [button] = blocks[3]["elements"]
     assert button == {
         "type": "button",
