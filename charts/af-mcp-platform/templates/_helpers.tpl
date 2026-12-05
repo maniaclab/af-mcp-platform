@@ -565,24 +565,50 @@ spanning two selectors, so the schema cannot express it.
 {{- end }}
 {{- with .Values.broker.notifications.channels }}
 {{- /*
-NOTIFICATION_CHANNELS carries only each channel's name and type; its webhook
-URL is a credential, read from its own Secret into
-NOTIFICATION_WEBHOOK_URL_<NAME>. <NAME> is the name uppercased with "-"
+NOTIFICATION_CHANNELS carries each channel's name and type, and a mailgun
+channel's non-secret settings; the credential is read from its own Secret:
+a webhook URL into NOTIFICATION_WEBHOOK_URL_<NAME>, a Mailgun API key into
+NOTIFICATION_MAILGUN_API_KEY_<NAME>. <NAME> is the name uppercased with "-"
 replaced by "_" -- it must stay in lockstep with
-NotificationChannelConfig.webhook_env_var (broker config.py).
+NotificationChannelConfig.webhook_env_var and .api_key_env_var (broker
+config.py). The mailgun default API base URL is Mailgun's US region, as
+MAILGUN_US_API_BASE_URL is (broker config.py); the egress rule
+(af-mcp-platform.netpol.urls) uses the same default.
 */}}
 {{- $channels := list }}
 {{- range . }}
+{{- if eq .type "mailgun" }}
+{{- $channels = append $channels (dict
+      "name" .name
+      "type" .type
+      "mailgun" (dict
+        "domain" .mailgun.domain
+        "api_base_url" (.mailgun.apiBaseUrl | default "https://api.mailgun.net")
+        "from" .mailgun.from
+        "to" .mailgun.to
+      )
+    ) }}
+{{- else }}
 {{- $channels = append $channels (dict "name" .name "type" .type) }}
+{{- end }}
 {{- end }}
 - name: NOTIFICATION_CHANNELS
   value: {{ toJson $channels | quote }}
 {{- range . }}
-- name: {{ printf "NOTIFICATION_WEBHOOK_URL_%s" (.name | replace "-" "_" | upper) }}
+{{- $suffix := .name | replace "-" "_" | upper }}
+{{- if eq .type "mailgun" }}
+- name: {{ printf "NOTIFICATION_MAILGUN_API_KEY_%s" $suffix }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ .apiKeySecret.name | quote }}
+      key: {{ .apiKeySecret.key | quote }}
+{{- else }}
+- name: {{ printf "NOTIFICATION_WEBHOOK_URL_%s" $suffix }}
   valueFrom:
     secretKeyRef:
       name: {{ .webhookSecret.name | quote }}
       key: {{ .webhookSecret.key | quote }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if .Values.broker.accessGroups }}

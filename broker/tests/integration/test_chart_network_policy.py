@@ -417,6 +417,69 @@ class TestExternalUrls:
         assert _ports(_public_rule(egress)) == [443, 8443]
         assert "api.example.org" not in str(_namespace_rules(egress))
 
+    @pytest.mark.parametrize(
+        ("api_base_url", "ports"),
+        [(None, [443]), ("https://mail.example.org:8443", [443, 8443])],
+        ids=["default-us-api", "other-port"],
+    )
+    def test_mailgun_api_base_url_is_an_egress_target(
+        self, tmp_path: Path, api_base_url: str | None, ports: list[int]
+    ) -> None:
+        mailgun: dict[str, Any] = {
+            "domain": "mg.example.org",
+            "from": "noreply@mg.example.org",
+            "to": ["triage@example.org"],
+        }
+        if api_base_url is not None:
+            mailgun["apiBaseUrl"] = api_base_url
+        overlay = {
+            "broker": {
+                "notifications": {
+                    "channels": [
+                        {
+                            "name": "mail",
+                            "type": "mailgun",
+                            "mailgun": mailgun,
+                            "apiKeySecret": {"name": "mailgun", "key": "api-key"},
+                        }
+                    ]
+                }
+            }
+        }
+
+        egress = _broker_egress(tmp_path, overlay)
+
+        assert _ports(_public_rule(egress)) == ports
+
+    def test_in_cluster_mailgun_api_base_url_is_routed_to_its_pods(
+        self, tmp_path: Path
+    ) -> None:
+        """A relay or test double for the Mailgun API inside the cluster gets its own rule."""
+        overlay = {
+            "broker": {
+                "notifications": {
+                    "channels": [
+                        {
+                            "name": "mail",
+                            "type": "mailgun",
+                            "mailgun": {
+                                "domain": "mg.example.org",
+                                "apiBaseUrl": "https://mailgun.relay.svc:8443",
+                                "from": "noreply@mg.example.org",
+                                "to": ["triage@example.org"],
+                            },
+                            "apiKeySecret": {"name": "mailgun", "key": "api-key"},
+                        }
+                    ]
+                }
+            },
+            "networkPolicy": _endpoints("mailgun.relay.svc"),
+        }
+
+        rules = _namespace_rules(_broker_egress(tmp_path, overlay))
+
+        assert _ports(rules["relay/app.kubernetes.io/name=svc"]) == [8443]
+
     def test_public_rule_has_an_ipv6_twin(self, tmp_path: Path) -> None:
         # Pods are dual-stack: without the ::/0 block, IPv6 egress is dropped
         # and clients that try IPv6 first stall until they fall back.
