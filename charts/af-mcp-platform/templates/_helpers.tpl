@@ -560,6 +560,8 @@ spanning two selectors, so the schema cannot express it.
   value: {{ join "," .Values.broker.feedback.notify.channels | quote }}
 - name: FEEDBACK_NOTIFY_EVENTS
   value: {{ join "," .Values.broker.feedback.notify.events | quote }}
+- name: FEEDBACK_NOTIFY_INCLUDE_REPORTER
+  value: {{ .Values.broker.feedback.notify.includeReporter | quote }}
 {{- end }}
 {{- with .Values.broker.notifications.channels }}
 {{- /*

@@ -815,6 +815,7 @@ def make_principal() -> Callable[..., object]:
         subject: str = "sub-abc",
         permission_grant: frozenset[str] | None = None,
         token_id: str | None = None,
+        display_name: str = "",
     ) -> Principal:
         return Principal(
             subject=subject,
@@ -826,6 +827,7 @@ def make_principal() -> Callable[..., object]:
             raw_token=SecretStr("fake-token"),
             permission_grant=permission_grant,
             token_id=token_id,
+            display_name=display_name,
         )
 
     return _make

@@ -71,6 +71,7 @@
     "feedback_notify_events": [
       "submitted"
     ],
+    "feedback_notify_include_reporter": false,
     "feedback_postgres_dsn": null,
     "feedback_submit_interval_seconds": 600,
     "identity_providers": [

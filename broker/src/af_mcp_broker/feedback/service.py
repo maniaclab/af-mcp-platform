@@ -159,7 +159,7 @@ class FeedbackService:
             audit_ids=draft.audit_ids,
             context=context,
             idempotency_key=draft.idempotency_key,
-            notifications=self._announcement(draft),
+            notifications=self._announcement(principal, draft),
         )
         if self._submit_interval_seconds:
             await self._shared_state.incr_window(
@@ -168,12 +168,12 @@ class FeedbackService:
         return await self._own_report(principal, report_id)
 
     def _announcement(
-        self, draft: FeedbackDraft
+        self, principal: Principal, draft: FeedbackDraft
     ) -> Callable[[str], list[OutboxMessage]] | None:
         notify = self._notify
         if notify is None:
             return None
-        return lambda report_id: notify.submitted(report_id, draft)
+        return lambda report_id: notify.submitted(report_id, draft, principal)
 
     async def check_can_submit(
         self, principal: Principal, draft: FeedbackDraft

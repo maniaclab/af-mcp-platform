@@ -861,6 +861,9 @@
                       "submitted"
                     ]
                   }
+                },
+                "includeReporter": {
+                  "type": "boolean"
                 }
               },
               "additionalProperties": false

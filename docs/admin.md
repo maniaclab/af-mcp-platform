@@ -476,9 +476,14 @@ on them through their own agents.
   [notification channels](#notification-channels), each new report is
   announced there. The message holds the category, the service, the report
   id, its status, the summary and, when `PORTAL_URL` is set, a link to the
-  report's Triage page in the portal (`/triage/?report=<id>`). It never holds the details, follow-ups, cited
-  `audit_id`s or the reporter's identity; the inbox shows those only to
-  someone with `manage_feedback`. The message is written in the same database
+  report's Triage page in the portal (`/triage/?report=<id>`). It never holds the details, follow-ups or cited
+  `audit_id`s; the inbox shows those only to someone with
+  `manage_feedback`. It names the reporter, by display name (see
+  `broker.displayNameAttributes`), only when
+  `broker.feedback.notify.includeReporter`
+  (`FEEDBACK_NOTIFY_INCLUDE_REPORTER`) is `true`. That is off by default,
+  because a name is personal data and a chat is a third party; turn it on
+  only for a channel your team controls. The message is written in the same database
   transaction as the report, so a report that was not stored is never
   announced, and resending with the same idempotency key does not announce it
   again. `broker.feedback.notify.events` (`FEEDBACK_NOTIFY_EVENTS`) selects the

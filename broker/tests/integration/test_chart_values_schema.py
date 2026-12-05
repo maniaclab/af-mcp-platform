@@ -395,6 +395,21 @@ _NOTIFICATION_CHANNEL = (
 )
 
 
+@pytest.mark.parametrize(("value", "rendered"), [("false", "false"), ("true", "true")])
+def test_include_reporter_renders_as_its_env_var(value: str, rendered: str) -> None:
+    result = _render_minimal(
+        "broker.feedback.enabled=true",
+        "broker.feedback.postgres.existingSecret.name=example-dsn",
+        f"broker.feedback.notify.includeReporter={value}",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert re.search(
+        rf'- name: FEEDBACK_NOTIFY_INCLUDE_REPORTER\n\s+value: "{rendered}"\n',
+        result.stdout,
+    ), result.stdout
+
+
 def test_notification_channels_render_their_json_and_webhook_secrets() -> None:
     result = _render_minimal(
         "broker.feedback.enabled=true",

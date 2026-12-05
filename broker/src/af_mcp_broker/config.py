@@ -693,6 +693,9 @@ class Settings(BaseSettings):
     feedback_notify_events: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["submitted"]
     )
+    # Name the reporter (their display name) in the announcements. Off by
+    # default: a name is personal data, and a chat is a third party.
+    feedback_notify_include_reporter: bool = False
 
     # Named notification channels, defined once for the platform and named by
     # the features that notify (feedback_notify_channels). JSON list of

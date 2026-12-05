@@ -687,6 +687,10 @@ broker:
       # Which inbox events are announced (only "submitted", a new report, so
       # far). Rendered as FEEDBACK_NOTIFY_EVENTS.
       events: [submitted]
+      # Name the reporter (their display name, see broker.displayNameAttributes)
+      # in each announcement. Off by default: a name is personal data, and a
+      # chat is a third party. Rendered as FEEDBACK_NOTIFY_INCLUDE_REPORTER.
+      includeReporter: false
     postgres:
       # Secret carrying the asyncpg DSN, same convention as
       # broker.maintenanceMode.postgres.existingSecret above. Leave `name`

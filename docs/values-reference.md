@@ -166,6 +166,7 @@ each entry must set the field.
 | `broker.feedback.submitIntervalSeconds` | integer | `600` | no | A user may send one report per this many seconds, through the portal and their agents together; 0 means no limit. |
 | `broker.feedback.notify.channels` | array | `[]` | no | Names of the broker.notifications.channels that announce inbox events; empty, the default, sends nothing. |
 | `broker.feedback.notify.events` | array | `[submitted]` | no | Which inbox events are announced (only "submitted", a new report, so far). |
+| `broker.feedback.notify.includeReporter` | boolean | `false` | no | Name the reporter (their display name, see broker.displayNameAttributes) in each announcement. |
 | `broker.feedback.postgres.existingSecret.name` | string | `""` | no | Secret carrying the asyncpg DSN, same convention as broker.maintenanceMode.postgres.existingSecret above. |
 | `broker.feedback.postgres.existingSecret.key` | string | `"uri"` | no | Secret carrying the asyncpg DSN, same convention as broker.maintenanceMode.postgres.existingSecret above. |
 | `broker.notifications.channels` | array | `[]` | no | Named notification channels (docs/admin.md), defined once for the platform and named by the features that notify (today broker.feedback.notify). |
