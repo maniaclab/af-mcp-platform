@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from af_mcp_broker.config import Settings, get_settings
@@ -1169,3 +1171,128 @@ def test_feedback_naming_an_undefined_channel_refuses_to_boot():
 def test_an_unknown_feedback_notify_event_refuses_to_boot():
     with pytest.raises(ValueError, match=r"FEEDBACK_NOTIFY_EVENTS.*'status_changed'"):
         Settings(feedback_notify_events=["status_changed"])
+
+
+# Mailgun channels (#606)
+
+_MAILGUN = {
+    "domain": "mg.example.org",
+    "from": "AF gateway <noreply@mg.example.org>",
+    "to": ["triage@example.org", "ops@example.org"],
+}
+
+
+def _mailgun_channel(**mailgun: object) -> dict[str, object]:
+    return {"name": "triage-mail", "type": "mailgun", "mailgun": _MAILGUN | mailgun}
+
+
+def test_a_mailgun_channel_reads_its_api_key_from_its_own_env_var(monkeypatch):
+    monkeypatch.setenv("NOTIFICATION_MAILGUN_API_KEY_TRIAGE_MAIL", "key-123")
+    monkeypatch.setenv(
+        "NOTIFICATION_CHANNELS",
+        json.dumps([_mailgun_channel(api_base_url="https://api.eu.mailgun.net")]),
+    )
+
+    [channel] = Settings().notification_channels
+
+    assert channel.type == "mailgun"
+    assert channel.api_key_env_var == "NOTIFICATION_MAILGUN_API_KEY_TRIAGE_MAIL"
+    assert channel.api_key.get_secret_value() == "key-123"
+    assert channel.mailgun is not None
+    assert channel.mailgun.domain == "mg.example.org"
+    assert channel.mailgun.sender == "AF gateway <noreply@mg.example.org>"
+    assert channel.mailgun.recipients == ["triage@example.org", "ops@example.org"]
+    assert (
+        channel.mailgun.messages_url
+        == "https://api.eu.mailgun.net/v3/mg.example.org/messages"
+    )
+
+
+def test_a_mailgun_channel_defaults_to_the_us_region(monkeypatch):
+    monkeypatch.setenv("NOTIFICATION_MAILGUN_API_KEY_TRIAGE_MAIL", "key-123")
+
+    [channel] = Settings(
+        notification_channels=[_mailgun_channel()]
+    ).notification_channels
+
+    assert channel.mailgun is not None
+    assert (
+        channel.mailgun.messages_url
+        == "https://api.mailgun.net/v3/mg.example.org/messages"
+    )
+
+
+def test_a_trailing_slash_on_the_api_base_url_is_ignored(monkeypatch):
+    monkeypatch.setenv("NOTIFICATION_MAILGUN_API_KEY_TRIAGE_MAIL", "key-123")
+
+    [channel] = Settings(
+        notification_channels=[
+            _mailgun_channel(api_base_url="https://api.eu.mailgun.net/")
+        ]
+    ).notification_channels
+
+    assert channel.mailgun is not None
+    assert (
+        channel.mailgun.messages_url
+        == "https://api.eu.mailgun.net/v3/mg.example.org/messages"
+    )
+
+
+def test_a_mailgun_channel_without_its_api_key_refuses_to_boot(monkeypatch):
+    monkeypatch.delenv("NOTIFICATION_MAILGUN_API_KEY_TRIAGE_MAIL", raising=False)
+    with pytest.raises(ValueError, match="NOTIFICATION_MAILGUN_API_KEY_TRIAGE_MAIL"):
+        Settings(notification_channels=[_mailgun_channel()])
+
+
+def test_a_mailgun_channel_without_its_settings_refuses_to_boot(monkeypatch):
+    monkeypatch.setenv("NOTIFICATION_MAILGUN_API_KEY_TRIAGE_MAIL", "key-123")
+    with pytest.raises(ValueError, match="mailgun"):
+        Settings(notification_channels=[{"name": "triage-mail", "type": "mailgun"}])
+
+
+def test_a_webhook_channel_with_mailgun_settings_refuses_to_boot(monkeypatch):
+    monkeypatch.setenv("NOTIFICATION_WEBHOOK_URL_OPS", _SLACK_WEBHOOK)
+    with pytest.raises(ValueError, match="mailgun"):
+        Settings(
+            notification_channels=[
+                {"name": "ops", "type": "slack", "mailgun": _MAILGUN}
+            ]
+        )
+
+
+@pytest.mark.parametrize(
+    ("mailgun", "fragment"),
+    [
+        ({"api_base_url": "http://api.mailgun.net"}, "https"),
+        ({"domain": "mg.example.org/../v4"}, "domain"),
+        ({"domain": ""}, "domain"),
+        ({"to": []}, "to"),
+        ({"to": ["ops@example.org\r\nBcc: victim@example.org"]}, "to"),
+        ({"from": "AF <noreply@mg.example.org>\nBcc: victim@example.org"}, "from"),
+        ({"from": ""}, "from"),
+        ({"region": "eu"}, "region"),
+    ],
+    ids=[
+        "http-base-url",
+        "path-in-domain",
+        "empty-domain",
+        "no-recipients",
+        "newline-in-to",
+        "newline-in-from",
+        "empty-from",
+        "unknown-key",
+    ],
+)
+def test_bad_mailgun_settings_refuse_to_boot(monkeypatch, mailgun, fragment):
+    monkeypatch.setenv("NOTIFICATION_MAILGUN_API_KEY_TRIAGE_MAIL", "key-123")
+    with pytest.raises(ValueError, match=fragment):
+        Settings(notification_channels=[_mailgun_channel(**mailgun)])
+
+
+def test_a_mailgun_channel_never_shows_its_api_key(monkeypatch):
+    monkeypatch.setenv("NOTIFICATION_MAILGUN_API_KEY_TRIAGE_MAIL", "key-secret-123")
+
+    settings = Settings(notification_channels=[_mailgun_channel()])
+
+    assert "key-secret-123" not in repr(settings.notification_channels)
+    assert "key-secret-123" not in json.dumps(settings.model_dump(mode="json"))

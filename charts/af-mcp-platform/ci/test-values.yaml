@@ -20,6 +20,22 @@ broker:
   accessGroups:
     - /example/af
     - /example/ops
+  # Exercises the notification channel render path for a mailgun channel:
+  # its settings in NOTIFICATION_CHANNELS, its API key from a Secret, and the
+  # egress rule to the (default US) Mailgun API. A webhook channel cannot be
+  # parsed from a rendered env here, since its URL must be https and the
+  # snapshot holds a Secret placeholder.
+  notifications:
+    channels:
+      - name: triage-mail
+        type: mailgun
+        mailgun:
+          domain: mg.example.com
+          from: "Example AF gateway <noreply@mg.example.com>"
+          to: ["triage@example.com"]
+        apiKeySecret:
+          name: example-mailgun
+          key: api-key
   vault:
     kvRoot: "mcp"
   # Exercises the shared-state store render path: SHARED_STATE_URL via a

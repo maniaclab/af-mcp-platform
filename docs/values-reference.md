@@ -171,8 +171,10 @@ each entry must set the field.
 | `broker.feedback.postgres.existingSecret.key` | string | `"uri"` | no | Secret carrying the asyncpg DSN, same convention as broker.maintenanceMode.postgres.existingSecret above. |
 | `broker.notifications.channels` | array | `[]` | no | Named notification channels (docs/admin.md), defined once for the platform and named by the features that notify (today broker.feedback.notify). |
 | `broker.notifications.channels[].name` | string |  | yes | The channel's id, which broker.feedback.notify.channels names; lowercase letters, digits and single hyphens. |
-| `broker.notifications.channels[].type` | `slack`, `mattermost` |  | yes | Chat system the webhook belongs to; it decides how messages are formatted and escaped. |
-| `broker.notifications.channels[].webhookSecret` | object |  | yes | Secret (`name`) and key (`key`) holding the channel's incoming-webhook URL, which must be https and is treated as a credential. |
+| `broker.notifications.channels[].type` | `slack`, `mattermost`, `mailgun` |  | yes | Where messages go: a Slack or Mattermost incoming webhook (with `webhookSecret`), or email through Mailgun's HTTP API (with `mailgun` and `apiKeySecret`). It decides how messages are formatted and escaped. |
+| `broker.notifications.channels[].webhookSecret` | object |  | no | Slack and Mattermost channels only: Secret (`name`) and key (`key`) holding the channel's incoming-webhook URL, which must be https and is treated as a credential. |
+| `broker.notifications.channels[].mailgun` | object |  | no | Mailgun channels only: where the mail is sent. These are not secrets; the API key is in `apiKeySecret`. |
+| `broker.notifications.channels[].apiKeySecret` | object |  | no | Mailgun channels only: Secret (`name`) and key (`key`) holding the Mailgun API key, which is treated as a credential. |
 | `broker.otlp.endpoint` | string | `""` | no | OTLP/HTTP collector base URL (the SDK appends each signal's /v1/<signal> path itself), e.g. `http://otel-collector.observability.svc:4318`. |
 | `broker.otlp.headers.value` | string | `""` | no | Request headers for the collector, rendered as OTEL_EXPORTER_OTLP_HEADERS ("k1=v1,k2=v2") for every signal. |
 | `broker.otlp.headers.existingSecret.name` | string | `""` | no | Secret whose `key` holds the whole header string, rendered through secretKeyRef. |

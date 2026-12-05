@@ -12,12 +12,22 @@ place of ``text``; ``text`` stays as the fallback Slack uses for
 notifications. Every value in the blocks is a ``plain_text`` object, which
 Slack does not read as mrkdwn, and is still escaped and cut to Slack's
 length limits.
+
+A ``mailgun`` channel's ``text`` is a plain text mail body, which needs no
+markup escaping; each value stays on one line so that it cannot forge
+another line. ``render_mail`` adds the subject and an HTML part. The
+subject is built only from the broker's title and reference, with every
+line break and control character removed, because a line break in a
+header ends it and starts a forged one (``Bcc:``). In the HTML part every
+value, the broker's included, is HTML-escaped.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
+from html import escape as html_escape
 from typing import TYPE_CHECKING, Any, assert_never
 
 if TYPE_CHECKING:
@@ -49,17 +59,39 @@ _ELLIPSIS = "\u2026"
 
 @dataclass(frozen=True)
 class Notice:
-    """One notification: *title*, labels and *link* are the broker's; field values and *quote* are untrusted."""
+    """One notification: *title*, labels, *link* and *reference* are the broker's; field values and *quote* are untrusted.
+
+    *reference* is the broker's id of what the notice is about (a report id),
+    which a mail subject carries after the title.
+    """
 
     title: str
     fields: tuple[tuple[str, str], ...]
     quote: str | None
     link: str | None
     link_text: str = "Open"
+    reference: str | None = None
+
+
+@dataclass(frozen=True)
+class Mail:
+    """The parts of a mail that ``render`` does not give: the *subject* header and the *html* body."""
+
+    subject: str
+    html: str
 
 
 def _one_line(value: str) -> str:
     return " ".join(value.splitlines())
+
+
+def _header_text(value: str) -> str:
+    """Return *value* as one header line: whitespace runs, line breaks included, become one space, and other control and format characters are dropped."""
+    return "".join(
+        char
+        for char in " ".join(value.split())
+        if not unicodedata.category(char).startswith("C")
+    )
 
 
 def _slack_escape(value: str) -> str:
@@ -117,6 +149,39 @@ def _render_mattermost(notice: Notice) -> list[str]:
     return lines
 
 
+def _render_mail_text(notice: Notice) -> list[str]:
+    lines = [notice.title]
+    if notice.fields:
+        lines.append("")
+        lines += [f"{label}: {_one_line(value)}" for label, value in notice.fields]
+    if notice.quote is not None:
+        lines += ["", f"> {_one_line(notice.quote)}"]
+    if notice.link is not None:
+        lines += ["", f"{notice.link_text}: {notice.link}"]
+    return lines
+
+
+def _mail(notice: Notice) -> Mail:
+    subject = notice.title
+    if notice.reference is not None:
+        subject += f" ({notice.reference})"
+    parts = [f"<p><strong>{html_escape(notice.title)}</strong></p>"]
+    if notice.fields:
+        rows = [
+            f"{html_escape(label)}: {html_escape(_one_line(value))}"
+            for label, value in notice.fields
+        ]
+        parts.append("<p>" + "<br>\n".join(rows) + "</p>")
+    if notice.quote is not None:
+        parts.append(f"<blockquote>{html_escape(_one_line(notice.quote))}</blockquote>")
+    if notice.link is not None:
+        parts.append(
+            f'<p><a href="{html_escape(notice.link)}">'
+            f"{html_escape(notice.link_text)}</a></p>"
+        )
+    return Mail(subject=_header_text(subject), html="\n".join(parts))
+
+
 def _slack_blocks(notice: Notice) -> list[Block]:
     blocks: list[Block] = [
         {
@@ -169,15 +234,26 @@ def render_blocks(channel_type: ChannelType, notice: Notice) -> list[Block] | No
     """Return *notice* as Block Kit blocks for a channel of *channel_type*, or None when the type has no blocks."""
     if channel_type == "slack":
         return _slack_blocks(notice)
-    if channel_type == "mattermost":
+    if channel_type == "mattermost" or channel_type == "mailgun":  # noqa: PLR1714 -- mypy narrows == chains, not `in`
+        return None
+    assert_never(channel_type)
+
+
+def render_mail(channel_type: ChannelType, notice: Notice) -> Mail | None:
+    """Return the subject and HTML part of *notice* for a channel of *channel_type*, or None when the type does not send mail."""
+    if channel_type == "mailgun":
+        return _mail(notice)
+    if channel_type == "slack" or channel_type == "mattermost":  # noqa: PLR1714 -- mypy narrows == chains, not `in`
         return None
     assert_never(channel_type)
 
 
 def render(channel_type: ChannelType, notice: Notice) -> str:
-    """Return *notice* as the message text for a channel of *channel_type*."""
+    """Return *notice* as the message text for a channel of *channel_type*: a chat message, or a mail's plain text body."""
     if channel_type == "slack":
         return "\n".join(_render_slack(notice))
     if channel_type == "mattermost":
         return "\n".join(_render_mattermost(notice))
+    if channel_type == "mailgun":
+        return "\n".join(_render_mail_text(notice))
     assert_never(channel_type)

@@ -703,17 +703,30 @@ broker:
 
   # Named notification channels (docs/admin.md), defined once for the
   # platform and named by the features that notify (today
-  # broker.feedback.notify). Each entry has a lowercase `name`, a `type`
-  # (slack or mattermost) and the Secret key holding its incoming-webhook
-  # URL; the URL is a credential and must be https. Rendered as
-  # NOTIFICATION_CHANNELS plus one NOTIFICATION_WEBHOOK_URL_<NAME> per
-  # channel. Webhooks on public port 443 are covered by the generated egress
-  # rule; any other port, or an in-cluster chat server, needs
-  # networkPolicy.egress.extraEgress. For example:
+  # broker.feedback.notify). Each entry has a lowercase `name` and a `type`.
+  # A slack or mattermost channel has `webhookSecret`, the Secret key holding
+  # its incoming-webhook URL; the URL is a credential and must be https. A
+  # mailgun channel emails through Mailgun's HTTP API: `mailgun` holds the
+  # sending `domain`, the `from` address, the `to` list and `apiBaseUrl`
+  # (https://api.mailgun.net, the US region, by default;
+  # https://api.eu.mailgun.net for an EU-region domain), and `apiKeySecret`
+  # the Secret key holding the API key. Rendered as NOTIFICATION_CHANNELS plus
+  # one NOTIFICATION_WEBHOOK_URL_<NAME> or NOTIFICATION_MAILGUN_API_KEY_<NAME>
+  # per channel. Webhooks on public port 443 are covered by the generated
+  # egress rule; any other port, or an in-cluster chat server, needs
+  # networkPolicy.egress.extraEgress. A mailgun apiBaseUrl gets its own
+  # generated egress rule, like a backend URL. For example:
   #   channels:
   #     - name: slack-ops
   #       type: slack
   #       webhookSecret: {name: af-notify, key: slack-ops}
+  #     - name: triage-mail
+  #       type: mailgun
+  #       mailgun:
+  #         domain: mg.example.org
+  #         from: "AF gateway <noreply@mg.example.org>"
+  #         to: [triage@example.org]
+  #       apiKeySecret: {name: mailgun, key: api-key}
   notifications:
     channels: []
 

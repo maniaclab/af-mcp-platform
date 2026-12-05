@@ -888,9 +888,10 @@
                     "type": "string",
                     "enum": [
                       "slack",
-                      "mattermost"
+                      "mattermost",
+                      "mailgun"
                     ],
-                    "description": "Chat system the webhook belongs to; it decides how messages are formatted and escaped."
+                    "description": "Where messages go: a Slack or Mattermost incoming webhook (with `webhookSecret`), or email through Mailgun's HTTP API (with `mailgun` and `apiKeySecret`). It decides how messages are formatted and escaped."
                   },
                   "webhookSecret": {
                     "type": "object",
@@ -909,15 +910,113 @@
                       "key"
                     ],
                     "additionalProperties": false,
-                    "description": "Secret (`name`) and key (`key`) holding the channel's incoming-webhook URL, which must be https and is treated as a credential."
+                    "description": "Slack and Mattermost channels only: Secret (`name`) and key (`key`) holding the channel's incoming-webhook URL, which must be https and is treated as a credential."
+                  },
+                  "mailgun": {
+                    "type": "object",
+                    "properties": {
+                      "domain": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$",
+                        "description": "The Mailgun sending domain, for example mg.example.org."
+                      },
+                      "apiBaseUrl": {
+                        "type": "string",
+                        "pattern": "^https://",
+                        "description": "Mailgun API base URL for the domain's region: https://api.mailgun.net (US, the default) or https://api.eu.mailgun.net (EU)."
+                      },
+                      "from": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^[^\\r\\n]*$",
+                        "description": "The mail's From address, for example \"AF gateway <noreply@mg.example.org>\"."
+                      },
+                      "to": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "pattern": "^[^\\r\\n]*$"
+                        },
+                        "description": "The recipients' addresses; each gets the same mail."
+                      }
+                    },
+                    "required": [
+                      "domain",
+                      "from",
+                      "to"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Mailgun channels only: where the mail is sent. These are not secrets; the API key is in `apiKeySecret`."
+                  },
+                  "apiKeySecret": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "key": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "key"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Mailgun channels only: Secret (`name`) and key (`key`) holding the Mailgun API key, which is treated as a credential."
                   }
                 },
                 "required": [
                   "name",
-                  "type",
-                  "webhookSecret"
+                  "type"
                 ],
-                "additionalProperties": false
+                "additionalProperties": false,
+                "if": {
+                  "properties": {
+                    "type": {
+                      "const": "mailgun"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "mailgun",
+                    "apiKeySecret"
+                  ],
+                  "not": {
+                    "required": [
+                      "webhookSecret"
+                    ]
+                  }
+                },
+                "else": {
+                  "required": [
+                    "webhookSecret"
+                  ],
+                  "allOf": [
+                    {
+                      "not": {
+                        "required": [
+                          "mailgun"
+                        ]
+                      }
+                    },
+                    {
+                      "not": {
+                        "required": [
+                          "apiKeySecret"
+                        ]
+                      }
+                    }
+                  ]
+                }
               }
             }
           },

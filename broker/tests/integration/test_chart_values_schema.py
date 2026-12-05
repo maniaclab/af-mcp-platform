@@ -9,11 +9,13 @@ assertions match key names, not sentences.
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _CHART = _REPO_ROOT / "charts" / "af-mcp-platform"
@@ -445,14 +447,107 @@ def test_notification_channels_render_their_json_and_webhook_secrets() -> None:
         '[{"name": "Slack_Ops", "type": "slack", '
         '"webhookSecret": {"name": "s", "key": "k"}}]',
         '[{"name": "slack-ops", "type": "slack"}]',
+        '[{"name": "mail", "type": "mailgun", "mailgun": {"domain": "mg.example.org", '
+        '"from": "a@mg.example.org", "to": ["t@example.org"]}}]',
+        '[{"name": "mail", "type": "mailgun", '
+        '"apiKeySecret": {"name": "s", "key": "k"}}]',
+        '[{"name": "mail", "type": "mailgun", "mailgun": {"domain": "mg.example.org", '
+        '"from": "a@mg.example.org", "to": []}, '
+        '"apiKeySecret": {"name": "s", "key": "k"}}]',
+        '[{"name": "mail", "type": "mailgun", "mailgun": {"domain": "mg.example.org", '
+        '"from": "a@mg.example.org", "to": ["t@example.org"], '
+        '"apiBaseUrl": "http://api.mailgun.net"}, '
+        '"apiKeySecret": {"name": "s", "key": "k"}}]',
+        '[{"name": "mail", "type": "mailgun", "mailgun": {"domain": "mg.example.org", '
+        '"from": "a@mg.example.org", "to": ["t@example.org"]}, '
+        '"webhookSecret": {"name": "s", "key": "k"}}]',
+        '[{"name": "slack-ops", "type": "slack", '
+        '"webhookSecret": {"name": "s", "key": "k"}, '
+        '"apiKeySecret": {"name": "s", "key": "k"}}]',
     ],
-    ids=["unknown-type", "bad-name", "no-webhook-secret"],
+    ids=[
+        "unknown-type",
+        "bad-name",
+        "no-webhook-secret",
+        "mailgun-without-api-key-secret",
+        "mailgun-without-settings",
+        "mailgun-without-recipients",
+        "mailgun-http-base-url",
+        "mailgun-with-webhook-secret",
+        "slack-with-api-key-secret",
+    ],
 )
 def test_a_malformed_notification_channel_is_rejected(channel: str) -> None:
     result = _render_minimal(set_jsons=(f"broker.notifications.channels={channel}",))
 
     assert result.returncode != 0
     assert "notifications" in result.stderr
+
+
+def _broker_env(rendered: str) -> dict[str, dict[str, object]]:
+    """The broker container's env entries in *rendered*, keyed by name."""
+    for doc in yaml.safe_load_all(rendered):
+        if (
+            doc
+            and doc["kind"] == "Deployment"
+            and doc["metadata"]["name"].endswith("broker")
+        ):
+            [container] = [
+                c
+                for c in doc["spec"]["template"]["spec"]["containers"]
+                if c["name"] == "broker"
+            ]
+            return {var["name"]: var for var in container["env"]}
+    raise AssertionError("no broker Deployment rendered")
+
+
+@pytest.mark.parametrize(
+    ("api_base_url", "expected"),
+    [
+        (None, "https://api.mailgun.net"),
+        ("https://api.eu.mailgun.net", "https://api.eu.mailgun.net"),
+    ],
+    ids=["default-us", "eu"],
+)
+def test_a_mailgun_channel_renders_its_settings_and_api_key_secret(
+    api_base_url: str | None, expected: str
+) -> None:
+    mailgun: dict[str, object] = {
+        "domain": "mg.example.org",
+        "from": "AF gateway <noreply@mg.example.org>",
+        "to": ["triage@example.org"],
+    }
+    if api_base_url is not None:
+        mailgun["apiBaseUrl"] = api_base_url
+    channel = {
+        "name": "triage-mail",
+        "type": "mailgun",
+        "mailgun": mailgun,
+        "apiKeySecret": {"name": "mailgun", "key": "api-key"},
+    }
+
+    result = _render_minimal(
+        set_jsons=(f"broker.notifications.channels={json.dumps([channel])}",)
+    )
+
+    assert result.returncode == 0, result.stderr
+    env = _broker_env(result.stdout)
+    assert json.loads(str(env["NOTIFICATION_CHANNELS"]["value"])) == [
+        {
+            "name": "triage-mail",
+            "type": "mailgun",
+            "mailgun": {
+                "domain": "mg.example.org",
+                "api_base_url": expected,
+                "from": "AF gateway <noreply@mg.example.org>",
+                "to": ["triage@example.org"],
+            },
+        }
+    ]
+    assert env["NOTIFICATION_MAILGUN_API_KEY_TRIAGE_MAIL"]["valueFrom"] == {
+        "secretKeyRef": {"name": "mailgun", "key": "api-key"}
+    }
+    assert "NOTIFICATION_WEBHOOK_URL_TRIAGE_MAIL" not in env
 
 
 def test_credmon_without_its_settings_is_rejected() -> None:

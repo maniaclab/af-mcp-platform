@@ -131,3 +131,84 @@ async def test_a_new_report_is_posted_to_every_feedback_channel(
     }
     assert "blocks" not in posts[_MATTERMOST_URL]
     assert "Not in the notification." not in json.dumps(blocks)
+
+
+async def test_a_new_report_is_mailed_through_mailgun(
+    monkeypatch: pytest.MonkeyPatch,
+    postgres_dsn: str,
+    clean_outbox: None,
+    make_principal: Callable[..., Principal],
+) -> None:
+    monkeypatch.setenv("FEEDBACK_ENABLED", "true")
+    monkeypatch.setenv("FEEDBACK_POSTGRES_DSN", postgres_dsn)
+    monkeypatch.setenv("PORTAL_URL", "https://portal.example.org")
+    monkeypatch.setenv(
+        "NOTIFICATION_CHANNELS",
+        json.dumps(
+            [
+                {
+                    "name": "triage-mail",
+                    "type": "mailgun",
+                    "mailgun": {
+                        "domain": "mg.example.org",
+                        "from": "AF gateway <noreply@mg.example.org>",
+                        "to": ["triage@example.org"],
+                    },
+                }
+            ]
+        ),
+    )
+    monkeypatch.setenv("NOTIFICATION_MAILGUN_API_KEY_TRIAGE_MAIL", "key-secret-part")
+    monkeypatch.setenv("FEEDBACK_NOTIFY_CHANNELS", "triage-mail")
+    settings = Settings(_env_file=None)
+    requests: list[httpx2.Request] = []
+
+    def _mailgun(request: httpx2.Request) -> httpx2.Response:
+        request.read()
+        requests.append(request)
+        return httpx2.Response(200, json={"id": "<x@mg.example.org>"})
+
+    async with (
+        httpx2.AsyncClient(transport=httpx2.MockTransport(_mailgun)) as client,
+        AsyncExitStack() as stack,
+    ):
+        feedback = await start_feedback_service(
+            settings,
+            EntitlementPolicy(
+                group_permissions={"__authenticated__": ["report_feedback"]}
+            ),
+            ServiceRegistry(),
+            InMemorySharedState(),
+            client,
+            stack,
+            notification_poll_interval_seconds=0.01,
+        )
+        assert feedback is not None
+        report = await feedback.submit(
+            make_principal(subject=f"sub-{uuid.uuid4()}"),
+            FeedbackDraft(
+                category="broken_tool",
+                # One line: a line break is refused at validation (#622); header
+                # injection through the subject is pinned by the unit tests.
+                summary="<script>x</script> Bcc: victim@example.org",
+                details="Not in the notification.",
+                service=None,
+                audit_ids=(),
+                client_name=None,
+                idempotency_key=None,
+            ),
+        )
+        async with asyncio.timeout(5):
+            while not requests:
+                await asyncio.sleep(0.01)
+
+    [request] = requests
+    assert str(request.url) == "https://api.mailgun.net/v3/mg.example.org/messages"
+    body = request.content.decode()
+    link = f"https://portal.example.org/triage/?report={report.report_id}"
+    assert f"New feedback report ({report.report_id})\r\n" in body
+    assert f"Open in Triage: {link}" in body
+    assert f'<a href="{link}">Open in Triage</a>' in body
+    assert "&lt;script&gt;x&lt;/script&gt; Bcc: victim@example.org" in body
+    assert "<script>" not in body.split('name="html"')[1]
+    assert "Not in the notification." not in body

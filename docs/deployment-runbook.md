@@ -1015,6 +1015,22 @@ ALTER TABLE af_mcp_notification_outbox ADD COLUMN IF NOT EXISTS blocks jsonb;
 
 Until then, enqueuing a notification fails.
 
+#### The notification outbox gains `subject` and `html` columns
+
+Only for a deployment that ran the feedback inbox before Mailgun email
+channels existed. The broker creates the outbox table with the columns that
+hold a mail's subject and HTML part, but does not add them to an existing
+table, so add them once, before or right after the upgrade, in the database
+that holds the feedback tables:
+
+```sql
+ALTER TABLE af_mcp_notification_outbox
+    ADD COLUMN IF NOT EXISTS subject text,
+    ADD COLUMN IF NOT EXISTS html text;
+```
+
+Until then, enqueuing a notification fails, for every channel type.
+
 #### `broker.adminGroup` is replaced by the `admin` permission
 
 Admin access is the `admin` permission in `policy.yaml`, not membership in the

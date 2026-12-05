@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
+from html import escape as html_escape
 from typing import Any
 
 import pytest
 
-from af_mcp_broker.notifications import Notice, render, render_blocks
+from af_mcp_broker.notifications import Mail, Notice, render, render_blocks, render_mail
 
 _NOTICE = Notice(
     title="New feedback report",
@@ -280,3 +282,163 @@ def test_slack_button_text_is_cut_to_75_characters() -> None:
 
     [button] = blocks[1]["elements"]
     assert len(button["text"]["text"]) == 75
+
+
+# ---------------------------------------------------------------------------
+# Mailgun email: a plain text body, a subject from the broker's own text,
+# and an HTML part with every value escaped
+# ---------------------------------------------------------------------------
+
+
+def _mail(notice: Notice) -> Mail:
+    mail = render_mail("mailgun", notice)
+    assert mail is not None
+    return mail
+
+
+def test_mailgun_text() -> None:
+    assert render("mailgun", _NOTICE) == (
+        "New feedback report\n"
+        "\n"
+        "Category: broken_tool\n"
+        "Service: servicex_service\n"
+        "\n"
+        "> servicex_get_structure returns a 500\n"
+        "\n"
+        "Open in the portal: https://portal.example.org/triage?report=abc"
+    )
+
+
+def test_mailgun_text_without_a_link_or_quote_leaves_those_lines_out() -> None:
+    notice = Notice(title="T", fields=(("Report", "abc"),), quote=None, link=None)
+
+    assert render("mailgun", notice) == "T\n\nReport: abc"
+
+
+def test_mailgun_subject_is_the_title_and_the_reference() -> None:
+    notice = Notice(
+        title="New feedback report",
+        fields=(),
+        quote="user text never reaches the subject",
+        link=None,
+        reference="abc-123",
+    )
+
+    assert _mail(notice).subject == "New feedback report (abc-123)"
+
+
+def test_mailgun_subject_without_a_reference_is_the_title() -> None:
+    assert _mail(_NOTICE).subject == "New feedback report"
+
+
+@pytest.mark.parametrize(
+    ("title", "reference", "expected"),
+    [
+        (
+            "New report\r\nBcc: victim@example.org",
+            None,
+            "New report Bcc: victim@example.org",
+        ),
+        (
+            "New report",
+            "abc\nBcc: victim@example.org",
+            "New report (abc Bcc: victim@example.org)",
+        ),
+        (
+            "New report\rX-Injected: 1",
+            "abc\r\n\r\nbody",
+            "New report X-Injected: 1 (abc body)",
+        ),
+        (
+            "New\x00report\x1b[31m\u2028Bcc: x",
+            "a\tb\x0bc\x85d",
+            "Newreport[31m Bcc: x (a b c d)",
+        ),
+    ],
+)
+def test_mailgun_subject_cannot_inject_a_header(
+    title: str, reference: str | None, expected: str
+) -> None:
+    """A line break in a subject would end the header and start a forged one; every break and control character is removed."""
+    subject = _mail(
+        Notice(title=title, fields=(), quote=None, link=None, reference=reference)
+    ).subject
+
+    assert subject == expected
+    assert all(char.isprintable() for char in subject)
+
+
+def test_mailgun_html_layout() -> None:
+    assert _mail(_NOTICE).html == (
+        "<p><strong>New feedback report</strong></p>\n"
+        "<p>Category: broken_tool<br>\n"
+        "Service: servicex_service</p>\n"
+        "<blockquote>servicex_get_structure returns a 500</blockquote>\n"
+        '<p><a href="https://portal.example.org/triage?report=abc">'
+        "Open in the portal</a></p>"
+    )
+
+
+def test_mailgun_html_without_a_link_or_quote_leaves_those_parts_out() -> None:
+    notice = Notice(title="T", fields=(), quote=None, link=None)
+
+    assert _mail(notice).html == "<p><strong>T</strong></p>"
+
+
+_HOSTILE_HTML = [
+    "<script>alert(1)</script>",
+    "</blockquote><a href='https://evil.example'>click</a>",
+    '"><img src=x onerror=alert(1)>',
+    "a & b < c",
+    "line one\nCategory: forged",
+]
+
+
+@pytest.mark.parametrize("hostile", _HOSTILE_HTML)
+def test_mailgun_html_escapes_untrusted_values(hostile: str) -> None:
+    notice = Notice(
+        title="New feedback report",
+        fields=(("Category", hostile),),
+        quote=hostile,
+        link="https://portal.example.org/triage/?report=abc",
+    )
+
+    html = _mail(notice).html
+
+    escaped = html_escape(" ".join(hostile.splitlines()), quote=True)
+    assert f"<p>Category: {escaped}</p>" in html
+    assert f"<blockquote>{escaped}</blockquote>" in html
+    # The only tags are the renderer's own.
+    assert re.findall(r"<(/?\w+)", html) == [
+        "p",
+        "strong",
+        "/strong",
+        "/p",
+        "p",
+        "/p",
+        "blockquote",
+        "/blockquote",
+        "p",
+        "a",
+        "/a",
+        "/p",
+    ]
+
+
+@pytest.mark.parametrize("hostile", _HOSTILE_HTML)
+def test_mailgun_text_keeps_untrusted_values_on_one_line(hostile: str) -> None:
+    """Plain text needs no markup escaping, but a value cannot forge another line."""
+    notice = Notice(
+        title="T", fields=(("Category", hostile),), quote=hostile, link=None
+    )
+
+    text = render("mailgun", notice)
+
+    one_line = " ".join(hostile.splitlines())
+    assert text == f"T\n\nCategory: {one_line}\n\n> {one_line}"
+
+
+def test_mailgun_has_no_blocks_and_chat_types_have_no_mail() -> None:
+    assert render_blocks("mailgun", _NOTICE) is None
+    assert render_mail("slack", _NOTICE) is None
+    assert render_mail("mattermost", _NOTICE) is None

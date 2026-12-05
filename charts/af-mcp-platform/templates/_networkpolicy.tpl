@@ -55,7 +55,9 @@ egress rule through af-mcp-platform.netpol.targets. Browser-followed URLs (an
 identity provider's authorizationEndpoint and externalLoginUrl) and
 metadata-only URLs (an identity provider's issuer, and oidc.issuer while
 broker.oidc.internalUrl carries the back-channel calls) are left out because
-the broker never connects to them.
+the broker never connects to them. A mailgun notification channel's API base
+URL is included; a webhook channel's URL is in a Secret, so the public rule
+on 443 is what reaches it.
 */}}
 {{- define "af-mcp-platform.netpol.urls" -}}
 {{- $urls := list .Values.broker.oidc.internalUrl .Values.broker.oauth21.tokenStore.vault.addr .Values.broker.credmon.htcondorApiUrl -}}
@@ -70,6 +72,12 @@ the broker never connects to them.
 {{- end -}}
 {{- if or .Values.broker.tracing.enabled .Values.broker.metrics.otlp.enabled .Values.broker.usageEvents.otlp.enabled -}}
 {{- $urls = append $urls .Values.broker.otlp.endpoint -}}
+{{- end -}}
+{{- /* A webhook URL is a Secret the chart cannot read; a Mailgun API base URL is a value. */ -}}
+{{- range .Values.broker.notifications.channels -}}
+{{- if eq .type "mailgun" -}}
+{{- $urls = append $urls (.mailgun.apiBaseUrl | default "https://api.mailgun.net") -}}
+{{- end -}}
 {{- end -}}
 {{- compact $urls | uniq | toJson -}}
 {{- end }}

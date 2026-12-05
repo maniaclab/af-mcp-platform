@@ -76,54 +76,141 @@ class KeycloakBrokeredProviderConfig(BaseModel):
 # (and so far only) feature that notifies.
 FEEDBACK_NOTIFY_EVENTS = frozenset({"submitted"})
 
-# Both accept a JSON body {"text": ...}, Slack also {"blocks": [...]}; each
-# has its own formatter (notifications/formatting.py).
-NotificationChannelType = Literal["slack", "mattermost"]
+# slack and mattermost accept a JSON body {"text": ...} on a secret webhook
+# URL, Slack also {"blocks": [...]}; mailgun sends an email through
+# Mailgun's HTTP API. Each type has its own formatter
+# (notifications/formatting.py).
+NotificationChannelType = Literal["slack", "mattermost", "mailgun"]
+
+# Mailgun serves a sending domain only from the region it was created in:
+# https://api.mailgun.net for the US region, https://api.eu.mailgun.net for
+# the EU region.
+# https://documentation.mailgun.com/docs/mailgun/api-reference/api-overview
+MAILGUN_US_API_BASE_URL = "https://api.mailgun.net"
+# A DNS name: the domain becomes a path segment of the API URL, so it must not
+# carry "/" or "..".
+_DNS_NAME = r"^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$"
+
+
+def _notification_channel_invalid(name: str, reason: str) -> ValueError:
+    """Log why notification channel *name* refuses to boot, and return the error to raise."""
+    log.error("config.notification_channel_invalid", reason=reason, channel=name)
+    return ValueError(f"Notification channel {name!r}: {reason}.")
+
+
+class MailgunChannelConfig(BaseModel):
+    """Where a ``mailgun`` channel sends mail (issue #606): the sending domain, its region's API, and the From and To addresses.
+
+    These are operator configuration, not credentials; the API key is read
+    from the environment (``NotificationChannelConfig.api_key_env_var``).
+    ``from`` and ``to`` become mail headers, so a line break in either, which
+    would start another header, refuses to boot.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    domain: str = Field(pattern=_DNS_NAME)
+    api_base_url: str = MAILGUN_US_API_BASE_URL
+    sender: str = Field(alias="from", min_length=1)
+    recipients: list[Annotated[str, Field(min_length=1)]] = Field(
+        alias="to", min_length=1
+    )
+
+    @field_validator("api_base_url")
+    @classmethod
+    def _https_base_url(cls, value: str) -> str:
+        if not value.startswith("https://"):
+            raise ValueError("api_base_url must be an https URL")
+        return value.rstrip("/")
+
+    @field_validator("sender", "recipients")
+    @classmethod
+    def _one_header_line(cls, value: str | list[str]) -> str | list[str]:
+        for address in [value] if isinstance(value, str) else value:
+            if not address.isprintable():
+                raise ValueError("an address must be one line of printable characters")
+        return value
+
+    @property
+    def messages_url(self) -> str:
+        """Mailgun's send endpoint for this domain: ``<api_base_url>/v3/<domain>/messages``."""
+        return f"{self.api_base_url}/v3/{self.domain}/messages"
 
 
 class NotificationChannelConfig(BaseModel):
     """One named notification channel from ``NOTIFICATION_CHANNELS`` (issue #587).
 
     Channels are a platform setting: an operator defines them once, and a
-    feature names the ones it sends to. The webhook URL carries the
-    channel's credential, so it is never part of this JSON: it is read from
-    ``webhook_env_var``, which the chart fills from a Secret, and startup
-    fails when it is missing or not https.
+    feature names the ones it sends to. A channel's credential is never part
+    of this JSON: a ``slack`` or ``mattermost`` channel's webhook URL is read
+    from ``webhook_env_var`` and a ``mailgun`` channel's API key from
+    ``api_key_env_var``, which the chart fills from Secrets. Startup fails
+    when the credential is missing, when a webhook URL is not https, or when
+    the ``mailgun`` settings are missing from a ``mailgun`` channel or given
+    to another type.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
     type: NotificationChannelType
+    mailgun: MailgunChannelConfig | None = None
 
-    # Private so it can only be populated from the environment by
-    # `_resolve_webhook_url`, never from the NOTIFICATION_CHANNELS JSON.
+    # Private so they can only be populated from the environment by
+    # `_resolve_credential`, never from the NOTIFICATION_CHANNELS JSON.
     _webhook_url: SecretStr = PrivateAttr(default=SecretStr(""))
+    _api_key: SecretStr = PrivateAttr(default=SecretStr(""))
+
+    def _env_var(self, prefix: str) -> str:
+        return prefix + self.name.replace("-", "_").upper()
 
     @property
     def webhook_env_var(self) -> str:
         """Environment variable holding this channel's webhook URL: ``NOTIFICATION_WEBHOOK_URL_<NAME>``, the name uppercased with ``-`` replaced by ``_``."""
-        return "NOTIFICATION_WEBHOOK_URL_" + self.name.replace("-", "_").upper()
+        return self._env_var("NOTIFICATION_WEBHOOK_URL_")
+
+    @property
+    def api_key_env_var(self) -> str:
+        """Environment variable holding a ``mailgun`` channel's API key: ``NOTIFICATION_MAILGUN_API_KEY_<NAME>``, named as ``webhook_env_var`` is."""
+        return self._env_var("NOTIFICATION_MAILGUN_API_KEY_")
 
     @property
     def webhook_url(self) -> SecretStr:
         """The incoming-webhook URL; a credential, never logged."""
         return self._webhook_url
 
+    @property
+    def api_key(self) -> SecretStr:
+        """A ``mailgun`` channel's API key; a credential, never logged."""
+        return self._api_key
+
     @model_validator(mode="after")
-    def _resolve_webhook_url(self) -> NotificationChannelConfig:
-        """Fail startup loudly when the channel's webhook URL is missing or not https, instead of at the first notification."""
+    def _resolve_credential(self) -> NotificationChannelConfig:
+        """Fail startup loudly when the channel's credential or settings are missing or wrong, instead of at the first notification."""
+        if self.type == "mailgun":
+            if self.mailgun is None:
+                raise _notification_channel_invalid(
+                    self.name, "a mailgun channel needs its mailgun settings"
+                )
+            key = os.environ.get(self.api_key_env_var, "")
+            if not key:
+                raise _notification_channel_invalid(
+                    self.name, f"{self.api_key_env_var} is unset or empty"
+                )
+            self._api_key = SecretStr(key)
+            return self
+        if self.mailgun is not None:
+            raise _notification_channel_invalid(
+                self.name,
+                f"mailgun settings are only for a mailgun channel, not {self.type}",
+            )
         url = os.environ.get(self.webhook_env_var, "")
         if not url.startswith("https://"):
             reason = "unset or empty" if not url else "not an https URL"
-            log.error(
-                "config.notification_channel_invalid",
-                reason=f"{self.webhook_env_var} is {reason}",
-                channel=self.name,
-            )
-            raise ValueError(
-                f"{self.webhook_env_var} must be set to the https webhook URL "
-                f"of notification channel {self.name!r} ({reason})."
+            raise _notification_channel_invalid(
+                self.name,
+                f"{self.webhook_env_var} is {reason}; it must be the channel's "
+                "https webhook URL",
             )
         self._webhook_url = SecretStr(url)
         return self

@@ -37,6 +37,10 @@ CREATE TABLE IF NOT EXISTS af_mcp_notification_outbox (
     -- Slack Block Kit blocks; NULL for a type without them, which posts its
     -- text only.
     blocks jsonb,
+    -- A mail's subject and HTML part (mailgun); NULL for a chat message. A
+    -- mail's plain text body is "text".
+    subject text,
+    html text,
     created_at double precision NOT NULL,
     attempts integer NOT NULL DEFAULT 0,
     next_attempt_at double precision NOT NULL,
@@ -52,12 +56,14 @@ CREATE INDEX IF NOT EXISTS af_mcp_notification_outbox_due
 
 @dataclass(frozen=True)
 class OutboxMessage:
-    """One message to enqueue: the rendered *text* for *channel*, and *blocks* for a type that has them; *source* names the event, for logs."""
+    """One message to enqueue: the rendered *text* for *channel*, *blocks* for a type that has them, and *subject* and *html* for a mail; *source* names the event, for logs."""
 
     channel: str
     source: str
     text: str
     blocks: list[Block] | None = None
+    subject: str | None = None
+    html: str | None = None
 
 
 @dataclass(frozen=True)
@@ -69,6 +75,8 @@ class PendingMessage:
     source: str
     text: str
     blocks: list[Block] | None
+    subject: str | None
+    html: str | None
     attempts: int
 
 
@@ -80,14 +88,17 @@ async def enqueue(
     now = time.time()
     await conn.executemany(
         "INSERT INTO af_mcp_notification_outbox "
-        "(channel, source, text, blocks, created_at, next_attempt_at) "
-        "VALUES ($1, $2, $3, $4::jsonb, $5, $5)",
+        "(channel, source, text, blocks, subject, html, created_at, "
+        "next_attempt_at) "
+        "VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $7)",
         [
             (
                 m.channel,
                 m.source,
                 m.text,
                 None if m.blocks is None else json.dumps(m.blocks),
+                m.subject,
+                m.html,
                 now,
             )
             for m in messages
@@ -116,7 +127,7 @@ class PostgresOutbox:
                 LIMIT $3
                 FOR UPDATE SKIP LOCKED
             )
-            RETURNING id, channel, source, text, blocks, attempts
+            RETURNING id, channel, source, text, blocks, subject, html, attempts
             """,
             now,
             now + lease_seconds,
@@ -130,6 +141,8 @@ class PostgresOutbox:
                 text=row["text"],
                 # asyncpg returns jsonb as its JSON text.
                 blocks=None if row["blocks"] is None else json.loads(row["blocks"]),
+                subject=row["subject"],
+                html=row["html"],
                 attempts=row["attempts"],
             )
             for row in rows
