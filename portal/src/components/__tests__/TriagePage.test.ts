@@ -47,6 +47,7 @@ const MANAGER: PermissionGrant = {
 const SUMMARY: TriageSummary = {
   report_id: REPORT_ID,
   reporter_subject: 'sub-ada',
+  reporter_name: 'Ada Lovelace',
   status: 'submitted',
   classification: null,
   category: 'broken_tool',
@@ -65,16 +66,37 @@ const REPORT: TriageReport = {
   external_links: [],
   followups: [
     {
+      author_subject: 'sub-ada',
+      author_name: 'Ada Lovelace',
+      author_role: 'reporter',
+      internal: false,
+      reporter_body: 'It also fails for **MC**.',
+      body: null,
+      created_at: 1,
+    },
+    {
       author_subject: 'sub-mgr',
+      author_name: 'Grace Hopper',
       author_role: 'manager',
       internal: true,
-      reporter_body: 'Same as the ServiceX download bug.',
-      created_at: 1,
+      reporter_body: null,
+      body: 'Same as the ServiceX download bug.',
+      created_at: 2,
+    },
+    {
+      author_subject: 'sub-mgr',
+      author_name: 'Grace Hopper',
+      author_role: 'manager',
+      internal: false,
+      reporter_body: null,
+      body: 'Thanks, we can reproduce it.',
+      created_at: 3,
     },
   ],
   history: [
     {
       actor_subject: 'sub-mgr',
+      actor_name: 'Grace Hopper',
       field: 'status',
       old_value: 'submitted',
       new_value: 'acknowledged',
@@ -94,6 +116,16 @@ const FIRST_ACTIVE_PAGE = { state: 'active', limit: 25, offset: 0 };
 
 function setUrl(search: string): void {
   window.history.replaceState({}, '', `/triage/${search}`);
+}
+
+/** Browser history traversal; jsdom fires popstate on a later task. */
+async function traverse(step: () => void): Promise<void> {
+  const moved = new Promise((resolve) =>
+    window.addEventListener('popstate', resolve, { once: true }),
+  );
+  step();
+  await moved;
+  await flushPromises();
 }
 
 async function mountPage(): Promise<VueWrapper> {
@@ -135,11 +167,14 @@ describe('TriagePage', () => {
     expect(listTriageFeedback).not.toHaveBeenCalled();
   });
 
-  it('lists every report and filters by status', async () => {
+  it('lists every report by its reporter’s name and filters by status', async () => {
     const wrapper = await mountPage();
 
     expect(listTriageFeedback).toHaveBeenCalledWith({}, FIRST_ACTIVE_PAGE);
-    expect(wrapper.get('[data-af-triage-list]').text()).toContain('sub-ada');
+    const list = wrapper.get('[data-af-triage-list]');
+    expect(list.text()).toContain('Ada Lovelace');
+    expect(list.get('[title="sub-ada"]').text()).toBe('Ada Lovelace');
+    expect(wrapper.find('[data-af-triage-detail]').exists()).toBe(false);
 
     await wrapper.get('#tr-filter-status').setValue('submitted');
     await flushPromises();
@@ -189,18 +224,43 @@ describe('TriagePage', () => {
     expect(window.location.search).toBe('?reporter=sub-ada');
   });
 
-  it('restores the list position from the URL and keeps it when a report opens', async () => {
+  it('restores the list position from the URL and returns to it from a report', async () => {
     setUrl(`?state=all&page=2&reporter=sub-ada&report=${REPORT_ID}`);
 
     const wrapper = await mountPage();
+
+    expect(fetchTriageReport).toHaveBeenCalledWith(REPORT_ID);
+    expect(listTriageFeedback).not.toHaveBeenCalled();
+    expect(window.location.search).toBe(`?state=all&page=2&reporter=sub-ada&report=${REPORT_ID}`);
+
+    await wrapper.get('[data-af-back]').trigger('click');
+    await flushPromises();
 
     expect(listTriageFeedback).toHaveBeenCalledWith(
       { reporter: 'sub-ada' },
       { limit: 25, offset: 25 },
     );
     expect((wrapper.get('#tr-filter-reporter').element as HTMLInputElement).value).toBe('sub-ada');
-    expect(fetchTriageReport).toHaveBeenCalledWith(REPORT_ID);
-    expect(window.location.search).toBe(`?state=all&page=2&reporter=sub-ada&report=${REPORT_ID}`);
+    expect(window.location.search).toBe('?state=all&page=2&reporter=sub-ada');
+  });
+
+  it('opens a report from the list on its own, and back and forward move between them', async () => {
+    const wrapper = await mountPage();
+
+    await wrapper.get('[data-af-triage-list] a').trigger('click');
+    await flushPromises();
+
+    expect(window.location.search).toBe(`?report=${REPORT_ID}`);
+    expect(wrapper.find('[data-af-triage-list]').exists()).toBe(false);
+    expect(wrapper.find('[data-af-triage-detail]').exists()).toBe(true);
+
+    await traverse(() => window.history.back());
+    expect(window.location.search).toBe('');
+    expect(wrapper.find('[data-af-triage-list]').exists()).toBe(true);
+    expect(wrapper.find('[data-af-triage-detail]').exists()).toBe(false);
+
+    await traverse(() => window.history.forward());
+    expect(wrapper.find('[data-af-triage-detail]').exists()).toBe(true);
   });
 
   it('shows the report the URL names, with internal notes and history', async () => {
@@ -211,10 +271,46 @@ describe('TriagePage', () => {
     const detail = wrapper.get('[data-af-triage-detail]');
     expect(fetchTriageReport).toHaveBeenCalledWith(REPORT_ID);
     expect(detail.text()).toContain('Written by the reporter or their agent');
-    expect(detail.text()).toContain('It returns a 500 after 30 s.');
     expect(detail.text()).toContain('claude-code');
+    expect(detail.get('[data-af-reporter]').text()).toContain('Ada Lovelace');
     expect(detail.get('[data-af-internal]').text()).toContain('Same as the ServiceX download bug.');
     expect(detail.get('[data-af-history]').text()).toContain('acknowledged');
+    expect(detail.get('[data-af-history]').text()).toContain('Grace Hopper');
+  });
+
+  it('shows the conversation with who wrote each message, and notes apart from replies', async () => {
+    setUrl(`?report=${REPORT_ID}`);
+
+    const wrapper = await mountPage();
+
+    const messages = wrapper.findAll('[data-af-message]');
+    expect(messages.map((m) => m.get('b').text())).toEqual([
+      'Ada Lovelace',
+      'Ada Lovelace',
+      'Grace Hopper',
+      'Grace Hopper',
+    ]);
+    expect(messages.map((m) => m.attributes('data-af-internal') !== undefined)).toEqual([
+      false,
+      false,
+      true,
+      false,
+    ]);
+    expect(messages[0].text()).toContain('It returns a 500 after 30 s.');
+    expect(messages[0].text()).toContain('Reporter');
+    expect(messages[1].text()).toContain('It also fails for');
+    expect(messages[2].text()).toContain('Internal note');
+    expect(messages[3].text()).toContain('Feedback manager');
+    expect(messages[3].text()).toContain('Thanks, we can reproduce it.');
+  });
+
+  it('says the reply and the note take Markdown', async () => {
+    setUrl(`?report=${REPORT_ID}`);
+
+    const wrapper = await mountPage();
+
+    expect(wrapper.get('#tr-note-hint').text()).toBe('Markdown supported.');
+    expect(wrapper.get('#tr-reply-hint').text()).toBe('Markdown supported.');
   });
 
   it('saves an ordinary change at once, sending only the fields set', async () => {

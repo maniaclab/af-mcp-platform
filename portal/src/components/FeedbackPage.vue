@@ -3,24 +3,28 @@
  * FeedbackPage.vue — /feedback/: report a problem with the platform, and
  * follow one's own reports (issue #587).
  *
- * Three entry points share this page:
- *   - a plain visit: an empty form and the caller's reports;
- *   - `?draft=<id>`: a report an agent saved because its client could not
- *     ask the user to confirm (af_report_feedback's review_url). The form is
- *     prefilled from GET /v1/feedback/drafts/<id>; sending it passes the
- *     draft id, so the report records the agent's client and a second send
- *     returns the first report;
- *   - `?report=<id>`: one report opened, with its replies and a follow-up
- *     form (a notification's or a reply's link).
+ * The page shows one view at a time, as an issue tracker does
+ * (useFeedbackView.ts):
+ *   - the list of the caller's reports, with a "New report" button;
+ *   - `?new=1`: the form, alone;
+ *   - `?draft=<id>`: the form, prefilled from a report an agent saved because
+ *     its client could not ask the user to confirm (af_report_feedback's
+ *     review_url; GET /v1/feedback/drafts/<id>). Sending it passes the draft
+ *     id, so the report records the agent's client and a second send returns
+ *     the first report;
+ *   - `?report=<id>`: one report, alone: its details and the conversation,
+ *     with a follow-up form (a notification's or a reply's link).
  *
  * The list opens on the active reports, page 1, and keeps its state and page
- * in the query string beside those parameters.
+ * in the query string beside those parameters, so going back to the list
+ * returns to the same place. Back and Forward move between the views.
  *
  * Nothing is sent without the confirmation dialog, which shows everything the
  * report stores. The page shows itself only when /config.json turns the inbox
  * on and the caller holds report_feedback; the broker enforces both anyway.
- * Report text is rendered as plain text only.
+ * Report text is rendered as sanitized Markdown (FeedbackConversation.vue).
  */
+import { ArrowLeft } from '@lucide/vue';
 import { computed, onMounted, ref } from 'vue';
 import {
   addFeedbackFollowup,
@@ -41,17 +45,18 @@ import {
   MAX_SUMMARY_CHARS,
   categoryLabel,
   feedbackAccess,
-  listSearch,
   pageCount,
   pageParams,
-  readListPosition,
   stateOptions,
   statusLabel,
 } from '../lib/feedback';
-import type { ListPosition, ListState } from '../lib/feedback';
+import type { FeedbackView, ListPosition, ListState } from '../lib/feedback';
 import { formatEpochSeconds } from '../lib/relativeTime';
 import { useAsyncAction } from '../lib/useAsyncAction';
+import { useFeedbackView } from '../lib/useFeedbackView';
 import { useLoadState } from '../lib/useLoadState';
+import FeedbackConversation from './FeedbackConversation.vue';
+import type { ConversationEntry } from './FeedbackConversation.vue';
 import AsyncState from './ui/AsyncState.vue';
 import ConfirmDialog from './ui/ConfirmDialog.vue';
 import Pager from './ui/Pager.vue';
@@ -80,7 +85,6 @@ function position(): ListPosition {
 }
 
 function loadReports(): Promise<void> {
-  syncUrl();
   return listLoad.run(async () => {
     const result = await listFeedback(pageParams(position()));
     reports.value = result.reports;
@@ -94,11 +98,13 @@ function loadReports(): Promise<void> {
 function changeState(state: string): void {
   listState.value = state as ListState;
   page.value = 1;
+  replaceUrl();
   void loadReports();
 }
 
 function changePage(next: number): void {
   page.value = next;
+  replaceUrl();
   void loadReports();
 }
 
@@ -114,7 +120,8 @@ const draft = ref<FeedbackDraft | null>(null);
 const draftError = ref<string | null>(null);
 
 const confirmOpen = ref(false);
-const sent = ref<string | null>(null);
+// The report just sent from the form; its view says so.
+const sentReportId = ref<string | null>(null);
 const send = useAsyncAction((err) => describe(err, 'Could not send the report. Try again.'));
 
 const auditIds = computed(() =>
@@ -156,8 +163,20 @@ function clearForm(): void {
   draft.value = null;
 }
 
+/** Prefills the form from *draftId* once; reopening the same draft keeps what the user changed. */
+async function loadDraft(draftId: string): Promise<void> {
+  if (draft.value?.draft_id === draftId) return;
+  draftError.value = null;
+  try {
+    draft.value = await fetchFeedbackDraft(draftId);
+    fillFromDraft(draft.value);
+  } catch (err) {
+    draft.value = null;
+    draftError.value = describe(err, 'Could not load the draft.');
+  }
+}
+
 function askToConfirm(): void {
-  sent.value = null;
   send.error.value = null;
   confirmOpen.value = true;
 }
@@ -176,10 +195,12 @@ async function handleSend(): Promise<void> {
   });
   confirmOpen.value = false;
   if (!ok || report === null) return;
-  sent.value = 'Sent. The feedback managers will review it.';
+  const reportId = (report as FeedbackReport).report_id;
+  sentReportId.value = reportId;
   clearForm();
-  await loadReports();
-  await openReport((report as FeedbackReport).report_id);
+  // Replace, not push: Back from the sent report must not reopen the form
+  // (or a draft that no longer exists).
+  await navigate({ kind: 'report', reportId }, 'replace');
 }
 
 // ── One report ───────────────────────────────────────────────────────────
@@ -188,20 +209,8 @@ const detailState = useLoadState();
 const followup = ref('');
 const addFollowup = useAsyncAction((err) => describe(err, 'Could not add the follow-up.'));
 
-// The report the URL names, kept by syncUrl() from the moment it is opened.
-let openReportId: string | null = null;
-
-/** Writes the list position, the open report and a loaded draft into the URL. */
-function syncUrl(): void {
-  const params = new URLSearchParams(listSearch(position(), openReportId));
-  if (draft.value) params.set('draft', draft.value.draft_id);
-  const query = params.toString();
-  window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
-}
-
 async function openReport(reportId: string): Promise<void> {
-  openReportId = reportId;
-  syncUrl();
+  if (selected.value?.report_id !== reportId) selected.value = null;
   followup.value = '';
   addFollowup.error.value = null;
   await detailState.run(async () => {
@@ -221,6 +230,42 @@ async function handleFollowup(): Promise<void> {
 function authorLabel(role: string): string {
   return role === 'manager' ? 'Feedback team' : 'You';
 }
+
+/** The report's details first, as the conversation's opening message, then every follow-up. */
+const conversation = computed<ConversationEntry[]>(() => {
+  const report = selected.value;
+  if (!report) return [];
+  return [
+    { key: 'report', author: 'You', createdAt: report.created_at, body: report.details },
+    ...report.followups.map((f, i) => ({
+      key: `followup-${i}`,
+      author: authorLabel(f.author_role),
+      createdAt: f.created_at,
+      body: f.body,
+    })),
+  ];
+});
+
+// ── Views ────────────────────────────────────────────────────────────────
+async function enter(next: FeedbackView): Promise<void> {
+  if (next.kind === 'list') await loadReports();
+  else if (next.kind === 'report') await openReport(next.reportId);
+  else if (next.draftId) await loadDraft(next.draftId);
+  else draftError.value = null;
+}
+
+const { view, href, navigate, replaceUrl, start } = useFeedbackView({
+  filterKeys: [],
+  position,
+  restore: (p) => {
+    listState.value = p.state;
+    page.value = p.page;
+  },
+  enter,
+});
+
+const NEW_REPORT: FeedbackView = { kind: 'new', draftId: null };
+const LIST: FeedbackView = { kind: 'list' };
 
 // ── Mount ────────────────────────────────────────────────────────────────
 onMounted(async () => {
@@ -244,23 +289,7 @@ onMounted(async () => {
     })
     .catch(() => {});
 
-  const params = new URLSearchParams(window.location.search);
-  const draftId = params.get('draft');
-  const reportId = params.get('report');
-  const start = readListPosition(window.location.search, []);
-  listState.value = start.state;
-  page.value = start.page;
-  await loadReports();
-  if (draftId) {
-    try {
-      draft.value = await fetchFeedbackDraft(draftId);
-      fillFromDraft(draft.value);
-    } catch (err) {
-      draftError.value = describe(err, 'Could not load the draft.');
-    }
-  } else if (reportId) {
-    await openReport(reportId);
-  }
+  await start();
 });
 </script>
 
@@ -276,120 +305,18 @@ onMounted(async () => {
     </div>
 
     <template v-else-if="gate === 'open'">
-      <section class="af-sect" aria-labelledby="fb-new-title">
-        <h2 id="fb-new-title">Report a problem</h2>
-        <p class="af-help">
-          For a problem with the platform or one of its services that you could not resolve: a
-          broken tool, a wrong result, a wrong schema or wrong documentation. Not for access
-          requests or questions. Only you and the feedback managers can read a report.
-        </p>
-
-        <div v-if="draft" class="alert af-note" role="status" data-af-draft-banner>
-          <span class="af-mark" aria-hidden="true"></span>
-          <span>
-            {{ draft.client_name || 'Your agent' }} prepared this report for you. Review it, change
-            anything that is wrong, and send it. Nothing has been sent yet.
-          </span>
+      <!-- ── The list ─────────────────────────────────────────────────── -->
+      <section v-if="view.kind === 'list'" class="af-sect" aria-labelledby="fb-mine-title">
+        <div class="fb__head">
+          <h2 id="fb-mine-title">My reports</h2>
+          <a
+            class="btn"
+            :href="href(NEW_REPORT)"
+            data-af-new-report
+            @click.prevent="navigate(NEW_REPORT)"
+            >New report</a
+          >
         </div>
-        <div v-if="draftError" class="alert af-note bad" role="alert">
-          <span class="af-mark bad" aria-hidden="true"></span>
-          <span>{{ draftError }}</span>
-        </div>
-        <div v-if="sent" class="alert af-note ok" role="status">
-          <span class="af-mark ok" aria-hidden="true"></span>
-          <span>{{ sent }}</span>
-        </div>
-        <div v-if="send.error.value" class="alert af-note bad" role="alert">
-          <span class="af-mark bad" aria-hidden="true"></span>
-          <span>{{ send.error.value }}</span>
-        </div>
-
-        <form class="fb__form" data-af-feedback-form @submit.prevent="askToConfirm">
-          <div class="field">
-            <label for="fb-category">Category</label>
-            <select id="fb-category" v-model="category" class="select w-full">
-              <option v-for="c in CATEGORY_OPTIONS" :key="c.value" :value="c.value">
-                {{ c.label }}
-              </option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="fb-service">Service (optional)</label>
-            <select id="fb-service" v-model="service" class="select w-full">
-              <option value="">None</option>
-              <option v-for="s in serviceOptions" :key="s.name" :value="s.name">
-                {{ s.label }}
-              </option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="fb-summary">Summary</label>
-            <input
-              id="fb-summary"
-              v-model="summary"
-              type="text"
-              class="input"
-              required
-              :maxlength="MAX_SUMMARY_CHARS"
-            />
-          </div>
-          <div class="field">
-            <label for="fb-details">Details</label>
-            <textarea
-              id="fb-details"
-              v-model="details"
-              class="textarea fb__textarea"
-              rows="6"
-              required
-              :maxlength="MAX_DETAILS_CHARS"
-              placeholder="What you called, what you expected, what happened, and what you already tried. No secrets, tokens or personal data."
-            ></textarea>
-          </div>
-          <div class="field">
-            <label for="fb-audit-ids">Audit ids (optional)</label>
-            <textarea
-              id="fb-audit-ids"
-              v-model="auditIdsText"
-              class="textarea"
-              rows="2"
-              placeholder="The audit_id at the end of a failed call's error, one per line."
-            ></textarea>
-          </div>
-          <div>
-            <button type="submit" class="btn" :disabled="send.busy.value">Review and send</button>
-          </div>
-        </form>
-      </section>
-
-      <ConfirmDialog
-        v-model:open="confirmOpen"
-        title="Send this feedback report?"
-        confirm-label="Send report"
-        busy-label="Sending…"
-        :busy="send.busy.value"
-        @confirm="handleSend"
-      >
-        <dl class="af-kv">
-          <dt>Category</dt>
-          <dd>{{ categoryLabel(category) }}</dd>
-          <dt>Service</dt>
-          <dd>{{ serviceLabel(service || null) }}</dd>
-          <dt>Summary</dt>
-          <dd>{{ summary }}</dd>
-          <dt>Details</dt>
-          <dd class="fb__text">{{ details }}</dd>
-          <dt>Audit ids</dt>
-          <dd>{{ auditIds.join(', ') || 'None' }}</dd>
-        </dl>
-        <p class="af-help">
-          The report also records the platform version<template v-if="draft?.client_name">
-            and that {{ draft.client_name }} prepared it</template
-          >. Only you and the feedback managers can read it.
-        </p>
-      </ConfirmDialog>
-
-      <section class="af-sect" aria-labelledby="fb-mine-title">
-        <h2 id="fb-mine-title">My reports</h2>
         <div data-af-state>
           <SegmentedControl
             :model-value="listState"
@@ -408,7 +335,9 @@ onMounted(async () => {
           :empty="reports.length === 0"
         >
           <template #empty>
-            <p v-if="listState === 'all'">You have not sent any reports.</p>
+            <p v-if="listState === 'all'">
+              You have not sent any reports. Use New report when a tool or service misbehaves.
+            </p>
             <p v-else>You have no {{ listState }} reports.</p>
           </template>
           <div class="table-container af-box" data-af-feedback-list>
@@ -426,8 +355,8 @@ onMounted(async () => {
                   <td>
                     <a
                       class="fb__link"
-                      :href="`?report=${encodeURIComponent(r.report_id)}`"
-                      @click.prevent="openReport(r.report_id)"
+                      :href="href({ kind: 'report', reportId: r.report_id })"
+                      @click.prevent="navigate({ kind: 'report', reportId: r.report_id })"
                       >{{ r.summary }}</a
                     >
                   </td>
@@ -448,87 +377,228 @@ onMounted(async () => {
         />
       </section>
 
-      <section
-        v-if="selected || detailState.error.value"
-        class="af-sect"
-        aria-labelledby="fb-detail-title"
-        data-af-feedback-detail
-      >
-        <AsyncState
-          inline
-          :loading="detailState.loading.value"
-          :error="detailState.error.value"
-          error-title="Could not load the report"
-          :session-expired="detailState.sessionExpired.value"
-          :access-denied="detailState.accessDenied.value"
+      <!-- ── The form ─────────────────────────────────────────────────── -->
+      <template v-else-if="view.kind === 'new'">
+        <a
+          class="btn fb__back"
+          data-variant="ghost"
+          data-size="sm"
+          :href="href(LIST)"
+          data-af-back
+          @click.prevent="navigate(LIST)"
         >
-          <template v-if="selected">
-            <h2 id="fb-detail-title">{{ selected.summary }}</h2>
-            <dl class="af-kv">
-              <dt>Status</dt>
-              <dd>{{ statusLabel(selected.status) }}</dd>
-              <dt>Category</dt>
-              <dd>{{ categoryLabel(selected.category) }}</dd>
-              <dt>Service</dt>
-              <dd>{{ serviceLabel(selected.service) }}</dd>
-              <dt>Sent</dt>
-              <dd>{{ formatEpochSeconds(selected.created_at) }}</dd>
-              <dt>Report id</dt>
-              <dd>
-                <code>{{ selected.report_id }}</code>
-              </dd>
-              <template v-if="selected.external_links.length > 0">
-                <dt>Tracked at</dt>
+          <ArrowLeft class="af-icon" :size="16" aria-hidden="true" />
+          My reports
+        </a>
+        <section class="af-sect" aria-labelledby="fb-new-title">
+          <h2 id="fb-new-title">Report a problem</h2>
+          <p class="af-help">
+            For a problem with the platform or one of its services that you could not resolve: a
+            broken tool, a wrong result, a wrong schema or wrong documentation. Not for access
+            requests or questions. Only you and the feedback managers can read a report.
+          </p>
+
+          <div v-if="draft" class="alert af-note" role="status" data-af-draft-banner>
+            <span class="af-mark" aria-hidden="true"></span>
+            <span>
+              {{ draft.client_name || 'Your agent' }} prepared this report for you. Review it,
+              change anything that is wrong, and send it. Nothing has been sent yet.
+            </span>
+          </div>
+          <div v-if="draftError" class="alert af-note bad" role="alert">
+            <span class="af-mark bad" aria-hidden="true"></span>
+            <span>{{ draftError }}</span>
+          </div>
+          <div v-if="send.error.value" class="alert af-note bad" role="alert">
+            <span class="af-mark bad" aria-hidden="true"></span>
+            <span>{{ send.error.value }}</span>
+          </div>
+
+          <form class="fb__form" data-af-feedback-form @submit.prevent="askToConfirm">
+            <div class="field">
+              <label for="fb-category">Category</label>
+              <select id="fb-category" v-model="category" class="select w-full">
+                <option v-for="c in CATEGORY_OPTIONS" :key="c.value" :value="c.value">
+                  {{ c.label }}
+                </option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="fb-service">Service (optional)</label>
+              <select id="fb-service" v-model="service" class="select w-full">
+                <option value="">None</option>
+                <option v-for="s in serviceOptions" :key="s.name" :value="s.name">
+                  {{ s.label }}
+                </option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="fb-summary">Summary</label>
+              <input
+                id="fb-summary"
+                v-model="summary"
+                type="text"
+                class="input"
+                required
+                :maxlength="MAX_SUMMARY_CHARS"
+              />
+            </div>
+            <div class="field">
+              <label for="fb-details">Details</label>
+              <textarea
+                id="fb-details"
+                v-model="details"
+                class="textarea fb__textarea"
+                rows="8"
+                required
+                aria-describedby="fb-details-hint"
+                :maxlength="MAX_DETAILS_CHARS"
+                placeholder="What you called, what you expected, what happened, and what you already tried. No secrets, tokens or personal data."
+              ></textarea>
+              <p id="fb-details-hint" class="af-help">Markdown supported.</p>
+            </div>
+            <div class="field">
+              <label for="fb-audit-ids">Audit ids (optional)</label>
+              <textarea
+                id="fb-audit-ids"
+                v-model="auditIdsText"
+                class="textarea"
+                rows="2"
+                placeholder="The audit_id at the end of a failed call's error, one per line."
+              ></textarea>
+            </div>
+            <div>
+              <button type="submit" class="btn" :disabled="send.busy.value">Review and send</button>
+            </div>
+          </form>
+        </section>
+
+        <ConfirmDialog
+          v-model:open="confirmOpen"
+          title="Send this feedback report?"
+          confirm-label="Send report"
+          busy-label="Sending…"
+          :busy="send.busy.value"
+          @confirm="handleSend"
+        >
+          <dl class="af-kv">
+            <dt>Category</dt>
+            <dd>{{ categoryLabel(category) }}</dd>
+            <dt>Service</dt>
+            <dd>{{ serviceLabel(service || null) }}</dd>
+            <dt>Summary</dt>
+            <dd>{{ summary }}</dd>
+            <dt>Details</dt>
+            <dd class="fb__text">{{ details }}</dd>
+            <dt>Audit ids</dt>
+            <dd>{{ auditIds.join(', ') || 'None' }}</dd>
+          </dl>
+          <p class="af-help">
+            The report also records the platform version<template v-if="draft?.client_name">
+              and that {{ draft.client_name }} prepared it</template
+            >. Only you and the feedback managers can read it.
+          </p>
+        </ConfirmDialog>
+      </template>
+
+      <!-- ── One report ───────────────────────────────────────────────── -->
+      <template v-else>
+        <a
+          class="btn fb__back"
+          data-variant="ghost"
+          data-size="sm"
+          :href="href(LIST)"
+          data-af-back
+          @click.prevent="navigate(LIST)"
+        >
+          <ArrowLeft class="af-icon" :size="16" aria-hidden="true" />
+          My reports
+        </a>
+        <section class="af-sect" aria-labelledby="fb-detail-title" data-af-feedback-detail>
+          <AsyncState
+            inline
+            :loading="detailState.loading.value"
+            :error="detailState.error.value"
+            error-title="Could not load the report"
+            :session-expired="detailState.sessionExpired.value"
+            :access-denied="detailState.accessDenied.value"
+          >
+            <template v-if="selected">
+              <div
+                v-if="selected.report_id === sentReportId"
+                class="alert af-note ok"
+                role="status"
+              >
+                <span class="af-mark ok" aria-hidden="true"></span>
+                <span>Sent. The feedback managers will review it.</span>
+              </div>
+              <h2 id="fb-detail-title" class="fb__title">{{ selected.summary }}</h2>
+              <dl class="af-kv">
+                <dt>Status</dt>
+                <dd>{{ statusLabel(selected.status) }}</dd>
+                <dt>Category</dt>
+                <dd>{{ categoryLabel(selected.category) }}</dd>
+                <dt>Service</dt>
+                <dd>{{ serviceLabel(selected.service) }}</dd>
+                <dt>Sent</dt>
+                <dd>{{ formatEpochSeconds(selected.created_at) }}</dd>
+                <dt>Report id</dt>
                 <dd>
-                  <ul class="fb__links">
-                    <li v-for="link in selected.external_links" :key="link">
-                      <a class="fb__link" :href="link" target="_blank" rel="noopener noreferrer">{{
-                        link
-                      }}</a>
-                    </li>
-                  </ul>
+                  <code>{{ selected.report_id }}</code>
                 </dd>
-              </template>
-            </dl>
-            <h3 class="fb__label">Details</h3>
-            <p class="fb__text">{{ selected.details }}</p>
+                <template v-if="selected.external_links.length > 0">
+                  <dt>Tracked at</dt>
+                  <dd>
+                    <ul class="fb__links">
+                      <li v-for="link in selected.external_links" :key="link">
+                        <a
+                          class="fb__link"
+                          :href="link"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          >{{ link }}</a
+                        >
+                      </li>
+                    </ul>
+                  </dd>
+                </template>
+              </dl>
 
-            <h3 class="fb__label">Follow-ups</h3>
-            <p v-if="selected.followups.length === 0" class="af-help">No follow-ups yet.</p>
-            <ol v-else class="fb__followups">
-              <li v-for="(f, i) in selected.followups" :key="i">
-                <span class="af-sub">
-                  {{ authorLabel(f.author_role) }} · {{ formatEpochSeconds(f.created_at) }}
-                </span>
-                <p class="fb__text">{{ f.body }}</p>
-              </li>
-            </ol>
+              <h3 class="fb__label">Conversation</h3>
+              <FeedbackConversation :entries="conversation" label="Conversation" />
 
-            <form class="fb__form" data-af-followup-form @submit.prevent="handleFollowup">
-              <div class="field">
-                <label for="fb-followup">Add a follow-up</label>
-                <textarea
-                  id="fb-followup"
-                  v-model="followup"
-                  class="textarea"
-                  rows="3"
-                  required
-                  :maxlength="MAX_FOLLOWUP_CHARS"
-                ></textarea>
-              </div>
-              <div v-if="addFollowup.error.value" class="alert af-note bad" role="alert">
-                <span class="af-mark bad" aria-hidden="true"></span>
-                <span>{{ addFollowup.error.value }}</span>
-              </div>
-              <div>
-                <button type="submit" class="btn" :disabled="addFollowup.busy.value">
-                  Add follow-up
-                </button>
-              </div>
-            </form>
-          </template>
-        </AsyncState>
-      </section>
+              <form
+                class="fb__form fb__reply"
+                data-af-followup-form
+                @submit.prevent="handleFollowup"
+              >
+                <div class="field">
+                  <label for="fb-followup">Add a follow-up</label>
+                  <textarea
+                    id="fb-followup"
+                    v-model="followup"
+                    class="textarea fb__textarea"
+                    rows="4"
+                    required
+                    aria-describedby="fb-followup-hint"
+                    :maxlength="MAX_FOLLOWUP_CHARS"
+                  ></textarea>
+                  <p id="fb-followup-hint" class="af-help">Markdown supported.</p>
+                </div>
+                <div v-if="addFollowup.error.value" class="alert af-note bad" role="alert">
+                  <span class="af-mark bad" aria-hidden="true"></span>
+                  <span>{{ addFollowup.error.value }}</span>
+                </div>
+                <div>
+                  <button type="submit" class="btn" :disabled="addFollowup.busy.value">
+                    Add follow-up
+                  </button>
+                </div>
+              </form>
+            </template>
+          </AsyncState>
+        </section>
+      </template>
     </template>
   </div>
 </template>
@@ -541,6 +611,31 @@ onMounted(async () => {
   text-underline-offset: 3px;
 }
 
+/* A section title with the view's one primary action at its end. */
+.fb__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.fb__head h2 {
+  font: 600 var(--text-16) / 1.4 var(--font-sans);
+}
+
+/* The way back to the list sits above the view; the negative inline margin
+   undoes the ghost button's padding so its arrow lines up with the content. */
+.fb__back {
+  align-self: flex-start;
+  margin-inline-start: calc(-1 * var(--space-12));
+  margin-bottom: calc(var(--space-16) - var(--af-page-gap));
+}
+
+.fb__title {
+  overflow-wrap: anywhere;
+}
+
 .fb__form {
   display: flex;
   flex-direction: column;
@@ -548,11 +643,18 @@ onMounted(async () => {
   max-width: 48rem;
 }
 
+/* Room for a few lines of Markdown before the text area grows. */
 .fb__textarea {
+  min-height: calc(var(--space-32) * 4);
   resize: vertical;
 }
 
-/* Report text keeps the reporter's line breaks; it is plain text, never HTML. */
+/* The follow-up form closes the conversation, set apart from its last message. */
+.fb__reply {
+  margin-top: var(--space-16);
+}
+
+/* The confirmation shows the details as typed, line breaks kept. */
 .fb__text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -564,22 +666,10 @@ onMounted(async () => {
   font-weight: 500;
 }
 
-.fb__followups {
-  margin: 0;
-  padding-left: var(--space-16);
-}
-
 /* Links sit in a <dd>, so they align with the other values rather than indent. */
 .fb__links {
   margin: 0;
   padding-left: 0;
   list-style: none;
-}
-
-.fb__followups {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-12);
-  margin-bottom: var(--space-16);
 }
 </style>

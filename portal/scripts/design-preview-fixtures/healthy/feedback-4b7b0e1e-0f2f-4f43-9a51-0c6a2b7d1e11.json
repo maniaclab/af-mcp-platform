@@ -4,15 +4,20 @@
   "category": "broken_tool",
   "service": "servicex",
   "summary": "servicex_get_structure fails on a complete PHYSLITE dataset",
-  "details": "Called servicex_get_structure on a complete PHYSLITE dataset.\nIt returns a 500 after about 30 s, every time.\nI tried two other datasets; both work.",
+  "details": "Called `servicex_get_structure` on a complete PHYSLITE dataset. It returns a **500** after about 30 s, every time.\n\nWhat I tried:\n\n- two other datasets: both work\n- a smaller file list: same error\n\n```text\nservicex_get_structure(dataset=\"mc23_13p6TeV:...PHYSLITE...\")\nError: 500 Internal Server Error\n```",
   "audit_ids": ["6f1c1b4e-8f63-4c2a-9a39-2b1f5b0c1d2e"],
   "external_links": ["https://issues.example-facility.org/servicex/123"],
   "created_at": "@unix-2d",
   "updated_at": "@unix-3h",
   "followups": [
     {
+      "author_role": "reporter",
+      "body": "It also fails for the *MC* sample, so it is not the data period.",
+      "created_at": "@unix-1d"
+    },
+    {
       "author_role": "manager",
-      "body": "Thanks, we can reproduce it and have opened an issue upstream.",
+      "body": "Thanks, we can reproduce it and have opened an issue upstream. See the [tracking issue](https://issues.example-facility.org/servicex/123).",
       "created_at": "@unix-3h"
     }
   ]

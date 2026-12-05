@@ -16,6 +16,10 @@ user to confirm it: ``GET /v1/feedback/drafts/{draft_id}`` returns it to the
 user who saved it, so the portal can show it for review, and
 ``POST /v1/feedback`` with its ``draft_id`` sends it.
 
+The triage routes name each person beside their subject, from the admin user
+search's profile cache (``BrokerState.user_search``); the reporter's routes
+never do.
+
 Every route answers 404 while the inbox is off (``FEEDBACK_ENABLED``).
 """
 
@@ -38,11 +42,12 @@ from af_mcp_broker.feedback.views import (
     UNTRUSTED_NOTICE,
     FeedbackReportView,
     FeedbackSummaryView,
+    SubjectNames,
     TriageReportView,
     TriageSummaryView,
     report_view,
     summary_view,
-    triage_summary_view,
+    triage_summary_views,
     triage_view,
 )
 from af_mcp_broker.principal import Principal
@@ -72,6 +77,12 @@ def _feedback_service(request: Request) -> FeedbackService:
 
 
 Feedback = Annotated[FeedbackService, Depends(_feedback_service)]
+
+
+def _names(request: Request) -> SubjectNames:
+    """Return the display-name lookup the triage views use: the admin user search's profile cache."""
+    return get_broker_state(request).user_search.display_names
+
 
 # The inbox check is the routers' own dependency, so it runs before any
 # route's permission check: a deployment without the inbox answers 404 to
@@ -265,6 +276,7 @@ async def add_feedback_followup(
 
 @triage_router.get("", response_model=TriageList, summary="List all feedback reports")
 async def triage_list_feedback(
+    request: Request,
     principal: ManagerPrincipal,
     feedback: Feedback,
     status_filter: Annotated[str | None, Query(alias="status")] = None,
@@ -291,7 +303,7 @@ async def triage_list_feedback(
     )
     return TriageList(
         notice=UNTRUSTED_NOTICE,
-        reports=[triage_summary_view(r) for r in page.reports],
+        reports=await triage_summary_views(page.reports, _names(request)),
         has_more=page.has_more,
         active_count=page.active_count,
         finished_count=page.finished_count,
@@ -302,16 +314,18 @@ async def triage_list_feedback(
     "/{report_id}", response_model=TriageReportView, summary="Show any feedback report"
 )
 async def triage_get_feedback(
-    report_id: str, principal: ManagerPrincipal, feedback: Feedback
+    request: Request, report_id: str, principal: ManagerPrincipal, feedback: Feedback
 ) -> TriageReportView:
     """Return any user's report with its internal notes and history."""
-    return triage_view(await feedback.triage_get(principal, report_id))
+    report = await feedback.triage_get(principal, report_id)
+    return await triage_view(report, _names(request))
 
 
 @triage_router.patch(
     "/{report_id}", response_model=TriageReportView, summary="Triage a feedback report"
 )
 async def triage_update_feedback(
+    request: Request,
     report_id: str,
     change: TriageChange,
     principal: ManagerPrincipal,
@@ -330,4 +344,4 @@ async def triage_update_feedback(
             expected_updated_at=change.expected_updated_at,
         ),
     )
-    return triage_view(report)
+    return await triage_view(report, _names(request))

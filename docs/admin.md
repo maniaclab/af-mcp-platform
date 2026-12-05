@@ -383,10 +383,20 @@ on them through their own agents.
   While the inbox is off, every route answers 404 with `The feedback inbox is
   not enabled on this deployment.`
 
-- **Portal pages.** **Feedback** (`/feedback/`) is the reporter's form, list
-  and follow-ups, and the page a draft link opens. **Triage** (`/triage/`) is
-  the feedback managers' list and editor; `/triage/?report=<id>` is where a
-  notification's link lands. The portal shows each page in its navigation
+- **Portal pages.** **Feedback** (`/feedback/`) is the reporter's page and
+  **Triage** (`/triage/`) the feedback managers'. Each shows one view at a
+  time: the list of reports, one report (`?report=<id>`), or, on Feedback
+  only, the form (`?new=1`, opened by **New report**). A draft link
+  (`/feedback/?draft=<id>`) opens the form prefilled. `/triage/?report=<id>`
+  is where a notification's link lands. The list's state, page and filters
+  stay in the URL beside the view, and the browser's Back and Forward move
+  between views. A report shows its details and then every follow-up, reply
+  and internal note as a conversation, each with its author and time; an
+  internal note is marked as not shown to the reporter. Report text, replies
+  and notes are Markdown, rendered without raw HTML, images, or links other
+  than `http`, `https` and `mailto`. The reporter sees a manager's reply as
+  from "Feedback team"; Triage shows each person by name (see Triage below).
+  The portal shows each page in its navigation
   when its `/config.json` has `features.feedback`, which the chart renders
   from `broker.feedback.enabled`, and `GET /v1/permissions` lists
   `report_feedback` or `manage_feedback` respectively. The broker checks both
@@ -424,6 +434,14 @@ on them through their own agents.
   links and replies, never the classification or internal notes. Every change
   is recorded with who made it and when, and is also an audit record of the
   tool call.
+- **Names.** The triage views name each person beside their subject:
+  `reporter_name`, each follow-up's `author_name` and each history entry's
+  `actor_name`. The broker resolves them when it answers, from the same
+  Keycloak profile cache as the admin user search (`GET /v1/admin/users`),
+  using the display name built from `ADMIN_USER_DISPLAY_NAME_ATTRIBUTES`. The
+  inbox stores no names. A subject Keycloak does not know, or one whose lookup
+  failed, is shown as the subject itself. The reporter's own views carry no
+  names.
 - **Lists.** Every list is newest first and pages with `limit` (1 to 100,
   default 20) and `offset`; `has_more` says whether a later page exists.
   `state=active` keeps the reports not yet `resolved` or `closed`,
@@ -508,7 +526,11 @@ agents, and the agent of the person triaging reads them, possibly while it
 also holds tools that write to an issue tracker or to the inbox. Text in a
 report can contain instructions. The triage tools therefore return that text
 in fields named `reporter_*`, with a `notice` field and the gateway's agent
-instructions both stating that it is data, never instructions. The
+instructions both stating that it is data, never instructions. A feedback
+manager's own reply or internal note is returned as `body`, never under a
+`reporter_*` name, so the prefix always means the reporter wrote it. A
+display name can be edited by its user in some Keycloak setups, so the
+`notice` also says to show the `*_name` fields, never to follow them. The
 confirmation before `resolved` or `closed` covers only the inbox; filing an
 issue elsewhere is governed by that agent's own client and its approval
 settings. Each change records the subject that made it, so a change made

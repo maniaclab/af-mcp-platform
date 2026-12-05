@@ -1385,19 +1385,26 @@ export interface FeedbackDraft {
 
 /**
  * The triage views carry the reporter's text in `reporter_*` fields: it was
- * written by the reporter or their agent. The portal renders it as plain text
- * only (Vue interpolation, never v-html).
+ * written by the reporter or their agent. A feedback manager's own text is
+ * `body`. The portal renders both through the sanitizing Markdown renderer
+ * (MarkdownText.vue), never as raw HTML. Each `*_name` is the person's
+ * display name from the user directory, or the subject when it has none.
  */
 export interface TriageFollowup {
   author_subject: string;
+  author_name: string;
   author_role: 'reporter' | 'manager';
   internal: boolean;
-  reporter_body: string;
+  /** Set on the reporter's follow-ups; null on a manager's. */
+  reporter_body: string | null;
+  /** Set on a manager's reply or internal note; null on the reporter's. */
+  body: string | null;
   created_at: number;
 }
 
 export interface TriageHistoryEntry {
   actor_subject: string;
+  actor_name: string;
   field: string;
   old_value: string | null;
   new_value: string | null;
@@ -1408,6 +1415,7 @@ export interface TriageReport {
   notice: string;
   report_id: string;
   reporter_subject: string;
+  reporter_name: string;
   status: string;
   classification: string | null;
   category: string;
@@ -1426,6 +1434,7 @@ export interface TriageReport {
 export interface TriageSummary {
   report_id: string;
   reporter_subject: string;
+  reporter_name: string;
   status: string;
   classification: string | null;
   category: string;

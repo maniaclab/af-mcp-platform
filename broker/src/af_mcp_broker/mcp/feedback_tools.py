@@ -15,7 +15,8 @@ otherwise, and for a final status, the call is refused.
 
 Report text is written by users or their agents and can contain
 instructions. The triage tools return it in fields named ``reporter_*`` and
-say in ``notice`` that it is data, never instructions.
+say in ``notice`` that it is data, never instructions; a feedback manager's
+own text is ``body``.
 """
 
 from __future__ import annotations
@@ -42,11 +43,12 @@ from af_mcp_broker.feedback.views import (
     UNTRUSTED_NOTICE,
     FeedbackReportView,
     FeedbackSummaryView,
+    SubjectNames,
     TriageReportView,
     TriageSummaryView,
     report_view,
     summary_view,
-    triage_summary_view,
+    triage_summary_views,
     triage_view,
 )
 from af_mcp_broker.mcp.confirmation import Confirmation, confirm_action
@@ -201,9 +203,9 @@ async def _principal(ctx: Context) -> Principal:
 
 
 def register_feedback_tools(
-    mcp: FastMCP, feedback: FeedbackService, settings: Settings
+    mcp: FastMCP, feedback: FeedbackService, settings: Settings, names: SubjectNames
 ) -> None:
-    """(Re)register the af_*_feedback tools on *mcp*, bound to *feedback*."""
+    """(Re)register the af_*_feedback tools on *mcp*, bound to *feedback*; the triage tools name people through *names*."""
     for name in FEEDBACK_TOOL_NAMES:
         with contextlib.suppress(KeyError):
             mcp.local_provider.remove_tool(name)
@@ -416,7 +418,7 @@ def register_feedback_tools(
             report = await feedback.triage_get(await _principal(ctx), report_id)
         except FeedbackError as exc:
             raise ToolError(exc.detail) from exc
-        return triage_view(report)
+        return await triage_view(report, names)
 
     @mcp.tool(
         name=TRIAGE_LIST_FEEDBACK_TOOL_NAME,
@@ -457,7 +459,7 @@ def register_feedback_tools(
             raise ToolError(exc.detail) from exc
         return TriageListResult(
             notice=UNTRUSTED_NOTICE,
-            reports=[triage_summary_view(r) for r in page.reports],
+            reports=await triage_summary_views(page.reports, names),
             has_more=page.has_more,
             active_count=page.active_count,
             finished_count=page.finished_count,
@@ -539,5 +541,5 @@ def register_feedback_tools(
         except FeedbackError as exc:
             raise ToolError(exc.detail) from exc
         return TriageUpdateResult(
-            updated=True, detail="Updated.", report=triage_view(report)
+            updated=True, detail="Updated.", report=await triage_view(report, names)
         )

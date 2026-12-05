@@ -15,10 +15,14 @@ import {
   pageCount,
   pageParams,
   readListPosition,
+  readView,
   revealFeedbackNav,
   stateOptions,
   statusLabel,
 } from '../feedback';
+import type { FeedbackView, ListPosition } from '../feedback';
+
+const DEFAULT_POSITION: ListPosition = { state: 'active', page: 1, filters: {} };
 
 function grant(permission: string): PermissionGrant {
   return { permission, targets: [], action_types: ['state_change'] };
@@ -108,11 +112,18 @@ describe('list positions', () => {
     expect(readListPosition('?page=2.5', []).page).toBe(1);
   });
 
-  it('writes a position back, leaving out the defaults and empty filters', () => {
-    expect(listSearch({ state: 'active', page: 1, filters: { reporter: '' } }, null)).toBe('');
+  it('writes a position and a view back, leaving out the defaults and empty filters', () => {
     expect(
-      listSearch({ state: 'all', page: 2, filters: { category: 'documentation' } }, 'r-1'),
+      listSearch({ state: 'active', page: 1, filters: { reporter: '' } }, { kind: 'list' }),
+    ).toBe('');
+    expect(
+      listSearch(
+        { state: 'all', page: 2, filters: { category: 'documentation' } },
+        { kind: 'report', reportId: 'r-1' },
+      ),
     ).toBe('?state=all&page=2&category=documentation&report=r-1');
+    expect(listSearch(DEFAULT_POSITION, { kind: 'new', draftId: null })).toBe('?new=1');
+    expect(listSearch(DEFAULT_POSITION, { kind: 'new', draftId: 'd-1' })).toBe('?draft=d-1');
   });
 
   it('turns a position into the broker’s state, limit and offset', () => {
@@ -140,5 +151,33 @@ describe('list positions', () => {
       { value: 'finished', label: 'Finished (30)' },
       { value: 'all', label: 'All (42)' },
     ]);
+  });
+});
+
+describe('readView()', () => {
+  it('opens the list when the URL names no report and no form', () => {
+    expect(readView('')).toEqual({ kind: 'list' });
+    expect(readView('?state=finished&page=2')).toEqual({ kind: 'list' });
+  });
+
+  it('opens one report, whatever list position sits beside it', () => {
+    expect(readView('?state=all&report=r-1')).toEqual({ kind: 'report', reportId: 'r-1' });
+  });
+
+  it('opens the form for ?new=1 and for a draft, which it prefills', () => {
+    expect(readView('?new=1')).toEqual({ kind: 'new', draftId: null });
+    expect(readView('?draft=d-1')).toEqual({ kind: 'new', draftId: 'd-1' });
+  });
+
+  it('round-trips every view through listSearch()', () => {
+    const views: FeedbackView[] = [
+      { kind: 'list' },
+      { kind: 'new', draftId: null },
+      { kind: 'new', draftId: 'd-1' },
+      { kind: 'report', reportId: 'r-1' },
+    ];
+    for (const view of views) {
+      expect(readView(listSearch(DEFAULT_POSITION, view))).toEqual(view);
+    }
   });
 });

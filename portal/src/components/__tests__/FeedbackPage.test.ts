@@ -73,6 +73,18 @@ function setUrl(search: string): void {
   window.history.replaceState({}, '', `/feedback/${search}`);
 }
 
+/** Browser history traversal; jsdom fires popstate on a later task. */
+async function traverse(step: () => void): Promise<void> {
+  const moved = new Promise((resolve) =>
+    window.addEventListener('popstate', resolve, { once: true }),
+  );
+  step();
+  await moved;
+  await flushPromises();
+}
+const goBack = () => traverse(() => window.history.back());
+const goForward = () => traverse(() => window.history.forward());
+
 async function mountPage(): Promise<VueWrapper> {
   const wrapper = mount(FeedbackPage, { attachTo: document.body });
   await flushPromises();
@@ -123,32 +135,25 @@ describe('FeedbackPage', () => {
     expect(listFeedback).not.toHaveBeenCalled();
   });
 
-  it('lists the caller’s active reports first', async () => {
+  it('lists the caller’s active reports first, with a way to a new report and no form', async () => {
     const wrapper = await mountPage();
 
     expect(listFeedback).toHaveBeenCalledWith({ state: 'active', limit: 25, offset: 0 });
     expect(wrapper.get('[data-af-feedback-list]').text()).toContain('servicex_get_structure fails');
     expect(wrapper.get('[data-af-feedback-list]').text()).toContain('Acknowledged');
     expect(wrapper.get('[data-af-state]').text()).toContain('Finished (4)');
+    expect(wrapper.get('[data-af-new-report]').text()).toBe('New report');
+    expect(wrapper.find('[data-af-feedback-form]').exists()).toBe(false);
+    expect(wrapper.find('[data-af-feedback-detail]').exists()).toBe(false);
   });
 
-  it('switches to finished reports and pages on, keeping a draft in the URL', async () => {
-    vi.mocked(fetchFeedbackDraft).mockResolvedValue({
-      draft_id: 'draft-1',
-      category: 'broken_tool',
-      summary: 'A draft',
-      details: 'Saved by an agent.',
-      service: null,
-      audit_ids: [],
-      client_name: null,
-    });
+  it('switches to finished reports and pages on, keeping the position in the URL', async () => {
     vi.mocked(listFeedback).mockResolvedValue({
       reports: [],
       has_more: true,
       active_count: 0,
       finished_count: 30,
     });
-    setUrl('?draft=draft-1');
     const wrapper = await mountPage();
 
     expect(wrapper.text()).toContain('You have no active reports.');
@@ -162,10 +167,29 @@ describe('FeedbackPage', () => {
     await flushPromises();
 
     expect(listFeedback).toHaveBeenLastCalledWith({ state: 'finished', limit: 25, offset: 25 });
-    expect(window.location.search).toBe('?state=finished&page=2&draft=draft-1');
+    expect(window.location.search).toBe('?state=finished&page=2');
   });
 
-  it('sends nothing until the user confirms, then sends the form', async () => {
+  it('opens the form on its own view, and Back returns to the list', async () => {
+    const wrapper = await mountPage();
+
+    await wrapper.get('[data-af-new-report]').trigger('click');
+    await flushPromises();
+
+    expect(window.location.search).toBe('?new=1');
+    expect(wrapper.find('[data-af-feedback-form]').exists()).toBe(true);
+    expect(wrapper.find('[data-af-feedback-list]').exists()).toBe(false);
+    expect(wrapper.get('[data-af-feedback-form]').text()).toContain('Markdown supported');
+
+    await goBack();
+
+    expect(window.location.search).toBe('');
+    expect(wrapper.find('[data-af-feedback-form]').exists()).toBe(false);
+    expect(wrapper.find('[data-af-feedback-list]').exists()).toBe(true);
+  });
+
+  it('sends nothing until the user confirms, then sends the form and shows the report', async () => {
+    setUrl('?new=1');
     vi.mocked(submitFeedback).mockResolvedValue({ ...REPORT, status: 'submitted' });
     const wrapper = await mountPage();
 
@@ -188,10 +212,15 @@ describe('FeedbackPage', () => {
       service: null,
       audit_ids: [],
     });
-    expect(wrapper.text()).toContain('Sent. The feedback managers will review it.');
+    expect(window.location.search).toBe(`?report=${REPORT_ID}`);
+    expect(wrapper.find('[data-af-feedback-form]').exists()).toBe(false);
+    expect(wrapper.get('[data-af-feedback-detail]').text()).toContain(
+      'Sent. The feedback managers will review it.',
+    );
   });
 
   it('shows the broker’s reason when a report is refused', async () => {
+    setUrl('?new=1');
     vi.mocked(submitFeedback).mockRejectedValue(
       new APIError(
         429,
@@ -207,9 +236,10 @@ describe('FeedbackPage', () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain('Only one feedback report can be sent every 10 minutes.');
+    expect(window.location.search).toBe('?new=1');
   });
 
-  it('prefills a draft an agent saved and sends it with its id', async () => {
+  it('opens a draft an agent saved in the form, prefilled, and sends it with its id', async () => {
     setUrl('?draft=d1');
     vi.mocked(fetchFeedbackDraft).mockResolvedValue({
       draft_id: 'd1',
@@ -224,6 +254,7 @@ describe('FeedbackPage', () => {
     const wrapper = await mountPage();
 
     expect(fetchFeedbackDraft).toHaveBeenCalledWith('d1');
+    expect(listFeedback).not.toHaveBeenCalled();
     expect(wrapper.text()).toContain('claude-code prepared this report');
     expect((wrapper.get('#fb-summary').element as HTMLInputElement).value).toBe('Outdated schema');
 
@@ -234,7 +265,7 @@ describe('FeedbackPage', () => {
     expect(submitFeedback).toHaveBeenCalledWith(
       expect.objectContaining({ draft_id: 'd1', category: 'schema_problem' }),
     );
-    expect(window.location.search).not.toContain('draft=');
+    expect(window.location.search).toBe(`?report=${REPORT_ID}`);
   });
 
   it('explains an expired draft and leaves the form empty', async () => {
@@ -249,7 +280,25 @@ describe('FeedbackPage', () => {
     expect((wrapper.get('#fb-summary').element as HTMLInputElement).value).toBe('');
   });
 
-  it('opens the report the URL names, with its replies, and adds a follow-up', async () => {
+  it('shows only the report the URL names: its details, then the conversation', async () => {
+    setUrl(`?report=${REPORT_ID}`);
+
+    const wrapper = await mountPage();
+
+    const detail = wrapper.get('[data-af-feedback-detail]');
+    expect(fetchFeedbackReport).toHaveBeenCalledWith(REPORT_ID);
+    expect(listFeedback).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-af-feedback-form]').exists()).toBe(false);
+    expect(wrapper.find('[data-af-feedback-list]').exists()).toBe(false);
+    expect(detail.get('h2').text()).toBe('servicex_get_structure fails');
+    expect(detail.find('a[href="https://issues.example.org/123"]').exists()).toBe(true);
+    const messages = detail.findAll('[data-af-message]');
+    expect(messages.map((m) => m.get('b').text())).toEqual(['You', 'Feedback team']);
+    expect(messages[0].text()).toContain('It returns a 500 after 30 s.');
+    expect(messages[1].text()).toContain('We are looking into it.');
+  });
+
+  it('adds a follow-up to the open report', async () => {
     setUrl(`?report=${REPORT_ID}`);
     vi.mocked(addFeedbackFollowup).mockResolvedValue({
       ...REPORT,
@@ -261,16 +310,43 @@ describe('FeedbackPage', () => {
     const wrapper = await mountPage();
 
     const detail = wrapper.get('[data-af-feedback-detail]');
-    expect(fetchFeedbackReport).toHaveBeenCalledWith(REPORT_ID);
-    expect(detail.text()).toContain('It returns a 500 after 30 s.');
-    expect(detail.text()).toContain('We are looking into it.');
-    expect(detail.find('a[href="https://issues.example.org/123"]').exists()).toBe(true);
-
+    expect(detail.get('[data-af-followup-form]').text()).toContain('Markdown supported');
     await detail.get('#fb-followup').setValue('Still failing.');
     await detail.get('[data-af-followup-form]').trigger('submit');
     await flushPromises();
 
     expect(addFeedbackFollowup).toHaveBeenCalledWith(REPORT_ID, 'Still failing.');
-    expect(wrapper.get('[data-af-feedback-detail]').text()).toContain('Still failing.');
+    expect(wrapper.findAll('[data-af-message]').at(-1)!.text()).toContain('Still failing.');
+  });
+
+  it('opens a report from the list, and back and forward move between them', async () => {
+    const wrapper = await mountPage();
+
+    await wrapper.get('[data-af-feedback-list] a').trigger('click');
+    await flushPromises();
+
+    expect(window.location.search).toBe(`?report=${REPORT_ID}`);
+    expect(wrapper.find('[data-af-feedback-list]').exists()).toBe(false);
+    expect(wrapper.find('[data-af-feedback-detail]').exists()).toBe(true);
+
+    await goBack();
+    expect(window.location.search).toBe('');
+    expect(wrapper.find('[data-af-feedback-list]').exists()).toBe(true);
+    expect(wrapper.find('[data-af-feedback-detail]').exists()).toBe(false);
+
+    await goForward();
+    expect(window.location.search).toBe(`?report=${REPORT_ID}`);
+    expect(wrapper.find('[data-af-feedback-detail]').exists()).toBe(true);
+  });
+
+  it('returns to the list position it came from', async () => {
+    setUrl(`?state=finished&report=${REPORT_ID}`);
+    const wrapper = await mountPage();
+
+    await wrapper.get('[data-af-back]').trigger('click');
+    await flushPromises();
+
+    expect(window.location.search).toBe('?state=finished');
+    expect(listFeedback).toHaveBeenCalledWith({ state: 'finished', limit: 25, offset: 0 });
   });
 });

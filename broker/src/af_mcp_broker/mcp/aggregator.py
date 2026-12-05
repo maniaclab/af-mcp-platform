@@ -81,6 +81,7 @@ from af_mcp_broker.service_registry import (
     identity_provider_url,
 )
 from af_mcp_broker.service_status import RELINK_DETAIL
+from af_mcp_broker.user_search import UserSearch
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
@@ -1344,6 +1345,7 @@ def build_aggregator(
     job_credentials: JobCredentialGuide | None = None,
     backend_providers: BackendProviders | None = None,
     feedback: FeedbackService | None = None,
+    user_search: UserSearch | None = None,
 ) -> Aggregator:
     """Construct a fully-wired aggregator FastMCP instance.
 
@@ -1381,7 +1383,8 @@ def build_aggregator(
     af_list_identities/af_list_mcp_servers; they are required so a caller
     cannot silently publish an aggregator that reports nothing.
     *backend_providers* is the holder the proxied backends are recorded in;
-    omitted, the aggregator creates its own.
+    omitted, the aggregator creates its own. *user_search* names the people
+    the af_triage_* feedback tools show; omitted, they show subjects only.
     """
     # instructions is the model-facing "dual enforcement" layer (re-review finding 6):
     # a platform preamble plus each service's agent_policy, surfaced to clients
@@ -1435,7 +1438,8 @@ def build_aggregator(
     # Only when FEEDBACK_ENABLED: without a store there is nowhere to keep a
     # report, so the tools are not offered at all.
     if feedback is not None:
-        register_feedback_tools(mcp, feedback, settings)
+        names = (user_search or UserSearch(None)).display_names
+        register_feedback_tools(mcp, feedback, settings, names)
     return mcp
 
 

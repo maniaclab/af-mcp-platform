@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
- * Renders Markdown from a backend MCP server (a tool or service description).
+ * Renders Markdown from a backend MCP server (a tool or service description)
+ * or from the feedback inbox (FeedbackConversation.vue).
  * The HTML comes from renderMarkdown, which sanitizes it (see markdown.ts), so
  * binding it with v-html is safe; never bind other strings this way.
  *

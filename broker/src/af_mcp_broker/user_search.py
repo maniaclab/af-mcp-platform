@@ -24,6 +24,9 @@ per process for ``ttl_seconds``:
 A user the directory does not know (deleted) is cached as unknown and stays
 searchable by subject; a failed lookup is not cached and is retried by the next
 search.
+
+The same cache names the people on a feedback triage page
+(``UserSearch.display_names``), so the inbox stores no names of its own.
 """
 
 from __future__ import annotations
@@ -42,7 +45,7 @@ from af_mcp_broker.principal_directory import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Collection
     from datetime import datetime
 
     from af_mcp_broker.usage import SubjectActivity
@@ -154,6 +157,28 @@ class UserSearch:
                             users=users[:limit], more=True, partial=partial
                         )
         return UserSearchResult(users=users, more=False, partial=partial)
+
+    async def display_names(self, subjects: Collection[str]) -> dict[str, str]:
+        """Return the display name of each of *subjects* the directory knows, from the profile cache ``search`` fills.
+
+        At most ``max_lookups`` uncached profiles are fetched per call,
+        ``concurrency`` at a time. A subject the directory does not know, one
+        whose lookup failed, and one past the budget are left out, so the
+        caller shows the subject instead.
+        """
+        if self._profiles is not None:
+            uncached = [
+                s for s in dict.fromkeys(subjects) if self._cached(s) is _MISSING
+            ][: self._max_lookups]
+            for start in range(0, len(uncached), self._concurrency):
+                chunk = uncached[start : start + self._concurrency]
+                await asyncio.gather(*(self._fetch(s, self._profiles) for s in chunk))
+        names: dict[str, str] = {}
+        for subject in subjects:
+            cached = self._cached(subject)
+            if isinstance(cached, UserProfile) and cached.display_name:
+                names[subject] = cached.display_name
+        return names
 
 
 def _to_match(seen: SubjectActivity, profile: UserProfile | None) -> UserMatch:

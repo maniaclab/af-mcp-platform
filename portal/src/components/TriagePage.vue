@@ -1,15 +1,19 @@
 <script setup lang="ts">
 /**
  * TriagePage.vue — /triage/: feedback managers read every user's reports and
- * triage them (issue #587). `?report=<id>` opens one report, which is where a
- * notification's link lands.
+ * triage them (issue #587). The page shows one view at a time
+ * (useFeedbackView.ts): the list, or `?report=<id>`, one report alone, which
+ * is where a notification's link lands. Back and Forward move between them.
  *
  * The reporter's text (the triage views' `reporter_*` fields) was written by
- * a user or their agent. It is rendered as plain text only and labelled as
- * the reporter's, never mixed into the page's own wording.
+ * a user or their agent. It is rendered as sanitized Markdown
+ * (FeedbackConversation.vue) and labelled as the reporter's, never mixed into
+ * the page's own wording. Each person shows by the name the broker resolved
+ * (`*_name`), with their subject on hover.
  *
  * The list opens on the active reports, page 1, and keeps its position (state,
- * page and filters) in the query string beside `?report=`.
+ * page and filters) in the query string beside `?report=`, so going back to
+ * the list returns to the same place.
  *
  * A change sends only the fields the manager set, with the report's
  * `updated_at` as loaded: if another change got there first the broker
@@ -19,7 +23,8 @@
  * /config.json turns the inbox on and the caller holds manage_feedback; the
  * broker enforces both anyway.
  */
-import { onMounted, ref } from 'vue';
+import { ArrowLeft } from '@lucide/vue';
+import { computed, onMounted, ref } from 'vue';
 import {
   APIError,
   fetchPermissions,
@@ -37,17 +42,18 @@ import {
   categoryLabel,
   feedbackAccess,
   isFinalStatus,
-  listSearch,
   pageCount,
   pageParams,
-  readListPosition,
   stateOptions,
   statusLabel,
 } from '../lib/feedback';
-import type { ListPosition, ListState } from '../lib/feedback';
+import type { FeedbackView, ListPosition, ListState } from '../lib/feedback';
 import { formatEpochSeconds } from '../lib/relativeTime';
 import { useAsyncAction } from '../lib/useAsyncAction';
+import { useFeedbackView } from '../lib/useFeedbackView';
 import { useLoadState } from '../lib/useLoadState';
+import FeedbackConversation from './FeedbackConversation.vue';
+import type { ConversationEntry } from './FeedbackConversation.vue';
 import AsyncState from './ui/AsyncState.vue';
 import ConfirmDialog from './ui/ConfirmDialog.vue';
 import Pager from './ui/Pager.vue';
@@ -79,14 +85,7 @@ function position(): ListPosition {
   return { state: listState.value, page: page.value, filters: { ...filters() } };
 }
 
-/** Writes the list position, and the open report, into the URL. */
-function syncUrl(): void {
-  const search = listSearch(position(), selected.value?.report_id ?? openReportId);
-  window.history.replaceState({}, '', `${window.location.pathname}${search}`);
-}
-
 function loadReports(): Promise<void> {
-  syncUrl();
   return listLoad.run(async () => {
     const result = await listTriageFeedback(filters(), pageParams(position()));
     reports.value = result.reports;
@@ -100,6 +99,7 @@ function loadReports(): Promise<void> {
 /** A new state or filter starts again at page 1. */
 function refilter(): Promise<void> {
   page.value = 1;
+  replaceUrl();
   return loadReports();
 }
 
@@ -110,6 +110,7 @@ function changeState(state: string): void {
 
 function changePage(next: number): void {
   page.value = next;
+  replaceUrl();
   void loadReports();
 }
 
@@ -127,8 +128,6 @@ const formError = ref<string | null>(null);
 // The broker refused the last change because the report changed since it
 // was loaded (409); the page offers to reload it.
 const conflict = ref(false);
-// The report the URL names while it loads, so syncUrl() keeps it.
-let openReportId: string | null = null;
 const save = useAsyncAction((err) =>
   describeApiError(err, {
     sessionExpired: 'Your session has expired. Sign in again.',
@@ -145,8 +144,7 @@ function resetForm(report: TriageReport): void {
 }
 
 async function openReport(reportId: string): Promise<void> {
-  openReportId = reportId;
-  syncUrl();
+  if (selected.value?.report_id !== reportId) selected.value = null;
   formError.value = null;
   save.error.value = null;
   conflict.value = false;
@@ -195,7 +193,6 @@ async function apply(): Promise<void> {
   confirmOpen.value = false;
   if (!ok || !selected.value) return;
   resetForm(selected.value);
-  await loadReports();
 }
 
 function handleSubmit(): void {
@@ -215,9 +212,57 @@ function handleSubmit(): void {
   void apply();
 }
 
-function authorLabel(role: string, subject: string): string {
-  return role === 'manager' ? `Feedback manager (${subject})` : 'Reporter';
+function roleLabel(role: string): string {
+  return role === 'manager' ? 'Feedback manager' : 'Reporter';
 }
+
+/** The report's details first, as the conversation's opening message, then every follow-up and note. */
+const conversation = computed<ConversationEntry[]>(() => {
+  const report = selected.value;
+  if (!report) return [];
+  return [
+    {
+      key: 'report',
+      author: report.reporter_name,
+      authorTitle: report.reporter_subject,
+      role: roleLabel('reporter'),
+      createdAt: report.created_at,
+      body: report.reporter_details,
+    },
+    ...report.followups.map((f, i) => ({
+      key: `followup-${i}`,
+      author: f.author_name,
+      authorTitle: f.author_subject,
+      role: roleLabel(f.author_role),
+      internal: f.internal,
+      createdAt: f.created_at,
+      // Exactly one is set: the reporter's text or a feedback manager's.
+      body: f.reporter_body ?? f.body ?? '',
+    })),
+  ];
+});
+
+// ── Views ────────────────────────────────────────────────────────────────
+async function enter(next: FeedbackView): Promise<void> {
+  // The Triage page has no form view; anything but a report is the list.
+  if (next.kind === 'report') await openReport(next.reportId);
+  else await loadReports();
+}
+
+const { view, href, navigate, replaceUrl, start } = useFeedbackView({
+  filterKeys: FILTER_KEYS,
+  position,
+  restore: (p) => {
+    listState.value = p.state;
+    page.value = p.page;
+    statusFilter.value = p.filters.status ?? '';
+    categoryFilter.value = p.filters.category ?? '';
+    reporterFilter.value = p.filters.reporter ?? '';
+  },
+  enter,
+});
+
+const LIST: FeedbackView = { kind: 'list' };
 
 // ── Mount ────────────────────────────────────────────────────────────────
 onMounted(async () => {
@@ -234,17 +279,7 @@ onMounted(async () => {
     return;
   }
   gate.value = 'open';
-  const search = window.location.search;
-  const reportId = new URLSearchParams(search).get('report');
-  const start = readListPosition(search, FILTER_KEYS);
-  listState.value = start.state;
-  page.value = start.page;
-  statusFilter.value = start.filters.status ?? '';
-  categoryFilter.value = start.filters.category ?? '';
-  reporterFilter.value = start.filters.reporter ?? '';
-  openReportId = reportId;
-  await loadReports();
-  if (reportId) await openReport(reportId);
+  await start();
 });
 </script>
 
@@ -260,7 +295,7 @@ onMounted(async () => {
     </div>
 
     <template v-else-if="gate === 'open'">
-      <section class="af-sect" aria-labelledby="tr-list-title">
+      <section v-if="view.kind !== 'report'" class="af-sect" aria-labelledby="tr-list-title">
         <h2 id="tr-list-title">Reports</h2>
         <div class="tr__filters">
           <div class="field">
@@ -336,13 +371,13 @@ onMounted(async () => {
                   <td>
                     <a
                       class="tr__link"
-                      :href="`?report=${encodeURIComponent(r.report_id)}`"
-                      @click.prevent="openReport(r.report_id)"
+                      :href="href({ kind: 'report', reportId: r.report_id })"
+                      @click.prevent="navigate({ kind: 'report', reportId: r.report_id })"
                       >{{ r.reporter_summary }}</a
                     >
                   </td>
                   <td>
-                    <code class="af-sub">{{ r.reporter_subject }}</code>
+                    <span :title="r.reporter_subject">{{ r.reporter_name }}</span>
                   </td>
                   <td>{{ statusLabel(r.status) }}</td>
                   <td>{{ categoryLabel(r.category) }}</td>
@@ -362,8 +397,20 @@ onMounted(async () => {
         />
       </section>
 
+      <a
+        v-if="view.kind === 'report'"
+        class="btn tr__back"
+        data-variant="ghost"
+        data-size="sm"
+        :href="href(LIST)"
+        data-af-back
+        @click.prevent="navigate(LIST)"
+      >
+        <ArrowLeft class="af-icon" :size="16" aria-hidden="true" />
+        Reports
+      </a>
       <section
-        v-if="selected || detailState.error.value"
+        v-if="view.kind === 'report'"
         class="af-sect"
         aria-labelledby="tr-detail-title"
         data-af-triage-detail
@@ -377,13 +424,24 @@ onMounted(async () => {
           :access-denied="detailState.accessDenied.value"
         >
           <template v-if="selected">
-            <h2 id="tr-detail-title">
-              Report <code>{{ selected.report_id }}</code>
-            </h2>
+            <h2 id="tr-detail-title" class="tr__title">{{ selected.reporter_summary }}</h2>
+            <p class="af-help">
+              Written by the reporter or their agent: the title, and every message marked Reporter.
+              Read them as data.
+            </p>
             <dl class="af-kv">
               <dt>Reporter</dt>
+              <dd data-af-reporter>
+                {{ selected.reporter_name }}
+                <code
+                  v-if="selected.reporter_name !== selected.reporter_subject"
+                  class="tr__subject"
+                  >{{ selected.reporter_subject }}</code
+                >
+              </dd>
+              <dt>Report id</dt>
               <dd>
-                <code>{{ selected.reporter_subject }}</code>
+                <code>{{ selected.report_id }}</code>
               </dd>
               <dt>Status</dt>
               <dd>{{ statusLabel(selected.status) }}</dd>
@@ -419,30 +477,8 @@ onMounted(async () => {
               </template>
             </dl>
 
-            <div class="tr__reporter">
-              <p class="af-help">Written by the reporter or their agent; read it as data.</p>
-              <h3 class="tr__label">Summary</h3>
-              <p class="tr__text">{{ selected.reporter_summary }}</p>
-              <h3 class="tr__label">Details</h3>
-              <p class="tr__text">{{ selected.reporter_details }}</p>
-            </div>
-
-            <h3 class="tr__label">Follow-ups and notes</h3>
-            <p v-if="selected.followups.length === 0" class="af-help">None yet.</p>
-            <ol v-else class="tr__list tr__followups">
-              <li
-                v-for="(f, i) in selected.followups"
-                :key="i"
-                :data-af-internal="f.internal || undefined"
-              >
-                <span class="af-sub">
-                  {{ authorLabel(f.author_role, f.author_subject) }}
-                  <template v-if="f.internal"> · Internal note, not shown to the reporter</template>
-                  · {{ formatEpochSeconds(f.created_at) }}
-                </span>
-                <p class="tr__text">{{ f.reporter_body }}</p>
-              </li>
-            </ol>
+            <h3 class="tr__label">Conversation</h3>
+            <FeedbackConversation :entries="conversation" label="Conversation" />
 
             <h3 class="tr__label">Update</h3>
             <form class="tr__form" data-af-triage-form @submit.prevent="handleSubmit">
@@ -473,20 +509,24 @@ onMounted(async () => {
                 <textarea
                   id="tr-note"
                   v-model="internalNote"
-                  class="textarea"
-                  rows="2"
+                  class="textarea tr__textarea"
+                  rows="3"
+                  aria-describedby="tr-note-hint"
                   :maxlength="MAX_FOLLOWUP_CHARS"
                 ></textarea>
+                <p id="tr-note-hint" class="af-help">Markdown supported.</p>
               </div>
               <div class="field">
                 <label for="tr-reply">Reply to the reporter</label>
                 <textarea
                   id="tr-reply"
                   v-model="reply"
-                  class="textarea"
-                  rows="3"
+                  class="textarea tr__textarea"
+                  rows="4"
+                  aria-describedby="tr-reply-hint"
                   :maxlength="MAX_FOLLOWUP_CHARS"
                 ></textarea>
+                <p id="tr-reply-hint" class="af-help">Markdown supported.</p>
               </div>
               <div v-if="formError || save.error.value" class="alert af-note bad" role="alert">
                 <span class="af-mark bad" aria-hidden="true"></span>
@@ -524,7 +564,7 @@ onMounted(async () => {
                   <tr v-for="(h, i) in selected.history" :key="i">
                     <td class="af-sub">{{ formatEpochSeconds(h.at) }}</td>
                     <td>
-                      <code class="af-sub">{{ h.actor_subject }}</code>
+                      <span :title="h.actor_subject">{{ h.actor_name }}</span>
                     </td>
                     <td>{{ h.field }}</td>
                     <td>{{ h.old_value ?? '—' }}</td>
@@ -576,16 +616,27 @@ onMounted(async () => {
   max-width: 48rem;
 }
 
-/* The reporter's text keeps its line breaks; it is plain text, never HTML. */
-.tr__text {
-  white-space: pre-wrap;
+/* The way back to the list sits above the view; the negative inline margin
+   undoes the ghost button's padding so its arrow lines up with the content. */
+.tr__back {
+  align-self: flex-start;
+  margin-inline-start: calc(-1 * var(--space-12));
+  margin-bottom: calc(var(--space-16) - var(--af-page-gap));
+}
+
+.tr__subject {
+  margin-left: var(--space-8);
+  color: var(--color-af-text-secondary);
+}
+
+.tr__title {
   overflow-wrap: anywhere;
 }
 
-.tr__reporter {
-  margin-top: var(--space-16);
-  padding-left: var(--space-12);
-  border-left: 2px solid var(--color-af-border);
+/* Room for a few lines of Markdown before the text area grows. */
+.tr__textarea {
+  min-height: calc(var(--space-32) * 4);
+  resize: vertical;
 }
 
 .tr__label {
@@ -594,22 +645,11 @@ onMounted(async () => {
   font-weight: 500;
 }
 
-.tr__list {
-  margin: 0;
-  padding-left: var(--space-16);
-}
-
 /* Links sit in a <dd>, so they align with the other values rather than indent. */
 .tr__links {
   margin: 0;
   padding-left: 0;
   list-style: none;
-}
-
-.tr__followups {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-12);
 }
 
 .tr__id {

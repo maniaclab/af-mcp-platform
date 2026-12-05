@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from af_mcp_broker.shared_state import SharedState
     from af_mcp_broker.token_registry import TokenRegistryBackend
     from af_mcp_broker.usage import UsageStore
+    from af_mcp_broker.user_search import UserSearch
     from af_mcp_broker.wiring.credentials import CredentialProviders
     from af_mcp_broker.wiring.services import IdentityTargets, ServiceCatalog
 
@@ -58,6 +59,7 @@ def build_mcp_aggregator(
     lint_observations: LintObservationStore,
     metering: MeteringBackend,
     feedback: FeedbackService | None,
+    user_search: UserSearch,
 ) -> Aggregator:
     """Build the aggregator from the loaded registry, policy, credential registry, providers and stores.
 
@@ -82,6 +84,7 @@ def build_mcp_aggregator(
         job_credentials=job_credentials,
         backend_providers=backend_providers,
         feedback=feedback,
+        user_search=user_search,
     )
 
 

@@ -118,15 +118,40 @@ export function readListPosition(search: string, filterKeys: readonly string[]):
   };
 }
 
-/** The query string for *position* and an open report, without the defaults; '' when nothing is set. */
-export function listSearch(position: ListPosition, reportId: string | null): string {
+// ── Views ──────────────────────────────────────────────────────────────────
+// Each page shows one view at a time, as an issue tracker does: the list, one
+// report (`?report=<id>`) or, on the Feedback page, the form (`?new=1`, or
+// `?draft=<id>` to prefill it from a draft an agent saved). The list position
+// stays in the query string beside the view, so going back to the list
+// returns to the same state, page and filters.
+
+export type FeedbackView =
+  { kind: 'list' } | { kind: 'new'; draftId: string | null } | { kind: 'report'; reportId: string };
+
+/** The view *search* names; a report wins over the form, and anything else is the list. */
+export function readView(search: string): FeedbackView {
+  const params = new URLSearchParams(search);
+  const reportId = params.get('report');
+  if (reportId) return { kind: 'report', reportId };
+  const draftId = params.get('draft');
+  if (draftId) return { kind: 'new', draftId };
+  if (params.has('new')) return { kind: 'new', draftId: null };
+  return { kind: 'list' };
+}
+
+/** The query string for *position* and *view*, without the defaults; '' when nothing is set. */
+export function listSearch(position: ListPosition, view: FeedbackView): string {
   const params = new URLSearchParams();
   if (position.state !== 'active') params.set('state', position.state);
   if (position.page > 1) params.set('page', String(position.page));
   for (const [key, value] of Object.entries(position.filters)) {
     if (value) params.set(key, value);
   }
-  if (reportId) params.set('report', reportId);
+  if (view.kind === 'report') params.set('report', view.reportId);
+  if (view.kind === 'new') {
+    if (view.draftId) params.set('draft', view.draftId);
+    else params.set('new', '1');
+  }
   const query = params.toString();
   return query ? `?${query}` : '';
 }
