@@ -85,7 +85,7 @@ The usage store holds the per-user aggregates behind `GET /v1/usage`,
 | none | `broker.usage.postgres.networkPolicy.podSelector`, `.namespace`, `.port` | port `5432` | The Postgres pods for the broker's NetworkPolicy egress rule. `networkPolicy.enabled` defaults to `true`, and then the chart refuses to render a `postgres` backend without `podSelector`. |
 | `USAGE_BATCH_MAX` | `broker.usage.batchMax` | `100` | Write a batch as soon as this many records are buffered. |
 | `USAGE_BATCH_INTERVAL_MS` | `broker.usage.batchIntervalMs` | `1000` | Write a batch once its oldest record has waited this long, even if the batch is not full. |
-| `USAGE_RETENTION_DAYS` | `broker.usage.retentionDays` | `365` | Postgres only: raw rows older than this many UTC days are rolled up and deleted. The broker accepts `0` (keep raw rows, run no job), but the chart accepts only 1 or more, so `0` is not available through the chart. |
+| `USAGE_RETENTION_DAYS` | `broker.usage.retentionDays` | `365` | Postgres only: raw rows older than this many UTC days are rolled up and deleted. `0` keeps raw rows forever and runs no job. |
 | `USAGE_ROLLUP_INTERVAL_SECONDS` | `broker.usage.rollupIntervalSeconds` | `3600` | How often each replica attempts the rollup job. |
 
 The batch settings must be at least 1. The chart consumes an existing
