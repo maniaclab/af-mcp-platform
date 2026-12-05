@@ -524,6 +524,41 @@ async def test_jwt_and_pat_for_same_principal_get_identical_posix(
     assert jwt_principal.unixname == pat_principal.unixname == "dirauser"
 
 
+async def test_jwt_and_pat_principals_carry_the_directory_display_name(
+    settings, sig_key, prime_jwks, static_principal_cache
+):
+    """The display name comes from the same cached directory answer as the
+    groups, so a JWT and a PAT for one subject show the same name."""
+    principal_cache, directory = static_principal_cache
+    directory.display_names_by_subject["user-123"] = "Ada Lovelace"
+
+    prime_jwks([sig_key.jwk])
+    jwt_principal = await get_principal(
+        sig_key.sign(make_claims()), settings, principal_cache, _NO_NETWORK
+    )
+
+    pat_backend = InMemoryTokenRegistryBackend()
+    plaintext, lookup_id, secret_hash = mint_pat()
+    await pat_backend.add(
+        TokenRecord(
+            lookup_id=lookup_id,
+            principal_id="user-123",
+            secret_hash=secret_hash,
+            name="test-token",
+            created_at=time.time(),
+            expires_at=time.time() + 3600,
+            revoked_at=None,
+            last_used_at=None,
+        )
+    )
+    pat_principal = await resolve_pat_principal(
+        plaintext, settings, pat_backend, principal_cache, LastUsedTracker()
+    )
+
+    assert jwt_principal.display_name == pat_principal.display_name == "Ada Lovelace"
+    assert jwt_principal.subject == pat_principal.subject == "user-123"
+
+
 # ---------------------------------------------------------------------------
 # JWT validation reads no token registry: only PATs are revocable (via the
 # record's revoked_at), so a Keycloak JWT is checked on signature and claims

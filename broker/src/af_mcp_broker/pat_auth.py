@@ -172,6 +172,7 @@ async def resolve_pat_principal(
         # The public, non-secret registry index parsed above -- audit
         # records attribute the call to this specific token (issue #247).
         token_id=lookup_id,
+        display_name=attributes.display_name,
     )
     require_platform_member(principal, settings)
     return principal

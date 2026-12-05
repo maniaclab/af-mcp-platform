@@ -1,13 +1,13 @@
 {
   "env": {
     "ACCESS_GROUPS": "/example/af,/example/ops",
-    "ADMIN_USER_DISPLAY_NAME_ATTRIBUTES": "firstName,lastName",
     "BROKER_ADDITIONAL_PUBLIC_KEYS_DIR": "/etc/af-mcp/identity-token-public-keys",
     "BROKER_PUBLIC_ORIGIN": "https://portal.example.com",
     "BROKER_SIGNING_KEY_FILE": "/etc/af-mcp/identity-token/signing-key.pem",
     "BROKER_STATE_KEY": "<secret:example-broker-state-key/broker-state-key>",
     "BROKER_TOKEN_ISSUER": "https://mcp.example.com",
     "BROKER_TOKEN_TTL_SECONDS": "600",
+    "DISPLAY_NAME_ATTRIBUTES": "firstName,lastName",
     "FEEDBACK_ENABLED": "false",
     "IDENTITY_PROVIDERS": "[{\"alias\":\"idp-oidc-example\",\"display_name\":\"Example IAM (example)\",\"enables\":\"Example VOMS proxy generation and grid certificate credential brokering\",\"targets\":[\"rucio-example\"],\"type\":\"keycloak-brokered\"},{\"alias\":\"rucio-mcp-example\",\"authorization_endpoint\":\"https://rucio-mcp.example.com/authorize\",\"client_id\":null,\"confidential\":false,\"display_name\":\"Rucio (example)\",\"enables\":\"Example Rucio operations via rucio-mcp\",\"issuer\":\"https://rucio-mcp.example.com\",\"revocation_endpoint\":null,\"scope\":\"openid profile email\",\"targets\":[\"rucio-mcp-example\"],\"token_endpoint\":\"https://rucio-mcp.example.com/token\",\"type\":\"oauth21-direct\"},{\"alias\":\"jupyterhub-example\",\"authorization_endpoint\":\"https://jupyterhub.example.com/hub/api/oauth2/authorize\",\"client_id\":\"service-af-mcp-platform\",\"confidential\":true,\"display_name\":\"JupyterHub (example)\",\"enables\":\"Example JupyterHub server management\",\"issuer\":\"https://jupyterhub.example.com\",\"revocation_endpoint\":null,\"scope\":\"servers!user access:servers!user read:users:name!user\",\"targets\":[],\"token_endpoint\":\"https://jupyterhub.example.com/hub/api/oauth2/token\",\"type\":\"oauth21-direct\"},{\"alias\":\"af-native-example\",\"display_name\":\"AF-native services (example)\",\"enables\":\"Example filesystem access via af-filesystem-mcp\",\"targets\":[\"filesystem-example\"],\"type\":\"broker-issued\"},{\"alias\":\"krb5-example\",\"audience\":\"krb5-token-service\",\"display_name\":\"CERN Kerberos ticket (example)\",\"enables\":\"Example Kerberos-authenticated access\",\"service_url\":\"http://krb5-token-service.example.svc.cluster.local:8080\",\"targets\":[],\"type\":\"krb5-token\"},{\"alias\":\"x509-example\",\"audience\":\"voms-token-service\",\"display_name\":\"Grid certificate (example)\",\"enables\":\"Example VOMS proxy minting for x509 services\",\"service_url\":\"https://voms-token-service.example.com\",\"targets\":[\"ami-example\"],\"type\":\"x509\",\"valid\":\"192:00\",\"voms\":\"example\"}]",
     "KEYCLOAK_ADMIN_CLIENT_ID": "example-keycloak-admin-client",
@@ -49,10 +49,6 @@
       "/example/af",
       "/example/ops"
     ],
-    "admin_user_display_name_attributes": [
-      "firstName",
-      "lastName"
-    ],
     "allow_per_replica_state": false,
     "audit_log_file": "-",
     "broker_additional_public_keys_dir": "/etc/af-mcp/identity-token-public-keys",
@@ -79,6 +75,10 @@
     "credmon_top_token_ttl_seconds": 86400,
     "credmon_user_domain": null,
     "dev_insecure_principal": null,
+    "display_name_attributes": [
+      "firstName",
+      "lastName"
+    ],
     "feedback_enabled": false,
     "feedback_notify_channels": [],
     "feedback_notify_events": [

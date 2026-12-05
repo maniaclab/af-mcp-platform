@@ -412,12 +412,52 @@ async def test_profile_display_name_attributes_are_configurable(
     }
     settings = Settings(
         oidc_issuer=ISSUER,
-        admin_user_display_name_attributes=["preferredName", "firstName"],
+        display_name_attributes=["preferredName", "firstName"],
     )
 
     profile = await _directory(settings, fake_admin).profile("user-123")
 
     assert profile.display_name == "Countess Ada Ada"
+
+
+_ADA = {
+    "username": "ada",
+    "email": "ada@example.org",
+    "firstName": "Ada",
+    "lastName": "Lovelace",
+    "attributes": {
+        "uid": ["1"],
+        "gid": ["1"],
+        "unixname": ["alovelace"],
+        "nickname": ["Countess"],
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("attributes", "expected"),
+    [
+        pytest.param(["username"], "ada", id="keycloak-username"),
+        pytest.param(["email"], "ada@example.org", id="email"),
+        # The POSIX unix name is the user attribute posix_unixname_attribute names.
+        pytest.param(["unixname"], "alovelace", id="posix-unixname"),
+        pytest.param(["nickname"], "Countess", id="custom-attribute"),
+        pytest.param(["firstName", "lastName"], "Ada Lovelace", id="default"),
+        pytest.param(["missing"], "ada", id="none-set-falls-back-to-username"),
+    ],
+)
+async def test_resolve_and_profile_build_the_same_display_name(
+    fake_admin: _FakeKeycloakAdmin, attributes: list[str], expected: str
+) -> None:
+    """A person's own name (resolve) and the name others see (profile) come
+    from one setting, so they always agree."""
+    fake_admin.users["user-123"] = _ADA
+    directory = _directory(
+        Settings(oidc_issuer=ISSUER, display_name_attributes=attributes), fake_admin
+    )
+
+    assert (await directory.resolve("user-123")).display_name == expected
+    assert (await directory.profile("user-123")).display_name == expected
 
 
 async def test_profile_display_name_falls_back_to_username(

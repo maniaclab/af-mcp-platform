@@ -778,6 +778,17 @@ def test_an_empty_admin_group_is_not_a_leftover(monkeypatch):
     Settings()
 
 
+def test_a_leftover_admin_user_display_name_attributes_refuses_to_boot(monkeypatch):
+    monkeypatch.setenv("ADMIN_USER_DISPLAY_NAME_ATTRIBUTES", "firstName")
+    with pytest.raises(
+        ValueError, match=r"ADMIN_USER_DISPLAY_NAME_ATTRIBUTES .* was renamed"
+    ) as exc_info:
+        Settings()
+    assert "DISPLAY_NAME_ATTRIBUTES" in str(exc_info.value).replace(
+        "ADMIN_USER_DISPLAY_NAME_ATTRIBUTES", ""
+    )
+
+
 # ---------------------------------------------------------------------------
 # Maintenance mode backend
 # ---------------------------------------------------------------------------
@@ -1051,20 +1062,20 @@ def test_access_groups_accepts_a_list_and_normalises_entries():
         pytest.param("", [], id="empty-string"),
     ],
 )
-def test_admin_user_display_name_attributes_parses_a_comma_list_from_the_environment(
+def test_display_name_attributes_parses_a_comma_list_from_the_environment(
     monkeypatch, raw, expected
 ):
-    monkeypatch.setenv("ADMIN_USER_DISPLAY_NAME_ATTRIBUTES", raw)
-    assert Settings().admin_user_display_name_attributes == expected
+    monkeypatch.setenv("DISPLAY_NAME_ATTRIBUTES", raw)
+    assert Settings().display_name_attributes == expected
 
 
-def test_admin_user_display_name_attributes_defaults_to_first_and_last_name():
-    assert Settings().admin_user_display_name_attributes == ["firstName", "lastName"]
+def test_display_name_attributes_defaults_to_first_and_last_name():
+    assert Settings().display_name_attributes == ["firstName", "lastName"]
 
 
-def test_admin_user_display_name_attributes_accepts_a_list_and_normalises_entries():
-    settings = Settings(admin_user_display_name_attributes=[" a ", "", "b"])
-    assert settings.admin_user_display_name_attributes == ["a", "b"]
+def test_display_name_attributes_accepts_a_list_and_normalises_entries():
+    settings = Settings(display_name_attributes=[" a ", "", "b"])
+    assert settings.display_name_attributes == ["a", "b"]
 
 
 def test_feedback_allows_one_report_per_ten_minutes_by_default():

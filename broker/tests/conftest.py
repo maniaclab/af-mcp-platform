@@ -771,6 +771,7 @@ def static_principal_cache() -> tuple[Any, Any]:
         def __init__(self) -> None:
             self.groups_by_subject: dict[str, list[str]] = {}
             self.posix_by_subject: dict[str, dict[str, int | str]] = {}
+            self.display_names_by_subject: dict[str, str] = {}
             self.resolve_calls: list[str] = []
             self.unavailable_subjects: set[str] = set()
             self.disabled_subjects: set[str] = set()
@@ -788,6 +789,7 @@ def static_principal_cache() -> tuple[Any, Any]:
                 unixname=posix.get("unixname"),
                 groups=list(self.groups_by_subject.get(principal_id, [])),
                 email="",
+                display_name=self.display_names_by_subject.get(principal_id, ""),
             )
 
     directory = _StaticDirectory()

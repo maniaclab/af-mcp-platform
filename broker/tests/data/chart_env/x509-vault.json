@@ -1,9 +1,9 @@
 {
   "env": {
-    "ADMIN_USER_DISPLAY_NAME_ATTRIBUTES": "firstName,lastName",
     "ALLOW_PER_REPLICA_STATE": "true",
     "BROKER_SIGNING_KEY_FILE": "/etc/af-mcp/identity-token/signing-key.pem",
     "BROKER_TOKEN_ISSUER": "https://mcp.example.com",
+    "DISPLAY_NAME_ATTRIBUTES": "firstName,lastName",
     "FEEDBACK_ENABLED": "false",
     "IDENTITY_PROVIDERS": "[{\"alias\":\"x509-example\",\"audience\":\"voms-token-service\",\"display_name\":\"Grid certificate (example)\",\"enables\":\"Example VOMS proxy minting for x509 services\",\"service_url\":\"https://voms-token-service.example.com\",\"targets\":[\"ami-example\"],\"type\":\"x509\",\"valid\":\"192:00\",\"voms\":\"example\"}]",
     "KEYCLOAK_ADMIN_CLIENT_ID": "example-keycloak-admin-client",
@@ -36,10 +36,6 @@
   },
   "settings": {
     "access_groups": [],
-    "admin_user_display_name_attributes": [
-      "firstName",
-      "lastName"
-    ],
     "allow_per_replica_state": true,
     "audit_log_file": "-",
     "broker_additional_public_keys_dir": "",
@@ -66,6 +62,10 @@
     "credmon_top_token_ttl_seconds": 86400,
     "credmon_user_domain": null,
     "dev_insecure_principal": null,
+    "display_name_attributes": [
+      "firstName",
+      "lastName"
+    ],
     "feedback_enabled": false,
     "feedback_notify_channels": [],
     "feedback_notify_events": [
