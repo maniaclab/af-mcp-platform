@@ -92,6 +92,7 @@ def _assert_public_fields_only(body: dict) -> None:
     assert body["enabled_by"] is None
     assert body["enabled_by_unixname"] is None
     assert body["enabled_by_email"] is None
+    assert body["enabled_by_display_name"] is None
 
 
 def test_get_status_hides_the_enabling_admin_from_an_anonymous_caller(
@@ -143,7 +144,8 @@ def test_get_status_shows_the_enabling_admin_to_an_admin(
 ):
     client, _state = maintenance_client
     client.app.dependency_overrides.clear()
-    bearer, _directory = bearer_for
+    bearer, directory = bearer_for
+    directory.display_names_by_subject["admin-sub"] = "Ada Admin"
     _enable_as_admin(client)
 
     resp = client.get(
@@ -158,6 +160,7 @@ def test_get_status_shows_the_enabling_admin_to_an_admin(
     assert body["enabled_by"] == "admin-sub"
     assert body["enabled_by_unixname"] == "gstark"
     assert body["enabled_by_email"] == ""
+    assert body["enabled_by_display_name"] == "Ada Admin"
 
 
 def test_get_status_requires_no_auth_at_all(maintenance_client):

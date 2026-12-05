@@ -65,9 +65,9 @@ class MaintenanceStatusResponse(BaseModel):
 
     enabled: bool
     reason: str | None
-    # The enabling admin's Keycloak `sub`. GET returns it, and the two
+    # The enabling admin's Keycloak `sub`. GET returns it, and the three
     # fields resolved from it below, only to an admin caller; for anyone
-    # else all three are None, since they identify a person.
+    # else all four are None, since they identify a person.
     enabled_by: str | None
     enabled_at: float | None
     # Resolved from enabled_by via the principal cache -- same subject
@@ -77,6 +77,8 @@ class MaintenanceStatusResponse(BaseModel):
     # deleted user).
     enabled_by_unixname: str | None
     enabled_by_email: str | None
+    # The platform's display name for enabled_by (DISPLAY_NAME_ATTRIBUTES).
+    enabled_by_display_name: str | None
 
 
 class SetMaintenanceRequest(BaseModel):
@@ -94,23 +96,23 @@ class SetMaintenanceRequest(BaseModel):
 
 async def _resolve_enabled_by(
     request: Request, enabled_by: str | None
-) -> tuple[str | None, str]:
-    """Resolve ``enabled_by`` (a bare Keycloak subject) to unixname/email for display.
+) -> tuple[str | None, str, str]:
+    """Resolve ``enabled_by`` (a bare Keycloak subject) to unixname/email/display name for display.
 
     Resolved through the principal cache; a `None` subject or an unresolvable
-    one (e.g. a deleted Keycloak user) degrades to ``(None, "")`` rather than failing
+    one (e.g. a deleted Keycloak user) degrades to ``(None, "", "")`` rather than failing
     the request; the raw ``enabled_by`` subject is always shown regardless.
     """
     if enabled_by is None:
-        return None, ""
+        return None, "", ""
     principal_cache = get_broker_state(request).principal_cache
     if principal_cache is None:
-        return None, ""
+        return None, "", ""
     try:
         attrs = await principal_cache.get(enabled_by)
     except PrincipalUnavailableError:
-        return None, ""
-    return attrs.unixname, attrs.email
+        return None, "", ""
+    return attrs.unixname, attrs.email, attrs.display_name
 
 
 @router.get(
@@ -125,8 +127,8 @@ async def _resolve_enabled_by(
         "requirement at all, so the portal can render a maintenance banner "
         "for every visitor -- including whoever is currently blocked by it "
         "on every other /v1 route. enabled, reason and enabled_at are "
-        "returned to every caller. enabled_by, enabled_by_unixname and "
-        "enabled_by_email identify the admin who enabled it, so they are "
+        "returned to every caller. enabled_by, enabled_by_unixname, "
+        "enabled_by_email and enabled_by_display_name identify the admin who enabled it, so they are "
         "returned only when the request carries a valid bearer that holds "
         "the admin permission, and are null otherwise; a missing, invalid or "
         "non-admin bearer is never refused. Fails open (reports disabled) "
@@ -163,8 +165,9 @@ async def get_maintenance_status(
             enabled_at=state.enabled_at,
             enabled_by_unixname=None,
             enabled_by_email=None,
+            enabled_by_display_name=None,
         )
-    unixname, email = await _resolve_enabled_by(request, state.enabled_by)
+    unixname, email, display_name = await _resolve_enabled_by(request, state.enabled_by)
     return MaintenanceStatusResponse(
         enabled=state.enabled,
         reason=state.reason,
@@ -172,6 +175,7 @@ async def get_maintenance_status(
         enabled_at=state.enabled_at,
         enabled_by_unixname=unixname,
         enabled_by_email=email,
+        enabled_by_display_name=display_name,
     )
 
 
@@ -246,7 +250,7 @@ async def set_maintenance_status(
         enabled=body.enabled,
         reason=body.reason,
     )
-    unixname, email = await _resolve_enabled_by(request, state.enabled_by)
+    unixname, email, display_name = await _resolve_enabled_by(request, state.enabled_by)
     return MaintenanceStatusResponse(
         enabled=state.enabled,
         reason=state.reason,
@@ -254,6 +258,7 @@ async def set_maintenance_status(
         enabled_at=state.enabled_at,
         enabled_by_unixname=unixname,
         enabled_by_email=email,
+        enabled_by_display_name=display_name,
     )
 
 
