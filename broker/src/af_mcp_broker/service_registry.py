@@ -669,6 +669,19 @@ class ServiceRegistry:
         """
         if tool_name in self._tool_permissions:
             return self._tool_permissions[tool_name]
+        return self.required_permission_for_component(service)
+
+    def required_permission_for_component(self, service: ServiceSpec) -> str | None:
+        """Return the permission reading one of *service*'s resources, resource templates or prompts requires: the service's default permission.
+
+        That is a plain string ``required_permission``, or a dict's
+        ``__default__``; ``None`` when the field is omitted (the credential
+        layer is the gate); DISABLED_PERMISSION for a dict without
+        ``__default__``. A dict's per-tool keys never apply, even to a
+        component that shares a mapped tool's name: they name tools, and
+        ``__default__`` is what the operator chose for everything not named
+        (issue #600). The rule both the listing filter and the read check use.
+        """
         if service.name in self._tool_permissions:
             return self._tool_permissions[service.name]
         return None if service.required_permission is None else DISABLED_PERMISSION
@@ -709,6 +722,10 @@ class ServiceRegistry:
 
     def get(self, name: str) -> ServiceSpec | None:
         return self._services.get(name)
+
+    def builtin_service(self) -> ServiceSpec:
+        """Return the broker's own gateway service entry, which every registry carries."""
+        return self._services[self._builtin_service_name]
 
     def get_by_tool_prefix(self, tool_name: str) -> ServiceSpec | None:
         """Find the service that owns a tool by matching its prefix."""
