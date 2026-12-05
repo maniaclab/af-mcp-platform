@@ -11,8 +11,15 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from broker_state_helpers import set_broker_state
 
 from af_mcp_broker.feedback import FeedbackDraft
+from af_mcp_broker.principal_directory import (
+    PrincipalNotFoundError,
+    UserProfile,
+    UserProfileDirectory,
+)
+from af_mcp_broker.user_search import UserSearch
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -220,6 +227,67 @@ def test_a_manager_triages_and_the_reporter_sees_the_reply(api) -> None:
 
     assert mine["status"] == "acknowledged"
     assert [f["body"] for f in mine["followups"]] == ["Thanks, we are looking into it."]
+
+
+class _Profiles(UserProfileDirectory):
+    """A user directory that knows the people named in ``profiles``."""
+
+    def __init__(self, profiles: dict[str, UserProfile]) -> None:
+        self.profiles = profiles
+
+    async def profile(self, principal_id: str) -> UserProfile:
+        try:
+            return self.profiles[principal_id]
+        except KeyError:
+            raise PrincipalNotFoundError(principal_id) from None
+
+
+def test_the_triage_routes_name_people_and_keep_manager_text_out_of_reporter_fields(
+    api,
+) -> None:
+    client, act_as = api
+    reporter = act_as()
+    report_id = _submit(client)["report_id"]
+    client.post(f"/v1/feedback/{report_id}/followups", json={"body": "More detail."})
+    manager = act_as(["af-admins"])
+    set_broker_state(
+        client.app,
+        user_search=UserSearch(
+            _Profiles({manager.subject: UserProfile("grace", None, "", "Grace Hopper")})
+        ),
+    )
+
+    updated = client.patch(
+        f"/v1/triage/feedback/{report_id}",
+        json={"internal_note": "Known bug.", "followup": "Fixed in the next release."},
+    ).json()
+    listed = client.get("/v1/triage/feedback", params={"reporter": reporter.subject})
+    seen = client.get(f"/v1/triage/feedback/{report_id}").json()
+
+    assert updated == seen
+    # The directory does not know the reporter: the subject stands in.
+    assert listed.json()["reports"][0]["reporter_name"] == reporter.subject
+    assert seen["reporter_name"] == reporter.subject
+    assert [
+        (f["author_name"], f["reporter_body"], f["body"], f["internal"])
+        for f in seen["followups"]
+    ] == [
+        (reporter.subject, "More detail.", None, False),
+        ("Grace Hopper", None, "Known bug.", True),
+        ("Grace Hopper", None, "Fixed in the next release.", False),
+    ]
+    assert {h["actor_name"] for h in seen["history"]} == {
+        reporter.subject,
+        "Grace Hopper",
+    }
+
+    act_as(subject=reporter.subject)
+    mine = client.get(f"/v1/feedback/{report_id}").json()
+
+    assert "reporter_name" not in mine
+    assert all(
+        set(f) == {"author_role", "body", "created_at"} for f in mine["followups"]
+    )
 
 
 @pytest.mark.parametrize("submit_interval_seconds", [0])

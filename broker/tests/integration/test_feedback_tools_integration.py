@@ -25,6 +25,11 @@ from af_mcp_broker.credentials import CredentialRegistry
 from af_mcp_broker.feedback import FeedbackService, PostgresFeedbackStore
 from af_mcp_broker.mcp.aggregator import build_aggregator
 from af_mcp_broker.pat import mint_pat
+from af_mcp_broker.principal_directory import (
+    PrincipalNotFoundError,
+    UserProfile,
+    UserProfileDirectory,
+)
 from af_mcp_broker.service_registry import (
     REPORT_FEEDBACK_TOOL_NAME,
     TRIAGE_FEEDBACK_TOOL_NAMES,
@@ -32,6 +37,7 @@ from af_mcp_broker.service_registry import (
 )
 from af_mcp_broker.shared_state import InMemorySharedState
 from af_mcp_broker.token_registry import InMemoryTokenRegistryBackend, TokenRecord
+from af_mcp_broker.user_search import UserSearch
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -88,6 +94,24 @@ async def feedback(postgres_dsn: str) -> AsyncIterator[FeedbackService]:
     await store.aclose()
 
 
+class _Profiles(UserProfileDirectory):
+    """A user directory that knows the people a test adds to ``profiles``."""
+
+    def __init__(self) -> None:
+        self.profiles: dict[str, UserProfile] = {}
+
+    async def profile(self, principal_id: str) -> UserProfile:
+        try:
+            return self.profiles[principal_id]
+        except KeyError:
+            raise PrincipalNotFoundError(principal_id) from None
+
+
+@pytest.fixture
+def profiles() -> _Profiles:
+    return _Profiles()
+
+
 @pytest.fixture
 def pat_backend() -> InMemoryTokenRegistryBackend:
     return InMemoryTokenRegistryBackend()
@@ -95,7 +119,13 @@ def pat_backend() -> InMemoryTokenRegistryBackend:
 
 @pytest.fixture
 async def server(
-    settings, feedback, static_principal_cache, sig_key, prime_jwks, pat_backend
+    settings,
+    feedback,
+    static_principal_cache,
+    sig_key,
+    prime_jwks,
+    pat_backend,
+    profiles,
 ) -> AsyncIterator[ASGIServer]:
     prime_jwks([sig_key.jwk])
     principal_cache, _directory = static_principal_cache
@@ -107,6 +137,7 @@ async def server(
         CredentialRegistry(),
         **aggregator_inputs(),
         feedback=feedback,
+        user_search=UserSearch(profiles),
     )
     async with run_aggregator_async(
         mcp,
@@ -122,8 +153,8 @@ def sign_in(static_principal_cache, sig_key):  # type: ignore[no-untyped-def]
     """Return a bearer token for a fresh subject in *groups* (default: reporters)."""
     _cache, directory = static_principal_cache
 
-    def _sign_in(groups: list[str] | None = None) -> str:
-        subject = f"sub-{uuid.uuid4()}"
+    def _sign_in(groups: list[str] | None = None, *, subject: str = "") -> str:
+        subject = subject or f"sub-{uuid.uuid4()}"
         directory.groups_by_subject[subject] = (
             ["reporters"] if groups is None else groups
         )
@@ -393,6 +424,41 @@ async def test_a_manager_triages_and_the_reporter_sees_the_reply(
     assert mine.structured_content["status"] == "acknowledged"
     assert [f["body"] for f in mine.structured_content["followups"]] == [
         "Thanks, we are looking into it."
+    ]
+
+
+async def test_the_triage_tools_name_people_and_keep_manager_text_out_of_reporter_fields(
+    server, sign_in, profiles
+) -> None:
+    reporter = f"sub-{uuid.uuid4()}"
+    manager = f"sub-{uuid.uuid4()}"
+    profiles.profiles[manager] = UserProfile("grace", None, "", "Grace Hopper")
+    async with _client(
+        server, sign_in(subject=reporter), handler=_Answer(confirm=True)
+    ) as c:
+        report_id = (
+            await c.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        ).structured_content["report_id"]
+        await c.call_tool(
+            "af_add_feedback_followup", {"report_id": report_id, "body": "More."}
+        )
+
+    async with _client(server, sign_in(["triage"], subject=manager)) as c:
+        await c.call_tool(
+            "af_triage_update_feedback",
+            {"report_id": report_id, "followup": "Fixed in the next release."},
+        )
+        listed = await c.call_tool("af_triage_list_feedback", {"reporter": reporter})
+        seen = await c.call_tool("af_triage_get_feedback", {"report_id": report_id})
+
+    assert listed.structured_content["reports"][0]["reporter_name"] == reporter
+    assert seen.structured_content["reporter_name"] == reporter
+    assert [
+        (f["author_name"], f["reporter_body"], f["body"])
+        for f in seen.structured_content["followups"]
+    ] == [
+        (reporter, "More.", None),
+        ("Grace Hopper", None, "Fixed in the next release."),
     ]
 
 

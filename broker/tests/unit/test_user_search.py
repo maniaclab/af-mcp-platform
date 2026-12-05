@@ -207,3 +207,51 @@ async def test_without_a_directory_only_subjects_are_searchable() -> None:
 
     assert [u.subject for u in result.users] == ["xyz"]
     assert result.partial is False
+
+
+async def test_display_names_resolves_known_subjects_and_leaves_out_the_rest(
+    profiles: _FakeProfiles,
+) -> None:
+    names = await UserSearch(profiles).display_names(["sub-1", "deleted", "sub-2"])
+
+    assert names == {"sub-1": "Ada Lovelace", "sub-2": "Grace Hopper"}
+
+
+async def test_display_names_shares_the_search_cache(profiles: _FakeProfiles) -> None:
+    search = UserSearch(profiles)
+
+    await search.search(_activity("sub-1"), "ada", limit=20)
+    names = await search.display_names(["sub-1", "sub-1", "sub-3"])
+
+    assert names == {"sub-1": "Ada Lovelace", "sub-3": "Alan Turing"}
+    assert profiles.calls == ["sub-1", "sub-3"]
+
+
+async def test_display_names_leaves_out_a_failed_lookup_and_retries_it(
+    profiles: _FakeProfiles,
+) -> None:
+    profiles.failing.add("sub-1")
+    search = UserSearch(profiles)
+
+    first = await search.display_names(["sub-1"])
+    profiles.failing.clear()
+    second = await search.display_names(["sub-1"])
+
+    assert first == {}
+    assert second == {"sub-1": "Ada Lovelace"}
+
+
+async def test_display_names_looks_up_at_most_the_per_search_budget() -> None:
+    many = {f"s{i}": _profile(f"user{i}") for i in range(30)}
+    directory = _FakeProfiles(many)
+
+    names = await UserSearch(directory, max_lookups=10, concurrency=4).display_names(
+        list(many)
+    )
+
+    assert len(directory.calls) == 10
+    assert len(names) == 10
+
+
+async def test_display_names_without_a_directory_is_empty() -> None:
+    assert await UserSearch(None).display_names(["sub-1"]) == {}

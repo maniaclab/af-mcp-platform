@@ -272,6 +272,9 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
             http_client,
             stack,
         )
+        # One profile cache serves the admin user search and the names on
+        # the feedback triage views, on /v1 and /mcp alike.
+        user_search = build_user_search(principal_cache)
         mcp_aggregator = build_mcp_aggregator(
             settings,
             catalog=catalog,
@@ -285,6 +288,7 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
             lint_observations=lint_observations,
             metering=metering,
             feedback=feedback,
+            user_search=user_search,
         )
         mcp_app = build_mcp_app(
             mcp_aggregator,
@@ -320,7 +324,7 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
             oauth21_state_cipher=oauth21_state_cipher,
             token_registry=token_registries.registry,
             principal_cache=principal_cache,
-            user_search=build_user_search(principal_cache),
+            user_search=user_search,
             mcp_auth_code_store=mcp_auth_code_store,
             broker_token_issuer=broker_token_issuer,
             usage_store=usage_store,
