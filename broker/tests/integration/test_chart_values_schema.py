@@ -135,6 +135,22 @@ def test_facility_url_must_be_an_http_url(url: str) -> None:
     assert "facilityUrl" in result.stderr
 
 
+def test_usage_retention_zero_keeps_raw_rows_forever() -> None:
+    """``retentionDays: 0`` is the broker's documented "keep raw rows forever" (usage_retention_days ge=0), so the schema accepts it."""
+    result = _helm_template(set_jsons=("broker.usage.retentionDays=0",))
+
+    assert result.returncode == 0, result.stderr
+    assert re.search(r'name: USAGE_RETENTION_DAYS\n\s+value: "0"\n', result.stdout)
+
+
+def test_usage_retention_days_rejects_a_negative_value() -> None:
+    result = _helm_template(set_jsons=("broker.usage.retentionDays=-1",))
+
+    assert result.returncode != 0
+    assert "values don't meet the specifications of the schema" in result.stderr
+    assert "retentionDays" in result.stderr
+
+
 def test_base_values_pass_the_schema() -> None:
     result = _helm_template()
 
