@@ -343,6 +343,11 @@ Map keys and `exclude_tools` entries are the tool's native name: the name the
 backend advertises, before the aggregator adds `<prefix>_`. With
 `apply_namespace: false` that name already includes the backend's own prefix.
 
+The backend's resources, resource templates and prompts require the service's
+default permission: the permission name, or the map's `__default__`. Map keys
+name tools only and never apply to them. A map without `__default__` hides
+them from every caller and refuses every `resources/read` and `prompts/get`.
+
 A permission must be built in (`PERMISSIONS` in
 `broker/src/af_mcp_broker/authorization/base.py`) or declared under
 `entitlements.custom_permissions` with its action type, and at least one group

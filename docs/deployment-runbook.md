@@ -1066,6 +1066,25 @@ also gain `reporter_name`, `author_name` and `actor_name`
 ([Admin](admin.md#feedback-inbox)). The reporter's own routes
 (`/v1/feedback`) are unchanged.
 
+#### Resources and prompts require the service's default permission
+
+`resources/read` and `prompts/get` on `/mcp` now take the same check as a
+`tools/call`, and each writes an audit record. Before, they passed for a
+caller holding any permission the service could require, and for any caller
+on an `auth_type: none` service. A service's resources, resource templates and
+prompts now require its plain `required_permission`, or the `__default__` of a
+per-tool map, and only callers who hold it see them listed. Check every
+service whose backend serves resources or prompts:
+
+- A caller who holds only a per-tool permission of a map loses access to the
+  service's resources and prompts. If they must keep it, set `__default__` to
+  a permission their group holds; `__default__` also applies to every tool
+  the map does not list.
+- A map without `__default__` closes the service's resources and prompts to
+  every caller.
+- Queries that count audit lines or usage rows per `action` or `method` see
+  the new values `resources/read` and `prompts/get`.
+
 ### 📋 Removed values
 
 Values the schema now rejects, and what replaces them:

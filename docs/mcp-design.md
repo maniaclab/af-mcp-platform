@@ -1186,14 +1186,14 @@ available** (no mechanism exists today).
 | User authentication | Keycloak; the broker validates the JWT or PAT on every `/v1` and `/mcp` request | Nothing. It never authenticates users itself | Platform |
 | Establishing the caller's identity | The broker: the principal from the directory, stated in the broker identity token's `sub` (and POSIX claims) | Verify the token (U1, U2); take the actor from it. A service with `auth_type: none` receives no identity and cannot act per user | Platform |
 | Gateway PAT validation | The broker (`/mcp` only; `/v1` accepts JWTs only) | Nothing. A PAT never reaches a backend | Platform |
-| Gateway permission check | The broker's `AuthorizationMiddleware`, on every `tools/call`, per tool (`required_permission`, including the dict form), before any credential is minted; `exclude_tools` names are refused at resolution | Nothing; do not duplicate it (Z1). `tools/list` filtering is presentation, not the check | Platform for `tools/call`. `resources/read` and `prompts/get` get at most a whole-service check and no audit record |
+| Gateway permission check | The broker's `AuthorizationMiddleware`, on every `tools/call`, per tool (`required_permission`, including the dict form), and on every `resources/read` and `prompts/get`, against the service's default permission; before any credential is minted; `exclude_tools` names are refused at resolution | Nothing; do not duplicate it (Z1). Listing filters are presentation, not the check | Platform |
 | Group-to-permission mapping | `policy.yaml` `group_permissions`, groups from the directory, intersected with a permission PAT's grant | Nothing. The backend never sees groups or permissions (U5) | Deployment |
 | Delegated credential acquisition | The broker's credential providers: stored brokered token, `oauth21-direct`, `broker-issued`, and the redeem routes for x509, Kerberos and ServiceX | Use the credential the broker sends, or redeem per call (U4); never substitute another (Z2) | Platform; the user links the identity once |
 | Downstream authentication | The downstream service, against the delegated credential | Present the caller's credential (Z2) | Downstream service |
 | Downstream resource authorization | The downstream service | Pass its refusal through as a tool error; do not reimplement or pre-empt it (Z1) | Downstream service |
 | Ownership of data the backend holds | The backend | Scope every read and write to the verified actor (Z3) | Backend |
 | Privileged cross-user operations | The gateway gates a separate tool with its own permission; the backend serves it only behind a boundary callers cannot bypass (Z3, Z4) | Ingress from the broker only; the token check still applies | Deployment (network isolation). A per-call authorization assertion a backend could verify is Not available |
-| Audit and attribution | The broker writes one audit record per `tools/call` (subject, permission, outcome, `permission_grant`, `token_id`, `request_id`); the downstream service records the operation under the user's own identity | Log `subject` and `request_id` (L1, L2); never act under a shared identity that would erase the attribution (Z2) | Platform for `tools/call`; Backend for its own log |
+| Audit and attribution | The broker writes one audit record per `tools/call`, `resources/read` and `prompts/get` (subject, permission, outcome, `permission_grant`, `token_id`, `request_id`); the downstream service records the operation under the user's own identity | Log `subject` and `request_id` (L1, L2); never act under a shared identity that would erase the attribution (Z2) | Platform; Backend for its own log |
 
 ### 📖 When gateway authorization is enough
 
@@ -1282,11 +1282,15 @@ lifetime, a token type distinct from the identity token, never released
 through `/v1`) would let a backend verify the gateway decision itself. The
 platform does not issue one today.
 
-Gateway authorization covers tools only. For `resources/read` and
-`prompts/get`, the broker checks at most that the caller holds at least one
-permission the service can require (nothing at all for `auth_type: none`), and
-writes no audit record. Do not expose through a resource or a prompt anything a
-tool would gate.
+Resources, resource templates and prompts get the same gateway check, with one
+difference: a dict-form `required_permission` maps tool names, so a
+`resources/read` or `prompts/get` requires the service's default permission
+(the plain `required_permission`, or the dict's `__default__`). A dict without
+`__default__` denies every resource and prompt of the service, and a caller who
+holds only a per-tool permission is neither listed nor allowed to read them.
+This applies to `auth_type: none` services too, and every read is audited. When
+one resource or prompt needs a narrower permission than the service default,
+expose it through a tool instead, which can carry its own key.
 
 ### 📖 User-scoped and privileged operations
 
@@ -1384,6 +1388,7 @@ per deployment; "Backend" rows are the backend's own tests.
 | 8 | A caller adds `reporter`, `as_user` or `is_admin` to an ordinary tool's arguments, or `{"user": "someone-else"}` to `_meta` | Backend | The extra argument is rejected by the input schema or has no effect; the tool acts as the token's `sub` (U6, U8) |
 | 9 | An authorization input is unavailable: the JWKS cannot be fetched and no key is cached, the redeem route answers 502, the ownership lookup fails | Backend | HTTP 401, or a tool error; never an unfiltered result, an anonymous call or a fallback credential (Z5) |
 | 10 | The downstream credential represents a service account instead of the user | Backend | A test calls the service's identity endpoint (for Rucio, `whoami`) through the gateway as two different users and asserts two different identities (Z2) |
+| 11 | A user without the service's default permission reads one of its resources by URI, or gets one of its prompts by name | Broker | The resource or prompt is absent from the user's listing; the request fails with `Authorization denied: target '<service>' requires permission '<permission>'`; an audit record with action `resources/read` or `prompts/get` and outcome `denied`; nothing sent to the backend |
 
 ---
 
