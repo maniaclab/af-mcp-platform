@@ -47,6 +47,7 @@ from af_mcp_broker.backend_errors import (
     NotLinkedForListingError,
 )
 from af_mcp_broker.credentials.errors import (
+    SESSION_REQUIRED_DETAIL,
     CredentialError,
     CredentialRateLimitedError,
     NeedsUnlockError,
@@ -125,11 +126,14 @@ async def _classify_list_failure(exc: Exception, service_name: str) -> tuple[str
     ``classify_failure``'s shared decision core. A ``NotLinkedForListingError``
     (the client factory turned the caller away before any request) is
     ``"not_linked"`` outright, or ``"unauthorized"`` -- the stored credential
-    was rejected -- when it says ``rejected``.
+    was rejected -- when it says ``rejected``, or ``"session_required"`` when
+    the caller's PAT cannot check the link at all.
     """
     if isinstance(exc, NotEntitledForListingError):
         return "not_entitled", str(exc)
     if isinstance(exc, NotLinkedForListingError):
+        if exc.session_required:
+            return "session_required", str(exc)
         return ("unauthorized" if exc.rejected else "not_linked"), str(exc)
     if isinstance(exc, ListDeadlineExceededError):
         return "timeout", str(exc)
@@ -368,7 +372,13 @@ async def _require_linked(
     a multi-round-trip prompt for ones that support it (see
     ``AuthorizationMiddleware``). The retry runs this check again, so linking
     in between is all it takes to proceed.
+
+    A caller whose credential cannot check or use the link (a PAT on a
+    provider that needs an interactive sign-in) gets a plain ``ToolError``
+    saying so: linking would not help them (issue #601).
     """
+    if provider.requires_interactive_session(principal):
+        raise ToolError(SESSION_REQUIRED_DETAIL)
     if await provider.is_linked(principal):
         return
 

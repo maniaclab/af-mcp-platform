@@ -254,6 +254,7 @@ async def test_af_list_identities_reflects_linkage_per_provider(
         "enables": "VOMS proxy generation",
         "linked": True,
         "rejected": False,
+        "detail": None,
         "job_credential": None,
     }
     assert rows["unlinked-idp"]["linked"] is False
@@ -369,12 +370,14 @@ async def test_af_link_identity_returns_portal_url_and_linked_status(
         "display_name": "Linked IdP",
         "url": identity_provider_url(settings, "linked-idp"),
         "already_linked": True,
+        "detail": None,
     }
     assert unlinked_result.structured_content == {
         "id": "unlinked-idp",
         "display_name": "Unlinked IdP",
         "url": identity_provider_url(settings, "unlinked-idp"),
         "already_linked": False,
+        "detail": None,
     }
 
 

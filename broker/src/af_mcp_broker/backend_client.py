@@ -510,6 +510,13 @@ async def _raise_unless_linked_to_list(
     spec: ServiceSpec, provider: CredentialProvider, principal: Principal
 ) -> None:
     """Raise ``NotLinkedForListingError`` unless *principal* has linked the credential *provider* issues for *spec*."""
+    if provider.requires_interactive_session(principal):
+        raise NotLinkedForListingError(
+            f"Service '{spec.name}' lists its tools only for callers signed in "
+            "interactively through Keycloak; a personal access token cannot "
+            "obtain its credential.",
+            session_required=True,
+        )
     if await provider.is_linked(principal):
         return
     rejected = await provider.is_rejected(principal)

@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+import httpx2
 import pytest
 
-from af_mcp_broker.credentials import CredentialRegistry
+from af_mcp_broker.config import Settings
+from af_mcp_broker.credentials import CredentialCache, CredentialRegistry
+from af_mcp_broker.credentials.oidc import OIDCProvider
 from af_mcp_broker.service_registry import ServiceRegistry, ServiceSpec
 from af_mcp_broker.service_status import (
+    SESSION_REQUIRED_LINK_DETAIL,
     STATUS_DETAILS,
     holds_any_required_permission,
     service_status,
@@ -108,6 +112,56 @@ async def test_open_tool_service_is_available_to_caller_without_gated_permission
 
     assert status == "available"
     assert request_id is None
+
+
+def _keycloak_brokered(requests: list[httpx2.Request]) -> OIDCProvider:
+    """An OIDCProvider whose Keycloak records every request and answers "linked"."""
+
+    def _handle(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(200)
+
+    return OIDCProvider(
+        settings=Settings(oidc_issuer="https://keycloak.test/realms/connect"),
+        cache=CredentialCache(),
+        alias="atlas-oidc",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(_handle)),
+    )
+
+
+async def test_pat_caller_sees_session_required_for_a_keycloak_brokered_service(
+    make_principal: Callable[..., Any],
+) -> None:
+    """A PAT caller is told the link cannot be checked with a PAT, never "not linked", and Keycloak is not asked (issue #601)."""
+    spec = ServiceSpec(
+        name="rucio",
+        prefix="rucio",
+        url="http://rucio.invalid/mcp",
+        transport="http",
+        required_permission="__none__",
+        auth_type="bearer",
+    )
+    registry = ServiceRegistry()
+    registry.register(spec)
+    requests: list[httpx2.Request] = []
+    credential_registry = CredentialRegistry()
+    credential_registry.register("rucio", _keycloak_brokered(requests))
+
+    status, detail, request_id, link_state = await service_status(
+        spec,
+        make_principal(token_id="lookup-1"),
+        set(),
+        credential_registry,
+        registry,
+    )
+
+    assert (status, detail, request_id, link_state) == (
+        "link_required",
+        SESSION_REQUIRED_LINK_DETAIL,
+        None,
+        "session_required",
+    )
+    assert requests == []
 
 
 def test_fully_gated_map_still_needs_one_of_its_permissions() -> None:

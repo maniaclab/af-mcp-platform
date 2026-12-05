@@ -104,6 +104,16 @@ class CredentialProvider(ABC):
         """
         return False
 
+    def requires_interactive_session(self, principal: Principal) -> bool:  # noqa: ARG002 (interface)
+        """Whether this provider can neither check nor mint *principal*'s credential, because it needs an interactive sign-in session's token that *principal* lacks.
+
+        Callers check this before ``is_linked()`` and tell the caller the
+        link cannot be checked with their credential, instead of "not
+        linked". Default False; ``OIDCProvider`` returns True for a PAT
+        principal (issue #601).
+        """
+        return False
+
     @abstractmethod
     async def issue(
         self,
