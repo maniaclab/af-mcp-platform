@@ -8,6 +8,7 @@ import mcp.types as mt
 import structlog
 from fastmcp.exceptions import AuthorizationError, ToolError
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.tools.base import InputRequiredToolResult
 from mcp.shared.exceptions import MCPError
 from mcp_types import INVALID_PARAMS
 from opentelemetry.trace import SpanKind, Status, StatusCode
@@ -490,6 +491,34 @@ class AuthorizationMiddleware(Middleware):
                     "authorized_call_target", service.name, serializable=False
                 )
 
+            async def _audit_input_required(error: str | None, duration: float) -> None:
+                """Audit a leg answered by asking the user for input.
+
+                Like a denied call it is not metered: no result was produced.
+                """
+                _record_invocation(service.name, tool_name, action_type)
+                span.set_attribute("af.outcome", "input_required")
+                await write_audit(
+                    AuditRecord(
+                        subject=principal.subject,
+                        uid=principal.uid,
+                        permission=permission,
+                        target=service.name,
+                        action=tool_name,
+                        action_type=action_type,
+                        args_summary=args_summary,
+                        timestamp=time.time(),
+                        request_id=request_id,
+                        mcp_service=service.name,
+                        outcome="input_required",
+                        error=error,
+                        permission_grant=_permission_grant_field(principal),
+                        token_id=principal.token_id,
+                        duration_ms=duration * 1000.0,
+                        trace_id=current_trace_id(),
+                    )
+                )
+
             # Wall time of everything downstream of authorization -- credential
             # resolution plus the backend call itself. Metered on the success and
             # error paths alike (an error still spent this long); denied/unmapped
@@ -538,28 +567,7 @@ class AuthorizationMiddleware(Middleware):
                     and prompt_route(fastmcp_context, can_seal_state=True)
                     is PromptRoute.INPUT_REQUIRED
                 ):
-                    _record_invocation(service.name, tool_name, action_type)
-                    span.set_attribute("af.outcome", "input_required")
-                    await write_audit(
-                        AuditRecord(
-                            subject=principal.subject,
-                            uid=principal.uid,
-                            permission=permission,
-                            target=service.name,
-                            action=tool_name,
-                            action_type=action_type,
-                            args_summary=args_summary,
-                            timestamp=time.time(),
-                            request_id=request_id,
-                            mcp_service=service.name,
-                            outcome="input_required",
-                            error=str(exc),
-                            permission_grant=_permission_grant_field(principal),
-                            token_id=principal.token_id,
-                            duration_ms=duration * 1000.0,
-                            trace_id=current_trace_id(),
-                        )
-                    )
+                    await _audit_input_required(str(exc), duration)
                     return input_required_result(
                         exc.prompt,
                         self.input_required_state.seal(
@@ -622,6 +630,13 @@ class AuthorizationMiddleware(Middleware):
                     raise ToolError(_with_audit_id(str(exc), record.audit_id)) from exc
                 raise
             duration = time.perf_counter() - started
+            # A tool (or a backend) that answers this leg by asking the user
+            # for input has not done its work yet, so the leg is neither a
+            # success nor measured; the continuation is audited on its own.
+            # error stays None: the ask's text can quote tool arguments.
+            if isinstance(result, InputRequiredToolResult):
+                await _audit_input_required(None, duration)
+                return result
             _record_invocation(service.name, tool_name, action_type)
             metrics.tool_duration_seconds.labels(
                 service=service.name,

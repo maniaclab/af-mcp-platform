@@ -6,7 +6,7 @@ import mcp_types
 import pytest
 from broker_state_helpers import authorization_middleware
 from cryptography.fernet import Fernet
-from fastmcp.tools.base import ToolResult
+from fastmcp.tools.base import InputRequiredToolResult, ToolResult
 from mcp.shared.exceptions import MCPError
 
 from af_mcp_broker import metering as pipeline
@@ -252,3 +252,43 @@ async def test_middleware_passes_through_a_state_it_did_not_seal(
     await mw.on_call_tool(context, call_next)
 
     assert call_next.called is True
+
+
+class _AskingCallNext:
+    """A tool that answers its first leg with an input-required result of its own."""
+
+    async def __call__(self, context: Any) -> ToolResult:
+        return InputRequiredToolResult(
+            mcp_types.InputRequiredResult(
+                input_requests={
+                    "confirm_action": mcp_types.ElicitRequest(
+                        params=mcp_types.ElicitRequestFormParams(
+                            message="Go ahead?",
+                            requested_schema={"type": "object", "properties": {}},
+                        )
+                    )
+                },
+                request_state="tool-state",
+            )
+        )
+
+
+async def test_a_tool_asking_for_input_is_audited_as_input_required(
+    middleware_with_state, make_principal, audits
+) -> None:
+    """A leg that only asks the user is not a success: nothing ran yet."""
+    mw, _, _ = middleware_with_state
+    context = _FakeMiddlewareContext(
+        "toy_x", _FakeFastMCPContext(make_principal(groups=["atlas"]), None)
+    )
+
+    result = await mw.on_call_tool(context, _AskingCallNext())
+
+    assert isinstance(result, InputRequiredToolResult)
+    [record] = audits
+    assert record.outcome == "input_required"
+    assert record.action == "toy_x"
+    assert record.error is None
+    assert record.duration_ms is not None
+    # Not metered: the leg produced no result to measure.
+    assert record.result_bytes is None
