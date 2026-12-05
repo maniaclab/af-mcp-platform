@@ -1,12 +1,14 @@
 <script setup lang="ts">
 /**
  * AdminDriftSection.vue -- the admin page's "Tool mapping drift" panel
- * (issue #330). Emits `count` with the number of drifting services once
- * loaded, for the page's banner.
+ * (issue #330), which also lists the resources and prompts more than one
+ * service serves (issue #600). Emits `count` with the number of drifting
+ * services and `conflicts` with the number of those components once loaded,
+ * for the page's banner.
  */
 import { onMounted, ref } from 'vue';
 import { fetchToolMappingDrift } from '../lib/api';
-import type { LintServiceStatus, ToolMappingDrift } from '../lib/api';
+import type { ComponentConflict, LintServiceStatus, ToolMappingDrift } from '../lib/api';
 import { useLoadState } from '../lib/useLoadState';
 import AsyncState from './ui/AsyncState.vue';
 import LintObservations from './ui/LintObservations.vue';
@@ -14,6 +16,7 @@ import ToolNameList from './ui/ToolNameList.vue';
 
 const emit = defineEmits<{
   count: [n: number];
+  conflicts: [n: number];
 }>();
 
 const driftState = useLoadState();
@@ -21,6 +24,7 @@ const driftState = useLoadState();
 const drifts = ref<ToolMappingDrift[]>([]);
 const driftServices = ref<LintServiceStatus[]>([]);
 const driftRetention = ref(0);
+const conflicts = ref<ComponentConflict[]>([]);
 
 onMounted(() => {
   void driftState.run(async () => {
@@ -28,7 +32,9 @@ onMounted(() => {
     drifts.value = report.drift;
     driftServices.value = report.services;
     driftRetention.value = report.retention_seconds;
+    conflicts.value = report.component_conflicts;
     emit('count', report.drift.length);
+    emit('conflicts', report.component_conflicts.length);
   }, 'Failed to load tool mapping drift.');
 });
 </script>
@@ -93,6 +99,43 @@ onMounted(() => {
           </tbody>
         </table>
       </div>
+      <template v-if="conflicts.length > 0">
+        <h3 class="ap__sub">Resources and prompts served by more than one service</h3>
+        <p class="af-help">
+          The broker refuses to read these, because it cannot tell which service's permission
+          applies. Give one of the services a different resource URI or prompt name, or remove one
+          of them. A component leaves this list when no read of it has been refused for the
+          retention period.
+        </p>
+        <div class="table-container af-box">
+          <table class="af-compact table">
+            <thead>
+              <tr>
+                <th scope="col">Resource or prompt</th>
+                <th scope="col">Request</th>
+                <th scope="col">Services</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="c in conflicts"
+                :key="`${c.method} ${c.component}`"
+                data-af-component-conflict
+              >
+                <td>
+                  <code>{{ c.component }}</code>
+                </td>
+                <td>
+                  <code>{{ c.method }}</code>
+                </td>
+                <td>
+                  <ToolNameList :names="c.services" />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
     </AsyncState>
   </section>
 </template>
@@ -101,6 +144,11 @@ onMounted(() => {
 .ap__sect code {
   font-family: var(--font-mono);
   font-size: var(--text-13);
+}
+
+.ap__sub {
+  margin: var(--space-16) 0 var(--space-8);
+  font-size: var(--text-14);
 }
 
 /* The prefix a service's unroutable tools were expected to carry. */

@@ -393,7 +393,9 @@ asking the user for input has `outcome` `input_required` and, as for a tool
 call, no usage row. A resource or prompt that more
 than one service serves is denied with `permission` `__ambiguous__` and the
 services in `target`, and the broker logs `mcp.component_owner_ambiguous` at
-`warning` with `services` and `method`.
+`warning` with `services` and `method`. The refused read is also recorded in
+the `component_conflicts` list of `GET /v1/admin/tool-mapping-drift`
+([Tool-mapping drift](adding-a-service.md#tool-mapping-drift)).
 
 `AUDIT_LOG_FILE` is `-` (stdout, the default) or a file path opened for
 appending. The chart has no value for it: set it through `broker.env`, and

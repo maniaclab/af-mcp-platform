@@ -1504,6 +1504,7 @@ def build_aggregator(
             policy,
             shared_state=shared_state,
             metering=metering,
+            lint_store=lint_observations,
             input_required_state=build_input_required_state(settings),
         )
     )

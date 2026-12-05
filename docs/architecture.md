@@ -146,7 +146,8 @@ flowchart TD
    step. On `tools/list`, `EntitlementMiddleware` does the same permission
    filtering, so a caller sees only the tools they may call. A
    `resources/read` or `prompts/get` takes the same check and audit record
-   against the service's default permission, without rate limits; the
+   against the service's `__resource__` or `__prompt__` permission, else its
+   default permission, without rate limits; the
    service is the one whose provider resolves the URI or prompt name, and
    that provider lists its resources and prompts only to callers who pass
    the same check.

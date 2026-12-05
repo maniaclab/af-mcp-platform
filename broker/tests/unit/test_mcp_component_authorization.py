@@ -31,8 +31,10 @@ from prometheus_client import REGISTRY
 
 from af_mcp_broker.authorization import DISABLED_PERMISSION
 from af_mcp_broker.constants import BUILTIN_SERVICE_NAME
+from af_mcp_broker.lint_observations import LintObservationStore
 from af_mcp_broker.mcp.middleware.authorization_mw import COMPONENT_OWNERS_STATE
 from af_mcp_broker.service_registry import ServiceRegistry, ServiceSpec
+from af_mcp_broker.shared_state import InMemorySharedState
 
 # A templated read carries its argument values in the URI; none of this may
 # reach the audit record.
@@ -78,6 +80,12 @@ def registry_fixture() -> ServiceRegistry:
     return reg
 
 
+class _FakeComponent:
+    """A resolved component; only a template's ``uri_template`` is read."""
+
+    uri_template = "toy://item/{name}"
+
+
 class _FakeServer:
     """Resolves components the way the aggregator's providers do: each backend that serves the name or URI adds its service name to the request's owner set.
 
@@ -105,7 +113,7 @@ class _FakeServer:
             return None
         recorded = await self._ctx.get_state(COMPONENT_OWNERS_STATE)
         recorded.update(owners)
-        return object()
+        return _FakeComponent()
 
     async def get_resource(self, uri: str, version: Any = None) -> object | None:
         return await self._resolve(self._resources, uri)
@@ -370,7 +378,8 @@ async def test_builtin_component_is_open_and_audited_as_the_gateway(
 async def test_uri_served_by_two_services_is_denied_as_ambiguous(
     registry, policy, make_principal, captured_audits
 ) -> None:
-    mw = authorization_middleware(registry, policy)
+    lint_store = LintObservationStore(InMemorySharedState())
+    mw = authorization_middleware(registry, policy, lint_store=lint_store)
     context = _read(
         "shared://doc",
         make_principal(groups=["atlas", "af-admins"]),
@@ -394,6 +403,68 @@ async def test_uri_served_by_two_services_is_denied_as_ambiguous(
     assert ambiguous[0]["services"] == ["open", "toy"]
     assert ambiguous[0]["method"] == "resources/read"
     assert "shared://doc" not in repr(ambiguous[0])
+    # Admins see it without reading logs (GET /v1/admin/tool-mapping-drift).
+    [conflict] = await lint_store.component_conflicts()
+    assert (conflict.method, conflict.component, conflict.services) == (
+        "resources/read",
+        "shared://doc",
+        ("open", "toy"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("message", "tables", "component"),
+    [
+        # A template is named by its URI template, never by the requested
+        # URI, which carries the caller's argument values.
+        (
+            mt.ReadResourceRequestParams(uri=_SECRET_URI),
+            {"templates": {_SECRET_URI: ["toy", "open"]}},
+            "toy://item/{name}",
+        ),
+        (
+            mt.GetPromptRequestParams(name="summarize", arguments={"x": "secret"}),
+            {"prompts": {"summarize": ["toy", "open"]}},
+            "summarize",
+        ),
+    ],
+    ids=["template", "prompt"],
+)
+async def test_an_ambiguous_component_is_recorded_for_admins_without_arguments(
+    registry, policy, make_principal, captured_audits, message, tables, component
+) -> None:
+    lint_store = LintObservationStore(InMemorySharedState())
+    mw = authorization_middleware(registry, policy, lint_store=lint_store)
+    context = _context(message, make_principal(groups=["atlas"]), **tables)
+    handler = (
+        mw.on_read_resource
+        if isinstance(message, mt.ReadResourceRequestParams)
+        else mw.on_get_prompt
+    )
+
+    with pytest.raises(AuthorizationError, match="more than one service"):
+        await handler(context, _CallNextRecorder())
+
+    [conflict] = await lint_store.component_conflicts()
+    assert conflict.component == component
+    assert conflict.services == ("open", "toy")
+    assert "secret" not in repr(conflict)
+
+
+async def test_a_single_owner_read_records_no_conflict(
+    registry, policy, make_principal, captured_audits
+) -> None:
+    lint_store = LintObservationStore(InMemorySharedState())
+    mw = authorization_middleware(registry, policy, lint_store=lint_store)
+
+    await mw.on_read_resource(
+        _read(
+            "toy://a", make_principal(groups=["atlas"]), resources={"toy://a": ["toy"]}
+        ),
+        _CallNextRecorder(result="ok"),
+    )
+
+    assert await lint_store.component_conflicts() == []
 
 
 async def test_unresolved_uri_falls_through_to_not_found_unaudited(

@@ -8,7 +8,7 @@
  * A column of independent admin panels (usage across users, user tokens,
  * maintenance mode, annotation mismatches, tool mapping drift, credmon sync), each its
  * own component with its own fetch so one failing endpoint leaves the others
- * usable. The page itself only owns the banner, which needs the two lint
+ * usable. The page itself only owns the banner, which needs the lint
  * counts the mismatch and drift panels report.
  */
 import { computed, ref } from 'vue';
@@ -28,7 +28,8 @@ function plural(n: number, one: string, many: string): string {
 // in its own section below.
 const mismatchCount = ref(0);
 const driftCount = ref(0);
-const issueCount = computed(() => mismatchCount.value + driftCount.value);
+const conflictCount = ref(0);
+const issueCount = computed(() => mismatchCount.value + driftCount.value + conflictCount.value);
 
 const driftBannerText = computed(() => {
   const parts: string[] = [];
@@ -37,6 +38,11 @@ const driftBannerText = computed(() => {
   }
   if (driftCount.value > 0) {
     parts.push(`${plural(driftCount.value, 'service', 'services')} with tool mapping drift`);
+  }
+  if (conflictCount.value > 0) {
+    parts.push(
+      `${plural(conflictCount.value, 'resource or prompt', 'resources or prompts')} served by more than one service`,
+    );
   }
   return `${parts.join(' and ')}. Enforcement is unchanged; review them below.`;
 });
@@ -69,7 +75,7 @@ const driftBannerText = computed(() => {
     <AdminUserTokensSection />
     <AdminMaintenanceSection />
     <AdminMismatchesSection @count="mismatchCount = $event" />
-    <AdminDriftSection @count="driftCount = $event" />
+    <AdminDriftSection @count="driftCount = $event" @conflicts="conflictCount = $event" />
     <AdminCredmonSection />
   </div>
 </template>

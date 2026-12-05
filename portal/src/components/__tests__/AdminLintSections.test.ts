@@ -79,12 +79,32 @@ describe('AdminDriftSection', () => {
           unroutable: [],
         },
       ],
+      component_conflicts: [],
     });
 
     const wrapper = mount(AdminDriftSection);
     await flushPromises();
 
     expect(wrapper.emitted('count')).toEqual([[1]]);
+    expect(wrapper.emitted('conflicts')).toEqual([[0]]);
+  });
+
+  it('emits the component conflict count once loaded', async () => {
+    vi.mocked(fetchToolMappingDrift).mockResolvedValue({
+      retention_seconds: 3600,
+      services: [],
+      drift: [],
+      component_conflicts: [
+        { method: 'prompts/get', component: 'a', services: ['x', 'y'], observed_at: 1 },
+        { method: 'resources/read', component: 'b://c', services: ['x', 'y'], observed_at: 1 },
+      ],
+    });
+
+    const wrapper = mount(AdminDriftSection);
+    await flushPromises();
+
+    expect(wrapper.emitted('count')).toEqual([[0]]);
+    expect(wrapper.emitted('conflicts')).toEqual([[2]]);
   });
 
   it('emits nothing when the load fails', async () => {

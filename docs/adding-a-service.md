@@ -603,14 +603,20 @@ recent listing.
 | `unroutable` | An `apply_namespace: false` backend advertises a tool without the service's `prefix`. No caller can reach it. |
 | `unmapped` | A per-tool `required_permission` map has no key for an advertised tool and no `__default__`, so the tool is disabled. |
 | `stale` | A per-tool `required_permission` key names a tool the backend does not advertise, usually after a rename. |
+| component conflict | Two or more services serve the same resource URI, resource template or prompt name, for example two `apply_namespace: false` services in front of one backend. The broker cannot tell which service's permission applies, so it refuses every `resources/read` or `prompts/get` of it. Fix it by giving one service's components different names, or by removing one of the services. |
+
+Component conflicts are recorded when a read is refused, not when a caller
+lists components. A conflict nobody has tried to read is not reported, and a
+conflict leaves the report when no read of it has been refused for
+`retention_seconds` (24 hours).
 
 | Where | What it shows |
 | --- | --- |
-| `GET /v1/admin/tool-mapping-drift`, and the portal's Admin page (callers with the `admin` permission only) | Per service: `prefix`, `advertised` and `routable` counts, and the `unmapped`, `stale` and `unroutable` tool names. |
+| `GET /v1/admin/tool-mapping-drift`, and the portal's Admin page (callers with the `admin` permission only) | Per service: `prefix`, `advertised` and `routable` counts, and the `unmapped`, `stale` and `unroutable` tool names. `component_conflicts`: each conflicting component's `method` (`resources/read` or `prompts/get`), `component` (the URI, the URI template of a template, or the prompt name), `services`, and `observed_at`, the time of the last refused read. |
 | `GET /v1/catalog` and `af_list_mcp_servers` | Status `misconfigured` ("No routable tools ...") when the backend advertises tools and none can be routed. If only some are unroutable, the status stays `available`. |
 | Metrics | `af_mcp_service_tools_advertised` and `af_mcp_service_tools_routable` (gauges, label `service`); `af_mcp_tool_mapping_drift_total` (counter, labels `service` and `kind`). |
 | Alert | `AfMcpServiceNoRoutableTools`, from the chart's optional PrometheusRule (`prometheusRule.enabled: true`), when routable stays at 0 while advertised is above 0 for 15 minutes. |
-| Logs | `entitlement.tool_mapping_drift` once per change; `aggregator.tool_prefix_mismatch` (warning) per upstream listing, with `service`, `prefix`, `count` and a `sample` of the names. |
+| Logs | `entitlement.tool_mapping_drift` once per change; `aggregator.tool_prefix_mismatch` (warning) per upstream listing, with `service`, `prefix`, `count` and a `sample` of the names; `mcp.component_owner_ambiguous` (warning) per refused component read, with `services` and `method`. |
 
 ## Worked examples
 

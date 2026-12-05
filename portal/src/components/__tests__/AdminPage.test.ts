@@ -17,6 +17,7 @@ import type {
   CredmonStatus,
   LintServiceStatus,
   MaintenanceStatus,
+  ComponentConflict,
   ToolMappingDrift,
   ToolMappingDriftReport,
   AdminUser,
@@ -156,8 +157,9 @@ function mismatchReport(
 function driftReport(
   drift: ToolMappingDrift[],
   services: LintServiceStatus[] = lintServices(),
+  component_conflicts: ComponentConflict[] = [],
 ): ToolMappingDriftReport {
-  return { retention_seconds: RETENTION_SECONDS, services, drift };
+  return { retention_seconds: RETENTION_SECONDS, services, drift, component_conflicts };
 }
 
 beforeEach(() => {
@@ -582,6 +584,30 @@ describe('AdminPage tool mapping drift', () => {
     expect(wrapper.get('[data-af-drift-unmapped] button').text()).toBe('7 more');
   });
 
+  it('lists each component more than one service serves, with its services', async () => {
+    const CONFLICT: ComponentConflict = {
+      method: 'resources/read',
+      component: 'docs://page/{slug}',
+      services: ['left', 'right'],
+      observed_at: 1756450000,
+    };
+    vi.mocked(fetchToolMappingDrift).mockResolvedValue(driftReport([], lintServices(), [CONFLICT]));
+    const wrapper = mount(AdminPage);
+    await flushPromises();
+
+    const row = wrapper.get('[data-af-component-conflict]');
+    expect(row.text()).toContain('docs://page/{slug}');
+    expect(row.text()).toContain('resources/read');
+    expect(row.findAll('li').map((li) => li.text())).toEqual(['left', 'right']);
+  });
+
+  it('shows no conflict table when no component is served twice', async () => {
+    const wrapper = mount(AdminPage);
+    await flushPromises();
+
+    expect(wrapper.find('[data-af-component-conflict]').exists()).toBe(false);
+  });
+
   it('renders an error state when fetchToolMappingDrift fails', async () => {
     vi.mocked(fetchToolMappingDrift).mockRejectedValue(new Error('boom'));
     const wrapper = mount(AdminPage);
@@ -681,6 +707,25 @@ describe('AdminPage banner', () => {
     expect(banner.attributes('role')).toBe('alert');
     expect(banner.text()).toContain('1 tool configuration issue found');
     expect(banner.text()).toContain('1 annotation mismatch');
+  });
+
+  it('counts components served by more than one service', async () => {
+    vi.mocked(fetchToolMappingDrift).mockResolvedValue(
+      driftReport([], lintServices(), [
+        {
+          method: 'prompts/get',
+          component: 'summarize',
+          services: ['left', 'right'],
+          observed_at: 1756450000,
+        },
+      ]),
+    );
+    const wrapper = mount(AdminPage);
+    await flushPromises();
+
+    const banner = wrapper.get('[data-af-admin-banner]');
+    expect(banner.text()).toContain('1 tool configuration issue found');
+    expect(banner.text()).toContain('1 resource or prompt served by more than one service');
   });
 
   it('shows only the warning when maintenance is on and issues exist', async () => {

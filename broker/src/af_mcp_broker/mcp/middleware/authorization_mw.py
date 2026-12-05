@@ -61,6 +61,7 @@ if TYPE_CHECKING:
     from fastmcp.resources.base import ResourceResult
     from fastmcp.tools.base import ToolResult
 
+    from af_mcp_broker.lint_observations import LintObservationStore
     from af_mcp_broker.mcp.input_required import InputRequiredState
     from af_mcp_broker.metering import MeteringBackend
     from af_mcp_broker.principal import Principal
@@ -189,10 +190,14 @@ class AuthorizationMiddleware(Middleware):
         *,
         shared_state: SharedState,
         metering: MeteringBackend,
+        lint_store: LintObservationStore,
         input_required_state: InputRequiredState | None = None,
     ) -> None:
         self.registry = registry
         self.policy = policy
+        # Where a component more than one service serves is recorded when a
+        # read of it is refused, for the admin drift report (issue #600).
+        self.lint_store = lint_store
         # Backs ``policy.rate_limits``; while the store is unreachable the
         # budgets are counted per replica instead. There is deliberately no
         # default store: counting in a private in-memory one would silently
@@ -309,12 +314,14 @@ class AuthorizationMiddleware(Middleware):
     ) -> ResourceResult:
         uri = str(context.message.uri)
 
-        async def _resolve(server: FastMCP) -> object | None:
+        async def _resolve(server: FastMCP) -> str | None:
             # fastmcp's own read order: a concrete resource, then a template.
-            resource = await server.get_resource(uri)
-            if resource is not None:
-                return resource
-            return await server.get_resource_template(uri)
+            # A template is named by its URI template: the URI read through
+            # it carries the caller's argument values.
+            if await server.get_resource(uri) is not None:
+                return uri
+            template = await server.get_resource_template(uri)
+            return None if template is None else template.uri_template
 
         return await self._gate_component(
             context, call_next, RESOURCES_READ, _resolve, args_summary=""
@@ -327,8 +334,8 @@ class AuthorizationMiddleware(Middleware):
     ) -> PromptResult:
         name = context.message.name
 
-        async def _resolve(server: FastMCP) -> object | None:
-            return await server.get_prompt(name)
+        async def _resolve(server: FastMCP) -> str | None:
+            return None if await server.get_prompt(name) is None else name
 
         return await self._gate_component(
             context,
@@ -343,19 +350,21 @@ class AuthorizationMiddleware(Middleware):
         context: MiddlewareContext[MessageT],
         call_next: CallNext[MessageT, ResultT],
         method: str,
-        resolve: Callable[[FastMCP], Awaitable[object | None]],
+        resolve: Callable[[FastMCP], Awaitable[str | None]],
         *,
         args_summary: str,
     ) -> ResultT:
         """Authorize and audit one ``resources/read`` or ``prompts/get`` (*method*) the way ``on_call_tool`` does a tool call (issue #600).
 
-        *resolve* looks the component up through the server; the providers
-        that resolve it record their services as its owners. Nothing
-        resolved: ``call_next`` answers with fastmcp's own not-found
+        *resolve* looks the component up through the server and returns its
+        name for the admin report (a URI template for a template), or None;
+        the providers that resolve it record their services as its owners.
+        Nothing resolved: ``call_next`` answers with fastmcp's own not-found
         error, unaudited, as for a component that does not exist -- this
         covers a caller whose listing of the owning service is skipped (not
         linked, or holding none of its permissions). More than one owner:
-        denied, since the caller cannot be checked against one service. No
+        denied, since the caller cannot be checked against one service, and
+        recorded in the lint store for GET /v1/admin/tool-mapping-drift. No
         backend owner: the gateway's own component. Otherwise the service's
         permission for the component's kind (``required_permission_for_component``:
         ``__resource__`` or ``__prompt__``, else the default) decides.
@@ -368,19 +377,22 @@ class AuthorizationMiddleware(Middleware):
             COMPONENT_OWNERS_STATE, owners, serializable=False
         )
         try:
-            resolved = await resolve(fastmcp_context.fastmcp)
+            component = await resolve(fastmcp_context.fastmcp)
         finally:
             # call_next resolves again; nothing needs to record then.
             await fastmcp_context.set_state(
                 COMPONENT_OWNERS_STATE, None, serializable=False
             )
-        if resolved is None:
+        if component is None:
             return await call_next(context)
 
         if len(owners) > 1:
             services = sorted(owners)
             logger.warning(
                 "mcp.component_owner_ambiguous", services=services, method=method
+            )
+            await self.lint_store.observe_component_conflict(
+                method, component, services
             )
             reason = (
                 "the requested component is served by more than one service: "
