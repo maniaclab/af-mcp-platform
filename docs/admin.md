@@ -78,7 +78,7 @@ granting it, for example
 | `GET /v1/admin/usage/summary` | Distinct active accounts and calls per service over trailing windows, with no per-user data. Fields: [Platform-wide usage summary](observability.md#platform-wide-usage-summary). |
 | `POST /v1/admin/maintenance` | Turn maintenance mode on or off; see [Maintenance mode](#maintenance-mode). `GET /v1/admin/maintenance` needs no credential. |
 | `GET /v1/admin/annotation-mismatches` | Tools whose declared [`readOnlyHint` annotation](mcp-design.md#a1-declare-annotations-on-every-tool) disagrees with the action type that `policy.yaml` resolves. |
-| `GET /v1/admin/tool-mapping-drift` | Tools where a service's dict-form `required_permission` and the tools its backend advertises disagree; see [Tool-mapping drift](adding-a-service.md#tool-mapping-drift). |
+| `GET /v1/admin/tool-mapping-drift` | Tools where a service's dict-form `required_permission` and the tools its backend advertises disagree, and resources or prompts more than one service serves; see [Tool-mapping drift](adding-a-service.md#tool-mapping-drift). |
 | `GET /v1/admin/credmon`, `POST /v1/admin/credmon/sync` | HTCondor credmon sync status, and a sync run on demand; see [HTCondor Credmon](credmon.md#operating-it). |
 
 The portal's Admin page (`/admin/`) calls these routes. Its panels are

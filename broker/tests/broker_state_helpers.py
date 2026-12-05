@@ -120,13 +120,15 @@ def authorization_middleware(
     policy: EntitlementPolicy,
     shared_state: SharedState | None = None,
     metering: MeteringBackend | None = None,
+    lint_store: LintObservationStore | None = None,
 ) -> AuthorizationMiddleware:
-    """An ``AuthorizationMiddleware`` over fresh in-memory shared state and an inline metering backend unless given."""
+    """An ``AuthorizationMiddleware`` over fresh in-memory shared state, an inline metering backend and an in-memory lint store unless given."""
     return AuthorizationMiddleware(
         registry,
         policy,
         shared_state=shared_state or InMemorySharedState(),
         metering=metering or InlineMeteringBackend(Settings(), InMemoryUsageStore()),
+        lint_store=lint_store or LintObservationStore(InMemorySharedState()),
     )
 
 

@@ -30,9 +30,11 @@ from af_mcp_broker import metering as pipeline
 from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.config import Settings
 from af_mcp_broker.credentials import CredentialRegistry
+from af_mcp_broker.lint_observations import LintObservationStore
 from af_mcp_broker.mcp.aggregator import build_aggregator
 from af_mcp_broker.mcp.middleware import authorization_mw
 from af_mcp_broker.service_registry import ServiceRegistry, ServiceSpec
+from af_mcp_broker.shared_state import InMemorySharedState
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -305,3 +307,68 @@ async def test_bearer_read_by_an_unlinked_caller_is_not_found(
 
     assert cred_provider.issue_calls == []
     assert audits == []
+
+
+# ---------------------------------------------------------------------------
+# Two apply_namespace: false services in front of the same backend serve the
+# same URIs and prompt names. A read of one is refused, and the conflict is
+# recorded where GET /v1/admin/tool-mapping-drift reads it.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def ambiguous_server(
+    docs_backend_url: str, static_principal_cache
+) -> AsyncIterator[tuple[ASGIServer, LintObservationStore]]:
+    principal_cache, directory = static_principal_cache
+    directory.groups_by_subject[_ENTITLED] = ["atlas"]
+    settings = Settings(oidc_issuer=ISSUER, oidc_audience=AUDIENCE)
+    policy = EntitlementPolicy(
+        group_permissions={"atlas": ["read_data"], "__authenticated__": []}
+    )
+    registry = ServiceRegistry()
+    for name in ("left", "right"):
+        registry.register(
+            ServiceSpec(
+                name=name,
+                prefix=name,
+                url=docs_backend_url,
+                transport="http",
+                required_permission="read_data",
+                auth_type="none",
+                apply_namespace=False,
+            )
+        )
+    lint_store = LintObservationStore(InMemorySharedState())
+    mcp = build_aggregator(
+        registry,
+        settings,
+        policy,
+        CredentialRegistry(),
+        **aggregator_inputs(lint_observations=lint_store),
+    )
+    async with run_aggregator_async(
+        mcp, settings=settings, principal_cache=principal_cache
+    ) as served:
+        yield served, lint_store
+
+
+async def test_a_component_two_services_serve_is_refused_and_recorded_for_admins(
+    ambiguous_server, sig_key, prime_jwks, audits
+) -> None:
+    prime_jwks([sig_key.jwk])
+    server, lint_store = ambiguous_server
+
+    async with _client(server, sig_key, _ENTITLED) as client:
+        with pytest.raises(Exception, match="more than one service"):
+            await client.read_resource("docs://page/secret-slug-42")
+        with pytest.raises(Exception, match="more than one service"):
+            await client.get_prompt("summarize", {"topic": "secret-topic"})
+
+    conflicts = await lint_store.component_conflicts()
+    assert [(c.method, c.component, c.services) for c in conflicts] == [
+        ("prompts/get", "summarize", ("left", "right")),
+        ("resources/read", "docs://page/{slug}", ("left", "right")),
+    ]
+    assert "secret" not in repr(conflicts)
+    assert [r.outcome for r in audits] == ["denied", "denied"]

@@ -1263,10 +1263,24 @@ export interface ToolMappingDrift {
   unroutable: string[];
 }
 
+/**
+ * A resource URI, resource template (by its URI template) or prompt name that
+ * more than one service served when a caller tried to read it; the broker
+ * refuses that read (see broker lint_observations.py::ComponentConflict).
+ * `observed_at` is epoch seconds of the last refused read.
+ */
+export interface ComponentConflict {
+  method: string;
+  component: string;
+  services: string[];
+  observed_at: number;
+}
+
 export interface ToolMappingDriftReport {
   retention_seconds: number;
   services: LintServiceStatus[];
   drift: ToolMappingDrift[];
+  component_conflicts: ComponentConflict[];
 }
 
 /** Admin-only (require_admin, 403 otherwise); observed as callers list tools, like fetchAnnotationMismatches. */

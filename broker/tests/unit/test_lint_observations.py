@@ -6,7 +6,7 @@ import pytest
 import structlog.testing
 
 from af_mcp_broker import shared_state
-from af_mcp_broker.lint_observations import LintObservationStore
+from af_mcp_broker.lint_observations import ComponentConflict, LintObservationStore
 from af_mcp_broker.service_registry import AnnotationMismatch, ToolMappingDrift
 from af_mcp_broker.shared_state import InMemorySharedState
 
@@ -160,4 +160,84 @@ async def test_an_unreadable_record_reads_as_unobserved_and_is_logged(
     await state.set("lint-observation:rucio", "not json", 60)
     with structlog.testing.capture_logs() as logs:
         assert await store.get("rucio") is None
+    assert [e["event"] for e in logs] == ["lint_observations.bad_record"]
+
+
+# ---------------------------------------------------------------------------
+# Components served by more than one service (issue #600): recorded when a
+# read is refused for it, kept in one shared record for the admin page.
+# ---------------------------------------------------------------------------
+
+
+async def test_no_component_conflict_reads_as_empty(
+    store: LintObservationStore,
+) -> None:
+    assert await store.component_conflicts() == []
+
+
+async def test_a_component_conflict_round_trips_with_its_timestamp(
+    store: LintObservationStore, clock: _Clock
+) -> None:
+    await store.observe_component_conflict(
+        "resources/read", "docs://guide", ["toy", "open"]
+    )
+
+    assert await store.component_conflicts() == [
+        ComponentConflict(
+            method="resources/read",
+            component="docs://guide",
+            services=("open", "toy"),
+            observed_at=clock.now,
+        )
+    ]
+
+
+async def test_component_conflicts_accumulate_per_method_and_component(
+    store: LintObservationStore,
+) -> None:
+    await store.observe_component_conflict("resources/read", "docs://a", ["x", "y"])
+    await store.observe_component_conflict("prompts/get", "summarize", ["x", "z"])
+    await store.observe_component_conflict("resources/read", "docs://a", ["x", "w"])
+
+    conflicts = await store.component_conflicts()
+
+    assert [(c.method, c.component, c.services) for c in conflicts] == [
+        ("prompts/get", "summarize", ("x", "z")),
+        ("resources/read", "docs://a", ("w", "x")),
+    ]
+
+
+async def test_a_repeated_component_conflict_is_not_rewritten_within_the_refresh_interval(
+    store: LintObservationStore, state: _CountingState, clock: _Clock
+) -> None:
+    """A refused read is the hot path for a conflict: repeats cost no store write until the refresh is due."""
+    await store.observe_component_conflict("prompts/get", "p", ["a", "b"])
+    clock.now += 59
+    await store.observe_component_conflict("prompts/get", "p", ["b", "a"])
+    assert state.writes == 1
+
+    clock.now += 2
+    await store.observe_component_conflict("prompts/get", "p", ["a", "b"])
+    assert state.writes == 2
+    [conflict] = await store.component_conflicts()
+    assert conflict.observed_at == clock.now
+
+
+async def test_a_component_conflict_not_seen_within_the_retention_is_dropped(
+    store: LintObservationStore, clock: _Clock
+) -> None:
+    await store.observe_component_conflict("prompts/get", "old", ["a", "b"])
+    clock.now += 3000
+    await store.observe_component_conflict("prompts/get", "new", ["a", "b"])
+    clock.now += 601
+
+    assert [c.component for c in await store.component_conflicts()] == ["new"]
+
+
+async def test_an_unreadable_component_conflict_record_reads_as_empty_and_is_logged(
+    store: LintObservationStore, state: _CountingState
+) -> None:
+    await state.set("component-conflicts", "not json", 60)
+    with structlog.testing.capture_logs() as logs:
+        assert await store.component_conflicts() == []
     assert [e["event"] for e in logs] == ["lint_observations.bad_record"]

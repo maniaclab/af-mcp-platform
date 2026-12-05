@@ -621,3 +621,24 @@ def test_the_portal_config_says_whether_the_feedback_inbox_is_on(
     assert re.search(
         rf'"features": \{{\n\s+"feedback": {enabled}\n\s+\}}', result.stdout
     ), result.stdout
+
+
+def test_permission_map_reserved_keys_pass_the_schema_into_services_yaml() -> None:
+    """A required_permission map's __default__, __resource__ and __prompt__ keys are accepted and rendered verbatim (#600)."""
+    result = _helm_template(
+        set_jsons=(
+            'aggregator.services=[{"name": "toy", "prefix": "toy", '
+            '"url": "http://rucio-mcp.example.svc.cluster.local/site/example", '
+            '"required_permission": {"__default__": "read_data", '
+            '"__resource__": "read_files", "__prompt__": "__none__", '
+            '"list_things": "read_data"}}]',
+        )
+    )
+
+    assert result.returncode == 0, result.stderr
+    for line in (
+        "__default__: read_data",
+        "__resource__: read_files",
+        "__prompt__: __none__",
+    ):
+        assert line in result.stdout

@@ -330,7 +330,7 @@ entry. The broker reads them from `services.yaml`
 | A permission name, for example `read_data` | The caller must hold that permission for every tool. |
 | `__none__` | Any authenticated caller may call every tool. |
 | Unset | No permission check; the caller's linked credential is the only gate. The broker refuses to start if no credential provider resolves for the service. |
-| A map from tool name to permission | Each listed tool needs its own permission. `__default__`, optional, applies to tools not listed. Without `__default__`, a tool not listed is disabled for every caller. |
+| A map from tool name to permission | Each listed tool needs its own permission. `__default__`, optional, applies to tools not listed, and to resources and prompts unless `__resource__` or `__prompt__` is set (see below). Without `__default__`, a tool not listed is disabled for every caller. |
 
 ```yaml
 required_permission:
@@ -344,9 +344,29 @@ backend advertises, before the aggregator adds `<prefix>_`. With
 `apply_namespace: false` that name already includes the backend's own prefix.
 
 The backend's resources, resource templates and prompts require the service's
-default permission: the permission name, or the map's `__default__`. Map keys
-name tools only and never apply to them. A map without `__default__` hides
-them from every caller and refuses every `resources/read` and `prompts/get`.
+default permission: the permission name, or the map's `__default__`. A map
+can set a different permission for them with two more optional keys, which
+name no tool:
+
+| Key | Applies to | Without it |
+| --- | --- | --- |
+| `__resource__` | resources and resource templates (`resources/list`, `resources/templates/list`, `resources/read`) | `__default__` |
+| `__prompt__` | prompts (`prompts/list`, `prompts/get`) | `__default__` |
+
+```yaml
+required_permission:
+  __default__: manage_jobs
+  __resource__: read_monitoring
+  query_jobs: read_monitoring
+```
+
+Here a caller with `read_monitoring` may call `query_jobs` and read the
+service's resources, but only a caller with `manage_jobs` may use its other
+tools and its prompts. Tool keys never apply to resources or prompts, even
+one with the same name as a tool. When neither the component's own key nor
+`__default__` is set, every caller is refused that kind of component and no
+caller sees it listed. The values follow the same rules as any other
+permission in the map, `__none__` included.
 
 A permission must be built in (`PERMISSIONS` in
 `broker/src/af_mcp_broker/authorization/base.py`) or declared under
@@ -583,14 +603,20 @@ recent listing.
 | `unroutable` | An `apply_namespace: false` backend advertises a tool without the service's `prefix`. No caller can reach it. |
 | `unmapped` | A per-tool `required_permission` map has no key for an advertised tool and no `__default__`, so the tool is disabled. |
 | `stale` | A per-tool `required_permission` key names a tool the backend does not advertise, usually after a rename. |
+| component conflict | Two or more services serve the same resource URI, resource template or prompt name, for example two `apply_namespace: false` services in front of one backend. The broker cannot tell which service's permission applies, so it refuses every `resources/read` or `prompts/get` of it. Fix it by giving one service's components different names, or by removing one of the services. |
+
+Component conflicts are recorded when a read is refused, not when a caller
+lists components. A conflict nobody has tried to read is not reported, and a
+conflict leaves the report when no read of it has been refused for
+`retention_seconds` (24 hours).
 
 | Where | What it shows |
 | --- | --- |
-| `GET /v1/admin/tool-mapping-drift`, and the portal's Admin page (callers with the `admin` permission only) | Per service: `prefix`, `advertised` and `routable` counts, and the `unmapped`, `stale` and `unroutable` tool names. |
+| `GET /v1/admin/tool-mapping-drift`, and the portal's Admin page (callers with the `admin` permission only) | Per service: `prefix`, `advertised` and `routable` counts, and the `unmapped`, `stale` and `unroutable` tool names. `component_conflicts`: each conflicting component's `method` (`resources/read` or `prompts/get`), `component` (the URI, the URI template of a template, or the prompt name), `services`, and `observed_at`, the time of the last refused read. |
 | `GET /v1/catalog` and `af_list_mcp_servers` | Status `misconfigured` ("No routable tools ...") when the backend advertises tools and none can be routed. If only some are unroutable, the status stays `available`. |
 | Metrics | `af_mcp_service_tools_advertised` and `af_mcp_service_tools_routable` (gauges, label `service`); `af_mcp_tool_mapping_drift_total` (counter, labels `service` and `kind`). |
 | Alert | `AfMcpServiceNoRoutableTools`, from the chart's optional PrometheusRule (`prometheusRule.enabled: true`), when routable stays at 0 while advertised is above 0 for 15 minutes. |
-| Logs | `entitlement.tool_mapping_drift` once per change; `aggregator.tool_prefix_mismatch` (warning) per upstream listing, with `service`, `prefix`, `count` and a `sample` of the names. |
+| Logs | `entitlement.tool_mapping_drift` once per change; `aggregator.tool_prefix_mismatch` (warning) per upstream listing, with `service`, `prefix`, `count` and a `sample` of the names; `mcp.component_owner_ambiguous` (warning) per refused component read, with `services` and `method`. |
 
 ## Worked examples
 

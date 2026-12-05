@@ -119,9 +119,9 @@ component_reads_total = Counter(
     "af_mcp_component_reads_total",
     "resources/read and prompts/get requests for a backend's resource, "
     "resource template or prompt, by service, method ('resources/read' or "
-    "'prompts/get') and outcome ('success', 'denied' or 'error'). No URI or "
-    "prompt-name label: a templated URI carries argument values. No identity "
-    "label -- see module docstring.",
+    "'prompts/get') and outcome ('success', 'input_required', 'denied' or "
+    "'error'). No URI or prompt-name label: a templated URI carries argument "
+    "values. No identity label -- see module docstring.",
     ["service", "method", "outcome"],
 )
 

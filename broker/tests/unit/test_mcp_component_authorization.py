@@ -18,6 +18,8 @@ import pytest
 import structlog.testing
 from broker_state_helpers import authorization_middleware
 from fastmcp.exceptions import AuthorizationError, ResourceError
+from fastmcp.prompts.base import InputRequiredPromptResult
+from fastmcp.resources.base import InputRequiredResourceResult
 from mcp_middleware_authorization_support import (  # noqa: F401
     _CallNextRecorder,
     _FakeFastMCPContext,
@@ -29,8 +31,10 @@ from prometheus_client import REGISTRY
 
 from af_mcp_broker.authorization import DISABLED_PERMISSION
 from af_mcp_broker.constants import BUILTIN_SERVICE_NAME
+from af_mcp_broker.lint_observations import LintObservationStore
 from af_mcp_broker.mcp.middleware.authorization_mw import COMPONENT_OWNERS_STATE
 from af_mcp_broker.service_registry import ServiceRegistry, ServiceSpec
+from af_mcp_broker.shared_state import InMemorySharedState
 
 # A templated read carries its argument values in the URI; none of this may
 # reach the audit record.
@@ -61,8 +65,25 @@ def registry_fixture() -> ServiceRegistry:
         )
     )
     reg.register(_service("strict", {"query_jobs": "read_monitoring"}))
+    reg.register(
+        _service(
+            "split",
+            {
+                "__default__": "manage_jobs",
+                "__resource__": "read_data",
+                "query_jobs": "read_monitoring",
+            },
+        )
+    )
+    reg.register(_service("promptonly", {"__prompt__": "read_data"}))
     reg.register(_service("plain", "read_data", auth_type="none"))
     return reg
+
+
+class _FakeComponent:
+    """A resolved component; only a template's ``uri_template`` is read."""
+
+    uri_template = "toy://item/{name}"
 
 
 class _FakeServer:
@@ -92,7 +113,7 @@ class _FakeServer:
             return None
         recorded = await self._ctx.get_state(COMPONENT_OWNERS_STATE)
         recorded.update(owners)
-        return object()
+        return _FakeComponent()
 
     async def get_resource(self, uri: str, version: Any = None) -> object | None:
         return await self._resolve(self._resources, uri)
@@ -124,10 +145,25 @@ def _get_prompt(
     )
 
 
+def _input_required() -> mt.InputRequiredResult:
+    return mt.InputRequiredResult(
+        input_requests={
+            "confirm": mt.ElicitRequest(
+                params=mt.ElicitRequestFormParams(
+                    message="Go ahead?",
+                    requested_schema={"type": "object", "properties": {}},
+                )
+            )
+        },
+        request_state="backend-state",
+    )
+
+
 def _sample(name: str, labels: dict[str, str]) -> float:
     return REGISTRY.get_sample_value(name, labels) or 0.0
 
 
+@pytest.mark.parametrize("kind", ["resource", "prompt"])
 @pytest.mark.parametrize(
     ("service", "expected"),
     [
@@ -139,11 +175,66 @@ def _sample(name: str, labels: dict[str, str]) -> float:
     ],
 )
 def test_component_permission_is_the_service_default(
-    registry: ServiceRegistry, service: str, expected: str | None
+    registry: ServiceRegistry, service: str, expected: str | None, kind: str
 ) -> None:
     spec = registry.get(service)
     assert spec is not None
-    assert registry.required_permission_for_component(spec) == expected
+    assert registry.required_permission_for_component(spec, kind) == expected
+
+
+@pytest.mark.parametrize(
+    ("required_permission", "resource", "prompt"),
+    [
+        # Each key overrides __default__ for its own kind only.
+        (
+            {"__default__": "manage_jobs", "__resource__": "read_data"},
+            "read_data",
+            "manage_jobs",
+        ),
+        (
+            {"__default__": "manage_jobs", "__prompt__": "read_data"},
+            "manage_jobs",
+            "read_data",
+        ),
+        # Without __default__, a kind with no key of its own is closed.
+        ({"__prompt__": "read_data"}, DISABLED_PERMISSION, "read_data"),
+        ({"__resource__": "__none__"}, "__none__", DISABLED_PERMISSION),
+        # Per-tool keys still never apply.
+        (
+            {"resource": "read_data", "prompt": "read_data"},
+            DISABLED_PERMISSION,
+            DISABLED_PERMISSION,
+        ),
+    ],
+)
+def test_resource_and_prompt_keys_take_precedence_over_default(
+    required_permission: dict[str, str], resource: str, prompt: str
+) -> None:
+    reg = ServiceRegistry()
+    spec = _service("svc", required_permission)
+    reg.register(spec)
+
+    assert reg.required_permission_for_component(spec, "resource") == resource
+    assert reg.required_permission_for_component(spec, "prompt") == prompt
+
+
+def test_resource_and_prompt_keys_are_not_tool_names() -> None:
+    """__resource__ and __prompt__ gate components only: no tool gets their permission, and the drift lint never reports them as stale tool keys."""
+    reg = ServiceRegistry()
+    spec = _service(
+        "svc",
+        {
+            "__default__": "manage_jobs",
+            "__resource__": "read_data",
+            "__prompt__": "read_monitoring",
+            "query_jobs": "read_monitoring",
+        },
+    )
+    reg.register(spec)
+
+    assert reg.mapped_tool_names(spec) == {"svc_query_jobs"}
+    for name in ("svc___resource__", "svc___prompt__", "svc_other"):
+        assert reg.required_permission_for(name, spec) == "manage_jobs"
 
 
 def test_component_permission_ignores_a_tool_key_of_the_same_name(
@@ -155,7 +246,7 @@ def test_component_permission_ignores_a_tool_key_of_the_same_name(
     assert registry.required_permission_for("condor_query_jobs", spec) == (
         "read_monitoring"
     )
-    assert registry.required_permission_for_component(spec) == "manage_jobs"
+    assert registry.required_permission_for_component(spec, "prompt") == "manage_jobs"
 
 
 async def test_entitled_read_proceeds_and_audits_success_without_the_uri(
@@ -287,7 +378,8 @@ async def test_builtin_component_is_open_and_audited_as_the_gateway(
 async def test_uri_served_by_two_services_is_denied_as_ambiguous(
     registry, policy, make_principal, captured_audits
 ) -> None:
-    mw = authorization_middleware(registry, policy)
+    lint_store = LintObservationStore(InMemorySharedState())
+    mw = authorization_middleware(registry, policy, lint_store=lint_store)
     context = _read(
         "shared://doc",
         make_principal(groups=["atlas", "af-admins"]),
@@ -311,6 +403,68 @@ async def test_uri_served_by_two_services_is_denied_as_ambiguous(
     assert ambiguous[0]["services"] == ["open", "toy"]
     assert ambiguous[0]["method"] == "resources/read"
     assert "shared://doc" not in repr(ambiguous[0])
+    # Admins see it without reading logs (GET /v1/admin/tool-mapping-drift).
+    [conflict] = await lint_store.component_conflicts()
+    assert (conflict.method, conflict.component, conflict.services) == (
+        "resources/read",
+        "shared://doc",
+        ("open", "toy"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("message", "tables", "component"),
+    [
+        # A template is named by its URI template, never by the requested
+        # URI, which carries the caller's argument values.
+        (
+            mt.ReadResourceRequestParams(uri=_SECRET_URI),
+            {"templates": {_SECRET_URI: ["toy", "open"]}},
+            "toy://item/{name}",
+        ),
+        (
+            mt.GetPromptRequestParams(name="summarize", arguments={"x": "secret"}),
+            {"prompts": {"summarize": ["toy", "open"]}},
+            "summarize",
+        ),
+    ],
+    ids=["template", "prompt"],
+)
+async def test_an_ambiguous_component_is_recorded_for_admins_without_arguments(
+    registry, policy, make_principal, captured_audits, message, tables, component
+) -> None:
+    lint_store = LintObservationStore(InMemorySharedState())
+    mw = authorization_middleware(registry, policy, lint_store=lint_store)
+    context = _context(message, make_principal(groups=["atlas"]), **tables)
+    handler = (
+        mw.on_read_resource
+        if isinstance(message, mt.ReadResourceRequestParams)
+        else mw.on_get_prompt
+    )
+
+    with pytest.raises(AuthorizationError, match="more than one service"):
+        await handler(context, _CallNextRecorder())
+
+    [conflict] = await lint_store.component_conflicts()
+    assert conflict.component == component
+    assert conflict.services == ("open", "toy")
+    assert "secret" not in repr(conflict)
+
+
+async def test_a_single_owner_read_records_no_conflict(
+    registry, policy, make_principal, captured_audits
+) -> None:
+    lint_store = LintObservationStore(InMemorySharedState())
+    mw = authorization_middleware(registry, policy, lint_store=lint_store)
+
+    await mw.on_read_resource(
+        _read(
+            "toy://a", make_principal(groups=["atlas"]), resources={"toy://a": ["toy"]}
+        ),
+        _CallNextRecorder(result="ok"),
+    )
+
+    assert await lint_store.component_conflicts() == []
 
 
 async def test_unresolved_uri_falls_through_to_not_found_unaudited(
@@ -432,3 +586,99 @@ async def test_no_principal_fails_closed(registry, policy, captured_audits) -> N
 
     assert call_next.called is False
     assert captured_audits == []
+
+
+@pytest.mark.parametrize(
+    ("method", "result"),
+    [
+        ("resources/read", InputRequiredResourceResult(_input_required())),
+        ("prompts/get", InputRequiredPromptResult(_input_required())),
+    ],
+)
+async def test_a_component_asking_for_input_is_audited_as_input_required(
+    registry, policy, make_principal, captured_audits, method, result
+) -> None:
+    """A backend that answers a read with an input request has not returned content yet: the leg is audited as input_required and not counted as a success, as for a tool (#619)."""
+    mw = authorization_middleware(registry, policy)
+    principal = make_principal(groups=["atlas"])
+    if method == "resources/read":
+        context = _read(_SECRET_URI, principal, resources={_SECRET_URI: ["toy"]})
+        handler = mw.on_read_resource
+    else:
+        context = _get_prompt("toy_p", principal, prompts={"toy_p": ["toy"]})
+        handler = mw.on_get_prompt
+
+    def count(outcome: str) -> float:
+        return _sample(
+            "af_mcp_component_reads_total",
+            {"service": "toy", "method": method, "outcome": outcome},
+        )
+
+    before = {o: count(o) for o in ("success", "input_required")}
+
+    assert await handler(context, _CallNextRecorder(result=result)) is result
+
+    (record,) = captured_audits
+    assert record.outcome == "input_required"
+    assert record.action == method
+    assert record.error is None
+    assert record.duration_ms is not None
+    assert record.result_bytes is None
+    assert count("input_required") == before["input_required"] + 1
+    assert count("success") == before["success"]
+
+
+@pytest.mark.parametrize(
+    ("method", "groups", "allowed"),
+    [
+        # "split" gates resources on __resource__ (read_data, held by atlas)
+        # and prompts on __default__ (manage_jobs, held by af-admins).
+        ("resources/read", ["atlas"], True),
+        ("resources/read", ["af-admins"], False),
+        ("prompts/get", ["atlas"], False),
+        ("prompts/get", ["af-admins"], True),
+    ],
+)
+async def test_resource_key_gates_reads_and_default_gates_prompts(
+    registry, policy, make_principal, captured_audits, method, groups, allowed
+) -> None:
+    mw = authorization_middleware(registry, policy)
+    principal = make_principal(groups=groups)
+    if method == "resources/read":
+        context = _read("split://doc", principal, resources={"split://doc": ["split"]})
+        handler = mw.on_read_resource
+    else:
+        context = _get_prompt("split_p", principal, prompts={"split_p": ["split"]})
+        handler = mw.on_get_prompt
+    call_next = _CallNextRecorder(result="ok")
+
+    if allowed:
+        await handler(context, call_next)
+    else:
+        with pytest.raises(AuthorizationError, match="Authorization denied"):
+            await handler(context, call_next)
+
+    assert call_next.called is allowed
+    (record,) = captured_audits
+    assert record.permission == (
+        "read_data" if method == "resources/read" else "manage_jobs"
+    )
+
+
+async def test_prompt_key_without_default_closes_resources(
+    registry, policy, make_principal, captured_audits
+) -> None:
+    mw = authorization_middleware(registry, policy)
+    principal = make_principal(groups=["atlas", "af-admins"])
+
+    await mw.on_get_prompt(
+        _get_prompt("po_p", principal, prompts={"po_p": ["promptonly"]}),
+        _CallNextRecorder(result="ok"),
+    )
+    with pytest.raises(AuthorizationError, match="has no permission mapping"):
+        await mw.on_read_resource(
+            _read("po://doc", principal, resources={"po://doc": ["promptonly"]}),
+            _CallNextRecorder(result="ok"),
+        )
+
+    assert [r.outcome for r in captured_audits] == ["success", "denied"]

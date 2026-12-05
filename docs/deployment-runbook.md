@@ -1066,24 +1066,31 @@ also gain `reporter_name`, `author_name` and `actor_name`
 ([Admin](admin.md#feedback-inbox)). The reporter's own routes
 (`/v1/feedback`) are unchanged.
 
-#### Resources and prompts require the service's default permission
+#### Resources and prompts require a permission of their own
 
 `resources/read` and `prompts/get` on `/mcp` now take the same check as a
 `tools/call`, and each writes an audit record. Before, they passed for a
 caller holding any permission the service could require, and for any caller
-on an `auth_type: none` service. A service's resources, resource templates and
-prompts now require its plain `required_permission`, or the `__default__` of a
-per-tool map, and only callers who hold it see them listed. Check every
-service whose backend serves resources or prompts:
+on an `auth_type: none` service. A service's resources and resource templates
+now require the `__resource__` key of a per-tool map, and its prompts the
+`__prompt__` key; without that key, they require the plain
+`required_permission` or the map's `__default__`
+([`required_permission`](adding-a-service.md#required_permission-who-may-call-the-tools)).
+Only callers who hold the permission see them listed. Check every service
+whose backend serves resources or prompts:
 
 - A caller who holds only a per-tool permission of a map loses access to the
-  service's resources and prompts. If they must keep it, set `__default__` to
-  a permission their group holds; `__default__` also applies to every tool
-  the map does not list.
-- A map without `__default__` closes the service's resources and prompts to
-  every caller.
+  service's resources and prompts. This is intended: a per-tool key grants
+  that tool only. To give their group the resources or prompts, set
+  `__resource__` or `__prompt__` to a permission the group holds. Setting
+  `__default__` instead also opens every tool the map does not list.
+- A map with neither `__default__` nor the component's own key closes those
+  components to every caller.
 - Queries that count audit lines or usage rows per `action` or `method` see
   the new values `resources/read` and `prompts/get`.
+- A resource URI or prompt name that two services serve is refused. The
+  admin page's tool mapping drift panel lists it
+  ([Tool-mapping drift](adding-a-service.md#tool-mapping-drift)).
 
 ### 📋 Removed values
 

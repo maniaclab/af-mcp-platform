@@ -381,14 +381,29 @@ class ToolMappingDriftResponse(BaseModel):
     unroutable: list[str]
 
 
+class ComponentConflictResponse(BaseModel):
+    """One resource URI, resource template or prompt name more than one service served when a caller tried to read it (issue #600).
+
+    See lint_observations.py's ComponentConflict, which this mirrors field-for-field.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    method: str
+    component: str
+    services: list[str]
+    observed_at: float
+
+
 class ToolMappingDriftReport(BaseModel):
-    """The tool-mapping drift on record, and which services that record covers."""
+    """The tool-mapping drift on record, which services that record covers, and the components more than one service serves."""
 
     model_config = ConfigDict(frozen=True)
 
     retention_seconds: float
     services: list[LintServiceStatus]
     drift: list[ToolMappingDriftResponse]
+    component_conflicts: list[ComponentConflictResponse]
 
 
 @router.get(
@@ -411,7 +426,11 @@ class ToolMappingDriftReport(BaseModel):
         "service was last observed; a service with last_observed null has no "
         "observation on record (nobody has listed it within "
         "'retention_seconds'), so an empty 'drift' says nothing about it. "
-        "Visibility only."
+        "'component_conflicts' lists each resource URI, resource template "
+        "(by its URI template) or prompt name that more than one service "
+        "served when a caller tried to read it: the broker refuses that "
+        "read. Recorded at the refused read on any replica, and dropped "
+        "when none has been refused for 'retention_seconds'. Visibility only."
     ),
 )
 async def get_tool_mapping_drift(
@@ -435,6 +454,15 @@ async def get_tool_mapping_drift(
             )
             for obs in observations
             if obs is not None and obs.tool_mapping_drift is not None
+        ],
+        component_conflicts=[
+            ComponentConflictResponse(
+                method=c.method,
+                component=c.component,
+                services=list(c.services),
+                observed_at=c.observed_at,
+            )
+            for c in await store.component_conflicts()
         ],
     )
 

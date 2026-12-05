@@ -721,3 +721,42 @@ def test_matching_backend_has_no_drift_and_is_available(
     assert client.get("/v1/admin/tool-mapping-drift").json()["drift"] == []
     servers = {s["name"]: s for s in client.get("/v1/catalog").json()["servers"]}
     assert servers["atlas_search_service"]["status"] == "available"
+
+
+# ---------------------------------------------------------------------------
+# A resource URI or prompt name more than one service serves (issue #600):
+# AuthorizationMiddleware refuses the read and records the conflict in the
+# same shared store, and the drift report lists it.
+# ---------------------------------------------------------------------------
+
+
+def test_tool_mapping_drift_lists_no_component_conflict_when_none_is_recorded(
+    maintenance_client, make_principal
+):
+    client, state = maintenance_client
+    state["principal"] = make_principal(groups=["af-admins"])
+
+    body = client.get("/v1/admin/tool-mapping-drift").json()
+
+    assert body["component_conflicts"] == []
+
+
+def test_tool_mapping_drift_lists_recorded_component_conflicts(
+    maintenance_client, make_principal
+):
+    client, state = maintenance_client
+    state["principal"] = make_principal(groups=["af-admins"])
+    store = client.app.state.broker.lint_observations
+    asyncio.run(
+        store.observe_component_conflict(
+            "resources/read", "docs://guide", ["rucio", "ami"]
+        )
+    )
+
+    body = client.get("/v1/admin/tool-mapping-drift").json()
+
+    [conflict] = body["component_conflicts"]
+    assert conflict["method"] == "resources/read"
+    assert conflict["component"] == "docs://guide"
+    assert conflict["services"] == ["ami", "rucio"]
+    assert conflict["observed_at"] > 0

@@ -20,6 +20,7 @@ from conftest import make_claims, run_aggregator_async, run_inprocess_server
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
+from mcp.shared.exceptions import MCPError
 
 from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.config import KeycloakBrokeredProviderConfig
@@ -54,6 +55,16 @@ def _rucio_backend() -> FastMCP:
     def seen_authorization() -> str | None:
         """Return the Authorization header this backend received."""
         return get_http_headers(include={"authorization"}).get("authorization")
+
+    @mcp.resource("docs://seen-authorization")
+    def seen_authorization_resource() -> str:
+        """Return the Authorization header this backend received."""
+        return get_http_headers(include={"authorization"}).get("authorization", "")
+
+    @mcp.prompt
+    def seen_authorization_prompt() -> str:
+        """Return the Authorization header this backend received."""
+        return get_http_headers(include={"authorization"}).get("authorization", "")
 
     return mcp
 
@@ -263,3 +274,44 @@ async def test_pat_tools_list_skips_the_service_without_contacting_keycloak(
 
     assert not [t for t in tools if t.name.startswith("rucio_")]
     assert keycloak.requests == []
+
+
+async def test_pat_resource_and_prompt_listing_skips_the_service_without_contacting_keycloak(
+    server: ASGIServer, pat: str, keycloak: _RecordingKeycloak
+) -> None:
+    """resources/list and prompts/list take the same link check as tools/list (#600 with #601)."""
+    async with server.client(headers={"Authorization": f"Bearer {pat}"}) as client:
+        resources = await client.list_resources()
+        prompts = await client.list_prompts()
+
+    assert not [r for r in resources if str(r.uri).startswith("docs://rucio/")]
+    assert not [p for p in prompts if p.name.startswith("rucio_")]
+    assert keycloak.requests == []
+
+
+async def test_pat_resource_read_and_prompt_get_never_reach_keycloak(
+    server: ASGIServer, pat: str, keycloak: _RecordingKeycloak
+) -> None:
+    """A PAT caller's resources/read and prompts/get of a keycloak-brokered service are refused, and the PAT is never sent to Keycloak (#600 with #601)."""
+    async with server.client(headers={"Authorization": f"Bearer {pat}"}) as client:
+        with pytest.raises(MCPError):
+            await client.read_resource("docs://rucio/seen-authorization")
+        with pytest.raises(MCPError):
+            await client.get_prompt("rucio_seen_authorization_prompt")
+
+    assert keycloak.requests == []
+
+
+async def test_jwt_resource_read_and_prompt_get_send_the_brokered_token(
+    server: ASGIServer, jwt: str, keycloak: _RecordingKeycloak
+) -> None:
+    """The control for the PAT test above: a JWT caller reads the same resource and prompt with the brokered token."""
+    async with server.client(headers={"Authorization": f"Bearer {jwt}"}) as client:
+        listed = {str(r.uri) for r in await client.list_resources()}
+        [contents] = await client.read_resource("docs://rucio/seen-authorization")
+        prompt = await client.get_prompt("rucio_seen_authorization_prompt")
+
+    assert "docs://rucio/seen-authorization" in listed
+    assert contents.text == "Bearer iam-token"
+    assert prompt.messages[0].content.text == "Bearer iam-token"
+    assert set(keycloak.bearers()) == {f"Bearer {jwt}"}
