@@ -1279,10 +1279,11 @@ class _ObservableProxyProvider(ProxyProvider):
             # leaves no record for the catalog to surface.
             if reason != "not_entitled":
                 self._registry.record_list_failure(self._service_name, reason, subject)
-            # An unlinked or unentitled caller is an expected state, not a fault.
+            # An unlinked or unentitled caller, or a PAT caller who needs a
+            # Keycloak session to check a link, is an expected state, not a fault.
             log = (
                 logger.info
-                if reason in ("not_linked", "not_entitled")
+                if reason in ("not_linked", "not_entitled", "session_required")
                 else logger.warning
             )
             log(
