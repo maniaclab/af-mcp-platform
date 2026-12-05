@@ -15,6 +15,7 @@ Delivery is therefore at least once.
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -25,12 +26,17 @@ if TYPE_CHECKING:
     import asyncpg
     from asyncpg.pool import PoolConnectionProxy
 
+    from af_mcp_broker.notifications.formatting import Block
+
 OUTBOX_DDL = """
 CREATE TABLE IF NOT EXISTS af_mcp_notification_outbox (
     id bigserial PRIMARY KEY,
     channel text NOT NULL,
     source text NOT NULL,
     text text NOT NULL,
+    -- Slack Block Kit blocks; NULL for a type without them, which posts its
+    -- text only.
+    blocks jsonb,
     created_at double precision NOT NULL,
     attempts integer NOT NULL DEFAULT 0,
     next_attempt_at double precision NOT NULL,
@@ -46,11 +52,12 @@ CREATE INDEX IF NOT EXISTS af_mcp_notification_outbox_due
 
 @dataclass(frozen=True)
 class OutboxMessage:
-    """One message to enqueue: the rendered *text* for *channel*; *source* names the event, for logs."""
+    """One message to enqueue: the rendered *text* for *channel*, and *blocks* for a type that has them; *source* names the event, for logs."""
 
     channel: str
     source: str
     text: str
+    blocks: list[Block] | None = None
 
 
 @dataclass(frozen=True)
@@ -61,6 +68,7 @@ class PendingMessage:
     channel: str
     source: str
     text: str
+    blocks: list[Block] | None
     attempts: int
 
 
@@ -72,9 +80,18 @@ async def enqueue(
     now = time.time()
     await conn.executemany(
         "INSERT INTO af_mcp_notification_outbox "
-        "(channel, source, text, created_at, next_attempt_at) "
-        "VALUES ($1, $2, $3, $4, $4)",
-        [(m.channel, m.source, m.text, now) for m in messages],
+        "(channel, source, text, blocks, created_at, next_attempt_at) "
+        "VALUES ($1, $2, $3, $4::jsonb, $5, $5)",
+        [
+            (
+                m.channel,
+                m.source,
+                m.text,
+                None if m.blocks is None else json.dumps(m.blocks),
+                now,
+            )
+            for m in messages
+        ],
     )
 
 
@@ -99,7 +116,7 @@ class PostgresOutbox:
                 LIMIT $3
                 FOR UPDATE SKIP LOCKED
             )
-            RETURNING id, channel, source, text, attempts
+            RETURNING id, channel, source, text, blocks, attempts
             """,
             now,
             now + lease_seconds,
@@ -111,6 +128,8 @@ class PostgresOutbox:
                 channel=row["channel"],
                 source=row["source"],
                 text=row["text"],
+                # asyncpg returns jsonb as its JSON text.
+                blocks=None if row["blocks"] is None else json.loads(row["blocks"]),
                 attempts=row["attempts"],
             )
             for row in rows

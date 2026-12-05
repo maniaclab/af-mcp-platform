@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 import httpx2
 import structlog
 
-from af_mcp_broker.notifications.formatting import render
+from af_mcp_broker.notifications.formatting import render, render_blocks
 from af_mcp_broker.notifications.outbox import OutboxMessage
 
 if TYPE_CHECKING:
@@ -61,6 +61,7 @@ class Notifier:
                 channel=name,
                 source=source,
                 text=render(self._channels[name].type, notice),
+                blocks=render_blocks(self._channels[name].type, notice),
             )
             for name in channel_names
         ]
@@ -129,10 +130,14 @@ class NotificationWorker:
         if channel is None:
             await self._fail(message, "channel_not_configured")
             return
+        # With blocks, Slack shows them and uses "text" for notifications.
+        body: dict[str, object] = {"text": message.text}
+        if message.blocks is not None:
+            body["blocks"] = message.blocks
         try:
             response = await self._http_client.post(
                 channel.webhook_url.get_secret_value(),
-                json={"text": message.text},
+                json=body,
                 timeout=_SEND_TIMEOUT_SECONDS,
             )
         except httpx2.HTTPError as exc:

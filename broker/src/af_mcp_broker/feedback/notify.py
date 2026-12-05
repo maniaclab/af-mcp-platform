@@ -1,7 +1,8 @@
 """What the feedback inbox announces on its notification channels (issue #587).
 
 Only enough for a feedback manager to decide to look: the category, the
-service, the report id, the reporter's one-line summary and a portal link.
+service, the report id and status, the reporter's one-line summary and a
+link to the report in the portal's Triage page.
 Never the details, the reporter's identity or the attached context; the
 portal shows those to someone allowed to see them.
 """
@@ -20,7 +21,7 @@ if TYPE_CHECKING:
 
 SUBMITTED_EVENT = "submitted"
 # The portal's triage page for one report.
-TRIAGE_PAGE = "/triage?report={report_id}"
+TRIAGE_PAGE = "/triage/?report={report_id}"
 
 
 @dataclass(frozen=True)
@@ -51,10 +52,12 @@ class FeedbackNotify:
                 ("Category", draft.category),
                 ("Service", draft.service or "none"),
                 ("Report", report_id),
+                # Every new report starts in this status (FeedbackStore).
+                ("Status", "submitted"),
             ),
             quote=draft.summary,
             link=link,
-            link_text="Open in the portal",
+            link_text="Open in Triage",
         )
         return self.notifier.messages(
             self.channels, notice, source=f"feedback.{SUBMITTED_EVENT}"

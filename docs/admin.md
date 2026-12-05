@@ -471,8 +471,8 @@ on them through their own agents.
   (`FEEDBACK_NOTIFY_CHANNELS`) names one or more
   [notification channels](#notification-channels), each new report is
   announced there. The message holds the category, the service, the report
-  id, the summary and, when `PORTAL_URL` is set, a link to the report's triage
-  page in the portal. It never holds the details, follow-ups, cited
+  id, its status, the summary and, when `PORTAL_URL` is set, a link to the
+  report's Triage page in the portal (`/triage/?report=<id>`). It never holds the details, follow-ups, cited
   `audit_id`s or the reporter's identity; the inbox shows those only to
   someone with `manage_feedback`. The message is written in the same database
   transaction as the report, so a report that was not stored is never
@@ -559,9 +559,23 @@ notification channels once; a feature that notifies, today the
 - **The webhook URL is a credential.** Anyone holding it can post to the
   channel. The broker never logs it; a failed send is recorded by its HTTP
   status or exception type only.
-- **Formatting.** A message is plain text in the channel's own markup. Text a
+- **Formatting.** A `mattermost` message is plain text in Mattermost's
+  Markdown. A `slack` message is a set of
+  [Block Kit](https://docs.slack.dev/block-kit/) blocks (a header, a section
+  of labeled fields, the reporter's summary as its own section, and an
+  "Open in Triage" link button when `PORTAL_URL` is set), together with the
+  same content as mrkdwn text, which Slack uses for notifications. Text a
   user wrote is escaped so that it cannot mention people or groups
-  (`@channel`, `<!here>`) or add links or formatting.
+  (`@channel`, `<!here>`) or add links, formatting or blocks; in Slack blocks
+  it is always a `plain_text` object, shortened with "…" to fit Slack's
+  length limits.
+- **Link buttons.** The Slack button only opens the portal page; the broker
+  does not handle Slack interactions, and the Slack app needs no
+  interactivity or Request URL. Slack's
+  [button reference](https://docs.slack.dev/reference/block-kit/block-elements/button-element)
+  says an app still receives an interaction payload when a link button is
+  clicked. An app without a Request URL has nowhere to receive it, and
+  Slack's documentation does not say what the user sees in that case.
 - **Delivery.** Messages wait in an outbox table in the notifying feature's
   database (`af_mcp_notification_outbox`), so a slow or unreachable chat
   system never fails or delays the request that caused the message. Every
@@ -582,7 +596,8 @@ notification channels once; a feature that notifies, today the
 ### 🔧 Add a notification channel
 
 1. In the chat system, create an incoming webhook for the channel that should
-   receive the messages, and copy its URL.
+   receive the messages, and copy its URL. For Slack, follow
+   [Create a Slack app for a channel](#create-a-slack-app-for-a-channel).
 2. Store the URL in a Secret in the release namespace, for example:
 
    ```bash
@@ -612,3 +627,50 @@ notification channels once; a feature that notifies, today the
    generated egress rule covers only public addresses on port 443.
 5. Deploy, send a test report, and check the broker log for
    `notifications.delivered` with that `channel`.
+
+### 🔧 Create a Slack app for a channel
+
+A Slack incoming webhook belongs to a Slack app. This app only posts
+messages: it has the incoming-webhook feature and no bot user, slash
+commands or interactivity.
+
+1. Open [api.slack.com/apps](https://api.slack.com/apps), choose
+   **Create New App**, then **From a manifest**, and pick the workspace.
+2. Paste this manifest as JSON, replacing the name and description with your
+   own (the name is at most 35 characters), and create the app:
+
+   ```json
+   {
+     "display_information": {
+       "name": "Example AF Feedback",
+       "description": "Announces new feedback reports from the example.org MCP gateway."
+     },
+     "oauth_config": {
+       "scopes": {
+         "bot": ["incoming-webhook"]
+       }
+     },
+     "settings": {
+       "incoming_webhooks": {
+         "incoming_webhooks_enabled": true
+       },
+       "org_deploy_enabled": false,
+       "socket_mode_enabled": false,
+       "token_rotation_enabled": false
+     }
+   }
+   ```
+
+3. In the app's settings, open **Incoming Webhooks** and check that
+   **Activate Incoming Webhooks** is on.
+4. Choose **Add New Webhook to Workspace**, pick the channel, and allow it.
+   For a private channel, you must be a member of that channel first.
+5. Copy the webhook URL that appears for the channel. It contains a secret:
+   store it only in the Secret of step 2 of
+   [Add a notification channel](#add-a-notification-channel), and give the
+   channel `type: slack` in the chart values.
+
+The manifest fields are described in Slack's
+[app manifest reference](https://docs.slack.dev/reference/app-manifest), and
+the webhook steps in
+[Sending messages using incoming webhooks](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks).

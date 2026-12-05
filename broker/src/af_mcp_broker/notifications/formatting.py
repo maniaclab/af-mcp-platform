@@ -4,18 +4,27 @@ A ``Notice`` keeps the broker's own text (title, labels, link) apart from
 values a user wrote (field values, the quote). Only the latter are escaped,
 so a report's summary cannot mention a channel, add a link, or forge another
 line in the operators' chat. Slack's mrkdwn and Mattermost's Markdown differ
-in bold, links and mentions, so each type has its own renderer; both are
-plain text in a ``{"text": ...}`` webhook body.
+in bold, links and mentions, so each type has its own renderer of the
+webhook body's ``text``.
+
+Slack also gets Block Kit ``blocks`` (``render_blocks``), which it shows in
+place of ``text``; ``text`` stays as the fallback Slack uses for
+notifications. Every value in the blocks is a ``plain_text`` object, which
+Slack does not read as mrkdwn, and is still escaped and cut to Slack's
+length limits.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING, Any, assert_never
 
 if TYPE_CHECKING:
     from af_mcp_broker.config import NotificationChannelType as ChannelType
+
+# One Block Kit block, as JSON-ready data.
+Block = dict[str, Any]
 
 # CommonMark's backslash-escapable punctuation that can start formatting, a
 # link or a mention in Mattermost.
@@ -23,6 +32,19 @@ _MARKDOWN_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-.!|~<>])")
 # A mention is "@" directly followed by a name; a zero-width space between
 # them keeps the text readable and the mention inert.
 _ZERO_WIDTH_SPACE = "\u200b"
+# Slack's three control characters in text objects: "<" opens a link or a
+# mention, "&" an entity.
+# https://docs.slack.dev/messaging/formatting-message-text
+_SLACK_ENTITIES = {"&": "&amp;", "<": "&lt;", ">": "&gt;"}
+# Block Kit length limits, in characters, from Slack's reference pages under
+# https://docs.slack.dev/reference/block-kit/ for the header block, the
+# section block (at most 10 fields), the text object and the button element.
+_SLACK_HEADER_CHARS = 150
+_SLACK_FIELD_CHARS = 2000
+_SLACK_FIELDS_PER_SECTION = 10
+_SLACK_TEXT_CHARS = 3000
+_SLACK_BUTTON_CHARS = 75
+_ELLIPSIS = "\u2026"
 
 
 @dataclass(frozen=True)
@@ -41,10 +63,31 @@ def _one_line(value: str) -> str:
 
 
 def _slack_escape(value: str) -> str:
-    # Slack's three control characters: "<" opens a link or a mention.
-    return (
-        _one_line(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    )
+    return "".join(_SLACK_ENTITIES.get(char, char) for char in _one_line(value))
+
+
+def _slack_fit(value: str, limit: int) -> str:
+    """Return *value* escaped and at most *limit* characters long.
+
+    A cut ends in an ellipsis and falls between whole escapes, never inside
+    one, so no "&l" fragment is left for Slack to misread.
+    """
+    escaped = _slack_escape(value)
+    if len(escaped) <= limit:
+        return escaped
+    kept: list[str] = []
+    length = 0
+    for char in _one_line(value):
+        piece = _SLACK_ENTITIES.get(char, char)
+        if length + len(piece) > limit - len(_ELLIPSIS):
+            break
+        kept.append(piece)
+        length += len(piece)
+    return "".join(kept) + _ELLIPSIS
+
+
+def _plain_text(text: str) -> Block:
+    return {"type": "plain_text", "text": text}
 
 
 def _mattermost_escape(value: str) -> str:
@@ -72,6 +115,63 @@ def _render_mattermost(notice: Notice) -> list[str]:
     if notice.link is not None:
         lines.append(f"[{notice.link_text}]({notice.link})")
     return lines
+
+
+def _slack_blocks(notice: Notice) -> list[Block]:
+    blocks: list[Block] = [
+        {
+            "type": "header",
+            "text": _plain_text(_slack_fit(notice.title, _SLACK_HEADER_CHARS)),
+        }
+    ]
+    fields = [
+        # The label is the broker's; only the value's room shrinks.
+        _plain_text(
+            f"{label}: "
+            + _slack_fit(value, _SLACK_FIELD_CHARS - len(label) - len(": "))
+        )
+        for label, value in notice.fields
+    ]
+    blocks.extend(
+        {"type": "section", "fields": fields[start : start + _SLACK_FIELDS_PER_SECTION]}
+        for start in range(0, len(fields), _SLACK_FIELDS_PER_SECTION)
+    )
+    if notice.quote is not None:
+        # A section, not a context block: context text renders small and grey,
+        # and the summary is what a reader needs first.
+        blocks.append(
+            {
+                "type": "section",
+                "text": _plain_text(_slack_fit(notice.quote, _SLACK_TEXT_CHARS)),
+            }
+        )
+    if notice.link is not None:
+        # A link button: Slack opens the URL itself; the broker handles no
+        # interaction.
+        blocks.append(
+            {
+                "type": "actions",
+                "elements": [
+                    {
+                        "type": "button",
+                        "text": _plain_text(
+                            _slack_fit(notice.link_text, _SLACK_BUTTON_CHARS)
+                        ),
+                        "url": notice.link,
+                    }
+                ],
+            }
+        )
+    return blocks
+
+
+def render_blocks(channel_type: ChannelType, notice: Notice) -> list[Block] | None:
+    """Return *notice* as Block Kit blocks for a channel of *channel_type*, or None when the type has no blocks."""
+    if channel_type == "slack":
+        return _slack_blocks(notice)
+    if channel_type == "mattermost":
+        return None
+    assert_never(channel_type)
 
 
 def render(channel_type: ChannelType, notice: Notice) -> str:

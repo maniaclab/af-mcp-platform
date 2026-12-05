@@ -614,9 +614,10 @@ async def test_a_new_report_is_enqueued_once_per_channel(
         "*Category:* broken_tool\n"
         "*Service:* servicex_service\n"
         f"*Report:* {report.report_id}\n"
+        "*Status:* submitted\n"
         "> servicex_get_structure fails\n"
-        f"<https://portal.example.org/triage?report={report.report_id}"
-        "|Open in the portal>"
+        f"<https://portal.example.org/triage/?report={report.report_id}"
+        "|Open in Triage>"
     )
     assert "**Category:** broken\\_tool" in texts["cern"]
 
@@ -628,7 +629,7 @@ async def test_without_a_portal_url_the_notice_has_no_link(
 
     texts = await _outbox_texts(postgres_dsn, report.report_id)
 
-    assert "triage?report=" not in texts["ops"]
+    assert "?report=" not in texts["ops"]
     assert f"*Report:* {report.report_id}" in texts["ops"]
 
 

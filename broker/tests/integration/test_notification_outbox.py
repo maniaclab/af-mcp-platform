@@ -7,6 +7,8 @@ test here empties it first.
 from __future__ import annotations
 
 import asyncio
+import json
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import asyncpg
@@ -15,7 +17,7 @@ import pytest
 import structlog.testing
 
 from af_mcp_broker.config import NotificationChannelConfig
-from af_mcp_broker.notifications import Notice
+from af_mcp_broker.notifications import Notice, render_blocks
 from af_mcp_broker.notifications.delivery import (
     MAX_ATTEMPTS,
     NotificationWorker,
@@ -109,6 +111,8 @@ def test_the_notifier_renders_once_per_channel_for_its_type(channels) -> None:
         ("ops", "*New*\n*Category:* a_b"),
         ("cern", "**New**\n**Category:** a\\_b"),
     ]
+    assert messages[0].blocks == render_blocks("slack", notice)
+    assert messages[1].blocks is None
 
 
 # ---------------------------------------------------------------------------
@@ -159,6 +163,28 @@ async def test_the_worker_posts_text_to_the_webhook_and_marks_it_delivered(
     [row] = await _rows(pool)
     assert row["delivered_at"] is not None
     assert row["attempts"] == 0
+
+
+_BLOCKS = [{"type": "header", "text": {"type": "plain_text", "text": "hello"}}]
+
+
+async def test_blocks_survive_the_outbox(pool) -> None:
+    await _enqueue(pool, replace(_MESSAGE, blocks=_BLOCKS))
+
+    [claimed] = await PostgresOutbox(pool).claim_due(10, lease_seconds=60)
+
+    assert claimed.blocks == _BLOCKS
+
+
+async def test_the_worker_posts_blocks_beside_the_fallback_text(pool, channels) -> None:
+    hooks = _Webhooks()
+    await _enqueue(pool, replace(_MESSAGE, blocks=_BLOCKS))
+
+    await _worker(pool, channels, hooks).run_once()
+
+    [(url, body)] = hooks.posts
+    assert url == _SLACK_URL
+    assert json.loads(body) == {"text": "hello", "blocks": _BLOCKS}
 
 
 async def test_a_failed_send_is_retried_later_and_logged_without_the_url(
