@@ -7,9 +7,9 @@ from typing import TYPE_CHECKING, Any
 import mcp.types as mt
 import structlog
 from fastmcp.exceptions import AuthorizationError, ToolError
-from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.prompts.base import InputRequiredPromptResult
 from fastmcp.resources.base import InputRequiredResourceResult
+from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools.base import InputRequiredToolResult
 from mcp.shared.exceptions import MCPError
 from mcp_types import INVALID_PARAMS
@@ -64,7 +64,7 @@ if TYPE_CHECKING:
     from af_mcp_broker.mcp.input_required import InputRequiredState
     from af_mcp_broker.metering import MeteringBackend
     from af_mcp_broker.principal import Principal
-    from af_mcp_broker.service_registry import ServiceRegistry
+    from af_mcp_broker.service_registry import ComponentKind, ServiceRegistry
     from af_mcp_broker.shared_state import SharedState
 
 logger = structlog.get_logger(__name__)
@@ -114,6 +114,12 @@ logger = structlog.get_logger(__name__)
 COMPONENT_OWNERS_STATE = "component_owners"
 RESOURCES_READ = "resources/read"
 PROMPTS_GET = "prompts/get"
+# Which dict-form required_permission key (__resource__ or __prompt__) can
+# override the service's default permission for each method.
+_COMPONENT_KIND: dict[str, ComponentKind] = {
+    RESOURCES_READ: "resource",
+    PROMPTS_GET: "prompt",
+}
 
 
 def _args_summary(arguments: Mapping[str, Any]) -> str:
@@ -351,7 +357,8 @@ class AuthorizationMiddleware(Middleware):
         linked, or holding none of its permissions). More than one owner:
         denied, since the caller cannot be checked against one service. No
         backend owner: the gateway's own component. Otherwise the service's
-        default permission (``required_permission_for_component``) decides.
+        permission for the component's kind (``required_permission_for_component``:
+        ``__resource__`` or ``__prompt__``, else the default) decides.
         Every resolved request is audited with *method* as its ``action``;
         the URI never is. Tool rate limits do not apply.
         """
@@ -402,7 +409,9 @@ class AuthorizationMiddleware(Middleware):
                 raise RuntimeError(msg)
         else:
             service = self.registry.builtin_service()
-        permission = self.registry.required_permission_for_component(service)
+        permission = self.registry.required_permission_for_component(
+            service, _COMPONENT_KIND[method]
+        )
         allow, reason = check_entitlement(
             principal, permission, service.name, self.policy
         )

@@ -113,7 +113,11 @@ if TYPE_CHECKING:
     from af_mcp_broker.metering import MeteringBackend
     from af_mcp_broker.principal import Principal
     from af_mcp_broker.principal_cache import PrincipalCache
-    from af_mcp_broker.service_registry import ServiceRegistry, ServiceSpec
+    from af_mcp_broker.service_registry import (
+        ComponentKind,
+        ServiceRegistry,
+        ServiceSpec,
+    )
     from af_mcp_broker.shared_state import SharedState
     from af_mcp_broker.token_registry import TokenRegistryBackend
     from af_mcp_broker.usage import UsageStore
@@ -988,14 +992,15 @@ class _ObservableProxyProvider(ProxyProvider):
         if owners is not None:
             owners.add(self._service_name)
 
-    async def _may_list_components(self) -> bool:
-        """Whether the caller may see this service's resources, resource templates and prompts: whether they hold its default permission.
+    async def _may_list_components(self, kind: ComponentKind) -> bool:
+        """Whether the caller may see this service's components of *kind*: whether they hold the permission those require (``__resource__`` or ``__prompt__``, else the default).
 
         The rule ``AuthorizationMiddleware`` applies to reading one
         (``ServiceRegistry.required_permission_for_component``), so what is
         listed is what is readable. Stricter than ``_might_be_entitled``: a
         caller holding only a per-tool permission of a dict form sees the
-        tools it grants but none of the service's other components. No
+        tools it grants, and the service's components only where
+        ``__resource__``, ``__prompt__`` or ``__default__`` grants them. No
         principal means no listing (fail closed).
         """
         try:
@@ -1008,7 +1013,7 @@ class _ObservableProxyProvider(ProxyProvider):
             return False
         allow, _ = check_entitlement(
             principal,
-            self._registry.required_permission_for_component(spec),
+            self._registry.required_permission_for_component(spec, kind),
             spec.name,
             self._policy,
         )
@@ -1188,7 +1193,7 @@ class _ObservableProxyProvider(ProxyProvider):
 
     async def list_resources(self) -> Sequence[Resource]:
         """List this service's resources, or none for a caller who has not linked the credential or lacks its default permission."""
-        if not await self._may_list_components():
+        if not await self._may_list_components("resource"):
             return []
         try:
             return await super().list_resources()
@@ -1197,7 +1202,7 @@ class _ObservableProxyProvider(ProxyProvider):
 
     async def list_resource_templates(self) -> Sequence[ResourceTemplate]:
         """List this service's resource templates, or none for a caller who has not linked the credential or lacks its default permission."""
-        if not await self._may_list_components():
+        if not await self._may_list_components("resource"):
             return []
         try:
             return await super().list_resource_templates()
@@ -1206,7 +1211,7 @@ class _ObservableProxyProvider(ProxyProvider):
 
     async def list_prompts(self) -> Sequence[Prompt]:
         """List this service's prompts, or none for a caller who has not linked the credential or lacks its default permission."""
-        if not await self._may_list_components():
+        if not await self._may_list_components("prompt"):
             return []
         try:
             return await super().list_prompts()

@@ -149,6 +149,23 @@ def namespaced_tool_name(spec: ServiceSpec, native_name: str) -> str:
 SUPPORTED_TRANSPORT = "http"
 
 
+# A non-tool component a backend serves: "resource" covers resources and
+# resource templates, "prompt" covers prompts (issue #600).
+ComponentKind = Literal["resource", "prompt"]
+
+# The dict-form required_permission key that overrides "__default__" for each
+# component kind. Like "__default__", these keys name no tool.
+COMPONENT_PERMISSION_KEYS: dict[ComponentKind, str] = {
+    "resource": "__resource__",
+    "prompt": "__prompt__",
+}
+
+# Every dict-form required_permission key that is not a tool name.
+RESERVED_PERMISSION_KEYS = frozenset(
+    {"__default__", *COMPONENT_PERMISSION_KEYS.values()}
+)
+
+
 @dataclass
 class ServiceSpec:
     name: str
@@ -171,8 +188,12 @@ class ServiceSpec:
     #     unlisted tool is disabled entirely (DISABLED_PERMISSION) rather
     #     than silently open or silently inheriting some other tool's
     #     permission -- opt-in only, so a forgotten entry can never
-    #     under-gate a tool. See ServiceRegistry.required_permission_for()
-    #     for resolution and docs/adding-a-service.md for the operator-facing
+    #     under-gate a tool. "__resource__" and "__prompt__" (also optional)
+    #     override "__default__" for the service's resources and resource
+    #     templates, and for its prompts; they never apply to a tool (see
+    #     COMPONENT_PERMISSION_KEYS). See ServiceRegistry's
+    #     required_permission_for and required_permission_for_component for
+    #     resolution and docs/adding-a-service.md for the operator-facing
     #     writeup.
     required_permission: str | dict[str, str] | None = None
     auth_type: str = "bearer"  # "bearer" | "x509" | "krb5" | "servicex" | "none"
@@ -647,7 +668,7 @@ class ServiceRegistry:
         entries = [
             (namespaced_tool_name(service, tool), permission)
             for tool, permission in rp.items()
-            if tool != "__default__"
+            if tool not in RESERVED_PERMISSION_KEYS
         ]
         if "__default__" in rp:
             entries.append((service.name, rp["__default__"]))
@@ -669,32 +690,43 @@ class ServiceRegistry:
         """
         if tool_name in self._tool_permissions:
             return self._tool_permissions[tool_name]
-        return self.required_permission_for_component(service)
+        return self._default_permission(service)
 
-    def required_permission_for_component(self, service: ServiceSpec) -> str | None:
-        """Return the permission reading one of *service*'s resources, resource templates or prompts requires: the service's default permission.
+    def required_permission_for_component(
+        self, service: ServiceSpec, kind: ComponentKind
+    ) -> str | None:
+        """Return the permission reading one of *service*'s components of *kind* requires.
 
-        That is a plain string ``required_permission``, or a dict's
-        ``__default__``; ``None`` when the field is omitted (the credential
-        layer is the gate); DISABLED_PERMISSION for a dict without
-        ``__default__``. A dict's per-tool keys never apply, even to a
-        component that shares a mapped tool's name: they name tools, and
-        ``__default__`` is what the operator chose for everything not named
-        (issue #600). The rule both the listing filter and the read check use.
+        A dict's ``__resource__`` (for resources and resource templates) or
+        ``__prompt__`` (for prompts) when it has one, else the service's
+        default permission: a plain string ``required_permission``, or a
+        dict's ``__default__``; ``None`` when the field is omitted (the
+        credential layer is the gate); DISABLED_PERMISSION for a dict with
+        neither key. A dict's per-tool keys never apply, even to a component
+        that shares a mapped tool's name: they name tools (issue #600). The
+        rule both the listing filter and the read check use.
         """
+        rp = service.required_permission
+        if isinstance(rp, dict) and COMPONENT_PERMISSION_KEYS[kind] in rp:
+            return rp[COMPONENT_PERMISSION_KEYS[kind]]
+        return self._default_permission(service)
+
+    def _default_permission(self, service: ServiceSpec) -> str | None:
+        """Return *service*'s default permission: what a tool with no entry of its own requires (see ``required_permission_for``)."""
         if service.name in self._tool_permissions:
             return self._tool_permissions[service.name]
         return None if service.required_permission is None else DISABLED_PERMISSION
 
     def mapped_tool_names(self, service: ServiceSpec) -> set[str]:
-        """Wire names of the tools *service*'s dict-form ``required_permission`` maps explicitly (``__default__`` excluded); empty for any other form. Tools in ``exclude_tools`` are left out, since the backend's listing never reaches the broker with them."""
+        """Wire names of the tools *service*'s dict-form ``required_permission`` maps explicitly (the RESERVED_PERMISSION_KEYS excluded); empty for any other form. Tools in ``exclude_tools`` are left out, since the backend's listing never reaches the broker with them."""
         rp = service.required_permission
         if not isinstance(rp, dict):
             return set()
         return {
             namespaced_tool_name(service, tool)
             for tool in rp
-            if tool != "__default__" and tool not in service.exclude_tools
+            if tool not in RESERVED_PERMISSION_KEYS
+            and tool not in service.exclude_tools
         }
 
     def record_tool_mapping_drift(self, drift: ToolMappingDrift) -> None:

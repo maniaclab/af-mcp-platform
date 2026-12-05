@@ -330,7 +330,7 @@ entry. The broker reads them from `services.yaml`
 | A permission name, for example `read_data` | The caller must hold that permission for every tool. |
 | `__none__` | Any authenticated caller may call every tool. |
 | Unset | No permission check; the caller's linked credential is the only gate. The broker refuses to start if no credential provider resolves for the service. |
-| A map from tool name to permission | Each listed tool needs its own permission. `__default__`, optional, applies to tools not listed. Without `__default__`, a tool not listed is disabled for every caller. |
+| A map from tool name to permission | Each listed tool needs its own permission. `__default__`, optional, applies to tools not listed, and to resources and prompts unless `__resource__` or `__prompt__` is set (see below). Without `__default__`, a tool not listed is disabled for every caller. |
 
 ```yaml
 required_permission:
@@ -344,9 +344,29 @@ backend advertises, before the aggregator adds `<prefix>_`. With
 `apply_namespace: false` that name already includes the backend's own prefix.
 
 The backend's resources, resource templates and prompts require the service's
-default permission: the permission name, or the map's `__default__`. Map keys
-name tools only and never apply to them. A map without `__default__` hides
-them from every caller and refuses every `resources/read` and `prompts/get`.
+default permission: the permission name, or the map's `__default__`. A map
+can set a different permission for them with two more optional keys, which
+name no tool:
+
+| Key | Applies to | Without it |
+| --- | --- | --- |
+| `__resource__` | resources and resource templates (`resources/list`, `resources/templates/list`, `resources/read`) | `__default__` |
+| `__prompt__` | prompts (`prompts/list`, `prompts/get`) | `__default__` |
+
+```yaml
+required_permission:
+  __default__: manage_jobs
+  __resource__: read_monitoring
+  query_jobs: read_monitoring
+```
+
+Here a caller with `read_monitoring` may call `query_jobs` and read the
+service's resources, but only a caller with `manage_jobs` may use its other
+tools and its prompts. Tool keys never apply to resources or prompts, even
+one with the same name as a tool. When neither the component's own key nor
+`__default__` is set, every caller is refused that kind of component and no
+caller sees it listed. The values follow the same rules as any other
+permission in the map, `__none__` included.
 
 A permission must be built in (`PERMISSIONS` in
 `broker/src/af_mcp_broker/authorization/base.py`) or declared under

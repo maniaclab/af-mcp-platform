@@ -3048,6 +3048,35 @@ async def test_components_of_a_dict_form_without_default_are_never_listed(
 
 
 @pytest.mark.parametrize(
+    ("method_name", "client_attr", "listed"),
+    [
+        # __resource__ (read_monitoring, held by atlas) gates resources and
+        # resource templates; prompts fall back to __default__ (manage_jobs).
+        ("list_resources", "resources", True),
+        ("list_resource_templates", "resource_templates", True),
+        ("list_prompts", "prompts", False),
+    ],
+)
+async def test_components_listed_with_their_kinds_own_permission(
+    monkeypatch: pytest.MonkeyPatch,
+    make_principal,
+    method_name: str,
+    client_attr: str,
+    listed: bool,
+) -> None:
+    client = _CountingListClient(**{client_attr: [_ITEM_BUILDERS[client_attr]("x")]})
+    provider = _component_provider(
+        client, {"__default__": "manage_jobs", "__resource__": "read_monitoring"}
+    )
+    _patch_context(monkeypatch, make_principal(groups=["atlas"]), active_backend=None)
+
+    items = await getattr(provider, method_name)()
+
+    assert len(items) == (1 if listed else 0)
+    assert client.call_count == (1 if listed else 0)
+
+
+@pytest.mark.parametrize(
     ("lookup", "client_attr", "found", "missing"),
     [
         ("_get_resource", "resources", "mem://x", "mem://nope"),

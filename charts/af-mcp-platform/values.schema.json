@@ -1524,7 +1524,7 @@
                 "additionalProperties": {
                   "type": "string"
                 },
-                "description": "Permission a caller needs to call the service's tools: a name, `__none__` for any authenticated user, a map from native tool name to permission, or unset to gate on the linked credential alone."
+                "description": "Permission a caller needs to call the service's tools and read its resources and prompts: a name, `__none__` for any authenticated user, a map from native tool name to permission, or unset to gate on the linked credential alone. In a map, `__default__` covers every tool not listed and the service's resources and prompts, `__resource__` overrides it for resources and resource templates, and `__prompt__` for prompts."
               },
               "auth_type": {
                 "enum": [

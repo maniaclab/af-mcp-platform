@@ -63,6 +63,17 @@ def registry_fixture() -> ServiceRegistry:
         )
     )
     reg.register(_service("strict", {"query_jobs": "read_monitoring"}))
+    reg.register(
+        _service(
+            "split",
+            {
+                "__default__": "manage_jobs",
+                "__resource__": "read_data",
+                "query_jobs": "read_monitoring",
+            },
+        )
+    )
+    reg.register(_service("promptonly", {"__prompt__": "read_data"}))
     reg.register(_service("plain", "read_data", auth_type="none"))
     return reg
 
@@ -144,6 +155,7 @@ def _sample(name: str, labels: dict[str, str]) -> float:
     return REGISTRY.get_sample_value(name, labels) or 0.0
 
 
+@pytest.mark.parametrize("kind", ["resource", "prompt"])
 @pytest.mark.parametrize(
     ("service", "expected"),
     [
@@ -155,11 +167,66 @@ def _sample(name: str, labels: dict[str, str]) -> float:
     ],
 )
 def test_component_permission_is_the_service_default(
-    registry: ServiceRegistry, service: str, expected: str | None
+    registry: ServiceRegistry, service: str, expected: str | None, kind: str
 ) -> None:
     spec = registry.get(service)
     assert spec is not None
-    assert registry.required_permission_for_component(spec) == expected
+    assert registry.required_permission_for_component(spec, kind) == expected
+
+
+@pytest.mark.parametrize(
+    ("required_permission", "resource", "prompt"),
+    [
+        # Each key overrides __default__ for its own kind only.
+        (
+            {"__default__": "manage_jobs", "__resource__": "read_data"},
+            "read_data",
+            "manage_jobs",
+        ),
+        (
+            {"__default__": "manage_jobs", "__prompt__": "read_data"},
+            "manage_jobs",
+            "read_data",
+        ),
+        # Without __default__, a kind with no key of its own is closed.
+        ({"__prompt__": "read_data"}, DISABLED_PERMISSION, "read_data"),
+        ({"__resource__": "__none__"}, "__none__", DISABLED_PERMISSION),
+        # Per-tool keys still never apply.
+        (
+            {"resource": "read_data", "prompt": "read_data"},
+            DISABLED_PERMISSION,
+            DISABLED_PERMISSION,
+        ),
+    ],
+)
+def test_resource_and_prompt_keys_take_precedence_over_default(
+    required_permission: dict[str, str], resource: str, prompt: str
+) -> None:
+    reg = ServiceRegistry()
+    spec = _service("svc", required_permission)
+    reg.register(spec)
+
+    assert reg.required_permission_for_component(spec, "resource") == resource
+    assert reg.required_permission_for_component(spec, "prompt") == prompt
+
+
+def test_resource_and_prompt_keys_are_not_tool_names() -> None:
+    """__resource__ and __prompt__ gate components only: no tool gets their permission, and the drift lint never reports them as stale tool keys."""
+    reg = ServiceRegistry()
+    spec = _service(
+        "svc",
+        {
+            "__default__": "manage_jobs",
+            "__resource__": "read_data",
+            "__prompt__": "read_monitoring",
+            "query_jobs": "read_monitoring",
+        },
+    )
+    reg.register(spec)
+
+    assert reg.mapped_tool_names(spec) == {"svc_query_jobs"}
+    for name in ("svc___resource__", "svc___prompt__", "svc_other"):
+        assert reg.required_permission_for(name, spec) == "manage_jobs"
 
 
 def test_component_permission_ignores_a_tool_key_of_the_same_name(
@@ -171,7 +238,7 @@ def test_component_permission_ignores_a_tool_key_of_the_same_name(
     assert registry.required_permission_for("condor_query_jobs", spec) == (
         "read_monitoring"
     )
-    assert registry.required_permission_for_component(spec) == "manage_jobs"
+    assert registry.required_permission_for_component(spec, "prompt") == "manage_jobs"
 
 
 async def test_entitled_read_proceeds_and_audits_success_without_the_uri(
@@ -488,3 +555,59 @@ async def test_a_component_asking_for_input_is_audited_as_input_required(
     assert record.result_bytes is None
     assert count("input_required") == before["input_required"] + 1
     assert count("success") == before["success"]
+
+
+@pytest.mark.parametrize(
+    ("method", "groups", "allowed"),
+    [
+        # "split" gates resources on __resource__ (read_data, held by atlas)
+        # and prompts on __default__ (manage_jobs, held by af-admins).
+        ("resources/read", ["atlas"], True),
+        ("resources/read", ["af-admins"], False),
+        ("prompts/get", ["atlas"], False),
+        ("prompts/get", ["af-admins"], True),
+    ],
+)
+async def test_resource_key_gates_reads_and_default_gates_prompts(
+    registry, policy, make_principal, captured_audits, method, groups, allowed
+) -> None:
+    mw = authorization_middleware(registry, policy)
+    principal = make_principal(groups=groups)
+    if method == "resources/read":
+        context = _read("split://doc", principal, resources={"split://doc": ["split"]})
+        handler = mw.on_read_resource
+    else:
+        context = _get_prompt("split_p", principal, prompts={"split_p": ["split"]})
+        handler = mw.on_get_prompt
+    call_next = _CallNextRecorder(result="ok")
+
+    if allowed:
+        await handler(context, call_next)
+    else:
+        with pytest.raises(AuthorizationError, match="Authorization denied"):
+            await handler(context, call_next)
+
+    assert call_next.called is allowed
+    (record,) = captured_audits
+    assert record.permission == (
+        "read_data" if method == "resources/read" else "manage_jobs"
+    )
+
+
+async def test_prompt_key_without_default_closes_resources(
+    registry, policy, make_principal, captured_audits
+) -> None:
+    mw = authorization_middleware(registry, policy)
+    principal = make_principal(groups=["atlas", "af-admins"])
+
+    await mw.on_get_prompt(
+        _get_prompt("po_p", principal, prompts={"po_p": ["promptonly"]}),
+        _CallNextRecorder(result="ok"),
+    )
+    with pytest.raises(AuthorizationError, match="has no permission mapping"):
+        await mw.on_read_resource(
+            _read("po://doc", principal, resources={"po://doc": ["promptonly"]}),
+            _CallNextRecorder(result="ok"),
+        )
+
+    assert [r.outcome for r in captured_audits] == ["success", "denied"]

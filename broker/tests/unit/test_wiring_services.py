@@ -190,6 +190,41 @@ class TestBuildServiceCatalog:
         with pytest.raises(RuntimeError, match="no group in group_permissions grants"):
             build_service_catalog(settings)
 
+    @pytest.mark.parametrize("key", ["__default__", "__resource__", "__prompt__"])
+    @pytest.mark.parametrize(
+        ("permission", "error"),
+        [
+            ("no_such_perm", "neither built-in nor declared"),
+            ("manage_jobs", "no group in group_permissions grants"),
+        ],
+        ids=["undeclared", "ungranted"],
+    )
+    def test_reserved_keys_of_a_permission_map_are_validated_alike(
+        self, tmp_path: Path, key: str, permission: str, error: str
+    ) -> None:
+        """__resource__ and __prompt__ values are checked like __default__'s: declared, and granted by some group."""
+        mapping = f"{{list_dids: read_data, {key}: {permission}}}"
+        settings = _settings(tmp_path, _service("rucio", "bearer", mapping))
+
+        with pytest.raises(RuntimeError, match=error):
+            build_service_catalog(settings)
+
+    def test_resource_and_prompt_keys_load_from_services_yaml(
+        self, tmp_path: Path
+    ) -> None:
+        mapping = (
+            "{__default__: read_data, __resource__: __none__, __prompt__: read_data}"
+        )
+        [spec] = _specs(tmp_path, _service("rucio", "bearer", mapping))
+        registry = ServiceRegistry()
+        registry.register(spec)
+
+        assert (
+            registry.required_permission_for_component(spec, "resource") == "__none__"
+        )
+        assert registry.required_permission_for_component(spec, "prompt") == "read_data"
+        assert registry.mapped_tool_names(spec) == set()
+
 
 class TestBuildIdentityTargets:
     def test_collects_targets_audiences_and_alias_join_per_kind(
