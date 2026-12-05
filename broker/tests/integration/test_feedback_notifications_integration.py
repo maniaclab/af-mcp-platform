@@ -188,7 +188,9 @@ async def test_a_new_report_is_mailed_through_mailgun(
             make_principal(subject=f"sub-{uuid.uuid4()}"),
             FeedbackDraft(
                 category="broken_tool",
-                summary="<script>x</script>\r\nBcc: victim@example.org",
+                # One line: a line break is refused at validation (#622); header
+                # injection through the subject is pinned by the unit tests.
+                summary="<script>x</script> Bcc: victim@example.org",
                 details="Not in the notification.",
                 service=None,
                 audit_ids=(),
