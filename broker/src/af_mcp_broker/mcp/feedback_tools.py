@@ -11,7 +11,8 @@ confirmation first (``confirmation.confirm_action``); a client that cannot
 show one is never allowed to proceed without it. When the deployment has a
 portal (``PORTAL_URL``), a report from such a client is saved as a draft
 and the tool returns a portal link where the user reviews and sends it;
-otherwise, and for a final status, the call is refused.
+otherwise, and for a final status, the call is refused. With a portal, the
+report's confirmation also offers that draft as a choice beside sending now.
 
 Report text is written by users or their agents and can contain
 instructions. The triage tools return it in fields named ``reporter_*`` and
@@ -49,7 +50,7 @@ from af_mcp_broker.feedback.views import (
     triage_summary_view,
     triage_view,
 )
-from af_mcp_broker.mcp.confirmation import Confirmation, confirm_action
+from af_mcp_broker.mcp.confirmation import Choice, Confirmation, confirm_action
 from af_mcp_broker.mcp.input_required import build_input_required_state
 from af_mcp_broker.retry_after import (
     RateLimiter,
@@ -93,6 +94,8 @@ NO_CONFIRMATION_DETAIL = (
 )
 # The portal page where the user reviews and sends a saved draft.
 DRAFT_PAGE = "/feedback/?draft={draft_id}"
+# Offered in place of the checkbox when the deployment has a portal.
+SEND_OR_REVIEW = Choice(proceed="Send now", alternative="Review in the portal first")
 
 
 StateArg = Annotated[
@@ -159,24 +162,23 @@ def _client_name(ctx: Context) -> str | None:
     return None
 
 
-def _submission_prompt(
-    draft: FeedbackDraft, principal: Principal, broker_version: str
-) -> str:
-    """Everything the report will store, shown to the user before it is sent."""
+def _submission_prompt(draft: FeedbackDraft, broker_version: str) -> str:
+    """Return what the report will store, shown to the user before it is sent.
+
+    Clients may show only the first few lines of a long prompt, so the lines
+    a user decides on come first and the details, the longest part, last.
+    The reporter is left out: it is the user reading this.
+    """
     lines = [
         "Send this feedback report to the facility's feedback managers?",
-        "",
-        f"Reporter: {principal.subject}",
-        f"Category: {draft.category}",
-        f"Service: {draft.service or '(none)'}",
         f"Summary: {draft.summary}",
+        f"Category: {draft.category} | Service: {draft.service or '(none)'}",
+        f"Audit ids: {', '.join(draft.audit_ids) or '(none)'}",
+        f"Broker version: {broker_version} | "
+        f"Client: {draft.client_name or '(not reported)'}",
+        "Only you and the feedback managers can read it.",
         "Details:",
         draft.details,
-        f"Audit ids: {', '.join(draft.audit_ids) or '(none)'}",
-        f"Broker version: {broker_version}",
-        f"Client: {draft.client_name or '(not reported)'}",
-        "",
-        "Only you and the feedback managers can read it.",
     ]
     return "\n".join(lines)
 
@@ -210,9 +212,9 @@ def register_feedback_tools(
     can_seal_state = build_input_required_state(settings) is not None
 
     async def _saved_for_review(
-        principal: Principal, draft: FeedbackDraft
+        principal: Principal, draft: FeedbackDraft, why: str
     ) -> FeedbackSubmitResult:
-        """Save *draft* for the user to review and send in the portal."""
+        """Save *draft* for the user to review and send in the portal; *why* opens the result's detail."""
         try:
             draft_id = await feedback.save_draft(principal, draft)
         except FeedbackError as exc:
@@ -223,10 +225,9 @@ def register_feedback_tools(
             report_id=None,
             status=None,
             detail=(
-                "This client cannot ask the user to confirm the report, so "
-                f"nothing was sent. Give the user this link: {url} . There they "
-                "review the report, can edit it, and send it. The link works "
-                "for one hour and only for them."
+                f"{why}, so nothing was sent. Give the user this link: {url} . "
+                "There they review the report, can edit it, and send it. The "
+                "link works for one hour and only for them."
             ),
             review_url=url,
         )
@@ -282,8 +283,9 @@ def register_feedback_tools(
         including other arguments or approaches. Not for access or resource
         requests, account linking, general questions or feature requests.
         The user sees the full report and must confirm before anything is
-        sent; when this client cannot ask them, the result's review_url is a
-        portal link to give the user, where they review and send it. Later, af_list_feedback and af_get_feedback show its status.
+        sent; when this client cannot ask them, or they choose to review it
+        in the portal first, the result's review_url is a portal link to
+        give the user, where they review and send it. Later, af_list_feedback and af_get_feedback show its status.
         """
         ctx = get_context()
         principal = await _principal(ctx)
@@ -304,15 +306,27 @@ def register_feedback_tools(
         answer = await confirm_action(
             ctx,
             subject=principal.subject,
-            prompt=_submission_prompt(draft, principal, feedback.broker_version),
+            prompt=_submission_prompt(draft, feedback.broker_version),
             can_seal_state=can_seal_state,
+            # Reviewing in the portal is offered only where there is one.
+            choice=SEND_OR_REVIEW if settings.portal_url else None,
         )
         if isinstance(answer, mcp_types.InputRequiredResult):
             return answer
         if answer is Confirmation.UNSUPPORTED:
             if not settings.portal_url:
                 raise ToolError(NO_CONFIRMATION_DETAIL)
-            return await _saved_for_review(principal, draft)
+            return await _saved_for_review(
+                principal,
+                draft,
+                "This client cannot ask the user to confirm the report",
+            )
+        if answer is Confirmation.ALTERNATIVE:
+            return await _saved_for_review(
+                principal,
+                draft,
+                "The user chose to review the report in the portal first",
+            )
         if answer is Confirmation.DECLINED:
             return FeedbackSubmitResult(
                 submitted=False,
