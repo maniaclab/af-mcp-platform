@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import mcp.types as mt
 import structlog
@@ -52,6 +52,11 @@ from af_mcp_broker.tracing import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Mapping
+
+    from fastmcp import Context, FastMCP
+    from fastmcp.prompts.base import PromptResult
+    from fastmcp.resources.base import ResourceResult
     from fastmcp.tools.base import ToolResult
 
     from af_mcp_broker.mcp.input_required import InputRequiredState
@@ -93,6 +98,25 @@ logger = structlog.get_logger(__name__)
 # into the outbound request's ``_meta``, never into HTTP headers (see
 # aggregator.py's no-header-forwarding invariant). All of this no-ops when
 # tracing is disabled (tracing.py installs no provider).
+
+
+# resources/read and prompts/get (issue #600) take the same gate as
+# tools/call: the owning service's permission, an audit record whatever the
+# outcome, then call_next with authorized_call_target stamped. A URI or prompt
+# name carries no service prefix (an apply_namespace: false backend serves its
+# own URIs unchanged), so the owner is found through the server's own lookup:
+# this middleware puts an empty set in request state under this key, and
+# aggregator.py's _ObservableProxyProvider adds its service name to it when it
+# resolves the component. The URI itself is never audited, logged or used as a
+# metric label: a templated URI carries argument values.
+COMPONENT_OWNERS_STATE = "component_owners"
+RESOURCES_READ = "resources/read"
+PROMPTS_GET = "prompts/get"
+
+
+def _args_summary(arguments: Mapping[str, Any]) -> str:
+    """Return the audit ``args_summary`` for *arguments*: up to ten argument names, never their values."""
+    return ", ".join(f"{k}=..." for k in list(arguments.keys())[:10])
 
 
 def _with_audit_id(message: str, audit_id: str) -> str:
@@ -220,6 +244,229 @@ class AuthorizationMiddleware(Middleware):
             return f"{message}. Granted by membership in: {', '.join(groups)}."
         return message
 
+    @staticmethod
+    async def _caller(
+        context: MiddlewareContext[Any], what: str
+    ) -> tuple[Context, Principal]:
+        """Return the request's fastmcp context and principal, or fail closed for a *what* that has neither.
+
+        identity_mw should always have set the principal by now; no audit
+        record is written for a principal we don't have (mirrors
+        entitlement_mw's identical defensive branch).
+        """
+        fastmcp_context = context.fastmcp_context
+        principal = (
+            await fastmcp_context.get_state("principal")
+            if fastmcp_context is not None
+            else None
+        )
+        if fastmcp_context is None or principal is None:
+            raise AuthorizationError(f"No authenticated principal for this {what}")
+        return fastmcp_context, principal
+
+    @staticmethod
+    def _audit_record(
+        principal: Principal,
+        *,
+        permission: str | None,
+        target: str,
+        action: str,
+        action_type: str,
+        args_summary: str,
+        outcome: str,
+        **fields: Any,
+    ) -> AuditRecord:
+        """Build the audit record of one invocation by *principal*, stamped with the request's ids and the caller's token attribution."""
+        return AuditRecord(
+            subject=principal.subject,
+            uid=principal.uid,
+            permission=permission,
+            target=target,
+            action=action,
+            action_type=action_type,
+            args_summary=args_summary,
+            timestamp=time.time(),
+            request_id=current_request_id(),
+            outcome=outcome,
+            permission_grant=_permission_grant_field(principal),
+            token_id=principal.token_id,
+            trace_id=current_trace_id(),
+            **fields,
+        )
+
+    async def on_read_resource(
+        self,
+        context: MiddlewareContext[mt.ReadResourceRequestParams],
+        call_next: CallNext[mt.ReadResourceRequestParams, ResourceResult],
+    ) -> ResourceResult:
+        uri = str(context.message.uri)
+
+        async def _resolve(server: FastMCP) -> object | None:
+            # fastmcp's own read order: a concrete resource, then a template.
+            resource = await server.get_resource(uri)
+            if resource is not None:
+                return resource
+            return await server.get_resource_template(uri)
+
+        return await self._gate_component(
+            context, call_next, RESOURCES_READ, _resolve, args_summary=""
+        )
+
+    async def on_get_prompt(
+        self,
+        context: MiddlewareContext[mt.GetPromptRequestParams],
+        call_next: CallNext[mt.GetPromptRequestParams, PromptResult],
+    ) -> PromptResult:
+        name = context.message.name
+
+        async def _resolve(server: FastMCP) -> object | None:
+            return await server.get_prompt(name)
+
+        return await self._gate_component(
+            context,
+            call_next,
+            PROMPTS_GET,
+            _resolve,
+            args_summary=_args_summary(context.message.arguments or {}),
+        )
+
+    async def _gate_component[MessageT, ResultT](
+        self,
+        context: MiddlewareContext[MessageT],
+        call_next: CallNext[MessageT, ResultT],
+        method: str,
+        resolve: Callable[[FastMCP], Awaitable[object | None]],
+        *,
+        args_summary: str,
+    ) -> ResultT:
+        """Authorize and audit one ``resources/read`` or ``prompts/get`` (*method*) the way ``on_call_tool`` does a tool call (issue #600).
+
+        *resolve* looks the component up through the server; the providers
+        that resolve it record their services as its owners. Nothing
+        resolved: ``call_next`` answers with fastmcp's own not-found
+        error, unaudited, as for a component that does not exist -- this
+        covers a caller whose listing of the owning service is skipped (not
+        linked, or holding none of its permissions). More than one owner:
+        denied, since the caller cannot be checked against one service. No
+        backend owner: the gateway's own component. Otherwise the service's
+        default permission (``required_permission_for_component``) decides.
+        Every resolved request is audited with *method* as its ``action``;
+        the URI never is. Tool rate limits do not apply.
+        """
+        fastmcp_context, principal = await self._caller(context, method)
+        owners: set[str] = set()
+        await fastmcp_context.set_state(
+            COMPONENT_OWNERS_STATE, owners, serializable=False
+        )
+        try:
+            resolved = await resolve(fastmcp_context.fastmcp)
+        finally:
+            # call_next resolves again; nothing needs to record then.
+            await fastmcp_context.set_state(
+                COMPONENT_OWNERS_STATE, None, serializable=False
+            )
+        if resolved is None:
+            return await call_next(context)
+
+        if len(owners) > 1:
+            services = sorted(owners)
+            logger.warning(
+                "mcp.component_owner_ambiguous", services=services, method=method
+            )
+            reason = (
+                "the requested component is served by more than one service: "
+                + ", ".join(services)
+            )
+            record = self._audit_record(
+                principal,
+                permission="__ambiguous__",
+                target=",".join(services),
+                action=method,
+                action_type="read",
+                args_summary=args_summary,
+                outcome="denied",
+                error=reason,
+            )
+            await write_audit(record)
+            raise AuthorizationError(
+                _with_audit_id(f"Authorization denied: {reason}", record.audit_id)
+            )
+
+        if owners:
+            (owner,) = owners
+            service = self.registry.get(owner)
+            if service is None:
+                msg = f"component owner '{owner}' is not a registered service"
+                raise RuntimeError(msg)
+        else:
+            service = self.registry.builtin_service()
+        permission = self.registry.required_permission_for_component(service)
+        allow, reason = check_entitlement(
+            principal, permission, service.name, self.policy
+        )
+
+        def _count(outcome: str) -> None:
+            metrics.component_reads_total.labels(
+                service=service.name, method=method, outcome=outcome
+            ).inc()
+
+        def _record(outcome: str, **fields: Any) -> AuditRecord:
+            # A component read is a read whatever the permission's own
+            # action type: it renders or returns content and changes nothing.
+            return self._audit_record(
+                principal,
+                permission=permission,
+                target=service.name,
+                action=method,
+                action_type="read",
+                args_summary=args_summary,
+                outcome=outcome,
+                mcp_service=service.name,
+                **fields,
+            )
+
+        if not allow:
+            _count("denied")
+            record = _record("denied", error=reason)
+            await write_audit(record)
+            raise AuthorizationError(
+                _with_audit_id(
+                    self._denial_message(permission, reason), record.audit_id
+                )
+            )
+
+        # As for a tools/call: the client factory mints the caller's own
+        # credential, with a friendly error when it is not linked, only for
+        # an authorized request to this service. The gateway's own
+        # components have no factory.
+        if not service.builtin:
+            await fastmcp_context.set_state(
+                "authorized_call_target", service.name, serializable=False
+            )
+        started = time.perf_counter()
+        try:
+            result = await call_next(context)
+        except Exception as exc:
+            _count("error")
+            await self.metering.submit(
+                _record(
+                    "error",
+                    error=str(exc),
+                    error_class=classify_backend_error(exc),
+                    duration_ms=(time.perf_counter() - started) * 1000.0,
+                ),
+                None,
+            )
+            raise
+        _count("success")
+        # Not measured (result=None): the metering pipeline measures tool
+        # results only.
+        await self.metering.submit(
+            _record("success", duration_ms=(time.perf_counter() - started) * 1000.0),
+            None,
+        )
+        return result
+
     async def on_call_tool(
         self,
         context: MiddlewareContext[mt.CallToolRequestParams],
@@ -228,17 +475,7 @@ class AuthorizationMiddleware(Middleware):
         tool_name = context.message.name
         tool_args = context.message.arguments or {}
 
-        fastmcp_context = context.fastmcp_context
-        principal = (
-            await fastmcp_context.get_state("principal")
-            if fastmcp_context is not None
-            else None
-        )
-        if fastmcp_context is None or principal is None:
-            # identity_mw should always have set this by now; fail closed
-            # without writing an audit record for a principal we don't have
-            # (mirrors entitlement_mw's identical defensive branch).
-            raise AuthorizationError("No authenticated principal for this tool call")
+        fastmcp_context, principal = await self._caller(context, "tool call")
 
         # The broker's own af_* methods (issue #153) take this same path:
         # the prefix maps to the builtin gateway service (issue #240), whose
@@ -250,8 +487,7 @@ class AuthorizationMiddleware(Middleware):
         # (service=gateway_service) like everything else; the one builtin difference
         # is the authorized_call_target guard below.
         service = self.registry.get_by_tool_prefix(tool_name)
-        request_id = current_request_id()
-        args_summary = ", ".join(f"{k}=..." for k in list(tool_args.keys())[:10])
+        args_summary = _args_summary(tool_args)
 
         # The broker's per-tool-call server span (OTel MCP semconv name
         # "tools/call <name>"). fastmcp 4.0.4 opens a span of the same name
@@ -302,21 +538,15 @@ class AuthorizationMiddleware(Middleware):
                             "af.outcome": "denied",
                         }
                     )
-                record = AuditRecord(
-                    subject=principal.subject,
-                    uid=principal.uid,
+                record = self._audit_record(
+                    principal,
                     permission="__unmapped__",
                     target=tool_name,
                     action=tool_name,
                     action_type="read",
                     args_summary=args_summary,
-                    timestamp=time.time(),
-                    request_id=request_id,
                     outcome="denied",
                     error=f"no service registered for tool '{tool_name}'",
-                    permission_grant=_permission_grant_field(principal),
-                    token_id=principal.token_id,
-                    trace_id=current_trace_id(),
                 )
                 await write_audit(record)
                 raise AuthorizationError(
@@ -355,22 +585,16 @@ class AuthorizationMiddleware(Middleware):
                     service=service.name, action_type=action_type
                 ).inc()
                 span.set_attribute("af.outcome", "denied")
-                record = AuditRecord(
-                    subject=principal.subject,
-                    uid=principal.uid,
+                record = self._audit_record(
+                    principal,
                     permission=permission,
                     target=service.name,
                     action=tool_name,
                     action_type=action_type,
                     args_summary=args_summary,
-                    timestamp=time.time(),
-                    request_id=request_id,
                     mcp_service=service.name,
                     outcome="denied",
                     error=reason,
-                    permission_grant=_permission_grant_field(principal),
-                    token_id=principal.token_id,
-                    trace_id=current_trace_id(),
                 )
                 await write_audit(record)
                 raise AuthorizationError(
@@ -423,22 +647,16 @@ class AuthorizationMiddleware(Middleware):
                     rule=f"{exc.limit}/{exc.window_seconds}s",
                     retry_after_seconds=exc.retry_after_seconds,
                 )
-                record = AuditRecord(
-                    subject=principal.subject,
-                    uid=principal.uid,
+                record = self._audit_record(
+                    principal,
                     permission=permission,
                     target=service.name,
                     action=tool_name,
                     action_type=action_type,
                     args_summary=args_summary,
-                    timestamp=time.time(),
-                    request_id=request_id,
                     mcp_service=service.name,
                     outcome="rate_limited",
                     error=str(exc),
-                    permission_grant=_permission_grant_field(principal),
-                    token_id=principal.token_id,
-                    trace_id=current_trace_id(),
                 )
                 await write_audit(record)
                 raise ToolError(
@@ -499,23 +717,17 @@ class AuthorizationMiddleware(Middleware):
                 _record_invocation(service.name, tool_name, action_type)
                 span.set_attribute("af.outcome", "input_required")
                 await write_audit(
-                    AuditRecord(
-                        subject=principal.subject,
-                        uid=principal.uid,
+                    self._audit_record(
+                        principal,
                         permission=permission,
                         target=service.name,
                         action=tool_name,
                         action_type=action_type,
                         args_summary=args_summary,
-                        timestamp=time.time(),
-                        request_id=request_id,
                         mcp_service=service.name,
                         outcome="input_required",
                         error=error,
-                        permission_grant=_permission_grant_field(principal),
-                        token_id=principal.token_id,
                         duration_ms=duration * 1000.0,
-                        trace_id=current_trace_id(),
                     )
                 )
 
@@ -601,23 +813,17 @@ class AuthorizationMiddleware(Middleware):
                 # Routed through the metering pipeline (result=None -- an error
                 # produced no result to measure) so the error response is not
                 # held by audit I/O either.
-                record = AuditRecord(
-                    subject=principal.subject,
-                    uid=principal.uid,
+                record = self._audit_record(
+                    principal,
                     permission=permission,
                     target=service.name,
                     action=tool_name,
                     action_type=action_type,
                     args_summary=args_summary,
-                    timestamp=time.time(),
-                    request_id=request_id,
                     mcp_service=service.name,
                     outcome="error",
                     error=str(exc),
-                    permission_grant=_permission_grant_field(principal),
-                    token_id=principal.token_id,
                     duration_ms=duration * 1000.0,
-                    trace_id=current_trace_id(),
                     error_class=error_class,
                 )
                 await self.metering.submit(record, None)
@@ -666,23 +872,17 @@ class AuthorizationMiddleware(Middleware):
                 error_text = _tool_result_error_text(result)
                 if span.is_recording():
                     span.set_status(Status(StatusCode.ERROR, error_text))
-                record = AuditRecord(
-                    subject=principal.subject,
-                    uid=principal.uid,
+                record = self._audit_record(
+                    principal,
                     permission=permission,
                     target=service.name,
                     action=tool_name,
                     action_type=action_type,
                     args_summary=args_summary,
-                    timestamp=time.time(),
-                    request_id=request_id,
                     mcp_service=service.name,
                     outcome="error",
                     error=error_text,
-                    permission_grant=_permission_grant_field(principal),
-                    token_id=principal.token_id,
                     duration_ms=duration * 1000.0,
-                    trace_id=current_trace_id(),
                     error_class=ERROR_CLASS_TOOL_REPORTED,
                 )
                 await self.metering.submit(record, None)
@@ -703,22 +903,16 @@ class AuthorizationMiddleware(Middleware):
             # still None for the worker to fill. Success path only: an error
             # produced no result to measure (result=None above).
             await self.metering.submit(
-                AuditRecord(
-                    subject=principal.subject,
-                    uid=principal.uid,
+                self._audit_record(
+                    principal,
                     permission=permission,
                     target=service.name,
                     action=tool_name,
                     action_type=action_type,
                     args_summary=args_summary,
-                    timestamp=time.time(),
-                    request_id=request_id,
                     mcp_service=service.name,
                     outcome="success",
-                    permission_grant=_permission_grant_field(principal),
-                    token_id=principal.token_id,
                     duration_ms=duration * 1000.0,
-                    trace_id=current_trace_id(),
                 ),
                 result,
             )

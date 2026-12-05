@@ -190,6 +190,7 @@ defines these in `broker/src/af_mcp_broker/metrics.py`:
 | `af_mcp_tool_invocations_total` | counter | `service`, `tool`, `action_type` | Tool calls attempted through `/mcp`, once per call whatever the outcome. |
 | `af_mcp_tool_invocations_denied_total` | counter | `service`, `action_type` | Calls denied by authorization for a known service. |
 | `af_mcp_tool_invocations_rate_limited_total` | counter | `service`, `action_type` | Calls refused by a `rate_limits` rule in `policy.yaml` ([Authentication: Tool rate limits](auth.md#tool-rate-limits)). Also counted in `af_mcp_tool_invocations_total`. |
+| `af_mcp_component_reads_total` | counter | `service`, `method`, `outcome` | `resources/read` and `prompts/get` requests for a backend's resource, resource template or prompt. `method` is `resources/read` or `prompts/get`; `outcome` is `success`, `denied` or `error`. The URI and prompt name are never labels. A request no service resolves, or that more than one service resolves, is not counted. |
 | `af_mcp_tool_invocations_unmapped_total` | counter | none | Tool names that match no registered service prefix. The name comes from the client, so it is never a label. |
 | `af_mcp_tool_duration_seconds` | histogram | `service`, `tool`, `action_type`, `outcome` | Wall time of the downstream call (credential resolution plus backend call). Buckets reach 300 s, for calls that mint credentials through Kubernetes Jobs. `outcome` is `success` or `error`; denied and rate-limited calls never run and are not observed, and neither is a call answered with `input_required`. |
 | `af_mcp_tool_invocation_errors_total` | counter | `service`, `error_class` | Calls whose audit record has `outcome=error`, by `error_class`: `tool_reported` (the result set `isError: true`), `transient_connection` (the connection to the backend failed) or `backend_error` (any other exception). |
@@ -381,6 +382,16 @@ shape as every other broker log line. Each is one JSON object with
 | `request_id`, `subject` | The request's id and the caller (for an admin action, the actor). A queued tool-call record carries the request that submitted it, so the audit, `http.request.*` and usage lines of one call share one id. |
 | `outcome` | On a tool call: `success`; `error` (see `error_class`); `denied` (the caller lacks the permission); `rate_limited`; or `input_required`, when the call was answered by asking the user for input (a portal link, or a confirmation such as `af_report_feedback`'s) and did nothing else. An `input_required` call is not metered and has no usage row; the call that carries the user's answer has its own record. |
 | everything else | The `AuditRecord` fields: `audit_id`, `uid`, `permission`, `permission_grant`, `target`, `action`, `action_type`, `args_summary`, `error`, `error_class`, `token_id`, `jti`, `trace_id`, and the measurements in [What gets measured per tool call](#what-gets-measured-per-tool-call). |
+
+A `tools/call` record's `action` is the tool name. A `resources/read` or
+`prompts/get` record's `action` is that method name, with `action_type` `read`:
+the resource URI is never recorded, because a templated URI carries argument
+values, and a prompt record's `args_summary` lists argument names only. These
+records reach the usage store with the method name in its `method` column; the
+metering worker does not measure their results. A resource or prompt that more
+than one service serves is denied with `permission` `__ambiguous__` and the
+services in `target`, and the broker logs `mcp.component_owner_ambiguous` at
+`warning` with `services` and `method`.
 
 `AUDIT_LOG_FILE` is `-` (stdout, the default) or a file path opened for
 appending. The chart has no value for it: set it through `broker.env`, and

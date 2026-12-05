@@ -28,7 +28,7 @@ from mcp.types import Tool as McpTool
 from starlette.middleware import Middleware
 
 from af_mcp_broker import metrics
-from af_mcp_broker.authorization import get_principal_permissions
+from af_mcp_broker.authorization import check_entitlement, get_principal_permissions
 from af_mcp_broker.backend_client import (
     bearer_injection,
     build_client,
@@ -60,7 +60,10 @@ from af_mcp_broker.mcp.input_required import (
     request_state_security,
 )
 from af_mcp_broker.mcp.instructions import compose_agent_instructions
-from af_mcp_broker.mcp.middleware.authorization_mw import AuthorizationMiddleware
+from af_mcp_broker.mcp.middleware.authorization_mw import (
+    COMPONENT_OWNERS_STATE,
+    AuthorizationMiddleware,
+)
 from af_mcp_broker.mcp.middleware.entitlement_mw import EntitlementMiddleware
 from af_mcp_broker.mcp.middleware.identity_mw import (
     AsgiAuthMiddleware,
@@ -432,7 +435,7 @@ class _LinkGate:
 
 
 async def _is_authorized_call(ctx: Context, spec: ServiceSpec) -> bool:
-    """Whether the current request is an authorized tools/call targeting *spec*, as opposed to a listing or any other invocation of its client factory.
+    """Whether the current request is an authorized tools/call, resources/read or prompts/get targeting *spec*, as opposed to a listing or any other invocation of its client factory.
 
     ``authorized_call_target`` is request-scoped state set by
     ``AuthorizationMiddleware`` right before it calls ``call_next``.
@@ -866,6 +869,8 @@ class _ObservableProxyProvider(ProxyProvider):
         service_name: str,
         client_factory: ClientFactoryT,
         registry: ServiceRegistry,
+        *,
+        policy: EntitlementPolicy,
         cache_ttl: float | None = None,
         route_prefix: str | None = None,
         exclude_tools: frozenset[str] = frozenset(),
@@ -873,6 +878,9 @@ class _ObservableProxyProvider(ProxyProvider):
     ) -> None:
         super().__init__(client_factory, cache_ttl=cache_ttl)
         self._service_name = service_name
+        # Decides who may list this service's resources, resource templates
+        # and prompts (see _may_list_components).
+        self._policy = policy
         # Deadline for one upstream tools/list including the client factory's
         # credential setup; None disables it (see _list_tools_uncached).
         self._list_timeout_seconds = list_timeout_seconds
@@ -938,6 +946,73 @@ class _ObservableProxyProvider(ProxyProvider):
             return ProxyTool.from_mcp_tool(
                 self.client_factory, McpTool(name=name, input_schema={"type": "object"})
             )
+
+    async def _get_resource(
+        self, uri: str, version: VersionSpec | None = None
+    ) -> Resource | None:
+        resource = await super()._get_resource(uri, version)
+        if resource is not None:
+            await self._record_component_owner()
+        return resource
+
+    async def _get_resource_template(
+        self, uri: str, version: VersionSpec | None = None
+    ) -> ResourceTemplate | None:
+        template = await super()._get_resource_template(uri, version)
+        if template is not None:
+            await self._record_component_owner()
+        return template
+
+    async def _get_prompt(
+        self, name: str, version: VersionSpec | None = None
+    ) -> Prompt | None:
+        prompt = await super()._get_prompt(name, version)
+        if prompt is not None:
+            await self._record_component_owner()
+        return prompt
+
+    async def _record_component_owner(self) -> None:
+        """Name this service as an owner of the component being resolved, when ``AuthorizationMiddleware`` is collecting owners (issue #600).
+
+        A URI or prompt name carries no service prefix, and fastmcp resolves
+        it by asking every provider at once, so the provider that finds it is
+        the only thing that knows which service serves it. Outside the
+        middleware's own lookup (``COMPONENT_OWNERS_STATE`` unset, or no
+        request at all) there is nothing to record.
+        """
+        try:
+            ctx = get_context()
+        except RuntimeError:
+            return
+        owners = await ctx.get_state(COMPONENT_OWNERS_STATE)
+        if owners is not None:
+            owners.add(self._service_name)
+
+    async def _may_list_components(self) -> bool:
+        """Whether the caller may see this service's resources, resource templates and prompts: whether they hold its default permission.
+
+        The rule ``AuthorizationMiddleware`` applies to reading one
+        (``ServiceRegistry.required_permission_for_component``), so what is
+        listed is what is readable. Stricter than ``_might_be_entitled``: a
+        caller holding only a per-tool permission of a dict form sees the
+        tools it grants but none of the service's other components. No
+        principal means no listing (fail closed).
+        """
+        try:
+            ctx = get_context()
+        except RuntimeError:
+            return False
+        principal = await ctx.get_state("principal")
+        spec = self._registry.get(self._service_name)
+        if principal is None or spec is None:
+            return False
+        allow, _ = check_entitlement(
+            principal,
+            self._registry.required_permission_for_component(spec),
+            spec.name,
+            self._policy,
+        )
+        return allow
 
     def invalidate_subject(self, subject: str) -> None:
         """Drop *subject*'s cached listing entries (success or failure), for every kind (tools, resources, resource templates, prompts), for this service, and the caller-specific failure reason recorded for *subject* against it.
@@ -1112,21 +1187,27 @@ class _ObservableProxyProvider(ProxyProvider):
             return []
 
     async def list_resources(self) -> Sequence[Resource]:
-        """List this service's resources, or none for a caller who has not linked the credential or holds none of its permissions."""
+        """List this service's resources, or none for a caller who has not linked the credential or lacks its default permission."""
+        if not await self._may_list_components():
+            return []
         try:
             return await super().list_resources()
         except (NotLinkedForListingError, NotEntitledForListingError):
             return []
 
     async def list_resource_templates(self) -> Sequence[ResourceTemplate]:
-        """List this service's resource templates, or none for a caller who has not linked the credential or holds none of its permissions."""
+        """List this service's resource templates, or none for a caller who has not linked the credential or lacks its default permission."""
+        if not await self._may_list_components():
+            return []
         try:
             return await super().list_resource_templates()
         except (NotLinkedForListingError, NotEntitledForListingError):
             return []
 
     async def list_prompts(self) -> Sequence[Prompt]:
-        """List this service's prompts, or none for a caller who has not linked the credential or holds none of its permissions."""
+        """List this service's prompts, or none for a caller who has not linked the credential or lacks its default permission."""
+        if not await self._may_list_components():
+            return []
         try:
             return await super().list_prompts()
         except (NotLinkedForListingError, NotEntitledForListingError):
@@ -1531,6 +1612,7 @@ def _register_services(
                 identity_provider_configs=identity_provider_configs,
             ),
             registry=registry,
+            policy=policy,
             cache_ttl=spec.tools_cache_ttl,
             route_prefix=None if spec.apply_namespace else spec.prefix,
             exclude_tools=spec.exclude_tools,

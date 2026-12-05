@@ -67,7 +67,10 @@ from af_mcp_broker.mcp.aggregator import (
     _require_linked,
     build_aggregator,
 )
-from af_mcp_broker.mcp.middleware.authorization_mw import AuthorizationMiddleware
+from af_mcp_broker.mcp.middleware.authorization_mw import (
+    COMPONENT_OWNERS_STATE,
+    AuthorizationMiddleware,
+)
 from af_mcp_broker.mcp.middleware.entitlement_mw import EntitlementMiddleware
 from af_mcp_broker.mcp.middleware.identity_mw import IdentityMiddleware
 from af_mcp_broker.service_registry import (
@@ -798,7 +801,7 @@ async def test_observable_proxy_provider_records_list_failure_on_registry(
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", _raising_factory, registry=registry
+        "example", _raising_factory, registry=registry, policy=EntitlementPolicy()
     )
 
     with pytest.raises(ConnectionError):
@@ -830,7 +833,7 @@ async def test_observable_proxy_provider_clears_list_failure_on_success(
         )
 
     provider = aggregator._ObservableProxyProvider(
-        "example", _factory, registry=registry
+        "example", _factory, registry=registry, policy=EntitlementPolicy()
     )
 
     await provider._list_tools()
@@ -860,7 +863,7 @@ async def test_observable_proxy_provider_records_unauthorized_per_subject(
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", _factory, registry=registry
+        "example", _factory, registry=registry, policy=EntitlementPolicy()
     )
 
     with pytest.raises(Exception):  # noqa: B017, PT011 -- fastmcp rewraps the 401
@@ -890,7 +893,7 @@ async def test_observable_proxy_provider_success_clears_only_own_subject_record(
         raise AssertionError("ProxyProvider._list_tools is stubbed")
 
     provider = aggregator._ObservableProxyProvider(
-        "example", _factory, registry=registry
+        "example", _factory, registry=registry, policy=EntitlementPolicy()
     )
 
     await provider._list_tools()
@@ -943,7 +946,7 @@ async def test_observable_proxy_provider_logs_unlinked_listing_failure_at_info(
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", _factory, registry=registry
+        "example", _factory, registry=registry, policy=EntitlementPolicy()
     )
 
     with (
@@ -977,7 +980,11 @@ async def test_observable_proxy_provider_get_tool_short_circuits_on_prefix_misma
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", _factory, registry=registry, route_prefix="ami"
+        "example",
+        _factory,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        route_prefix="ami",
     )
 
     tool = await provider._get_tool("servicex_get_dataset")
@@ -1007,7 +1014,11 @@ async def test_observable_proxy_provider_get_tool_delegates_on_prefix_match() ->
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", _FakeClient, registry=registry, route_prefix="ami"
+        "example",
+        _FakeClient,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        route_prefix="ami",
     )
 
     tool = await provider._get_tool("ami_get_dataset_info")
@@ -1036,7 +1047,7 @@ async def test_observable_proxy_provider_get_tool_namespaced_unaffected() -> Non
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", _FakeClient, registry=registry
+        "example", _FakeClient, registry=registry, policy=EntitlementPolicy()
     )
 
     tool = await provider._get_tool("anything_at_all")
@@ -1107,7 +1118,11 @@ async def test_observable_proxy_provider_summarizes_tool_prefix_mismatch(
         raise AssertionError("ProxyProvider._list_tools is stubbed above")
 
     provider = aggregator._ObservableProxyProvider(
-        "example", _factory, registry=registry, route_prefix="ami"
+        "example",
+        _factory,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        route_prefix="ami",
     )
 
     with structlog.testing.capture_logs() as logs:
@@ -1154,7 +1169,11 @@ async def test_observable_proxy_provider_records_routing_without_warning_when_he
         raise AssertionError("ProxyProvider._list_tools is stubbed above")
 
     provider = aggregator._ObservableProxyProvider(
-        "example", _factory, registry=registry, route_prefix="ami"
+        "example",
+        _factory,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        route_prefix="ami",
     )
 
     with structlog.testing.capture_logs() as logs:
@@ -1197,6 +1216,7 @@ async def test_observable_proxy_provider_get_tool_returns_none_for_excluded_tool
         "example",
         _factory,
         registry=registry,
+        policy=EntitlementPolicy(),
         exclude_tools=frozenset({"advertise_to_collector"}),
     )
 
@@ -1230,6 +1250,7 @@ async def test_observable_proxy_provider_get_tool_still_resolves_non_excluded_to
         "example",
         _FakeClient,
         registry=registry,
+        policy=EntitlementPolicy(),
         exclude_tools=frozenset({"advertise_to_collector"}),
     )
 
@@ -1270,6 +1291,7 @@ async def test_observable_proxy_provider_list_tools_omits_excluded_tool_namespac
         "example",
         _factory,
         registry=registry,
+        policy=EntitlementPolicy(),
         exclude_tools=frozenset({"advertise_to_collector"}),
     )
 
@@ -1309,6 +1331,7 @@ async def test_observable_proxy_provider_list_tools_omits_excluded_tool_unnamesp
         "example",
         _factory,
         registry=registry,
+        policy=EntitlementPolicy(),
         route_prefix="condor",
         exclude_tools=frozenset({"condor_advertise_to_collector"}),
     )
@@ -1341,6 +1364,7 @@ async def test_observable_proxy_provider_warns_once_on_exclude_tools_typo(
         "example",
         _factory,
         registry=registry,
+        policy=EntitlementPolicy(),
         exclude_tools=frozenset({"advertsie_to_collector"}),  # deliberate typo
     )
 
@@ -1379,6 +1403,7 @@ async def test_observable_proxy_provider_no_typo_warning_when_exclude_tools_all_
         "example",
         _factory,
         registry=registry,
+        policy=EntitlementPolicy(),
         exclude_tools=frozenset({"advertise_to_collector"}),
     )
 
@@ -1446,7 +1471,11 @@ async def test_list_tools_cache_hit_within_ttl_skips_second_upstream_call(
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", lambda: client, registry=registry, cache_ttl=300.0
+        "example",
+        lambda: client,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=300.0,
     )
     _patch_context(monkeypatch, make_principal(subject="alice"), active_backend=None)
 
@@ -1474,7 +1503,11 @@ async def test_list_tools_still_caches_a_401_with_no_credential_injected(
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", lambda: client, registry=registry, cache_ttl=300.0
+        "example",
+        lambda: client,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=300.0,
     )
     ctx = _patch_context(
         monkeypatch, make_principal(subject="alice"), active_backend=None
@@ -1512,7 +1545,11 @@ async def test_list_tools_per_subject_isolation_one_401_one_success(
         raise AssertionError("unused -- clients selected per call below")
 
     provider = aggregator._ObservableProxyProvider(
-        "example", _factory, registry=registry, cache_ttl=300.0
+        "example",
+        _factory,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=300.0,
     )
 
     for subject, client in clients.items():
@@ -1555,10 +1592,18 @@ async def test_list_tools_per_service_independent(
     client_a = _CountingListClient(tools=[_tool("a_widget")])
     client_b = _CountingListClient(tools=[_tool("b_widget")])
     provider_a = aggregator._ObservableProxyProvider(
-        "svc-a", lambda: client_a, registry=registry, cache_ttl=300.0
+        "svc-a",
+        lambda: client_a,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=300.0,
     )
     provider_b = aggregator._ObservableProxyProvider(
-        "svc-b", lambda: client_b, registry=registry, cache_ttl=300.0
+        "svc-b",
+        lambda: client_b,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=300.0,
     )
     _patch_context(monkeypatch, make_principal(subject="alice"), active_backend=None)
 
@@ -1580,7 +1625,11 @@ async def test_list_tools_ttl_expiry_refetches(
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", lambda: client, registry=registry, cache_ttl=100.0
+        "example",
+        lambda: client,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=100.0,
     )
     _patch_context(monkeypatch, make_principal(subject="alice"), active_backend=None)
 
@@ -1601,7 +1650,11 @@ async def test_list_tools_cache_ttl_zero_disables_cache(
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", lambda: client, registry=registry, cache_ttl=0.0
+        "example",
+        lambda: client,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=0.0,
     )
     _patch_context(monkeypatch, make_principal(subject="alice"), active_backend=None)
 
@@ -1621,7 +1674,11 @@ async def test_list_tools_negative_cache_reraises_without_relogging_then_retries
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", lambda: client, registry=registry, cache_ttl=300.0
+        "example",
+        lambda: client,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=300.0,
     )
     ctx = _patch_context(
         monkeypatch, make_principal(subject="alice"), active_backend=None
@@ -1656,7 +1713,11 @@ async def test_list_tools_single_flight_concurrent_calls_one_upstream_listing(
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", lambda: client, registry=registry, cache_ttl=300.0
+        "example",
+        lambda: client,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=300.0,
     )
     _patch_context(monkeypatch, make_principal(subject="alice"), active_backend=None)
 
@@ -1678,7 +1739,11 @@ async def test_list_tools_bypasses_cache_without_principal(
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", lambda: client, registry=registry, cache_ttl=300.0
+        "example",
+        lambda: client,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=300.0,
     )
     _patch_context(monkeypatch, None, active_backend=None)
 
@@ -1695,7 +1760,11 @@ async def test_invalidate_subject_drops_only_that_subject(
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", lambda: client, registry=registry, cache_ttl=300.0
+        "example",
+        lambda: client,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=300.0,
     )
     _patch_context(monkeypatch, make_principal(subject="alice"), active_backend=None)
     await provider._list_tools()
@@ -1785,7 +1854,11 @@ async def test_invalidate_subject_reaches_backend_instead_of_cached_negative_ent
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", lambda: client, registry=registry, cache_ttl=300.0
+        "example",
+        lambda: client,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=300.0,
     )
     ctx = _patch_context(
         monkeypatch, make_principal(subject="alice"), active_backend=None
@@ -1810,7 +1883,11 @@ async def test_invalidate_subject_keeps_the_service_wide_failure_record() -> Non
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", _CountingListClient, registry=registry, cache_ttl=300.0
+        "example",
+        _CountingListClient,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=300.0,
     )
     registry.record_list_failure("example", "unavailable", None)
     registry.record_list_failure("example", "not_linked", "alice")
@@ -1830,7 +1907,11 @@ async def test_invalidate_subject_clears_only_that_subjects_list_failure_record(
     registry.register(_spec(name="svc-a", prefix="a"))
     registry.register(_spec(name="svc-b", prefix="b"))
     provider_a = aggregator._ObservableProxyProvider(
-        "svc-a", _CountingListClient, registry=registry, cache_ttl=300.0
+        "svc-a",
+        _CountingListClient,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=300.0,
     )
     registry.record_list_failure("svc-a", "not_linked", "alice")
     registry.record_list_failure("svc-a", "not_linked", "bob")
@@ -1877,7 +1958,11 @@ async def test_list_does_not_cache_a_401_for_an_injected_credential(
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", lambda: client, registry=registry, cache_ttl=300.0
+        "example",
+        lambda: client,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=300.0,
     )
     ctx = _patch_context(
         monkeypatch, make_principal(subject="alice"), active_backend=None
@@ -1903,7 +1988,11 @@ async def test_list_cache_hit_within_ttl_skips_second_upstream_call_every_kind(
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", lambda: client, registry=registry, cache_ttl=300.0
+        "example",
+        lambda: client,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=300.0,
     )
     _patch_context(monkeypatch, make_principal(subject="alice"), active_backend=None)
 
@@ -1932,7 +2021,11 @@ async def test_list_ttl_expiry_refetches_every_kind(
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", lambda: client, registry=registry, cache_ttl=100.0
+        "example",
+        lambda: client,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=100.0,
     )
     _patch_context(monkeypatch, make_principal(subject="alice"), active_backend=None)
 
@@ -1959,7 +2052,11 @@ async def test_list_single_flight_concurrent_calls_one_upstream_listing_every_ki
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", lambda: client, registry=registry, cache_ttl=300.0
+        "example",
+        lambda: client,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=300.0,
     )
     _patch_context(monkeypatch, make_principal(subject="alice"), active_backend=None)
 
@@ -1985,7 +2082,11 @@ async def test_invalidate_subject_drops_every_kind_not_just_tools(
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", lambda: client, registry=registry, cache_ttl=300.0
+        "example",
+        lambda: client,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=300.0,
     )
     _patch_context(monkeypatch, make_principal(subject="alice"), active_backend=None)
     await provider._list_tools()
@@ -2009,7 +2110,11 @@ async def test_list_cache_bypass_logs_debug_event_when_no_principal(
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", lambda: client, registry=registry, cache_ttl=300.0
+        "example",
+        lambda: client,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=300.0,
     )
     _patch_context(monkeypatch, None, active_backend=None)
 
@@ -2035,7 +2140,11 @@ async def test_list_cache_bypass_logs_debug_event_when_no_context(
     registry = ServiceRegistry()
     registry.register(_spec())
     provider = aggregator._ObservableProxyProvider(
-        "example", lambda: client, registry=registry, cache_ttl=300.0
+        "example",
+        lambda: client,
+        registry=registry,
+        policy=EntitlementPolicy(),
+        cache_ttl=300.0,
     )
 
     with structlog.testing.capture_logs() as logs:
@@ -2848,10 +2957,136 @@ async def test_observable_proxy_provider_method_not_found_is_empty_not_a_failure
             raise _mcp_error(METHOD_NOT_FOUND, "Method not found")
 
     provider = aggregator._ObservableProxyProvider(
-        "example", _FakeClient, registry=registry
+        "example", _FakeClient, registry=registry, policy=EntitlementPolicy()
     )
 
     tools = await provider._list_tools()
 
     assert tools == []
     assert registry.recent_list_failure("example", "alice") is None
+
+
+# ---------------------------------------------------------------------------
+# Resources, resource templates and prompts (issue #600): the provider lists
+# them only to a caller who holds the service's default permission -- the
+# same rule AuthorizationMiddleware applies to reading them -- and records
+# itself as the owner of a component it resolves, so the middleware can tell
+# which service a URI or prompt name belongs to.
+# ---------------------------------------------------------------------------
+
+_COMPONENT_POLICY = EntitlementPolicy(
+    group_permissions={
+        "atlas": ["read_monitoring"],
+        "af-admins": ["manage_jobs"],
+    }
+)
+
+_COMPONENT_LIST_CASES = [
+    ("list_resources", "resources"),
+    ("list_resource_templates", "resource_templates"),
+    ("list_prompts", "prompts"),
+]
+
+
+def _component_provider(
+    client: _CountingListClient, required_permission: Any
+) -> aggregator._ObservableProxyProvider:
+    registry = ServiceRegistry()
+    registry.register(_spec(required_permission=required_permission))
+    return aggregator._ObservableProxyProvider(
+        "example",
+        lambda: client,
+        registry=registry,
+        policy=_COMPONENT_POLICY,
+        cache_ttl=300.0,
+    )
+
+
+@pytest.mark.parametrize(("method_name", "client_attr"), _COMPONENT_LIST_CASES)
+@pytest.mark.parametrize(
+    ("groups", "listed"),
+    [
+        # Holds only a per-tool permission of the dict form: not listed.
+        (["atlas"], False),
+        # Holds the dict form's __default__: listed.
+        (["af-admins"], True),
+    ],
+)
+async def test_components_listed_only_with_the_default_permission(
+    monkeypatch: pytest.MonkeyPatch,
+    make_principal,
+    method_name: str,
+    client_attr: str,
+    groups: list[str],
+    listed: bool,
+) -> None:
+    client = _CountingListClient(**{client_attr: [_ITEM_BUILDERS[client_attr]("x")]})
+    provider = _component_provider(
+        client, {"__default__": "manage_jobs", "query_jobs": "read_monitoring"}
+    )
+    _patch_context(monkeypatch, make_principal(groups=groups), active_backend=None)
+
+    items = await getattr(provider, method_name)()
+
+    assert len(items) == (1 if listed else 0)
+    # A caller who may not read the components costs no backend request.
+    assert client.call_count == (1 if listed else 0)
+
+
+@pytest.mark.parametrize(("method_name", "client_attr"), _COMPONENT_LIST_CASES)
+async def test_components_of_a_dict_form_without_default_are_never_listed(
+    monkeypatch: pytest.MonkeyPatch, make_principal, method_name: str, client_attr: str
+) -> None:
+    client = _CountingListClient(**{client_attr: [_ITEM_BUILDERS[client_attr]("x")]})
+    provider = _component_provider(client, {"query_jobs": "read_monitoring"})
+    _patch_context(
+        monkeypatch, make_principal(groups=["atlas", "af-admins"]), active_backend=None
+    )
+
+    assert await getattr(provider, method_name)() == []
+    assert client.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("lookup", "client_attr", "found", "missing"),
+    [
+        ("_get_resource", "resources", "mem://x", "mem://nope"),
+        ("_get_resource_template", "resource_templates", "mem://x/7", "nope://7"),
+        ("_get_prompt", "prompts", "x", "nope"),
+    ],
+)
+async def test_resolving_a_component_records_this_service_as_its_owner(
+    monkeypatch: pytest.MonkeyPatch,
+    make_principal,
+    lookup: str,
+    client_attr: str,
+    found: str,
+    missing: str,
+) -> None:
+    client = _CountingListClient(**{client_attr: [_ITEM_BUILDERS[client_attr]("x")]})
+    provider = _component_provider(client, "manage_jobs")
+    ctx = _patch_context(
+        monkeypatch, make_principal(groups=["af-admins"]), active_backend=None
+    )
+    owners: set[str] = set()
+    ctx.recorded_state[COMPONENT_OWNERS_STATE] = owners
+
+    assert await getattr(provider, lookup)(missing) is None
+    assert owners == set()
+
+    assert await getattr(provider, lookup)(found) is not None
+    assert owners == {"example"}
+
+
+async def test_resolving_a_component_outside_an_owner_lookup_records_nothing(
+    monkeypatch: pytest.MonkeyPatch, make_principal
+) -> None:
+    """fastmcp's own resolution inside call_next runs with no owner set in state; the lookup must not fail."""
+    client = _CountingListClient(resources=[_resource("x")])
+    provider = _component_provider(client, "manage_jobs")
+    ctx = _patch_context(
+        monkeypatch, make_principal(groups=["af-admins"]), active_backend=None
+    )
+    ctx.recorded_state[COMPONENT_OWNERS_STATE] = None
+
+    assert await provider._get_resource("mem://x") is not None

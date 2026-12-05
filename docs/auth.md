@@ -580,7 +580,8 @@ how a user checks their limits is in
   calls after the permission check, so a refused caller spends no budget, and
   before any credential is minted. A refused call is audited with
   `outcome: "rate_limited"` and counted in
-  `af_mcp_tool_invocations_rate_limited_total`.
+  `af_mcp_tool_invocations_rate_limited_total`. `resources/read` and
+  `prompts/get` are not rate limited; they take the permission check only.
 - **Shared across replicas.** Counters live in the shared state store
   (`SHARED_STATE_URL`; see
   [Architecture](architecture.md#replica-consistency-and-the-shared-state-store)),

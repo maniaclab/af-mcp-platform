@@ -112,7 +112,7 @@ flowchart TD
     maint["AsgiMaintenanceMiddleware<br>maintenance mode gate"]
     ident["IdentityMiddleware<br>hands the principal to the MCP pipeline"]
     ent["EntitlementMiddleware<br>tools/list: hides tools the caller may not call"]
-    authz["AuthorizationMiddleware<br>tools/call: permission, rate limits,<br>audit record, trace span"]
+    authz["AuthorizationMiddleware<br>tools/call: permission, rate limits,<br>audit record, trace span;<br>resources/read, prompts/get: permission, audit record"]
     schema["OutputSchemaMiddleware<br>checks the result against the output schema"]
     factory["client_factory<br>one branch per auth_type"]
     backend["Backend MCP server"]
@@ -144,7 +144,12 @@ flowchart TD
    opens the trace span and, for every outcome, writes the audit record. A
    denied call ends here as an MCP error and never reaches the credential
    step. On `tools/list`, `EntitlementMiddleware` does the same permission
-   filtering, so a caller sees only the tools they may call.
+   filtering, so a caller sees only the tools they may call. A
+   `resources/read` or `prompts/get` takes the same check and audit record
+   against the service's default permission, without rate limits; the
+   service is the one whose provider resolves the URI or prompt name, and
+   that provider lists its resources and prompts only to callers who pass
+   the same check.
 5. `client_factory` (`mcp/aggregator.py`) builds the connection to the
    backend. What it attaches depends on the service's `auth_type`:
 
@@ -419,7 +424,8 @@ the metrics table and the tracing settings are on that page.
 **One audit record per call, at the point of decision.**
 `AuthorizationMiddleware` writes one structured record for every tool call,
 whatever the outcome (`success`, `denied`, `rate_limited`, `input_required`,
-`error`), including calls to the gateway's own `af_*` methods. It sits where
+`error`), including calls to the gateway's own `af_*` methods, and for every
+`resources/read` and `prompts/get` of a backend's resource or prompt. It sits where
 authorization is decided, so it sees denied calls and knows the caller from the
 validated bearer and the directory, not from anything the client reports. The
 record carries the calling token's `token_id` (a PAT's public `lookup_id`, `null` for

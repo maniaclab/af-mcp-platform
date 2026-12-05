@@ -16,6 +16,7 @@ from mcp.types import Tool as McpTool
 
 from af_mcp_broker import identity
 from af_mcp_broker.api import admin
+from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.maintenance import (
     InMemoryMaintenanceModeStore,
     MaintenanceModeStore,
@@ -649,6 +650,7 @@ def _list_renamed_backend(
         "atlas_search_service",
         _factory,
         registry=registry,
+        policy=EntitlementPolicy(),
         route_prefix="atlas_opensearch",
     )
     mw = EntitlementMiddleware(

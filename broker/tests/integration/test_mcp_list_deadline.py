@@ -247,6 +247,7 @@ async def test_deadline_covers_hung_credential_setup_and_is_timeout(
         "example",
         _hanging_factory,
         registry=registry,
+        policy=EntitlementPolicy(),
         list_timeout_seconds=_LIST_DEADLINE_SECONDS,
     )
 
@@ -283,6 +284,7 @@ async def test_deadline_miss_shows_unavailable_service_wide_in_catalog(
         "example",
         _hanging_factory,
         registry=registry,
+        policy=EntitlementPolicy(),
         list_timeout_seconds=_LIST_DEADLINE_SECONDS,
     )
 
