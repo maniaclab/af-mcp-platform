@@ -15,6 +15,10 @@
  * page and filters) in the query string beside `?report=`, so going back to
  * the list returns to the same place.
  *
+ * Services show by their catalog display name, as on the Feedback page; the
+ * Update form can correct the report's service to another catalog service or
+ * to none, and the history keeps the reporter's original.
+ *
  * A change sends only the fields the manager set, with the report's
  * `updated_at` as loaded: if another change got there first the broker
  * answers 409, and the page offers to reload the report while keeping what
@@ -27,6 +31,7 @@ import { ArrowLeft } from '@lucide/vue';
 import { computed, onMounted, ref } from 'vue';
 import {
   APIError,
+  fetchCatalog,
   fetchPermissions,
   fetchTriageReport,
   listTriageFeedback,
@@ -40,14 +45,19 @@ import {
   MAX_FOLLOWUP_CHARS,
   STATUS_OPTIONS,
   categoryLabel,
+  contextLabel,
+  describeHistoryEntry,
   feedbackAccess,
   isFinalStatus,
   pageCount,
   pageParams,
+  selectableServices,
+  serviceOptions as catalogServices,
+  serviceLabel as labelService,
   stateOptions,
   statusLabel,
 } from '../lib/feedback';
-import type { FeedbackView, ListPosition, ListState } from '../lib/feedback';
+import type { FeedbackView, ListPosition, ListState, ServiceOption } from '../lib/feedback';
 import { formatEpochSeconds } from '../lib/relativeTime';
 import { useAsyncAction } from '../lib/useAsyncAction';
 import { useFeedbackView } from '../lib/useFeedbackView';
@@ -70,6 +80,13 @@ const statusFilter = ref('');
 const categoryFilter = ref('');
 const reporterFilter = ref('');
 const reports = ref<TriageSummary[]>([]);
+// The catalog's services, for display names and the service correction; empty
+// until (or unless) the catalog loads, when raw names show instead.
+const services = ref<ServiceOption[]>([]);
+
+function serviceLabel(name: string | null): string {
+  return labelService(services.value, name);
+}
 const counts = ref({ active_count: 0, finished_count: 0 });
 const listLoad = useLoadState();
 
@@ -120,6 +137,8 @@ const detailState = useLoadState();
 
 const newStatus = ref('');
 const classification = ref('');
+// '' is no particular service, as the broker reads it.
+const newService = ref('');
 const externalLink = ref('');
 const internalNote = ref('');
 const reply = ref('');
@@ -138,6 +157,7 @@ const save = useAsyncAction((err) =>
 function resetForm(report: TriageReport): void {
   newStatus.value = report.status;
   classification.value = report.classification ?? '';
+  newService.value = report.service ?? '';
   externalLink.value = '';
   internalNote.value = '';
   reply.value = '';
@@ -165,12 +185,13 @@ async function reloadReport(): Promise<void> {
   }, 'Failed to load the report.');
 }
 
-/** Only what the manager changed: an unchanged status or classification is left out. */
+/** Only what the manager changed: an unchanged status, classification or service is left out. */
 function pendingChange(report: TriageReport): TriageChange {
   const change: TriageChange = {};
   if (newStatus.value && newStatus.value !== report.status) change.status = newStatus.value;
   const cls = classification.value.trim();
   if (cls && cls !== (report.classification ?? '')) change.classification = cls;
+  if (newService.value !== (report.service ?? '')) change.service = newService.value;
   if (externalLink.value.trim()) change.add_external_link = externalLink.value.trim();
   if (internalNote.value.trim()) change.internal_note = internalNote.value;
   if (reply.value.trim()) change.followup = reply.value;
@@ -217,6 +238,18 @@ function roleLabel(role: string): string {
 }
 
 /** The report's details first, as the conversation's opening message, then every follow-up and note. */
+// The report's service stays selectable even when the catalog does not list it.
+const serviceChoices = computed(() =>
+  selectableServices(services.value, selected.value?.service ?? ''),
+);
+
+const history = computed(() =>
+  (selected.value?.history ?? []).map((h) => ({
+    ...h,
+    change: describeHistoryEntry(h, serviceLabel),
+  })),
+);
+
 const conversation = computed<ConversationEntry[]>(() => {
   const report = selected.value;
   if (!report) return [];
@@ -279,6 +312,13 @@ onMounted(async () => {
     return;
   }
   gate.value = 'open';
+
+  void fetchCatalog()
+    .then((catalog) => {
+      services.value = catalogServices(catalog);
+    })
+    .catch(() => {});
+
   await start();
 });
 </script>
@@ -297,7 +337,7 @@ onMounted(async () => {
     <template v-else-if="gate === 'open'">
       <section v-if="view.kind !== 'report'" class="af-sect" aria-labelledby="tr-list-title">
         <h2 id="tr-list-title">Reports</h2>
-        <div class="tr__filters">
+        <div class="af-filters">
           <div class="field">
             <label for="tr-filter-status">Status</label>
             <select id="tr-filter-status" v-model="statusFilter" class="select" @change="refilter">
@@ -328,6 +368,7 @@ onMounted(async () => {
               v-model="reporterFilter"
               class="input"
               type="search"
+              size="36"
               autocomplete="off"
               @change="refilter"
             />
@@ -381,7 +422,7 @@ onMounted(async () => {
                   </td>
                   <td>{{ statusLabel(r.status) }}</td>
                   <td>{{ categoryLabel(r.category) }}</td>
-                  <td>{{ r.service ?? '—' }}</td>
+                  <td data-af-service>{{ r.service ? serviceLabel(r.service) : '—' }}</td>
                   <td class="af-sub">{{ formatEpochSeconds(r.updated_at) }}</td>
                 </tr>
               </tbody>
@@ -450,11 +491,13 @@ onMounted(async () => {
               <dt>Category</dt>
               <dd>{{ categoryLabel(selected.category) }}</dd>
               <dt>Service</dt>
-              <dd>{{ selected.service ?? '—' }}</dd>
+              <dd data-af-report-service>
+                {{ selected.service ? serviceLabel(selected.service) : '—' }}
+              </dd>
               <dt>Sent</dt>
               <dd>{{ formatEpochSeconds(selected.created_at) }}</dd>
               <template v-for="(value, key) in selected.context" :key="key">
-                <dt>{{ key }}</dt>
+                <dt>{{ contextLabel(key) }}</dt>
                 <dd>{{ value }}</dd>
               </template>
               <template v-if="selected.audit_ids.length > 0">
@@ -493,6 +536,24 @@ onMounted(async () => {
               <div class="field">
                 <label for="tr-classification">Classification</label>
                 <input id="tr-classification" v-model="classification" type="text" class="input" />
+              </div>
+              <div class="field">
+                <label for="tr-service">Service</label>
+                <select
+                  id="tr-service"
+                  v-model="newService"
+                  class="select w-full"
+                  aria-describedby="tr-service-hint"
+                >
+                  <option value="">None</option>
+                  <option v-for="s in serviceChoices" :key="s.name" :value="s.name">
+                    {{ s.label }}
+                  </option>
+                </select>
+                <p id="tr-service-hint" class="af-help">
+                  Correct it when the report names the wrong service. The history keeps the
+                  reporter's choice.
+                </p>
               </div>
               <div class="field">
                 <label for="tr-link">Add an external link (issue tracker)</label>
@@ -555,20 +616,26 @@ onMounted(async () => {
                   <tr>
                     <th scope="col">When</th>
                     <th scope="col">Who</th>
-                    <th scope="col">Field</th>
-                    <th scope="col">From</th>
-                    <th scope="col">To</th>
+                    <th scope="col">Change</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="(h, i) in selected.history" :key="i">
+                  <tr v-for="(h, i) in history" :key="i">
                     <td class="af-sub">{{ formatEpochSeconds(h.at) }}</td>
                     <td>
                       <span :title="h.actor_subject">{{ h.actor_name }}</span>
                     </td>
-                    <td>{{ h.field }}</td>
-                    <td>{{ h.old_value ?? '—' }}</td>
-                    <td>{{ h.new_value ?? '—' }}</td>
+                    <td>
+                      {{ h.change.text }}
+                      <a
+                        v-if="h.change.link"
+                        class="tr__link"
+                        :href="h.change.link"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        >{{ h.change.link }}</a
+                      >
+                    </td>
                   </tr>
                 </tbody>
               </table>
@@ -600,13 +667,6 @@ onMounted(async () => {
 .tr__link {
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-
-.tr__filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-16);
-  margin-bottom: var(--space-16);
 }
 
 .tr__form {

@@ -47,10 +47,13 @@ import {
   feedbackAccess,
   pageCount,
   pageParams,
+  selectableServices,
+  serviceOptions as catalogServices,
+  serviceLabel as labelService,
   stateOptions,
   statusLabel,
 } from '../lib/feedback';
-import type { FeedbackView, ListPosition, ListState } from '../lib/feedback';
+import type { FeedbackView, ListPosition, ListState, ServiceOption } from '../lib/feedback';
 import { formatEpochSeconds } from '../lib/relativeTime';
 import { useAsyncAction } from '../lib/useAsyncAction';
 import { useFeedbackView } from '../lib/useFeedbackView';
@@ -114,7 +117,7 @@ const service = ref<string>('');
 const summary = ref('');
 const details = ref('');
 const auditIdsText = ref('');
-const services = ref<{ name: string; label: string }[]>([]);
+const services = ref<ServiceOption[]>([]);
 
 const draft = ref<FeedbackDraft | null>(null);
 const draftError = ref<string | null>(null);
@@ -131,19 +134,12 @@ const auditIds = computed(() =>
     .filter(Boolean),
 );
 
-const serviceOptions = computed(() => {
-  const options = [...services.value];
-  // A draft may name a service the catalog did not list (the catalog failed
-  // to load); keep it selectable rather than silently dropping it.
-  if (service.value && !options.some((o) => o.name === service.value)) {
-    options.push({ name: service.value, label: service.value });
-  }
-  return options;
-});
+// A draft may name a service the catalog did not list (the catalog failed
+// to load); keep it selectable rather than silently dropping it.
+const serviceOptions = computed(() => selectableServices(services.value, service.value));
 
 function serviceLabel(name: string | null): string {
-  if (!name) return 'None';
-  return services.value.find((s) => s.name === name)?.label ?? name;
+  return labelService(services.value, name);
 }
 
 function fillFromDraft(d: FeedbackDraft): void {
@@ -285,7 +281,7 @@ onMounted(async () => {
 
   void fetchCatalog()
     .then((catalog) => {
-      services.value = catalog.servers.map((s) => ({ name: s.name, label: s.display_name }));
+      services.value = catalogServices(catalog);
     })
     .catch(() => {});
 

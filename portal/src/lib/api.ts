@@ -1476,6 +1476,8 @@ export interface TriageChange {
   add_external_link?: string;
   internal_note?: string;
   followup?: string;
+  /** Corrects the report's service: a registered service name, or '' for no particular service. */
+  service?: string;
   /** The report's updated_at as loaded; the broker answers 409 if it changed since. */
   expected_updated_at?: number;
 }

@@ -234,6 +234,20 @@
     max-width: 360px;
   }
 
+  /* Filters: the fields above a list sit in one row at their own width and
+   * wrap onto more rows in a narrow window. Basecoat's `field` is full width,
+   * which would stack them. */
+  .af-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-16);
+    margin-bottom: var(--space-16);
+  }
+  .af-filters > .field {
+    width: auto;
+  }
+
   /* Toggle: a `button-group` of single-choice `btn`s. The selected one is
    * filled with ink (not Basecoat's `primary`, which would carry the facility
    * accent), the others are outlines. */
