@@ -1041,6 +1041,18 @@ in that call's audit line.
 
 A caller of the removed route now receives HTTP 404.
 
+#### Triage feedback follow-ups: `reporter_body` or `body`
+
+Only for a client of `GET` or `PATCH /v1/triage/feedback/{report_id}`, or of
+the `af_triage_get_feedback` and `af_triage_update_feedback` tools. Each
+follow-up used to carry its text in `reporter_body`, also when a feedback
+manager wrote it. Now exactly one of the two fields is set: `reporter_body`
+for the reporter's text and `body` for a feedback manager's reply or internal
+note; the other is `null`. Read `reporter_body ?? body`. The triage responses
+also gain `reporter_name`, `author_name` and `actor_name`
+([Admin](admin.md#feedback-inbox)). The reporter's own routes
+(`/v1/feedback`) are unchanged.
+
 ### 📋 Removed values
 
 Values the schema now rejects, and what replaces them:
