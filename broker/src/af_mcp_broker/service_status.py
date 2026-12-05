@@ -33,9 +33,12 @@ ServiceStatus = Literal[
 ]
 
 # Why a "link_required" service needs a link: the caller never linked the
-# identity ("not_linked"), or linked it and the backend rejected the stored
-# credential ("rejected"). None for every other status.
-LinkState = Literal["not_linked", "rejected"]
+# identity ("not_linked"), linked it and the backend rejected the stored
+# credential ("rejected"), or authenticated with a PAT, which cannot check
+# or use a link that needs an interactive sign-in session
+# ("session_required", see CredentialProvider.requires_interactive_session).
+# None for every other status.
+LinkState = Literal["not_linked", "rejected", "session_required"]
 
 STATUS_DETAILS: dict[ServiceStatus, str] = {
     "available": "Available.",
@@ -61,6 +64,16 @@ RELINK_DETAIL = (
     "Your linked credential was rejected. Re-link your identity. Call the "
     f"{BUILTIN_SERVICE_NAME} service's `{LIST_IDENTITIES_TOOL_NAME}` method "
     "to see which identity provider to re-link."
+)
+
+# A PAT caller of a service (or identity provider) whose credential needs an
+# interactive Keycloak sign-in: the broker cannot check the link with a PAT,
+# so it says that instead of "not linked" (issue #601). Shared by
+# af_list_identities, af_link_identity and the catalog.
+SESSION_REQUIRED_LINK_DETAIL = (
+    "Cannot check this link with a personal access token: it needs an "
+    "interactive Keycloak sign-in, which calls made with a personal access "
+    "token cannot use. Check the link on the portal's Identities page."
 )
 
 # "misconfigured" for a service whose backend advertises tools but none the
@@ -196,6 +209,13 @@ async def service_status(
         )
         return "misconfigured", STATUS_DETAILS["misconfigured"], request_id, None
 
+    if provider.requires_interactive_session(principal):
+        return (
+            "link_required",
+            SESSION_REQUIRED_LINK_DETAIL,
+            None,
+            "session_required",
+        )
     if not await provider.is_linked(principal):
         if await provider.is_rejected(principal):
             return "link_required", RELINK_DETAIL, None, "rejected"

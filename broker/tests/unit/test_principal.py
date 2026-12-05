@@ -45,3 +45,8 @@ def test_posix_principal_is_immutable(make_principal):
 
     with pytest.raises(dataclasses.FrozenInstanceError):
         posix.uid = 1  # type: ignore[misc]
+
+
+def test_authenticated_by_pat_follows_token_id(make_principal):
+    assert make_principal(token_id="lookup-1").authenticated_by_pat is True
+    assert make_principal().authenticated_by_pat is False

@@ -18,6 +18,7 @@ from af_mcp_broker.credentials.errors import (
     CredentialForbiddenError,
     CredentialNotFoundError,
     CredentialReauthRequiredError,
+    CredentialSessionRequiredError,
 )
 
 if TYPE_CHECKING:
@@ -55,10 +56,15 @@ class OIDCLinkStatus:
     "not linked". A user can complete the IdP linking flow successfully and
     still get a 403 here if they lack the role, so this lets callers tell
     them why instead of showing an indistinguishable "not linked".
+
+    ``session_required`` is True only for a PAT principal: the endpoint
+    accepts only the caller's own Keycloak session token, so the broker
+    sends nothing and the link is unknown, not absent (issue #601).
     """
 
     linked: bool
     permission_denied: bool
+    session_required: bool = False
 
 
 @dataclass
@@ -119,6 +125,10 @@ class OIDCProvider(CredentialProvider):
         """
         return (await self.link_status(principal)).linked
 
+    def requires_interactive_session(self, principal: Principal) -> bool:
+        """Return True for a PAT principal: Keycloak's brokered-token endpoint accepts only the caller's own Keycloak session token, which a PAT caller does not carry."""
+        return principal.authenticated_by_pat
+
     async def link_status(self, principal: Principal) -> OIDCLinkStatus:
         """Probe Keycloak's stored-brokered-token endpoint for *principal*.
 
@@ -135,7 +145,22 @@ class OIDCProvider(CredentialProvider):
         ``principal.uid`` -- OIDCProvider has no genuine need for a POSIX
         identity (issue #148), and uid may not exist for its caller at all;
         subject is always present.
+
+        A PAT principal gets ``session_required`` without any request and
+        without touching the cache: its ``raw_token`` is the PAT, which
+        Keycloak cannot accept and must never receive, and the cache entry
+        for the same subject belongs to their JWT sessions (issue #601).
         """
+        if self.requires_interactive_session(principal):
+            self._log.debug(
+                "oidc.is_linked.session_required",
+                subject=principal.subject,
+                token_id=principal.token_id,
+            )
+            return OIDCLinkStatus(
+                linked=False, permission_denied=False, session_required=True
+            )
+
         now = time.monotonic()
         cached = self._link_cache.get(principal.subject)
         if cached is not None and (now - cached.checked_at) <= _LINK_CACHE_TTL_SECONDS:
@@ -186,6 +211,8 @@ class OIDCProvider(CredentialProvider):
                 rejects the principal's token (session expired — user must re-link).
             CredentialNotFoundError: if no brokered token is stored yet (user must
                 link their ATLAS account from the portal's Identities page).
+            CredentialSessionRequiredError: if *principal* authenticated with a
+                PAT (see ``requires_interactive_session``).
 
         """
         self._log.debug(
@@ -193,6 +220,19 @@ class OIDCProvider(CredentialProvider):
             subject=principal.subject,
             target=target,
         )
+
+        # Refused before the cache read, not only before the fetch: the
+        # cache is keyed by (subject, target), so it may hold the IAM token
+        # a JWT session of the same user minted, and a PAT call would
+        # otherwise succeed or fail depending on that (issue #601).
+        if self.requires_interactive_session(principal):
+            self._log.info(
+                "oidc.issue.session_required",
+                subject=principal.subject,
+                target=target,
+                token_id=principal.token_id,
+            )
+            raise CredentialSessionRequiredError
 
         # Cache hit — avoid a round-trip to Keycloak
         cached = await self._cache.get(

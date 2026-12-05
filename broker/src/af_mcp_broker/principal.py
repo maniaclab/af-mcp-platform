@@ -57,6 +57,17 @@ class Principal:
     # full token.
     token_id: str | None = None
 
+    @property
+    def authenticated_by_pat(self) -> bool:
+        """Whether this principal authenticated with a broker-issued PAT rather than a Keycloak JWT.
+
+        ``token_id`` is set by ``pat_auth.resolve_pat_principal`` and by
+        nothing else, so it is the marker. For a PAT principal ``raw_token``
+        holds the PAT itself, which no service but this broker accepts: a
+        provider that forwards ``raw_token`` must check this first.
+        """
+        return self.token_id is not None
+
 
 @dataclass(frozen=True)
 class PosixPrincipal(Principal):

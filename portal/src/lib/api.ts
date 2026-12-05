@@ -430,8 +430,10 @@ export type ServiceStatus =
 
 /** Why a "link_required" service needs a link: "not_linked" -- the caller
  * never linked the identity; "rejected" -- it is linked, but the backend
- * rejected the stored credential. Null for every other status. */
-export type LinkState = 'not_linked' | 'rejected';
+ * rejected the stored credential; "session_required" -- the caller's
+ * personal access token cannot check the link (never sent to the portal,
+ * whose /v1 calls carry a Keycloak JWT). Null for every other status. */
+export type LinkState = 'not_linked' | 'rejected' | 'session_required';
 
 export interface CatalogServer {
   name: string;

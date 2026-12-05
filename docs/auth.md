@@ -240,7 +240,10 @@ request, as for a JWT. How users mint, list, and revoke PATs is in
 broker stores them and limits the mint rate is in
 [Internals](internals.md#personal-access-tokens). Only PATs minted by the
 broker appear in the portal's token list; a JWT a user obtains directly from
-Keycloak is valid at the broker but has nothing to list or revoke there.
+Keycloak is valid at the broker but has nothing to list or revoke there. A PAT
+cannot obtain a credential that needs the caller's Keycloak session, such as the
+`keycloak-brokered` IAM token; see
+[Keycloak token exchange versus the stored brokered token](#keycloak-token-exchange-versus-the-stored-brokered-token).
 
 ### Getting a PAT through MCP OAuth discovery
 
@@ -383,6 +386,27 @@ and virtual organization attributes, and is accepted by Rucio, PanDA, and AMI.
 The alias `atlas-oidc` comes from the `keycloak-brokered` entry's `alias`.
 Keycloak's prerequisites, including the `broker` client's `read-token` role, are
 in [Deployment Runbook](deployment-runbook.md#2-keycloak).
+
+The `<facility token>` must be the caller's own Keycloak access token, so only a
+caller who presents a Keycloak JWT can use a `keycloak-brokered` provider. A
+PAT is not a Keycloak token and the broker holds no Keycloak token for a PAT
+caller, so for a PAT caller the broker sends nothing to this endpoint:
+
+- A tool call to a service behind the provider fails with "This service's
+  credential comes from your Keycloak sign-in session, which the broker can use
+  only when you sign in interactively (as in the portal). A personal access
+  token cannot obtain it, so calls made with a personal access token cannot use
+  this service."
+- `af_list_identities` and `af_link_identity` report the link as `null`, and
+  `af_list_mcp_servers` reports the service with `link_state:
+  "session_required"`. Each says the link cannot be checked with a personal
+  access token and points to the portal's Identities page.
+- The broker never serves a PAT caller the IAM token it fetched for the same
+  user's Keycloak session, although the credential cache keys entries by user
+  and target only.
+
+MCP clients that sign in through OAuth discovery also hold a PAT, so this
+applies to them too.
 
 ### Linking an identity
 

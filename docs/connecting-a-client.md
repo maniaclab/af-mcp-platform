@@ -236,6 +236,7 @@ maintenance messages, which come before the call is recorded.
 | `No service registered for tool '<name>' (audit_id: <id>)` | You | Check the tool name with `af_search_tools`. |
 | ``<Provider> not linked. Visit <url> to connect it, or call `af_link_identity` (provider="<alias>") to get this link. …`` | You | `<Provider>` is an internal name such as `X509Provider`; the URL, or `af_list_identities`, shows which identity to link. Link it and call again. |
 | ``Your linked credential was rejected. Re-link your identity. …`` followed by the portal link | You | Re-link the identity at the link given. |
+| `This service's credential comes from your Keycloak sign-in session, which the broker can use only when you sign in interactively (as in the portal). A personal access token cannot obtain it, so calls made with a personal access token cannot use this service.` | You | Your client authenticates with a PAT (OAuth discovery also gives it one). Linking does not help; see [A PAT cannot use a Keycloak-session credential](#a-pat-cannot-use-a-keycloak-session-credential). |
 | `Credential unlock required. Visit the portal: <portal-url>/identities#identity-card-<alias>` | You | The service needs an identity you have not unlocked. Open the link: it goes to that identity's card on the portal's Identities page, where you unlock it. Then call again. |
 | `No valid x509/VOMS proxy is cached for this account — mint one at the AF portal and retry.` | You | Create your grid proxy (x509/VOMS proxy) on the Identities page, then call again. |
 | `The stored Globus passphrase was rejected (changed password?) — the x509 identity has been unlinked. Re-link it at the AF portal and retry.` | You | Re-link your grid certificate on the Identities page with the current passphrase. |
@@ -268,13 +269,16 @@ Services page) gives each service a `status` for you:
 | `available` | You can use it. | Nothing. |
 | `link_required` with `link_state: not_linked` | You have not linked the identity it needs. | Link it on the Identities page. |
 | `link_required` with `link_state: rejected` | You linked it, but the service refused the stored credential. The portal shows "Credential rejected". | Re-link it on the Identities page. |
+| `link_required` with `link_state: session_required` | Only `af_list_mcp_servers` with a PAT: the service needs your Keycloak sign-in session, which a PAT cannot provide, so the link cannot be checked. | Check the link on the Identities page. Calls made with a PAT cannot use the service. |
 | `permission_required` | You lack the permission. `granting_groups` lists the groups that grant it. | Ask your facility for membership in one of those groups. |
 | `unavailable` | The service is down or not answering. | Try again later. |
 | `misconfigured` | The facility's configuration of the service is broken. | Contact your facility. |
 
 Each service also carries `docs_url`, a link to its documentation.
 `GET /v1/identities` and `af_list_identities` report a rejected credential as
-`linked: false, rejected: true`; re-linking clears it at once.
+`linked: false, rejected: true`; re-linking clears it at once. Called with a
+PAT, `af_list_identities` and `af_link_identity` report `linked: null` (or
+`already_linked: null`) and a `detail` for a link the PAT cannot check.
 
 ## 📋 Gateway tools for diagnosing problems
 
@@ -335,6 +339,20 @@ portal's Services page list the prefixes at your facility.
 
 The sections below cover creating and managing PATs outside the portal's
 Tokens page, which offers the same actions.
+
+### 📖 A PAT cannot use a Keycloak-session credential
+
+This section is for users whose client authenticates with a PAT, which
+includes every client that signed in through OAuth discovery. A service whose
+identity provider is of type `keycloak-brokered` gets its credential from
+Keycloak with your own Keycloak sign-in session. A PAT is not a Keycloak
+session, and the broker never sends a PAT to Keycloak, so calls made with a PAT
+cannot use such a service, even when you have linked the identity. The gateway
+says so instead of reporting the identity as not linked; the portal's
+Identities page shows the real link state. Services behind other identity
+providers, such as x509 proxies, are not affected. Why the broker works this
+way is in
+[Authentication](auth.md#keycloak-token-exchange-versus-the-stored-brokered-token).
 
 ### 🔧 Mint a token from the command line
 

@@ -120,14 +120,20 @@ class NotLinkedForListingError(BrokerError):
     the backend. ``rejected`` is set when the caller did link a credential
     but a backend rejected it (``CredentialProvider.is_rejected``), so the
     listing outcome can say so instead of "never linked".
+    ``session_required`` is set when the caller's credential (a PAT) cannot
+    check the link at all (``CredentialProvider.requires_interactive_session``).
     ``_classify_list_failure`` maps it to ``"not_linked"`` (or
-    ``"unauthorized"`` when ``rejected``); ``api/catalog_tools.py`` reports
-    the same status for the /v1 per-service listing.
+    ``"unauthorized"`` when ``rejected``, ``"session_required"`` when
+    ``session_required``); ``api/catalog_tools.py`` reports the same status
+    for the /v1 per-service listing, which a PAT never reaches.
     """
 
-    def __init__(self, message: str, *, rejected: bool = False) -> None:
+    def __init__(
+        self, message: str, *, rejected: bool = False, session_required: bool = False
+    ) -> None:
         super().__init__(message)
         self.rejected = rejected
+        self.session_required = session_required
 
 
 class NotEntitledForListingError(BrokerError):

@@ -256,6 +256,21 @@ class CredentialForbiddenError(CredentialError):
     """Raised when the caller is authenticated but not allowed to retrieve this credential."""
 
 
+SESSION_REQUIRED_DETAIL = (
+    "This service's credential comes from your Keycloak sign-in session, "
+    "which the broker can use only when you sign in interactively (as in the "
+    "portal). A personal access token cannot obtain it, so calls made with "
+    "a personal access token cannot use this service."
+)
+
+
+class CredentialSessionRequiredError(CredentialError):
+    """The provider mints only with the caller's interactive Keycloak session token, and the caller authenticated with a PAT."""
+
+    def __init__(self) -> None:
+        super().__init__(SESSION_REQUIRED_DETAIL)
+
+
 class CredentialServiceError(CredentialError):
     """Raised when the credential service the provider exchanges with is unreachable or failed.
 

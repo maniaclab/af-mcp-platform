@@ -28,6 +28,7 @@ from af_mcp_broker.service_registry import (
     identity_provider_url,
 )
 from af_mcp_broker.service_status import (
+    SESSION_REQUIRED_LINK_DETAIL,
     LinkState,
     ServiceStatus,
     granting_groups_for,
@@ -119,10 +120,14 @@ class DiagnosticIdentityProvider(BaseModel):
     id: str
     display_name: str
     enables: str
-    linked: bool
+    # None when the caller's credential cannot check this link (a personal
+    # access token on a provider that needs an interactive sign-in); then
+    # `detail` says so and where to check it instead.
+    linked: bool | None
     # True when the caller linked a credential that a backend rejected, so
     # `linked` is false but re-linking (not a first link) is the fix.
     rejected: bool = False
+    detail: str | None = None
     # Set only when the HTCondor credmon integration serves this provider's
     # kind at this site; None everywhere else.
     job_credential: DiagnosticJobCredential | None = None
@@ -152,7 +157,10 @@ class LinkIdentityResult(BaseModel):
     id: str
     display_name: str
     url: str
-    already_linked: bool
+    # None, with `detail` saying why, when the caller's credential cannot
+    # check this link (see DiagnosticIdentityProvider.linked).
+    already_linked: bool | None
+    detail: str | None = None
 
 
 class DiagnosticMcpServer(BaseModel):
@@ -171,8 +179,9 @@ class DiagnosticMcpServer(BaseModel):
     status: ServiceStatus
     status_detail: str
     # Why a link is required (only when status is "link_required"):
-    # "not_linked" or "rejected" (linked, but the backend rejected the stored
-    # credential). None for every other status.
+    # "not_linked", "rejected" (linked, but the backend rejected the stored
+    # credential) or "session_required" (the caller's personal access token
+    # cannot check or use the link). None for every other status.
     link_state: LinkState | None
     # The service's documentation link, for every status; None when unset.
     docs_url: str | None
@@ -340,6 +349,15 @@ async def _require_principal() -> Principal:
     return principal
 
 
+async def _link_view(
+    provider: CredentialProvider, principal: Principal
+) -> tuple[bool | None, str | None]:
+    """Return ``(linked, detail)`` for *principal*'s link to *provider*: ``(None, why)`` when *principal*'s credential cannot check it, so a PAT caller is never told "not linked" (issue #601)."""
+    if provider.requires_interactive_session(principal):
+        return None, SESSION_REQUIRED_LINK_DETAIL
+    return await provider.is_linked(principal), None
+
+
 def register_diagnostic_tools(
     mcp: FastMCP,
     registry: ServiceRegistry,
@@ -412,7 +430,10 @@ def register_diagnostic_tools(
         a service's tools are missing or non-functional and you need to
         find out which identity provider it depends on and whether this
         caller has connected it yet (link it from the portal's Identities
-        page). Needs no permission of its own and never contacts a service.
+        page). `linked: null` means the link cannot be checked with the
+        caller's personal access token; relay `detail` to the user instead
+        of telling them to link. Needs no permission of its own and never
+        contacts a service.
         """
         principal = await _require_principal()
         providers: list[DiagnosticIdentityProvider] = []
@@ -423,14 +444,16 @@ def register_diagnostic_tools(
                 if job_credentials is not None
                 else None
             )
+            linked, detail = await _link_view(provider, principal)
             providers.append(
                 DiagnosticIdentityProvider(
                     id=alias,
                     display_name=cfg.display_name,
                     enables=cfg.enables,
-                    linked=await provider.is_linked(principal),
+                    linked=linked,
                     rejected=provider.tracks_rejection
                     and await provider.is_rejected(principal),
+                    detail=detail,
                     job_credential=DiagnosticJobCredential(
                         service=job_cred.service,
                         path=job_cred.path,
@@ -461,7 +484,9 @@ def register_diagnostic_tools(
         `af_list_identities` returns. Calling this for an already-linked
         provider is fine too (e.g. to get the link again so the user can
         re-link and rotate a passphrase); `already_linked` just reports the
-        current state, it never blocks the call.
+        current state, it never blocks the call; `already_linked: null`
+        means the caller's personal access token cannot check it, and
+        `detail` says so.
         """
         principal = await _require_principal()
         if provider not in identity_providers:
@@ -472,11 +497,15 @@ def register_diagnostic_tools(
                 "the configured providers and their aliases."
             )
         cfg = identity_provider_configs[provider]
+        already_linked, detail = await _link_view(
+            identity_providers[provider], principal
+        )
         return LinkIdentityResult(
             id=provider,
             display_name=cfg.display_name,
             url=identity_provider_url(settings, provider),
-            already_linked=await identity_providers[provider].is_linked(principal),
+            already_linked=already_linked,
+            detail=detail,
         )
 
     @mcp.tool(

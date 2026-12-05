@@ -10,7 +10,10 @@ from pydantic import SecretStr
 from af_mcp_broker.config import Settings
 from af_mcp_broker.credentials import oidc
 from af_mcp_broker.credentials.cache import CredentialCache
-from af_mcp_broker.credentials.errors import CredentialForbiddenError
+from af_mcp_broker.credentials.errors import (
+    CredentialForbiddenError,
+    CredentialSessionRequiredError,
+)
 from af_mcp_broker.principal import Principal
 
 REAL_TOKEN = "real-af-access-token-value"
@@ -368,3 +371,111 @@ async def test_issue_does_not_collide_for_two_posix_less_principals():
 
     assert client.calls == 2
     assert alice_cred.payload["access_token"] != bob_cred.payload["access_token"]
+
+
+# ---------------------------------------------------------------------------
+# A PAT principal never reaches Keycloak (issue #601)
+# ---------------------------------------------------------------------------
+
+PAT = "mcp_pat_lookup.secret"
+
+
+def _pat_principal(subject: str = "user-123") -> Principal:
+    """The principal pat_auth builds: raw_token is the PAT and token_id is set."""
+    return Principal(
+        subject=subject,
+        email="user@example.org",
+        uid=50123,
+        gid=5000,
+        unixname="auser",
+        groups=["af-atlas-users"],
+        raw_token=SecretStr(PAT),
+        token_id="lookup",
+    )
+
+
+class _RecordingKeycloak:
+    """A real httpx2 client over a MockTransport that answers every request with a brokered token and records it."""
+
+    def __init__(self) -> None:
+        self.requests: list[httpx2.Request] = []
+        self.client = httpx2.AsyncClient(transport=httpx2.MockTransport(self._handle))
+
+    def _handle(self, request: httpx2.Request) -> httpx2.Response:
+        self.requests.append(request)
+        return httpx2.Response(
+            200, json={"access_token": "iam-token", "expires_in": 3600}
+        )
+
+    def bearers(self) -> list[str]:
+        return [r.headers["Authorization"] for r in self.requests]
+
+
+async def test_pat_link_probe_sends_no_request_to_keycloak():
+    keycloak = _RecordingKeycloak()
+    provider = _make_provider(http_client=keycloak.client)
+
+    status = await provider.link_status(_pat_principal())
+
+    assert status.linked is False
+    assert status.permission_denied is False
+    assert status.session_required is True
+    assert await provider.is_linked(_pat_principal()) is False
+    assert keycloak.requests == []
+
+
+async def test_pat_issue_sends_no_request_to_keycloak():
+    keycloak = _RecordingKeycloak()
+    provider = _make_provider(http_client=keycloak.client)
+
+    with pytest.raises(CredentialSessionRequiredError) as excinfo:
+        await provider.issue(_pat_principal(), "rucio")
+
+    assert keycloak.requests == []
+    assert "personal access token" in excinfo.value.detail
+
+
+def test_requires_interactive_session_only_for_a_pat():
+    provider = _make_provider(http_client=_RecordingKeycloak().client)
+
+    assert provider.requires_interactive_session(_pat_principal()) is True
+    assert provider.requires_interactive_session(_principal()) is False
+
+
+async def test_pat_probe_leaves_a_jwt_callers_cached_status_alone():
+    """The link cache is per subject: a PAT probe by the same user must neither read nor overwrite what a JWT probe cached."""
+    keycloak = _RecordingKeycloak()
+    provider = _make_provider(http_client=keycloak.client)
+    assert (await provider.link_status(_principal())).linked is True
+    cached = provider._link_cache[_principal().subject]
+
+    pat_status = await provider.link_status(_pat_principal())
+
+    assert pat_status.session_required is True
+    assert provider._link_cache[_principal().subject] is cached
+    assert (await provider.link_status(_principal())).linked is True
+    assert keycloak.bearers() == [f"Bearer {REAL_TOKEN}"]
+
+
+async def test_pat_probe_is_not_cached_for_a_later_jwt_caller():
+    keycloak = _RecordingKeycloak()
+    provider = _make_provider(http_client=keycloak.client)
+
+    await provider.link_status(_pat_principal())
+
+    assert _principal().subject not in provider._link_cache
+    assert (await provider.link_status(_principal())).linked is True
+    assert keycloak.bearers() == [f"Bearer {REAL_TOKEN}"]
+
+
+async def test_pat_caller_is_not_served_a_jwt_minted_cached_token():
+    """The credential cache is keyed by (subject, target), so the IAM token a JWT call minted sits where the same user's PAT call would look."""
+    keycloak = _RecordingKeycloak()
+    provider = _make_provider(http_client=keycloak.client)
+    jwt_cred = await provider.issue(_principal(), "rucio")
+    assert jwt_cred.payload["access_token"] == "iam-token"
+
+    with pytest.raises(CredentialSessionRequiredError):
+        await provider.issue(_pat_principal(), "rucio")
+
+    assert keycloak.bearers() == [f"Bearer {REAL_TOKEN}"]
