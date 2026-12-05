@@ -411,11 +411,15 @@ on them through their own agents.
   A `/v1` route without it answers 403 with the groups that grant it. The
   feedback service checks the permission again itself.
 - **Confirmation.** `af_report_feedback` shows the user everything the report
-  will store and sends it only if they confirm. Setting `resolved` or `closed`
-  asks the same. Nothing is sent without a confirmation. When a client cannot
-  ask the user (no MCP elicitation), `af_report_feedback` instead saves the
-  report as a draft and returns a `review_url` in the portal
-  (`PORTAL_URL/feedback/?draft=<id>`) for the agent to give the user. The
+  will store, summary first and details last, and sends it only if they
+  confirm. With `PORTAL_URL` set, the form offers a choice, **Send now** or
+  **Review in the portal first**; without it, a checkbox. Setting `resolved`
+  or `closed` asks with a checkbox. Nothing is sent without a confirmation,
+  and a decline or cancel sends nothing. When the user picks **Review in the
+  portal first**, or a client cannot ask the user (no MCP elicitation),
+  `af_report_feedback` instead saves the report as a draft and returns a
+  `review_url` in the portal (`PORTAL_URL/feedback/?draft=<id>`) for the
+  agent to give the user. The
   user reviews the draft there, may edit it, and sends it with
   `POST /v1/feedback` and its `draft_id`; the report then records the
   agent's client name, and sending one draft twice stores one report. A

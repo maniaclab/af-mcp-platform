@@ -6,6 +6,8 @@ random subjects.
 
 from __future__ import annotations
 
+import base64
+import json
 import re
 import time
 import uuid
@@ -19,11 +21,13 @@ from fastmcp.client.elicitation import ElicitResult
 from fastmcp.exceptions import ToolError
 from pydantic import SecretStr
 
+from af_mcp_broker import metering as pipeline
 from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.config import Settings
 from af_mcp_broker.credentials import CredentialRegistry
 from af_mcp_broker.feedback import FeedbackService, PostgresFeedbackStore
 from af_mcp_broker.mcp.aggregator import build_aggregator
+from af_mcp_broker.mcp.middleware import authorization_mw
 from af_mcp_broker.pat import mint_pat
 from af_mcp_broker.principal_directory import (
     PrincipalNotFoundError,
@@ -44,6 +48,8 @@ if TYPE_CHECKING:
 
     from fastmcp import Client
     from fastmcp.utilities.tests import ASGIServer
+
+    from af_mcp_broker.audit import AuditRecord
 
 _AUDIT_SUFFIX = re.compile(r" \(audit_id: [0-9a-f-]{36}\)$")
 
@@ -206,6 +212,38 @@ class _Answer:
         return ElicitResult(action=self._action, content={"confirm": self._confirm})
 
 
+class _Choose:
+    """An elicitation handler recording the prompt and form, then picking *value* from the choice."""
+
+    def __init__(self, value: str | None, *, action: str = "accept") -> None:
+        self.messages: list[str] = []
+        self.schemas: list[dict[str, Any]] = []
+        self._value = value
+        self._action = action
+
+    async def __call__(self, message, response_type, params, context):  # type: ignore[no-untyped-def]
+        self.messages.append(message)
+        self.schemas.append(params.requested_schema)
+        if self._action != "accept":
+            return ElicitResult(action=self._action)
+        return ElicitResult(action="accept", content={"value": self._value})
+
+
+@pytest.fixture
+def audits(monkeypatch: pytest.MonkeyPatch) -> list[AuditRecord]:
+    """Capture every audit record the authorization middleware writes."""
+    captured: list[AuditRecord] = []
+
+    async def _capture(record: AuditRecord) -> None:
+        captured.append(record)
+
+    monkeypatch.setattr(authorization_mw, "write_audit", _capture)
+    # Success and error records reach the log through the metering backend
+    # (aggregator_inputs' inline one), which writes via pipeline.write_audit.
+    monkeypatch.setattr(pipeline, "write_audit", _capture)
+    return captured
+
+
 def _client(
     server: ASGIServer, token: str, *, mode: str = "2026-07-28", handler: Any = None
 ) -> Client:
@@ -311,6 +349,150 @@ async def test_a_client_that_cannot_confirm_gets_a_draft_to_send_from_the_portal
     assert saved["review_url"] in saved["detail"]
     assert "nothing was sent" in saved["detail"]
     assert listed.structured_content["reports"] == []
+
+
+# ---------------------------------------------------------------------------
+# The confirmation's choice: send now, or review in the portal first
+# ---------------------------------------------------------------------------
+
+_PORTAL = "https://portal.example.org/"
+_SEND_NOW = "Send now"
+_REVIEW = "Review in the portal first"
+
+
+def _subject_of(token: str) -> str:
+    """Read the subject a test signed into *token*; the broker verified it, the test only reads it back."""
+    payload = token.split(".")[1]
+    return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))[
+        "sub"
+    ]
+
+
+@pytest.mark.parametrize("mode", ["2026-07-28", "legacy"])
+@pytest.mark.parametrize("settings", [_PORTAL], indirect=True)
+async def test_send_now_stores_the_report(server, sign_in, mode: str) -> None:
+    choose = _Choose(_SEND_NOW)
+
+    async with _client(server, sign_in(), mode=mode, handler=choose) as client:
+        submitted = await client.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        listed = await client.call_tool("af_list_feedback", {})
+
+    content = submitted.structured_content
+    assert content["submitted"] is True
+    assert content["review_url"] is None
+    assert [r["report_id"] for r in listed.structured_content["reports"]] == [
+        content["report_id"]
+    ]
+    [schema] = choose.schemas
+    [prop] = schema["properties"].values()
+    assert prop["enum"] == [_SEND_NOW, _REVIEW]
+
+
+@pytest.mark.parametrize("mode", ["2026-07-28", "legacy"])
+@pytest.mark.parametrize("settings", [_PORTAL], indirect=True)
+async def test_review_in_the_portal_saves_a_draft_and_sends_nothing(
+    server, sign_in, feedback, make_principal, mode: str
+) -> None:
+    token = sign_in()
+
+    async with _client(server, token, mode=mode, handler=_Choose(_REVIEW)) as client:
+        result = await client.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        listed = await client.call_tool("af_list_feedback", {})
+
+    saved = result.structured_content
+    assert saved["submitted"] is False
+    assert saved["report_id"] is None
+    assert saved["review_url"].startswith(f"{_PORTAL}feedback/?draft=")
+    assert saved["review_url"] in saved["detail"]
+    assert "nothing was sent" in saved["detail"]
+    assert "cannot ask" not in saved["detail"]
+    assert listed.structured_content["reports"] == []
+    draft_id = saved["review_url"].rsplit("=", 1)[1]
+    draft = await feedback.get_draft(
+        make_principal(subject=_subject_of(token), groups=["reporters"]), draft_id
+    )
+    assert (draft.summary, draft.details) == (_REPORT["summary"], _REPORT["details"])
+
+
+@pytest.mark.parametrize("mode", ["2026-07-28", "legacy"])
+@pytest.mark.parametrize("action", ["decline", "cancel"])
+@pytest.mark.parametrize("settings", [_PORTAL], indirect=True)
+async def test_declining_the_choice_sends_nothing_and_saves_no_draft(
+    server, sign_in, mode: str, action: str
+) -> None:
+    choose = _Choose(None, action=action)
+
+    async with _client(server, sign_in(), mode=mode, handler=choose) as client:
+        result = await client.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        listed = await client.call_tool("af_list_feedback", {})
+
+    assert result.structured_content["submitted"] is False
+    assert result.structured_content["review_url"] is None
+    assert listed.structured_content["reports"] == []
+    assert len(choose.messages) == 1
+
+
+@pytest.mark.parametrize("settings", [_PORTAL], indirect=True)
+async def test_both_protocol_eras_show_the_same_form(server, sign_in) -> None:
+    modern, legacy = _Choose(_SEND_NOW), _Choose(_SEND_NOW)
+
+    async with _client(server, sign_in(), handler=modern) as client:
+        await client.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+    async with _client(server, sign_in(), mode="legacy", handler=legacy) as client:
+        await client.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+
+    assert modern.schemas == legacy.schemas
+    [schema] = modern.schemas
+    [field] = schema["properties"]
+    assert schema["required"] == [field]
+
+
+@pytest.mark.parametrize("mode", ["2026-07-28", "legacy"])
+async def test_without_a_portal_the_form_is_the_checkbox(
+    server, sign_in, mode: str
+) -> None:
+    # Declines, so it only records the form it was shown.
+    choose = _Choose(None, action="decline")
+    answer = _Answer(confirm=True)
+
+    async with _client(server, sign_in(), mode=mode, handler=answer) as client:
+        submitted = await client.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+    async with _client(server, sign_in(), mode=mode, handler=choose) as client:
+        await client.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+
+    assert submitted.structured_content["submitted"] is True
+    [schema] = choose.schemas
+    assert set(schema["properties"]) == {"confirm"}
+    assert schema["properties"]["confirm"]["type"] == "boolean"
+
+
+@pytest.mark.parametrize("settings", [_PORTAL], indirect=True)
+async def test_the_prompt_leads_with_the_summary_and_hides_the_subject(
+    server, sign_in
+) -> None:
+    choose = _Choose(_SEND_NOW)
+    token = sign_in()
+
+    async with _client(server, token, handler=choose) as client:
+        await client.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+
+    [prompt] = choose.messages
+    lines = prompt.splitlines()
+    assert lines[1] == f"Summary: {_REPORT['summary']}"
+    assert lines[2] == f"Category: {_REPORT['category']} | Service: gateway_service"
+    assert lines[-1] == _REPORT["details"]
+    assert _subject_of(token) not in prompt
+
+
+async def test_the_asking_leg_is_audited_as_input_required(
+    server, sign_in, audits
+) -> None:
+    async with _client(server, sign_in(), handler=_Answer(confirm=True)) as client:
+        await client.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+
+    reports = [a for a in audits if a.action == REPORT_FEEDBACK_TOOL_NAME]
+    assert [a.outcome for a in reports] == ["input_required", "success"]
+    assert reports[0].error is None
 
 
 async def test_an_invalid_report_is_refused_before_the_user_is_asked(

@@ -15,10 +15,17 @@ branches on protocol era and capability):
 - Handshake-era clients: a form-mode elicitation within the same request.
 - Any other client: ``Confirmation.UNSUPPORTED``. The caller refuses the
   action; it never proceeds without a confirmation.
+
+The form is a checkbox or, when the caller passes a ``Choice``, one
+single-select between two ways to go ahead. The single-select is a plain
+string ``enum``: the one enum shape every elicitation schema revision
+accepts, including the 2025-06-18 one handshake-era clients speak (the titled
+``oneOf`` form came later).
 """
 
 from __future__ import annotations
 
+import dataclasses
 import enum
 import hashlib
 from typing import TYPE_CHECKING, Any
@@ -51,6 +58,11 @@ _CONFIRM_SCHEMA: dict[str, Any] = {
     "required": [_CONFIRM_FIELD],
 }
 _STATE_PREFIX = "af-confirm/v1:"
+# fastmcp names the field of its single-select shorthand ``value``; the
+# multi-round-trip form uses the same name, so both routes show one form.
+_CHOICE_FIELD = "value"
+_CHOICE_TITLE = "Choose"
+_CHOICE_DESCRIPTION = "Pick how to go ahead; decline or cancel to do nothing."
 
 
 class _ConfirmForm(BaseModel):
@@ -66,8 +78,51 @@ class Confirmation(enum.Enum):
     """The user's answer, or that the client cannot be asked."""
 
     CONFIRMED = "confirmed"
+    # The user picked the caller's ``Choice.alternative``.
+    ALTERNATIVE = "alternative"
     DECLINED = "declined"
     UNSUPPORTED = "unsupported"
+
+
+@dataclasses.dataclass(frozen=True)
+class Choice:
+    """Two ways to go ahead, offered as one single-select in place of the checkbox.
+
+    *proceed* is answered as ``CONFIRMED`` and *alternative* as
+    ``ALTERNATIVE``; each is both the option's value and the text the user
+    sees.
+    """
+
+    proceed: str
+    alternative: str
+
+    @property
+    def options(self) -> list[str]:
+        """The options, in the order the form lists them."""
+        return [self.proceed, self.alternative]
+
+    def schema(self) -> dict[str, Any]:
+        """Return the form: the schema fastmcp sends for ``options`` on the handshake-era route."""
+        return {
+            "type": "object",
+            "properties": {
+                _CHOICE_FIELD: {
+                    "type": "string",
+                    "title": _CHOICE_TITLE,
+                    "description": _CHOICE_DESCRIPTION,
+                    "enum": self.options,
+                }
+            },
+            "required": [_CHOICE_FIELD],
+        }
+
+    def answer(self, value: object) -> Confirmation:
+        """Map the picked *value* to the answer; anything else is a decline."""
+        if value == self.proceed:
+            return Confirmation.CONFIRMED
+        if value == self.alternative:
+            return Confirmation.ALTERNATIVE
+        return Confirmation.DECLINED
 
 
 def _state(subject: str, prompt: str) -> str:
@@ -75,19 +130,52 @@ def _state(subject: str, prompt: str) -> str:
     return f"{_STATE_PREFIX}{digest}"
 
 
-def _accepted(response: object) -> bool:
-    return (
+def _checkbox_answer(value: object) -> Confirmation:
+    return Confirmation.CONFIRMED if value is True else Confirmation.DECLINED
+
+
+def _response_answer(response: object, choice: Choice | None) -> Confirmation:
+    """Answer a multi-round-trip *response*: only an accepted form can go ahead."""
+    if not (
         isinstance(response, mcp_types.ElicitResult)
         and response.action == "accept"
         and isinstance(response.content, dict)
-        and response.content.get(_CONFIRM_FIELD) is True
+    ):
+        return Confirmation.DECLINED
+    if choice is None:
+        return _checkbox_answer(response.content.get(_CONFIRM_FIELD))
+    return choice.answer(response.content.get(_CHOICE_FIELD))
+
+
+async def _elicit_answer(
+    ctx: Context, prompt: str, choice: Choice | None
+) -> Confirmation:
+    """Ask a handshake-era client within the request; a decline or a cancel is ``DECLINED``."""
+    if choice is None:
+        result = await ctx.elicit(prompt, response_type=_ConfirmForm)
+        if isinstance(result, AcceptedElicitation):
+            return _checkbox_answer(result.data.confirm)
+        return Confirmation.DECLINED
+    chosen = await ctx.elicit(
+        prompt,
+        response_type=choice.options,
+        response_title=_CHOICE_TITLE,
+        response_description=_CHOICE_DESCRIPTION,
     )
+    if isinstance(chosen, AcceptedElicitation):
+        return choice.answer(chosen.data)
+    return Confirmation.DECLINED
 
 
 async def confirm_action(
-    ctx: Context, *, subject: str, prompt: str, can_seal_state: bool
+    ctx: Context,
+    *,
+    subject: str,
+    prompt: str,
+    can_seal_state: bool,
+    choice: Choice | None = None,
 ) -> Confirmation | mcp_types.InputRequiredResult:
-    """Ask *subject* to confirm *prompt*; return their answer, or the input-required result a modern client must answer first.
+    """Ask *subject* to confirm *prompt* with a checkbox, or with *choice* when given; return their answer, or the input-required result a modern client must answer first.
 
     A decline, a cancel, an unchecked box and a failed round trip all count
     as ``DECLINED``. A failed round trip is logged at warning level: a client
@@ -98,7 +186,7 @@ async def confirm_action(
         return Confirmation.UNSUPPORTED
     if route is PromptRoute.ELICIT:
         try:
-            result = await ctx.elicit(prompt, response_type=_ConfirmForm)
+            return await _elicit_answer(ctx, prompt, choice)
         except Exception as exc:  # noqa: BLE001 -- answered as a decline, logged
             logger.warning(
                 "mcp.confirmation_elicit_failed",
@@ -106,20 +194,18 @@ async def confirm_action(
                 error=str(exc),
             )
             return Confirmation.DECLINED
-        if isinstance(result, AcceptedElicitation) and result.data.confirm is True:
-            return Confirmation.CONFIRMED
-        return Confirmation.DECLINED
     expected = _state(subject, prompt)
     responses = ctx.input_responses
     if ctx.request_state == expected and responses is not None:
-        if _accepted(responses.get(CONFIRM_REQUEST_KEY)):
-            return Confirmation.CONFIRMED
-        return Confirmation.DECLINED
+        return _response_answer(responses.get(CONFIRM_REQUEST_KEY), choice)
     return mcp_types.InputRequiredResult(
         input_requests={
             CONFIRM_REQUEST_KEY: mcp_types.ElicitRequest(
                 params=mcp_types.ElicitRequestFormParams(
-                    message=prompt, requested_schema=_CONFIRM_SCHEMA
+                    message=prompt,
+                    requested_schema=(
+                        _CONFIRM_SCHEMA if choice is None else choice.schema()
+                    ),
                 )
             )
         },

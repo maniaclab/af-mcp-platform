@@ -530,7 +530,9 @@ not seal belongs to a backend and is passed on unchanged.
 **Audit.** A call answered with a prompt is audited with
 `outcome: "input_required"`, and `error` holds the plain text. Like a denied or
 rate-limited call, it is not metered or counted as usage. The retry is audited
-as a call of its own.
+as a call of its own. A tool or backend that asks for input itself, such as
+the confirmation of `af_report_feedback`, is audited the same way, with
+`error` empty.
 
 ## 📖 Tool rate limits
 

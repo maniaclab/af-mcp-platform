@@ -191,7 +191,7 @@ defines these in `broker/src/af_mcp_broker/metrics.py`:
 | `af_mcp_tool_invocations_denied_total` | counter | `service`, `action_type` | Calls denied by authorization for a known service. |
 | `af_mcp_tool_invocations_rate_limited_total` | counter | `service`, `action_type` | Calls refused by a `rate_limits` rule in `policy.yaml` ([Authentication: Tool rate limits](auth.md#tool-rate-limits)). Also counted in `af_mcp_tool_invocations_total`. |
 | `af_mcp_tool_invocations_unmapped_total` | counter | none | Tool names that match no registered service prefix. The name comes from the client, so it is never a label. |
-| `af_mcp_tool_duration_seconds` | histogram | `service`, `tool`, `action_type`, `outcome` | Wall time of the downstream call (credential resolution plus backend call). Buckets reach 300 s, for calls that mint credentials through Kubernetes Jobs. `outcome` is `success` or `error`; denied and rate-limited calls never run and are not observed. |
+| `af_mcp_tool_duration_seconds` | histogram | `service`, `tool`, `action_type`, `outcome` | Wall time of the downstream call (credential resolution plus backend call). Buckets reach 300 s, for calls that mint credentials through Kubernetes Jobs. `outcome` is `success` or `error`; denied and rate-limited calls never run and are not observed, and neither is a call answered with `input_required`. |
 | `af_mcp_tool_invocation_errors_total` | counter | `service`, `error_class` | Calls whose audit record has `outcome=error`, by `error_class`: `tool_reported` (the result set `isError: true`), `transient_connection` (the connection to the backend failed) or `backend_error` (any other exception). |
 | `af_mcp_metering_queue_overflow_total` | counter | none | Records that found the metering queue full and were written in the request without measurement. |
 | `af_mcp_metering_queue_depth` | gauge | none | Records waiting in the metering queue. |
@@ -379,7 +379,8 @@ shape as every other broker log line. Each is one JSON object with
 | `logger` | `af_mcp_broker.audit.logger`. |
 | `recorded_at` | ISO 8601 UTC time the record was created; earlier than `timestamp` for a record the metering worker wrote later. |
 | `request_id`, `subject` | The request's id and the caller (for an admin action, the actor). A queued tool-call record carries the request that submitted it, so the audit, `http.request.*` and usage lines of one call share one id. |
-| everything else | The `AuditRecord` fields: `audit_id`, `uid`, `permission`, `permission_grant`, `target`, `action`, `action_type`, `args_summary`, `outcome`, `error`, `error_class`, `token_id`, `jti`, `trace_id`, and the measurements in [What gets measured per tool call](#what-gets-measured-per-tool-call). |
+| `outcome` | On a tool call: `success`; `error` (see `error_class`); `denied` (the caller lacks the permission); `rate_limited`; or `input_required`, when the call was answered by asking the user for input (a portal link, or a confirmation such as `af_report_feedback`'s) and did nothing else. An `input_required` call is not metered and has no usage row; the call that carries the user's answer has its own record. |
+| everything else | The `AuditRecord` fields: `audit_id`, `uid`, `permission`, `permission_grant`, `target`, `action`, `action_type`, `args_summary`, `error`, `error_class`, `token_id`, `jti`, `trace_id`, and the measurements in [What gets measured per tool call](#what-gets-measured-per-tool-call). |
 
 `AUDIT_LOG_FILE` is `-` (stdout, the default) or a file path opened for
 appending. The chart has no value for it: set it through `broker.env`, and
