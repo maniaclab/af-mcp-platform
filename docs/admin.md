@@ -547,27 +547,38 @@ through an agent can be traced.
 
 ## Notification channels
 
-Operators who want the broker to post to a chat system define named
-notification channels once; a feature that notifies, today the
+Operators who want the broker to post to a chat system or send email define
+named notification channels once; a feature that notifies, today the
 [feedback inbox](#feedback-inbox), names the channels it uses.
 
 ### 📋 What a notification channel does
 
 - **Definition.** Each entry of `broker.notifications.channels` has a `name`
-  (lowercase letters, digits and single hyphens), a `type`, `slack` or
-  `mattermost`, and a `webhookSecret` naming the Secret and key that hold the
-  channel's incoming-webhook URL. The chart renders the list, without the
-  URLs, as `NOTIFICATION_CHANNELS`, and each URL as
-  `NOTIFICATION_WEBHOOK_URL_<NAME>`: the name in upper case with hyphens
-  replaced by underscores (`slack-ops` becomes
+  (lowercase letters, digits and single hyphens) and a `type`: `slack`,
+  `mattermost` or `mailgun`. A `slack` or `mattermost` channel has a
+  `webhookSecret` naming the Secret and key that hold the channel's
+  incoming-webhook URL. A `mailgun` channel sends email through
+  [Mailgun](https://www.mailgun.com/)'s HTTP API: it has a `mailgun` object
+  (the sending `domain`, the `from` address, the `to` list, and
+  `apiBaseUrl`) and an `apiKeySecret` naming the Secret and key that hold
+  the Mailgun API key. The chart renders the list, without the credentials,
+  as `NOTIFICATION_CHANNELS`, each webhook URL as
+  `NOTIFICATION_WEBHOOK_URL_<NAME>`, and each API key as
+  `NOTIFICATION_MAILGUN_API_KEY_<NAME>`: `<NAME>` is the name in upper case
+  with hyphens replaced by underscores (`slack-ops` becomes
   `NOTIFICATION_WEBHOOK_URL_SLACK_OPS`).
 - **Boot checks.** The broker refuses to boot when a channel's URL variable is
-  missing or not `https://`, when two channels share a name, or when a feature
-  names a channel that is not defined. It logs
+  missing or not `https://`, when a `mailgun` channel's API key variable is
+  missing or its `mailgun` settings are missing or invalid (an `apiBaseUrl`
+  that is not `https://`, a `domain` that is not a DNS name, an empty `to`
+  list, or a line break in an address), when two channels share a name, or
+  when a feature names a channel that is not defined. It logs
   `config.notification_channel_invalid` or `config.notifications_invalid`.
-- **The webhook URL is a credential.** Anyone holding it can post to the
-  channel. The broker never logs it; a failed send is recorded by its HTTP
-  status or exception type only.
+- **The webhook URL and the API key are credentials.** Anyone holding a
+  webhook URL can post to the channel, and anyone holding a Mailgun API key
+  can send mail from the domain. The broker never logs them; a failed send is
+  recorded by its HTTP status or exception type only. It also never logs a
+  `mailgun` channel's email addresses.
 - **Formatting.** A `mattermost` message is plain text in Mattermost's
   Markdown. A `slack` message is a set of
   [Block Kit](https://docs.slack.dev/block-kit/) blocks (a header, a section
@@ -578,6 +589,15 @@ notification channels once; a feature that notifies, today the
   (`@channel`, `<!here>`) or add links, formatting or blocks; in Slack blocks
   it is always a `plain_text` object, shortened with "…" to fit Slack's
   length limits.
+- **Email.** A `mailgun` message is one mail to every address in `to`. Its
+  subject is the broker's title and the report id, for example
+  `New feedback report (<report id>)`; it never contains text a user wrote,
+  and line breaks and control characters are removed from it, so that no
+  mail header can be added through it. The body is plain text with the same
+  fields, the reporter's summary and the "Open in Triage" link, plus a
+  simple HTML part in which every value is HTML-escaped. Each value a user
+  wrote is kept on one line, so it cannot add a line that looks like
+  another field or link.
 - **Link buttons.** The Slack button only opens the portal page; the broker
   does not handle Slack interactions, and the Slack app needs no
   interactivity or Request URL. Slack's
@@ -597,16 +617,23 @@ notification channels once; a feature that notifies, today the
   retried after 30 seconds, then after a delay that doubles each time, up to
   one hour. After 8 failed sends, about two and a half hours, the message is
   abandoned. A message for a channel that is no longer defined is abandoned at
+  once. For a `mailgun` channel, only a transport error, HTTP 420 or 429
+  (Mailgun's rate limits) and 5xx are retried; any other 4xx answer, such as
+  401 for a wrong API key or 404 for a domain that the region's API does not
+  know, fails the same way on every retry, so the message is abandoned at
   once. Sends log `notifications.delivered`, `notifications.delivery_failed`
   and `notifications.delivery_abandoned`, each with `channel`, `source` (the
-  event, such as `feedback.submitted`) and `attempts`; the row keeps the last
-  error in `last_error`.
+  event, such as `feedback.submitted`) and `attempts`; a `mailgun` message
+  abandoned for a 4xx answer also has `upstream_status` and a `detail` that
+  names what to check. The row keeps the last error in `last_error`.
 
 ### 🔧 Add a notification channel
 
 1. In the chat system, create an incoming webhook for the channel that should
    receive the messages, and copy its URL. For Slack, follow
-   [Create a Slack app for a channel](#create-a-slack-app-for-a-channel).
+   [Create a Slack app for a channel](#create-a-slack-app-for-a-channel). For
+   email, follow [Add a Mailgun email channel](#add-a-mailgun-email-channel)
+   instead of these steps.
 2. Store the URL in a Secret in the release namespace, for example:
 
    ```bash
@@ -683,3 +710,78 @@ The manifest fields are described in Slack's
 [app manifest reference](https://docs.slack.dev/reference/app-manifest), and
 the webhook steps in
 [Sending messages using incoming webhooks](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks).
+
+### 🔧 Add a Mailgun email channel
+
+A `mailgun` channel emails each notification to a fixed list of addresses,
+through Mailgun's HTTP API. You need a Mailgun account and a domain whose DNS
+you can change.
+
+1. In the Mailgun dashboard, add a sending domain, for example
+   `mg.example.org`, and note the region you add it in: US or EU. Mailgun
+   serves a domain only from the API of its region. Add the DNS records that
+   Mailgun shows (SPF and DKIM at least) and wait until Mailgun marks the
+   domain as verified; see Mailgun's
+   [Domain Verification](https://documentation.mailgun.com/docs/mailgun/user-manual/domains/domains-verify)
+   page.
+2. Create a Domain Sending Key for that domain: open the domain's settings,
+   then **Sending API keys**, and choose **Add Sending Key**. A sending key
+   can only send messages from its own domain, so prefer it to the account's
+   primary API key, which can change everything in the account; see Mailgun's
+   [Authentication](https://documentation.mailgun.com/docs/mailgun/api-reference/authentication)
+   page.
+3. Store the key in a Secret in the release namespace, for example:
+
+   ```bash
+   kubectl create secret generic mailgun \
+     --from-literal=api-key='REPLACE-ME'
+   ```
+
+4. Define the channel in the chart values and name it in the feature that
+   notifies. Set `apiBaseUrl` to `https://api.eu.mailgun.net` for a domain in
+   the EU region; leave it out for the US region
+   (`https://api.mailgun.net`). The base URLs are listed in Mailgun's
+   [API overview](https://documentation.mailgun.com/docs/mailgun/api-reference/api-overview).
+
+   ```yaml
+   broker:
+     notifications:
+       channels:
+         - name: triage-mail
+           type: mailgun
+           mailgun:
+             domain: mg.example.org
+             apiBaseUrl: https://api.eu.mailgun.net
+             from: "AF gateway <noreply@mg.example.org>"
+             to: [triage@example.org]
+           apiKeySecret:
+             name: mailgun
+             key: api-key
+     feedback:
+       notify:
+         channels: [triage-mail]
+   ```
+
+   The chart adds `apiBaseUrl` to the broker's generated egress rules, so it
+   needs no `networkPolicy.egress.extraEgress` entry.
+5. Before you deploy, you can check the domain, region and key with one test
+   mail from a workstation. Read the key into a shell variable without
+   echoing it, and use the same base URL as in the values:
+
+   ```bash
+   read -rs MAILGUN_API_KEY
+   curl -sS --user "api:${MAILGUN_API_KEY}" \
+     https://api.eu.mailgun.net/v3/mg.example.org/messages \
+     -F from='AF gateway <noreply@mg.example.org>' \
+     -F to=triage@example.org \
+     -F subject='Test from the MCP gateway' \
+     -F text='Test message.'
+   ```
+
+   Mailgun answers with a JSON object that has an `id` when it accepts the
+   mail. HTTP 401 means the key is wrong; HTTP 404 can mean that the
+   domain is not in the region of the base URL.
+6. Deploy, send a test report, and check the broker log for
+   `notifications.delivered` with `channel` set to `triage-mail`. If the log
+   has `notifications.delivery_abandoned` instead, its `upstream_status` and
+   `detail` say what Mailgun refused.
