@@ -18,6 +18,8 @@ import pytest
 import structlog.testing
 from broker_state_helpers import authorization_middleware
 from fastmcp.exceptions import AuthorizationError, ResourceError
+from fastmcp.prompts.base import InputRequiredPromptResult
+from fastmcp.resources.base import InputRequiredResourceResult
 from mcp_middleware_authorization_support import (  # noqa: F401
     _CallNextRecorder,
     _FakeFastMCPContext,
@@ -121,6 +123,20 @@ def _get_prompt(
 ) -> _FakeMiddlewareContext:
     return _context(
         mt.GetPromptRequestParams(name=name, arguments=arguments), principal, **tables
+    )
+
+
+def _input_required() -> mt.InputRequiredResult:
+    return mt.InputRequiredResult(
+        input_requests={
+            "confirm": mt.ElicitRequest(
+                params=mt.ElicitRequestFormParams(
+                    message="Go ahead?",
+                    requested_schema={"type": "object", "properties": {}},
+                )
+            )
+        },
+        request_state="backend-state",
     )
 
 
@@ -432,3 +448,43 @@ async def test_no_principal_fails_closed(registry, policy, captured_audits) -> N
 
     assert call_next.called is False
     assert captured_audits == []
+
+
+@pytest.mark.parametrize(
+    ("method", "result"),
+    [
+        ("resources/read", InputRequiredResourceResult(_input_required())),
+        ("prompts/get", InputRequiredPromptResult(_input_required())),
+    ],
+)
+async def test_a_component_asking_for_input_is_audited_as_input_required(
+    registry, policy, make_principal, captured_audits, method, result
+) -> None:
+    """A backend that answers a read with an input request has not returned content yet: the leg is audited as input_required and not counted as a success, as for a tool (#619)."""
+    mw = authorization_middleware(registry, policy)
+    principal = make_principal(groups=["atlas"])
+    if method == "resources/read":
+        context = _read(_SECRET_URI, principal, resources={_SECRET_URI: ["toy"]})
+        handler = mw.on_read_resource
+    else:
+        context = _get_prompt("toy_p", principal, prompts={"toy_p": ["toy"]})
+        handler = mw.on_get_prompt
+
+    def count(outcome: str) -> float:
+        return _sample(
+            "af_mcp_component_reads_total",
+            {"service": "toy", "method": method, "outcome": outcome},
+        )
+
+    before = {o: count(o) for o in ("success", "input_required")}
+
+    assert await handler(context, _CallNextRecorder(result=result)) is result
+
+    (record,) = captured_audits
+    assert record.outcome == "input_required"
+    assert record.action == method
+    assert record.error is None
+    assert record.duration_ms is not None
+    assert record.result_bytes is None
+    assert count("input_required") == before["input_required"] + 1
+    assert count("success") == before["success"]

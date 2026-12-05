@@ -8,6 +8,8 @@ import mcp.types as mt
 import structlog
 from fastmcp.exceptions import AuthorizationError, ToolError
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.prompts.base import InputRequiredPromptResult
+from fastmcp.resources.base import InputRequiredResourceResult
 from fastmcp.tools.base import InputRequiredToolResult
 from mcp.shared.exceptions import MCPError
 from mcp_types import INVALID_PARAMS
@@ -458,11 +460,19 @@ class AuthorizationMiddleware(Middleware):
                 None,
             )
             raise
+        duration_ms = (time.perf_counter() - started) * 1000.0
+        # A backend that answers the read by asking the user for input has
+        # not returned content yet, as for a tool's input-required leg; the
+        # continuation is audited on its own.
+        if isinstance(result, InputRequiredResourceResult | InputRequiredPromptResult):
+            _count("input_required")
+            await write_audit(_record("input_required", duration_ms=duration_ms))
+            return result
         _count("success")
         # Not measured (result=None): the metering pipeline measures tool
         # results only.
         await self.metering.submit(
-            _record("success", duration_ms=(time.perf_counter() - started) * 1000.0),
+            _record("success", duration_ms=duration_ms),
             None,
         )
         return result
