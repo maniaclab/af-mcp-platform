@@ -13,9 +13,11 @@ route that writes records it as ``via="human"``. An
 agent reports through the MCP tools, which ask the user first.
 
 A draft is a report an agent prepared for a client that could not ask the
-user to confirm it: ``GET /v1/feedback/drafts/{draft_id}`` returns it to the
-user who saved it, so the portal can show it for review, and
-``POST /v1/feedback`` with its ``draft_id`` sends it.
+user to confirm it: ``GET /v1/feedback/drafts`` lists the caller's own
+drafts, ``GET /v1/feedback/drafts/{draft_id}`` returns one to the user who
+saved it, so the portal can show it for review, ``POST /v1/feedback`` with
+its ``draft_id`` sends it, and ``DELETE /v1/feedback/drafts/{draft_id}``
+discards it unsent.
 
 The triage routes name each person beside their subject, from the admin user
 search's profile cache (``BrokerState.user_search``); the reporter's routes
@@ -126,6 +128,24 @@ class FeedbackDraftView(BaseModel):
     client_name: str | None
 
 
+class FeedbackDraftSummary(BaseModel):
+    """One of the caller's saved drafts, as the draft list shows it."""
+
+    draft_id: str
+    summary: str
+    category: str
+    service: str | None
+    # Unix times, seconds.
+    created_at: float
+    expires_at: float
+
+
+class FeedbackDraftList(BaseModel):
+    """The caller's unexpired drafts, newest first."""
+
+    drafts: list[FeedbackDraftSummary]
+
+
 class FollowupSubmission(BaseModel):
     """A follow-up to one of the caller's reports."""
 
@@ -204,6 +224,31 @@ async def submit_feedback(
 
 
 @router.get(
+    "/drafts",
+    response_model=FeedbackDraftList,
+    summary="List the feedback drafts agents saved for me",
+)
+async def list_feedback_drafts(
+    principal: ReporterPrincipal, feedback: Feedback
+) -> FeedbackDraftList:
+    """Return the caller's own unexpired drafts, newest first."""
+    saved = await feedback.list_drafts(principal)
+    return FeedbackDraftList(
+        drafts=[
+            FeedbackDraftSummary(
+                draft_id=s.draft_id,
+                summary=s.draft.summary,
+                category=s.draft.category,
+                service=s.draft.service,
+                created_at=s.created_at,
+                expires_at=s.expires_at,
+            )
+            for s in saved
+        ]
+    )
+
+
+@router.get(
     "/drafts/{draft_id}",
     response_model=FeedbackDraftView,
     summary="Show a feedback draft an agent saved for me",
@@ -222,6 +267,18 @@ async def get_feedback_draft(
         audit_ids=list(draft.audit_ids),
         client_name=draft.client_name,
     )
+
+
+@router.delete(
+    "/drafts/{draft_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Discard a feedback draft an agent saved for me",
+)
+async def discard_feedback_draft(
+    draft_id: str, principal: ReporterPrincipal, feedback: Feedback
+) -> None:
+    """Delete one of the caller's own drafts unsent; another user's draft is not found."""
+    await feedback.discard_draft(principal, draft_id)
 
 
 @router.get("", response_model=FeedbackList, summary="List my feedback reports")
