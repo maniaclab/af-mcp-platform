@@ -204,6 +204,10 @@ class DiagnosticMcpServer(BaseModel):
     # the operator's reason and what to use instead. Empty for a service the
     # caller holds no permission of (see visible_excluded_tools).
     excluded_tools: list[ExcludedTool]
+    # The service's agent_policy from services.yaml, or None when unset. The
+    # server instructions name these services but carry only the gateway's
+    # own policy (issue #651): clients truncate long instructions.
+    agent_policy: str | None
 
 
 class ListMcpServersResult(BaseModel):
@@ -602,7 +606,10 @@ def register_diagnostic_tools(
         to the user. docs_url, when set, links to where the service is
         described. excluded_tools lists the tools the gateway deliberately
         turns off for the service, each with the reason and what to use
-        instead; they cannot be called.
+        instead; they cannot be called. agent_policy, when set, is the
+        service's guidance on using its tools (which calls are safe reads and
+        which to confirm with the user first): read it before your first
+        call to that service's tools, and follow it.
         Needs no permission of its own and never contacts a
         service -- the status reported is the broker's own last-known state,
         the same data the portal's Catalog page shows.
@@ -632,6 +639,7 @@ def register_diagnostic_tools(
                     docs_url=spec.docs_url,
                     granting_groups=granting_groups,
                     excluded_tools=visible_excluded_tools(spec, caps),
+                    agent_policy=spec.agent_policy,
                 )
             )
         return ListMcpServersResult(servers=servers)

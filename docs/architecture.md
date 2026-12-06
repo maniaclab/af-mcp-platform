@@ -376,10 +376,15 @@ lists the forms `required_permission` takes.
 preamble (a denial is a policy decision, not a transient error, so do not
 retry it; a missing credential means the user must link an identity), then,
 where credmon is enabled, the paragraph on job credentials
-([HTCondor credmon integration](credmon.md#what-agents-see)), and last one
-paragraph per service from its `agent_policy` in `services.yaml`. Clients may truncate long instructions from
-the end (Claude Code keeps the first 4096 characters by default), so the
-platform-wide paragraphs come before the per-service ones. A model can
+([HTCondor credmon integration](credmon.md#what-agents-see)), then the
+gateway service's own `agent_policy`, and last a paragraph that tells the
+agent to call `af_list_mcp_servers` before its first call to a service's
+tools and to follow that service's `agent_policy`, with the names of the
+services that declare one. The other services' policies are not in the
+instructions: `af_list_mcp_servers` returns each service's `agent_policy` in
+its entry. Clients may truncate long instructions from the end (Claude Code
+keeps the first 4096 characters by default), and the policies together are
+longer than that. A model can
 ignore this text; the technical gate still stops the call. Its purpose is to
 make a cooperative agent behave well, for example to confirm with the user
 before it changes real facility state. `agent_policy` is separate from
