@@ -1252,7 +1252,9 @@ then the only thing between an ordinary user and that authority, and it holds
 only if the backend cannot be reached except through the broker (Z4):
 
 - A Kubernetes NetworkPolicy admits ingress to the backend's MCP port from the
-  broker pods only.
+  broker's pods only: its replicas (`app.kubernetes.io/component: broker`) and
+  its CronJob pods (`broker-job`), such as the credmon sync and the daily
+  report, which run the broker's image with its Secrets.
 - No Ingress, Route, LoadBalancer or NodePort exposes the MCP port.
 - The backend still verifies the broker identity token (U1, U2), which keeps a
   request from another workload in the cluster from being taken for the
@@ -1260,7 +1262,9 @@ only if the backend cannot be reached except through the broker (Z4):
 
 ```yaml
 # NetworkPolicy for a backend whose authority exceeds the caller's own.
-# The broker pods carry these labels in the af-mcp-platform chart.
+# The broker's replicas and CronJob pods carry these labels in the
+# af-mcp-platform chart; the jobs use their own component so the broker
+# Service never routes to them.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -1275,8 +1279,11 @@ spec:
     - from:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/component: broker
               app.kubernetes.io/name: af-mcp-platform
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values: [broker, broker-job]
       ports:
         - protocol: TCP
           port: 8000
