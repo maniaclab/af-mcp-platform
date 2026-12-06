@@ -43,7 +43,9 @@ export interface CredmonKindRow {
   stored: number;
   notLinked: number;
   noPosix: number;
+  notEntitled: number;
   failed: number;
+  removed: number;
 }
 
 /** One row per synced kind with the last cycle's counts; kinds absent from a count map (nothing to report) read as 0. */
@@ -55,7 +57,9 @@ export function credmonKindRows(status: CredmonStatus): CredmonKindRow[] {
     stored: run?.stored[kind] ?? 0,
     notLinked: run?.not_linked[kind] ?? 0,
     noPosix: run?.skipped_no_posix[kind] ?? 0,
+    notEntitled: run?.not_entitled[kind] ?? 0,
     failed: run?.failed[kind] ?? 0,
+    removed: run?.removed[kind] ?? 0,
   }));
 }
 

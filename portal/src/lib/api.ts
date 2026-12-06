@@ -1333,7 +1333,11 @@ export interface CredmonRun {
   stored: Record<string, number>;
   not_linked: Record<string, number>;
   skipped_no_posix: Record<string, number>;
+  /** Users outside ACCESS_GROUPS, or without a permission the kind's service requires. */
+  not_entitled: Record<string, number>;
   failed: Record<string, number>;
+  /** Credentials removed from credd because their user stopped qualifying. */
+  removed: Record<string, number>;
   errors: string[];
   errors_truncated: number;
 }

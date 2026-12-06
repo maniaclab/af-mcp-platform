@@ -771,7 +771,9 @@ describe('AdminPage credmon', () => {
     stored: { krb5: 3 },
     not_linked: {},
     skipped_no_posix: {},
+    not_entitled: { krb5: 2 },
     failed: { krb5: 1 },
+    removed: { krb5: 4 },
     errors: ['example-user: refused'],
     errors_truncated: 2,
   };
@@ -802,6 +804,22 @@ describe('AdminPage credmon', () => {
     expect(health.find('.af-mark.warn').exists()).toBe(true);
     expect(health.text()).toBe('Needs attention');
     expect(wrapper.text()).toContain('condor_credd_krb5');
+  });
+
+  it('shows the not-entitled and removed counts as their own columns', async () => {
+    vi.mocked(fetchCredmonStatus).mockResolvedValue(ENABLED_CREDMON);
+    const wrapper = mount(AdminPage);
+    await flushPromises();
+
+    const section = wrapper.get('[aria-labelledby="ap-credmon-title"]');
+    const headers = section.findAll('thead th').map((th) => th.text());
+    const cells = section
+      .findAll('tbody tr')[0]!
+      .findAll('td')
+      .map((td) => td.text());
+    const column = (name: string) => cells[headers.indexOf(name)];
+    expect(column('Skipped: not entitled')).toBe('2');
+    expect(column('Removed from credd')).toBe('4');
   });
 
   it('lists the last run errors, with the truncated count, in a disclosure', async () => {

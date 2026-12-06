@@ -23,7 +23,9 @@ function run(overrides: Partial<CredmonRun> = {}): CredmonRun {
     stored: { krb5: 12 },
     not_linked: { krb5: 3 },
     skipped_no_posix: {},
+    not_entitled: {},
     failed: {},
+    removed: {},
     errors: [],
     errors_truncated: 0,
     ...overrides,
@@ -82,19 +84,48 @@ describe('credmonKindRows', () => {
         stored: { krb5: 12, x509: 4 },
         not_linked: { krb5: 3 },
         skipped_no_posix: { x509: 1 },
+        not_entitled: { x509: 2 },
         failed: { krb5: 1 },
+        removed: { krb5: 5 },
       }),
     });
 
     expect(credmonKindRows(s)).toEqual([
-      { kind: 'krb5', service: 'af_krb5', stored: 12, notLinked: 3, noPosix: 0, failed: 1 },
-      { kind: 'x509', service: 'af_x509', stored: 4, notLinked: 0, noPosix: 1, failed: 0 },
+      {
+        kind: 'krb5',
+        service: 'af_krb5',
+        stored: 12,
+        notLinked: 3,
+        noPosix: 0,
+        notEntitled: 0,
+        failed: 1,
+        removed: 5,
+      },
+      {
+        kind: 'x509',
+        service: 'af_x509',
+        stored: 4,
+        notLinked: 0,
+        noPosix: 1,
+        notEntitled: 2,
+        failed: 0,
+        removed: 0,
+      },
     ]);
   });
 
   it('shows zero counts for every kind before the first cycle', () => {
     expect(credmonKindRows(status({ kinds: ['krb5'], last_run: null }))).toEqual([
-      { kind: 'krb5', service: 'af_krb5', stored: 0, notLinked: 0, noPosix: 0, failed: 0 },
+      {
+        kind: 'krb5',
+        service: 'af_krb5',
+        stored: 0,
+        notLinked: 0,
+        noPosix: 0,
+        notEntitled: 0,
+        failed: 0,
+        removed: 0,
+      },
     ]);
   });
 });

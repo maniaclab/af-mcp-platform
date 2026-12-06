@@ -1472,7 +1472,9 @@ describe('runCredmonSync()', () => {
       stored: { krb5: 12 },
       not_linked: { krb5: 3 },
       skipped_no_posix: {},
+      not_entitled: {},
       failed: {},
+      removed: {},
       errors: [],
       errors_truncated: 0,
     };

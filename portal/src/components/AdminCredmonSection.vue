@@ -162,7 +162,9 @@ onMounted(() => {
                 <th scope="col" class="af-num">Stored</th>
                 <th scope="col" class="af-num">Skipped: not linked</th>
                 <th scope="col" class="af-num">Skipped: no POSIX user</th>
+                <th scope="col" class="af-num">Skipped: not entitled</th>
                 <th scope="col" class="af-num">Failed</th>
+                <th scope="col" class="af-num">Removed from credd</th>
               </tr>
             </thead>
             <tbody>
@@ -174,7 +176,9 @@ onMounted(() => {
                 <td class="af-num">{{ row.stored }}</td>
                 <td class="af-num">{{ row.notLinked }}</td>
                 <td class="af-num">{{ row.noPosix }}</td>
+                <td class="af-num">{{ row.notEntitled }}</td>
                 <td class="af-num">{{ row.failed }}</td>
+                <td class="af-num">{{ row.removed }}</td>
               </tr>
             </tbody>
           </table>
