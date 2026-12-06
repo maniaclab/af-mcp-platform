@@ -211,6 +211,61 @@ async def test_af_whoami_returns_subject_groups_and_permissions(
     assert result.structured_content["permissions"] == ["read_data"]
 
 
+async def test_af_whoami_returns_posix_identity(
+    settings: Any, sig_key: Any, prime_jwks: Any, static_principal_cache: Any
+) -> None:
+    principal_cache, directory = static_principal_cache
+    directory.posix_by_subject["user-123"] = {
+        "uid": 50123,
+        "gid": 5000,
+        "unixname": "alovelace",
+    }
+    prime_jwks([sig_key.jwk])
+    token = sig_key.sign(make_claims())
+    policy = EntitlementPolicy(group_permissions={"atlas": ["read_data"]})
+
+    mcp = build_aggregator(
+        ServiceRegistry(), settings, policy, CredentialRegistry(), **aggregator_inputs()
+    )
+
+    async with (
+        run_aggregator_async(
+            mcp, path="/mcp", settings=settings, principal_cache=principal_cache
+        ) as server,
+        server.client(headers={"Authorization": f"Bearer {token}"}) as client,
+    ):
+        result = await client.call_tool(WHOAMI_TOOL_NAME, {})
+
+    assert result.structured_content["unixname"] == "alovelace"
+    assert result.structured_content["uid"] == 50123
+    assert result.structured_content["gid"] == 5000
+
+
+async def test_af_whoami_reports_null_posix_identity_when_the_principal_has_none(
+    settings: Any, sig_key: Any, prime_jwks: Any, static_principal_cache: Any
+) -> None:
+    principal_cache, _directory = static_principal_cache
+    prime_jwks([sig_key.jwk])
+    token = sig_key.sign(make_claims())
+    policy = EntitlementPolicy(group_permissions={"atlas": ["read_data"]})
+
+    mcp = build_aggregator(
+        ServiceRegistry(), settings, policy, CredentialRegistry(), **aggregator_inputs()
+    )
+
+    async with (
+        run_aggregator_async(
+            mcp, path="/mcp", settings=settings, principal_cache=principal_cache
+        ) as server,
+        server.client(headers={"Authorization": f"Bearer {token}"}) as client,
+    ):
+        result = await client.call_tool(WHOAMI_TOOL_NAME, {})
+
+    assert result.structured_content["unixname"] is None
+    assert result.structured_content["uid"] is None
+    assert result.structured_content["gid"] is None
+
+
 async def test_af_list_identities_reflects_linkage_per_provider(
     settings: Any, sig_key: Any, prime_jwks: Any, static_principal_cache: Any
 ) -> None:
