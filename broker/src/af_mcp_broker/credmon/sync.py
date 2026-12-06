@@ -1,13 +1,18 @@
-"""The in-broker credmon loop: decide when to run a ``CredmonStorer`` cycle, run it on one replica, and make the outcome visible.
+"""Run one ``CredmonStorer`` cycle at a time and make the outcome visible.
 
-Every replica ticks every ``poll_seconds``. A timer cycle runs only when
-the shared status record says one is due (``now - last finished >=
-interval_seconds``) and this replica wins the short per-cycle lease; a
-manual run (``POST /v1/admin/credmon/sync``) skips the due check but still
-needs the lease, so it works from whichever replica the request hits
-without ever overlapping a running cycle. The lease holder writes the
-status record that ``GET /v1/admin/credmon`` serves, and every outcome is
-counted in Prometheus (metrics.py ``credmon_sync_*``).
+Two callers run a cycle: the credmon-sync CronJob (``af-mcp-broker credmon
+sync``, wiring/credmon_job.py, trigger ``timer``) on its schedule, and
+``POST /v1/admin/credmon/sync`` (trigger ``manual``) on whichever replica
+the request hits. Both take the short per-cycle lease in the shared state
+first, so a manual run never overlaps a scheduled one. Whoever runs the
+cycle writes the status record that ``GET /v1/admin/credmon`` serves, and
+every outcome is counted in Prometheus (metrics.py ``credmon_sync_*``) in
+the process that ran it.
+
+The job's pod is not scraped, so every replica reads the status record
+every ``poll_seconds`` and publishes the shared last success on its own
+gauge (``publish_status``). That is a read only: no replica runs a cycle on
+its own.
 """
 
 from __future__ import annotations
@@ -16,13 +21,14 @@ import asyncio
 import contextlib
 import time
 from dataclasses import asdict
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
 
 from af_mcp_broker.metrics import (
     credmon_sync_credentials_total,
     credmon_sync_duration_seconds,
+    credmon_sync_last_cycle_users,
     credmon_sync_last_success_timestamp_seconds,
     credmon_sync_runs_total,
 )
@@ -39,9 +45,24 @@ log = structlog.get_logger(__name__)
 # credd outage across every user can't grow the Vault record without limit.
 _MAX_STATUS_ERRORS = 20
 
+# The per-user outcome label of the credmon metrics, and the SyncReport (and
+# status record) field holding its per-kind counts.
+_OUTCOME_FIELDS = (
+    ("stored", "stored"),
+    ("failed", "failed"),
+    ("not_linked", "not_linked"),
+    ("no_posix", "skipped_no_posix"),
+    ("not_entitled", "not_entitled"),
+    ("removed", "removed"),
+)
+
+
+#: What started a cycle: the credmon-sync CronJob, or the admin API.
+CredmonTrigger = Literal["timer", "manual"]
+
 
 class CredmonSyncService:
-    """Runs credmon sync cycles on a timer and on demand, one replica at a time."""
+    """Runs credmon sync cycles one at a time, for the credmon-sync CronJob and on demand, and publishes the shared status on each replica."""
 
     def __init__(
         self,
@@ -65,40 +86,42 @@ class CredmonSyncService:
 
     @property
     def interval_seconds(self) -> float:
+        """The longest gap between two scheduled cycles (CREDMON_SYNC_INTERVAL_SECONDS)."""
         return self._interval
 
     @property
     def kinds(self) -> list[str]:
         return self._storer.kind_names
 
-    async def tick(self) -> dict[str, Any] | None:
-        """Run a timer cycle if one is due and the lease is ours; return the new status, or None when nothing ran."""
+    async def publish_status(self) -> None:
+        """Publish the shared last success and the last cycle's per-kind counts on this process's gauges.
+
+        Every replica does this, not only a process that ran a cycle: the
+        scheduled cycles run in the credmon-sync job's pod, which Prometheus
+        does not scrape, and a fresh replica's gauge would otherwise read 0
+        and trip a stale-sync alert on max() across replicas.
+        """
         status = await self._state.read_status()
-        # Publish the shared last success on every tick, not only on the
-        # replica that ran it: after a rollout no cycle may be due for hours,
-        # and a fresh pod's gauge would otherwise read 0 and trip a
-        # stale-sync alert on max() across replicas.
-        if status is not None and status.get("last_success_at") is not None:
+        if status is None:
+            return
+        if status.get("last_success_at") is not None:
             credmon_sync_last_success_timestamp_seconds.set(
                 float(status["last_success_at"])
             )
-        if (
-            status is not None
-            and self._clock() - float(status["finished_at"]) < self._interval
-        ):
-            return None
-        return await self._run("timer", previous=status)
-
-    async def run_now(self) -> dict[str, Any] | None:
-        """Run a cycle immediately (admin trigger); None when another replica holds the lease."""
-        return await self._run("manual", previous=await self._state.read_status())
+        # Cleared first, so a kind the last cycle no longer reports drops out.
+        credmon_sync_last_cycle_users.clear()
+        for metric_outcome, field in _OUTCOME_FIELDS:
+            for kind, count in (status.get(field) or {}).items():
+                credmon_sync_last_cycle_users.labels(
+                    kind=kind, outcome=metric_outcome
+                ).set(count)
 
     async def read_status(self) -> dict[str, Any] | None:
         return await self._state.read_status()
 
-    async def _run(
-        self, trigger: str, *, previous: dict[str, Any] | None
-    ) -> dict[str, Any] | None:
+    async def run(self, trigger: CredmonTrigger) -> dict[str, Any] | None:
+        """Run a cycle now if the lease is free; return the new status, or None when another run holds the lease."""
+        previous = await self._state.read_status()
         if not await self._state.try_acquire_lease(
             self._holder, ttl_seconds=self._lease_ttl, now=self._clock()
         ):
@@ -110,14 +133,14 @@ class CredmonSyncService:
         try:
             return await self._run_holding_lease(trigger, previous=previous)
         finally:
-            # Release as soon as the cycle is over, so another replica's
-            # manual run is not refused ("already running") for the rest of
-            # the lease TTL while nothing runs. The TTL still covers a holder
-            # that crashes mid-cycle.
+            # Release as soon as the cycle is over, so a manual run (or the
+            # next scheduled one) is not refused ("already running") for the
+            # rest of the lease TTL while nothing runs. The TTL still covers
+            # a holder that crashes mid-cycle.
             await self._state.release_lease(self._holder, now=self._clock())
 
     async def _run_holding_lease(
-        self, trigger: str, *, previous: dict[str, Any] | None
+        self, trigger: CredmonTrigger, *, previous: dict[str, Any] | None
     ) -> dict[str, Any]:
         started_at = self._clock()
         last_success_at = previous.get("last_success_at") if previous else None
@@ -125,7 +148,7 @@ class CredmonSyncService:
             report = await self._storer.run_once()
         except Exception as exc:
             # Any cycle-level failure (Vault LIST down, a bug) must surface
-            # as a recorded, counted failure -- never kill the loop task.
+            # as a recorded, counted failure, not an unrecorded crash.
             log.exception("credmon_sync.failed", trigger=trigger)
             status: dict[str, Any] = {
                 "outcome": "failed",
@@ -156,16 +179,10 @@ class CredmonSyncService:
         return status
 
     def _status_from_report(
-        self, report: SyncReport, trigger: str, last_success_at: float | None
+        self, report: SyncReport, trigger: CredmonTrigger, last_success_at: float | None
     ) -> dict[str, Any]:
-        for metric_outcome, counts in (
-            ("stored", report.stored),
-            ("failed", report.failed),
-            ("not_linked", report.not_linked),
-            ("no_posix", report.skipped_no_posix),
-            ("not_entitled", report.not_entitled),
-            ("removed", report.removed),
-        ):
+        for metric_outcome, field in _OUTCOME_FIELDS:
+            counts: dict[str, int] = getattr(report, field)
             for kind, count in counts.items():
                 if count:
                     credmon_sync_credentials_total.labels(
@@ -195,9 +212,11 @@ class CredmonSyncService:
         }
 
     def start(self) -> None:
-        """Start the background polling loop (idempotent)."""
+        """Start publishing the shared status every ``poll_seconds`` (idempotent)."""
         if self._task is None:
-            self._task = asyncio.create_task(self._loop(), name="credmon-sync")
+            self._task = asyncio.create_task(
+                self._loop(), name="credmon-status-publisher"
+            )
 
     async def stop(self) -> None:
         if self._task is not None:
@@ -209,13 +228,16 @@ class CredmonSyncService:
     async def _loop(self) -> None:
         while True:
             # Sleep first: a pod that just booted (or a test app) must not hit
-            # Vault/htcondor-api at the instant of startup; the shared status
-            # record, not this replica, decides whether a cycle is due.
+            # Vault at the instant of startup.
             await asyncio.sleep(self._poll)
             try:
-                await self.tick()
-            except Exception:
-                # Lease/status storage itself failed (e.g. Vault down): log
-                # and keep polling -- the stale last-success gauge is what
-                # tells the operator, not a dead task.
-                log.exception("credmon_sync.tick_failed")
+                await self.publish_status()
+            except Exception as exc:  # noqa: BLE001 -- keep publishing; the next poll retries
+                # Status storage itself failed (e.g. Vault down): log and
+                # keep polling -- the stale last-success gauge is what tells
+                # the operator, not a dead task.
+                log.warning(
+                    "credmon_sync.publish_failed",
+                    error=str(exc),
+                    exc_type=type(exc).__name__,
+                )

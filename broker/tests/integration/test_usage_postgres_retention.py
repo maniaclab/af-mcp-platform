@@ -318,30 +318,15 @@ async def test_racing_replicas_roll_each_row_up_exactly_once(
             await s.aclose()
 
 
-async def test_background_job_prunes_on_its_interval(postgres_dsn: str) -> None:
-    s = PostgresUsageStore(
-        postgres_dsn, retention_days=90, rollup_interval_seconds=0.05
-    )
-    await s.start()
-    try:
-        await _truncate(postgres_dsn)
-        await s.record(_record(audit_id="old", timestamp=_days_ago(100)))
-        async with asyncio.timeout(10):
-            while await _count(postgres_dsn, "af_mcp_usage_events"):
-                await asyncio.sleep(0.05)
-        (agg,) = await s.query("sub-abc", days=365)
-        assert agg.calls == 1
-    finally:
-        await s.aclose()
+async def test_a_started_store_never_rolls_up_on_its_own(
+    store: PostgresUsageStore, postgres_dsn: str
+) -> None:
+    """The rollup runs only as the usage-rollup CronJob's command (usage/rollup.py), never in a broker replica."""
+    await store.record(_record(audit_id="old", timestamp=_days_ago(100)))
+    await asyncio.sleep(0.2)
 
-
-async def test_background_job_is_off_without_retention(postgres_dsn: str) -> None:
-    s = PostgresUsageStore(postgres_dsn)
-    await s.start()
-    try:
-        assert s._rollup_task is None
-    finally:
-        await s.aclose()
+    assert await _count(postgres_dsn, "af_mcp_usage_events") == 1
+    assert await _count(postgres_dsn, "af_mcp_usage_daily") == 0
 
 
 # --- query plans -----------------------------------------------------------

@@ -488,6 +488,10 @@
                 "integer"
               ]
             },
+            "syncSchedule": {
+              "type": "string",
+              "minLength": 1
+            },
             "syncIntervalSeconds": {
               "type": [
                 "string",
@@ -663,9 +667,9 @@
               "type": "integer",
               "minimum": 0
             },
-            "rollupIntervalSeconds": {
-              "type": "integer",
-              "minimum": 1
+            "rollupSchedule": {
+              "type": "string",
+              "minLength": 1
             }
           },
           "additionalProperties": false

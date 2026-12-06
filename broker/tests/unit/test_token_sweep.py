@@ -1,7 +1,7 @@
 """Tests for token_sweep.py, the expired-token sweep's CLI entrypoint (issue
 #28 -> #116 -> #117's last layer).
 
-``_run()`` is the testable core -- unlike ``main()`` it doesn't call
+``run_token_sweep()`` is the testable core -- unlike ``main()`` it doesn't call
 ``configure_logging()`` (which rewrites the root logger's handlers and would
 swallow pytest's caplog, see test_health.py's
 ``test_startup_warns_on_no_backends`` for the same issue), so these spy on
@@ -63,7 +63,7 @@ def _vault_settings(sa_token_path: Path, **overrides: Any) -> Settings:
 async def test_run_refuses_when_backend_not_vault() -> None:
     settings = Settings(token_registry_backend="in_memory")
 
-    exit_code = await token_sweep._run(settings)
+    exit_code = await token_sweep.run_token_sweep(settings)
 
     assert exit_code == 2
 
@@ -79,7 +79,7 @@ async def test_run_refusal_logs_the_reason(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(token_sweep.log, "error", _capture)
     settings = Settings(token_registry_backend="in_memory")
 
-    await token_sweep._run(settings)
+    await token_sweep.run_token_sweep(settings)
 
     assert "token_sweep.refused" in events
 
@@ -96,7 +96,7 @@ async def test_run_returns_zero_on_success(
     _patch_vault_kv(monkeypatch, fake)
     settings = _vault_settings(sa_token_path)
 
-    exit_code = await token_sweep._run(settings)
+    exit_code = await token_sweep.run_token_sweep(settings)
 
     assert exit_code == 0
 
@@ -117,7 +117,7 @@ async def test_run_logs_sweep_stats_on_success(
 
     monkeypatch.setattr(token_sweep.log, "info", _capture)
 
-    await token_sweep._run(settings)
+    await token_sweep.run_token_sweep(settings)
 
     completed = [row for row in logged if row["event"] == "token_sweep.completed"]
     assert len(completed) == 1
@@ -139,7 +139,7 @@ async def test_run_returns_nonzero_on_vault_error(
     _patch_vault_kv(monkeypatch, fake)
     settings = _vault_settings(sa_token_path)
 
-    exit_code = await token_sweep._run(settings)
+    exit_code = await token_sweep.run_token_sweep(settings)
 
     assert exit_code == 1
 
@@ -160,6 +160,6 @@ async def test_run_logs_failure_on_vault_error(
 
     monkeypatch.setattr(token_sweep.log, "exception", _capture)
 
-    await token_sweep._run(settings)
+    await token_sweep.run_token_sweep(settings)
 
     assert "token_sweep.failed" in events

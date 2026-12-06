@@ -210,7 +210,7 @@ def start_metrics_server(settings: Settings, stack: AsyncExitStack) -> int | Non
     return int(metrics_server.server_port)
 
 
-async def start_credmon_sync(
+async def build_credmon_service(
     settings: Settings,
     *,
     targets: IdentityTargets,
@@ -222,17 +222,18 @@ async def start_credmon_sync(
     vaults: VaultConnections,
     principal_cache: PrincipalCache | None,
     http_client: httpx2.AsyncClient,
-    stack: AsyncExitStack,
 ) -> CredmonSyncService | None:
-    """Build and start the HTCondor credmon storer (docs/credmon.md), or return None when it is disabled.
+    """Build the HTCondor credmon storer (docs/credmon.md), or return None when it is disabled.
 
     Built for the kinds whose identity provider (and, for enumeration, Vault
-    store) is actually wired.
+    store) is actually wired. The broker replicas and the credmon-sync job
+    (wiring/credmon_job.py) both build it here, so a manual and a scheduled
+    cycle store the same kinds.
     """
     api = settings.credmon_api
     if api is None:
         return None
-    credmon_sync = await build_credmon_sync(
+    return await build_credmon_sync(
         settings,
         api,
         issuer=issuer,
@@ -253,9 +254,20 @@ async def start_credmon_sync(
         principal_cache=principal_cache,
         http_client=http_client,
     )
+
+
+def start_credmon_status_publisher(
+    credmon_sync: CredmonSyncService | None, stack: AsyncExitStack
+) -> None:
+    """Start publishing the credmon status record on this replica's gauges (CredmonSyncService.publish_status), and register its stop on *stack*; a no-op when credmon is disabled.
+
+    The replica only reads the record: the credmon-sync CronJob runs the
+    scheduled cycles.
+    """
+    if credmon_sync is None:
+        return
     credmon_sync.start()
     stack.push_async_callback(credmon_sync.stop)
-    return credmon_sync
 
 
 async def prime_jwks_cache(settings: Settings, http_client: httpx2.AsyncClient) -> None:

@@ -59,11 +59,13 @@ spec:
 
   egress:
     {{- include "af-mcp-platform.netpol.brokerEgress" . | nindent 4 }}
-{{- if .Values.broker.reports.daily.enabled }}
+{{- if eq (include "af-mcp-platform.broker.jobsEnabled" .) "true" }}
 ---
-# The broker's jobs (the CronJobs of _broker-pod.tpl): no ingress, and the
+# The broker's jobs (the CronJobs of _broker-pod.tpl: the daily report, the
+# usage rollup, the credmon sync and the token sweep): no ingress, and the
 # broker's own egress, since a job reads the stores and services the broker
-# reads (Postgres, Vault, Keycloak, the backends) with the broker's settings.
+# reads (Postgres, Vault, Keycloak, htcondor-api, the backends) with the
+# broker's settings.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

@@ -1,4 +1,4 @@
-"""Build the credmon sync service from Settings and the broker's already-wired subsystems (called from app.py's lifespan)."""
+"""Build the credmon sync service from Settings and the broker's already-wired subsystems (called from app.py's lifespan and the credmon-sync job, wiring/credmon_job.py)."""
 
 from __future__ import annotations
 
@@ -37,10 +37,12 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-# The per-cycle lease only has to outlive one cycle; a crashed holder frees
-# it for the next replica within this window.
+# The per-cycle lease only has to outlive one cycle; a crashed holder (a
+# replica's manual run or the credmon-sync job) frees it for the next run
+# within this window. The chart's job deadline (activeDeadlineSeconds) is the
+# same.
 _LEASE_TTL_SECONDS = 600.0
-# How often each replica checks whether a timer cycle is due.
+# How often each replica reads the status record to publish it on its gauges.
 _POLL_SECONDS = 60.0
 
 

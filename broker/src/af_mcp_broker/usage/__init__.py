@@ -76,11 +76,7 @@ def build_usage_store(settings: Settings) -> UsageStore:
         case InMemoryUsageStoreConfig():
             store = InMemoryUsageStore()
         case PostgresUsageStoreConfig(dsn=dsn):
-            store = PostgresUsageStore(
-                dsn.get_secret_value(),
-                retention_days=settings.usage_retention_days,
-                rollup_interval_seconds=settings.usage_rollup_interval_seconds,
-            )
+            store = PostgresUsageStore(dsn.get_secret_value())
         case _:
             assert_never(backend)
     if settings.usage_events_otlp_enabled:

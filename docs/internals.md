@@ -377,8 +377,10 @@ not delete it; deleting a revoked or expired row is the owner's action
 (`DELETE /v1/tokens/{lookup_id}/record`, or `DELETE /v1/tokens?inactive=true`
 for all of them). `token_sweep.py` calls
 `TokenRegistryBackend.sweep_expired()` to remove records whose `expires_at`
-has passed by more than the grace period. The chart runs it as a CronJob only
-when `tokenSweep.enabled` is `true` (default `false`). It refuses to run unless
+has passed by more than the grace period. The chart runs it as a CronJob
+(`af-mcp-broker token sweep`, on the broker-job pod template that the
+credmon sync and the usage rollup also use) only when `tokenSweep.enabled` is
+`true` (default `false`). It refuses to run unless
 `TOKEN_REGISTRY_BACKEND` is `vault` (chart: `broker.tokenRegistry.backend`);
 the in-memory backend removes expired records itself. A never-expiring PAT
 has nothing to sweep against: once revoked, its row stays until its owner

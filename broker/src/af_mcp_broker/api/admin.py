@@ -551,8 +551,8 @@ def _credmon_sync(request: Request) -> CredmonSyncService | None:
         "cycle's outcome: per-kind counts of top tokens stored in credd, "
         "users skipped (identity not linked, no POSIX unixname, not entitled) "
         "and failed, credentials removed from credd, plus the first errors. "
-        "Every replica serves the same record -- only "
-        "the replica holding the cycle lease writes it."
+        "Every replica serves the same record -- whoever ran the cycle (the "
+        "credmon-sync job or a manual sync) wrote it."
     ),
 )
 async def get_credmon_status(
@@ -587,8 +587,9 @@ async def get_credmon_status(
     summary="Run an HTCondor credmon sync cycle now (admin only)",
     description=(
         "Runs one cycle immediately on the replica that receives the "
-        "request, skipping the interval check. 409 when another replica "
-        "holds the cycle lease (a cycle is already running)."
+        "request, outside the credmon-sync job's schedule. 409 when the "
+        "scheduled job or another replica holds the cycle lease (a cycle is "
+        "already running)."
     ),
 )
 async def run_credmon_sync(
@@ -602,10 +603,10 @@ async def run_credmon_sync(
             detail="The HTCondor credmon integration is not enabled (CREDMON_ENABLED).",
         )
     logger.info("credmon_sync.manual_trigger", triggered_by=principal.subject)
-    result = await sync.run_now()
+    result = await sync.run("manual")
     if result is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="A credmon sync cycle is already running on another replica -- retry shortly.",
+            detail="A credmon sync cycle is already running (the scheduled job or another replica) -- retry shortly.",
         )
     return CredmonRunResponse.model_validate(result)

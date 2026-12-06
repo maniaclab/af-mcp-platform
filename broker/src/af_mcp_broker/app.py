@@ -114,9 +114,10 @@ from af_mcp_broker.wiring.identity import (
     require_oidc_issuer,
 )
 from af_mcp_broker.wiring.lifecycle import (
+    build_credmon_service,
     open_shared_state,
     prime_jwks_cache,
-    start_credmon_sync,
+    start_credmon_status_publisher,
     start_feedback_service,
     start_maintenance_store,
     start_metering_pipeline,
@@ -324,7 +325,10 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
 
         metrics_port = start_metrics_server(settings, stack)
 
-        credmon_sync = await start_credmon_sync(
+        # The credmon-sync CronJob runs the scheduled cycles; a replica runs
+        # one only for POST /v1/admin/credmon/sync, and publishes the shared
+        # status record on its gauges.
+        credmon_sync = await build_credmon_service(
             settings,
             targets=targets,
             credential_registry=providers.registry,
@@ -335,8 +339,8 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
             vaults=vaults,
             principal_cache=principal_cache,
             http_client=http_client,
-            stack=stack,
         )
+        start_credmon_status_publisher(credmon_sync, stack)
         application.state.broker = build_broker_state(
             settings,
             http_client=http_client,

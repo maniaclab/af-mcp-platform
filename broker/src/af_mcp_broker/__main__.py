@@ -1,10 +1,19 @@
 """The ``af-mcp-broker`` command: the broker server, and the jobs the chart's CronJobs run with the broker's own image and environment.
 
-``af-mcp-broker`` (or ``af-mcp-broker serve``) starts the server.
-``af-mcp-broker report daily [--force]`` enqueues the daily status report
-(reports/run.py). A job subcommand loads ``Settings`` from the environment
-as the server does, configures the same JSON logging, and exits with the
-job's exit code.
+``af-mcp-broker`` (or ``af-mcp-broker serve``) starts the server. The job
+subcommands each run one pass and exit:
+
+- ``af-mcp-broker report daily [--force]`` enqueues the daily status report
+  (reports/run.py);
+- ``af-mcp-broker usage rollup`` runs one usage retention pass
+  (usage/rollup.py);
+- ``af-mcp-broker credmon sync`` runs one HTCondor credmon cycle
+  (wiring/credmon_job.py);
+- ``af-mcp-broker token sweep`` sweeps expired records from the Vault token
+  registry (token_sweep.py).
+
+A job subcommand loads ``Settings`` from the environment as the server does,
+configures the same JSON logging, and exits with the job's exit code.
 """
 
 from __future__ import annotations
@@ -20,6 +29,9 @@ import uvicorn
 from af_mcp_broker.config import Settings
 from af_mcp_broker.logging import configure_logging
 from af_mcp_broker.reports.run import run_daily_report
+from af_mcp_broker.token_sweep import run_token_sweep
+from af_mcp_broker.usage.rollup import run_usage_rollup
+from af_mcp_broker.wiring.credmon_job import run_credmon_sync
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -43,7 +55,7 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("serve", help="run the broker server (the default)")
     report = commands.add_parser("report", help="send a scheduled report")
-    reports = report.add_subparsers(dest="report", required=True)
+    reports = report.add_subparsers(dest="job", required=True)
     daily = reports.add_parser(
         "daily", help="enqueue the daily status report for REPORT_DAILY_CHANNELS"
     )
@@ -52,7 +64,32 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="enqueue it even if today's report was already sent (a test resend)",
     )
+    usage = commands.add_parser("usage", help="maintain the usage store")
+    usage.add_subparsers(dest="job", required=True).add_parser(
+        "rollup",
+        help="fold raw usage rows past USAGE_RETENTION_DAYS into the daily rollup",
+    )
+    credmon = commands.add_parser("credmon", help="the HTCondor credmon storer")
+    credmon.add_subparsers(dest="job", required=True).add_parser(
+        "sync", help="store every qualifying user's top tokens in credd once"
+    )
+    token = commands.add_parser("token", help="maintain the token registry")
+    token.add_subparsers(dest="job", required=True).add_parser(
+        "sweep", help="remove expired records from the Vault token registry"
+    )
     return parser
+
+
+async def _run_job(args: argparse.Namespace, settings: Settings) -> int:
+    match (args.command, args.job):
+        case ("usage", "rollup"):
+            return await run_usage_rollup(settings)
+        case ("credmon", "sync"):
+            return await run_credmon_sync(settings)
+        case ("token", "sweep"):
+            return await run_token_sweep(settings)
+        case _:
+            return await run_daily_report(settings, force=args.force)
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -62,7 +99,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         return
     settings = Settings()
     configure_logging(settings.log_level)
-    sys.exit(asyncio.run(run_daily_report(settings, force=args.force)))
+    sys.exit(asyncio.run(_run_job(args, settings)))
 
 
 if __name__ == "__main__":

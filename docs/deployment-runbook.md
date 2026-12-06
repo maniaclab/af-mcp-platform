@@ -420,7 +420,8 @@ two stores need more than read and write on their own prefix:
   (check-and-set writes) and `delete` on `metadata/<kvRoot>/x509/*` (unlinking
   destroys every version). It is the most sensitive store; grant exactly this
   prefix.
-- **`credmon`** keeps its cross-replica lease, last-run status and the list
+- **`credmon`** keeps its lease (shared by the credmon-sync job and **Run sync
+  now**), last-run status and the list
   of credentials it stored in credd at
   `<kvMount>/data/<kvRoot>/credmon/lease`, `.../credmon/status` and
   `.../credmon/stored`, and finds
@@ -437,7 +438,8 @@ two stores need more than read and write on their own prefix:
   ```
 
   A missing grant shows as `permission denied` (Vault status 403) in a
-  `credmon_sync.tick_failed` log line or in a failed cycle's error, and
+  `credmon_sync.failed` or `credmon_sync.publish_failed` log line or in a
+  failed cycle's error, and
   `GET /v1/admin/credmon` cannot read the status. [HTCondor Credmon](credmon.md)
   describes the sync.
 
@@ -1315,6 +1317,48 @@ whether or not `broker.feedback.enabled` is `true`.
   same database, and messages that wait for delivery are kept. The upgrade
   needs no manual step.
 
+#### The credmon sync and the usage rollup run as CronJobs
+
+The broker replicas no longer run the credmon sync or the usage rollup on a
+timer. The chart runs each as a CronJob with the broker's image and settings,
+at most one job at a time (`concurrencyPolicy: Forbid`), on a schedule in UTC:
+
+| Job | Renders when | Schedule value (default) | Command |
+| --- | --- | --- | --- |
+| credmon sync | `broker.credmon.enabled` | `broker.credmon.syncSchedule` (`0 */4 * * *`) | `af-mcp-broker credmon sync` |
+| usage rollup | `broker.usage.backend: postgres` and `broker.usage.retentionDays` above `0` | `broker.usage.rollupSchedule` (`30 0 * * *`) | `af-mcp-broker usage rollup` |
+| token sweep | `tokenSweep.enabled` | `tokenSweep.schedule` (unchanged) | `af-mcp-broker token sweep` |
+
+- `broker.usage.rollupIntervalSeconds` and `USAGE_ROLLUP_INTERVAL_SECONDS`
+  are removed with no replacement value: set `broker.usage.rollupSchedule`
+  instead. The schema rejects the chart key, and the broker refuses to start
+  while the variable is set. The rollup now runs once a day by default
+  instead of every hour; rows move to the daily table at most one day later.
+- `broker.credmon.syncIntervalSeconds` stays. It is now the longest gap
+  between two runs of `syncSchedule`, which the chart cannot compute from a
+  cron expression: when you change `syncSchedule`, set `syncIntervalSeconds`
+  to match. The broker still requires `topTokenTtlSeconds` to be longer, and
+  the stale-sync alert and the admin page use it.
+- **Run sync now** and the CronJob take the same lease in Vault, so they never
+  run a cycle at the same time. The broker gains no Kubernetes API
+  permission.
+- The token-sweep CronJob now uses the same pod template as the other broker
+  jobs. Its schedule is now read as UTC (it used the cluster's time zone),
+  and its memory limit is the broker job's `512Mi`.
+- The job pods carry `app.kubernetes.io/component: broker-job`, so the broker
+  Service does not select them, and the NetworkPolicy
+  `<release>-af-mcp-platform-broker-job` gives them the broker's egress rules
+  and no ingress. That policy now renders when any broker CronJob renders.
+- The scheduled credmon cycles run in the job pod, which Prometheus does not
+  scrape. Each replica reads the last cycle from the credmon status record in
+  Vault and publishes `af_mcp_credmon_sync_last_success_timestamp_seconds`
+  and the new `af_mcp_credmon_sync_last_cycle_users{kind,outcome}`, so the
+  stale-sync alert keeps working. `af_mcp_credmon_sync_runs_total`,
+  `af_mcp_credmon_sync_credentials_total` and
+  `af_mcp_credmon_sync_duration_seconds` on a replica now count only manual
+  runs. The chart's Grafana dashboard shows the last cycle's outcomes instead
+  of the per-user outcome rate.
+
 ### 📋 Removed values
 
 Values the schema now rejects, and what replaces them:
@@ -1333,6 +1377,7 @@ Values the schema now rejects, and what replaces them:
 | `broker.admin.userDisplayName.attributes` | `broker.displayNameAttributes`, the same list; see [`broker.admin.userDisplayName.attributes` is `broker.displayNameAttributes`](#brokeradminuserdisplaynameattributes-is-brokerdisplaynameattributes) |
 | `broker.existingServiceTokenSecret` | nothing; the broker never read it. Delete the Secret it named. |
 | `broker.usage.postgres`, `broker.maintenanceMode.postgres`, `broker.feedback.postgres` | `broker.postgres`; see [One Postgres setting: `broker.postgres`](#one-postgres-setting-brokerpostgres) |
+| `broker.usage.rollupIntervalSeconds` | `broker.usage.rollupSchedule`, a cron schedule; see [The credmon sync and the usage rollup run as CronJobs](#the-credmon-sync-and-the-usage-rollup-run-as-cronjobs) |
 
 ### 📋 Renamed log and audit fields
 
@@ -1355,6 +1400,15 @@ are one event:
 | Old event | New event |
 | --- | --- |
 | `config.usage_store_invalid`, `config.maintenance_mode_invalid`, `config.feedback_invalid` | `config.postgres_invalid` |
+
+The credmon sync's periodic loop is gone, so its failure event is renamed. The
+new event is a `warning`: it means a replica could not read the status record
+to publish the metrics, not that a cycle failed. A cycle the CronJob could not
+start logs `credmon_sync.failed`:
+
+| Old event | New event |
+| --- | --- |
+| `credmon_sync.tick_failed` | `credmon_sync.publish_failed` (a replica) or `credmon_sync.failed` (the credmon-sync job) |
 
 ### 🔧 Failure modes
 

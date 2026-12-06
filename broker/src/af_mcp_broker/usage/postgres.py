@@ -23,7 +23,8 @@ deletes them in one statement; their child rows are folded into
 ``af_mcp_usage_daily_content`` (keyed like the daily rollup plus
 ``content_type``) in that same statement, before the delete cascades them away.
 Reads sum raw rows and rollup rows, so a window answers identically before and
-after a row moves.
+after a row moves. The usage-rollup CronJob runs the pass (usage/rollup.py);
+the store itself never does.
 
 The DSN is ``settings.postgres_dsn`` -- with Crunchy PGO, typically
 the ``uri`` key of the operator-generated ``<cluster>-pguser-<user>``
@@ -32,8 +33,6 @@ secret.
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -224,7 +223,7 @@ INSERT INTO af_mcp_usage_event_content (
 ON CONFLICT (audit_id, content_type) DO NOTHING
 """
 
-# Advisory lock key serializing the rollup job across replicas (see
+# Advisory lock key serializing runs of the rollup job (see
 # rollup_and_prune). Arbitrary but fixed: ASCII "afmcusg" + 1.
 _ROLLUP_LOCK_KEY = 0x61666D6375736701
 
@@ -411,18 +410,9 @@ def _utc_midnight(day: date) -> datetime:
 class PostgresUsageStore(UsageStore):
     """asyncpg-pooled usage store over the ``af_mcp_usage_events`` table."""
 
-    def __init__(
-        self,
-        dsn: str,
-        *,
-        retention_days: int = 0,
-        rollup_interval_seconds: float = 3600,
-    ) -> None:
+    def __init__(self, dsn: str) -> None:
         self._dsn = dsn
-        self._retention_days = retention_days
-        self._rollup_interval_seconds = rollup_interval_seconds
         self._pool: asyncpg.Pool | None = None
-        self._rollup_task: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
         self._pool = await asyncpg.create_pool(
@@ -430,17 +420,8 @@ class PostgresUsageStore(UsageStore):
         )
         async with self._pool.acquire() as conn:
             await conn.execute(_DDL)
-        if self._retention_days > 0:
-            self._rollup_task = asyncio.create_task(
-                self._rollup_loop(), name="usage-rollup"
-            )
 
     async def aclose(self) -> None:
-        if self._rollup_task is not None:
-            self._rollup_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._rollup_task
-            self._rollup_task = None
         if self._pool is None:
             return
         await self._pool.close()
@@ -583,17 +564,17 @@ class PostgresUsageStore(UsageStore):
         """Fold raw rows older than *retention_days* UTC days into the daily rollup.
 
         Returns False without touching anything when retention is disabled
-        (``retention_days`` 0) or another replica holds the job. Every replica
-        calls this on a timer; ``pg_try_advisory_xact_lock`` lets one through.
+        (``retention_days`` 0) or another run holds the job. The usage-rollup
+        CronJob calls this (usage/rollup.py) with ``concurrencyPolicy:
+        Forbid``, but a run started by hand can still overlap a scheduled
+        one; ``pg_try_advisory_xact_lock`` lets one through.
         A Postgres advisory lock is used rather than the shared-state store
         because the work is in Postgres already: the lock needs no second
-        dependency (shared state is Redis, optional, and falls back to
-        per-replica memory when down -- which would let every replica run the
-        job), it is released automatically when the transaction ends or the
-        replica dies, and it cannot outlive the work it guards. Safety does
-        not depend on the lock: the single DELETE ... RETURNING statement sums
-        exactly the rows it removes, so two replicas racing would still count
-        each row once; the lock only avoids the duplicate scan.
+        dependency, it is released automatically when the transaction ends or
+        the process dies, and it cannot outlive the work it guards. Safety
+        does not depend on the lock: the single DELETE ... RETURNING
+        statement sums exactly the rows it removes, so two racing runs would
+        still count each row once; the lock only avoids the duplicate scan.
         """
         if retention_days <= 0:
             return False
@@ -606,15 +587,10 @@ class PostgresUsageStore(UsageStore):
             ):
                 return False
             status = await conn.execute(_ROLLUP, cutoff)
-        logger.info("usage.rollup_completed", status=status, cutoff=cutoff.isoformat())
+        logger.info(
+            "usage.rollup_completed",
+            status=status,
+            cutoff=cutoff.isoformat(),
+            retention_days=retention_days,
+        )
         return True
-
-    async def _rollup_loop(self) -> None:
-        # Never dies on a failed pass: usage is best-effort and the next
-        # interval retries.
-        while True:
-            try:
-                await self.rollup_and_prune(self._retention_days)
-            except Exception as exc:  # noqa: BLE001 -- retry next interval
-                logger.warning("usage.rollup_failed", error=str(exc))
-            await asyncio.sleep(self._rollup_interval_seconds)

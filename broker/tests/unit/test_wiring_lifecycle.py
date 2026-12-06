@@ -27,9 +27,10 @@ from af_mcp_broker.usage import InMemoryUsageStore
 from af_mcp_broker.vault_kv import VaultConnections
 from af_mcp_broker.wiring import lifecycle
 from af_mcp_broker.wiring.lifecycle import (
+    build_credmon_service,
     open_shared_state,
     prime_jwks_cache,
-    start_credmon_sync,
+    start_credmon_status_publisher,
     start_maintenance_store,
     start_metering_pipeline,
     start_metrics_server,
@@ -207,26 +208,30 @@ class TestStartMetricsServer:
             socket.create_connection(("127.0.0.1", port), timeout=2)
 
 
-class TestStartCredmonSync:
+class TestBuildCredmonService:
     async def test_is_none_when_credmon_is_disabled(self) -> None:
         targets = IdentityTargets([], [], [], {}, {}, {}, {})
 
-        async with AsyncExitStack() as stack:
-            result = await start_credmon_sync(
-                _settings(),
-                targets=targets,
-                credential_registry=CredentialRegistry(),
-                policy=EntitlementPolicy(),
-                service_registry=ServiceRegistry(),
-                issuer=None,
-                link_stores=VaultLinkStores(),
-                vaults=VaultConnections(httpx2.AsyncClient()),
-                principal_cache=None,
-                http_client=httpx2.AsyncClient(),
-                stack=stack,
-            )
+        result = await build_credmon_service(
+            _settings(),
+            targets=targets,
+            credential_registry=CredentialRegistry(),
+            policy=EntitlementPolicy(),
+            service_registry=ServiceRegistry(),
+            issuer=None,
+            link_stores=VaultLinkStores(),
+            vaults=VaultConnections(httpx2.AsyncClient()),
+            principal_cache=None,
+            http_client=httpx2.AsyncClient(),
+        )
 
         assert result is None
+
+
+class TestStartCredmonStatusPublisher:
+    async def test_is_a_no_op_when_credmon_is_disabled(self) -> None:
+        async with AsyncExitStack() as stack:
+            start_credmon_status_publisher(None, stack)
 
 
 class TestPrimeJwksCache:

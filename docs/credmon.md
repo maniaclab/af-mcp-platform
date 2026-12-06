@@ -19,11 +19,13 @@ job scripts ([Use the credentials in a job](#use-the-credentials-in-a-job)),
 a reference on what agents are told ([What agents see](#what-agents-see)),
 and [Known limitations](#known-limitations).
 
-Code: `broker/src/af_mcp_broker/credmon/` (the storer, the sync loop, the
+Code: `broker/src/af_mcp_broker/credmon/` (the storer, the sync service, the
 htcondor-api client, the Vault lease), `wiring/services.py` (the
-`af-credmon/<kind>` redeem audiences), `wiring/lifecycle.py` (starting the
-sync), `wiring/aggregator.py` (the agent guidance), `api/credentials.py` (the
-redeem routes) and `api/admin.py` (`/v1/admin/credmon`).
+`af-credmon/<kind>` redeem audiences), `wiring/lifecycle.py` (building the
+sync), `wiring/credmon_job.py` (the `af-mcp-broker credmon sync` command the
+credmon-sync CronJob runs), `wiring/aggregator.py` (the agent guidance),
+`api/credentials.py` (the redeem routes) and `api/admin.py`
+(`/v1/admin/credmon`).
 
 ## 🔧 Set up credmon
 
@@ -137,8 +139,9 @@ broker:
     userDomain: example.org    # the pool's UID_DOMAIN
     existingHtcondorApiTokenSecret: credmon-htcondor-api-token   # key: token
     kinds: [krb5, x509]          # empty = all three
-    # topTokenTtlSeconds: 86400  # must exceed syncIntervalSeconds
-    # syncIntervalSeconds: 14400
+    # syncSchedule: "0 */4 * * *"  # cron, UTC
+    # syncIntervalSeconds: 14400   # longest gap of syncSchedule
+    # topTokenTtlSeconds: 86400    # must exceed syncIntervalSeconds
     prometheusRule:
       enabled: true
 networkPolicy:
@@ -151,6 +154,13 @@ networkPolicy:
           app.kubernetes.io/name: condor-mcp
 ```
 
+- The chart renders the CronJob `<release>-af-mcp-platform-broker-credmon-sync`,
+  which runs one cycle on `syncSchedule`. When you change the schedule, set
+  `syncIntervalSeconds` to the longest gap between two of its runs. The
+  broker refuses to start unless `topTokenTtlSeconds` exceeds it, the
+  stale-sync alert fires after twice it, and the portal's Admin page shows
+  it as the interval. The chart cannot compute the gap from a cron
+  expression, so it does not check that the two agree.
 - `userDomain` is the pool's `UID_DOMAIN`. The broker sends each user to
   credd as `<unixname>@<domain>`, and credd refuses a bare unixname
   (`user "x" not in user@domain format`).
@@ -169,10 +179,12 @@ networkPolicy:
 
 ### 4. Check the first cycle
 
-On a release where no cycle has run before, the first cycle runs about one
-minute after the broker starts. To run one at once, use "Run sync now" in
+The first cycle runs at the next time `syncSchedule` names. To run one at
+once, use "Run sync now" in
 the "HTCondor credmon sync" section of the portal's Admin page, or call
-`POST /v1/admin/credmon/sync` as an admin. Then read the result in the same
+`POST /v1/admin/credmon/sync` as an admin, or start a Job from the CronJob
+(`kubectl create job --from=cronjob/<release>-af-mcp-platform-broker-credmon-sync credmon-sync-now`).
+Then read the result in the same
 section or from `GET /v1/admin/credmon`:
 
 - `stored` counts per kind show users whose top token reached credd.
@@ -199,7 +211,7 @@ access point, a credmon daemon exchanges that token at the broker for the
 credential itself, and HTCondor ships the credential to the job.
 
 ```text
-broker (every replica polls; the lease holder runs a cycle every interval)
+credmon-sync CronJob (one cycle per syncSchedule run, under the Vault lease)
   for each qualifying user of kind K (see "Who qualifies" below):
     mint top token  = AF Broker Identity Token, aud=af-credmon/K
     POST htcondor-api /api/v1/creds/service/af_K  {user, refresh: true}
@@ -272,8 +284,9 @@ route answers 404. At the next cycle the storer also removes the user's
   touched.
 - The record is written before a store and an entry is dropped only after
   its removal succeeds, so a restart or a cycle that stops part-way loses
-  nothing. Only the lease holder runs a cycle, so replicas do not compete
-  for it. A failed removal is retried at the next cycle.
+  nothing. Only the lease holder runs a cycle, so the scheduled job and a
+  manual run do not compete for it. A failed removal is retried at the next
+  cycle.
 
 The removal goes through htcondor-api (`DELETE
 /api/v1/creds/service/<service>?user=<unixname>@<domain>`), which uses the
@@ -315,7 +328,7 @@ without the chart sets them directly:
 | `CREDMON_SERVICE_PREFIX` | `af_` | `servicePrefix` |
 | `CREDMON_KINDS` | `x509`, `krb5`, `servicex` | `kinds` |
 | `CREDMON_TOP_TOKEN_TTL_SECONDS` | `86400` | `topTokenTtlSeconds` |
-| `CREDMON_SYNC_INTERVAL_SECONDS` | `14400` | `syncIntervalSeconds` |
+| `CREDMON_SYNC_INTERVAL_SECONDS` | `14400` | `syncIntervalSeconds` (the longest gap of `syncSchedule`) |
 | `CREDMON_AUDIENCE_PREFIX` | `af-credmon/` | none: a chart install uses the default |
 
 A requested kind with no identity provider configured is skipped, with a
@@ -326,7 +339,8 @@ The broker refuses to start when credmon is enabled and:
 - the htcondor-api URL, the token file or the user domain is not set (log
   event `config.credmon_invalid`);
 - Vault is not configured: users are listed from the Vault-backed identity
-  stores, and replicas coordinate through a Vault lease;
+  stores, and the scheduled job and a manual run take turns through a Vault
+  lease;
 - there is no signing key: `CREDMON_ENABLED requires
   BROKER_SIGNING_KEY_FILE: credmon top tokens are AF Broker Identity
   Tokens.`;
@@ -480,18 +494,26 @@ either is made in both by hand.
 
 ## 📋 Operating it
 
-For the operator. The sync runs inside the broker on its own timer; there is
-no CronJob or other scheduler to deploy. Every replica checks once a minute
-(the first check one minute after startup) whether a cycle is due. Only the
-replica holding the per-cycle lease in Vault runs it, and every replica
-answers status queries from the same Vault record.
+For the operator. The chart's CronJob
+`<release>-af-mcp-platform-broker-credmon-sync` runs `af-mcp-broker credmon
+sync` on `broker.credmon.syncSchedule` (UTC, `concurrencyPolicy: Forbid`),
+with the broker's image, settings, signing key and htcondor-api token; the
+broker replicas run no cycle on their own. A cycle, scheduled or manual,
+runs only while it holds the per-cycle lease in Vault, so a manual run never
+overlaps the job. Whoever runs the cycle writes the status record, and every
+replica answers status queries from it. The command exits 0 after a
+`success` or `partial` cycle or when the lease is held
+(`credmon_sync.skipped`), 1 after a `failed` cycle or when it cannot start,
+and 2 when credmon is not enabled (`credmon_sync.refused`), so a failed
+cycle shows as a failed Job.
 
 | Surface | What it gives |
 | --- | --- |
 | Portal, Admin page | The "HTCondor credmon sync" section: the last cycle, its per-kind counts and errors, and a "Run sync now" button. |
 | `GET /v1/admin/credmon` (admins) | The same record as JSON. |
-| `POST /v1/admin/credmon/sync` (admins) | Runs a cycle now on the replica that receives the request. 409 `A credmon sync cycle is already running on another replica -- retry shortly.` while another replica runs one; 404 when credmon is not enabled. |
-| Metrics port | `af_mcp_credmon_sync_runs_total{outcome,trigger}`, `af_mcp_credmon_sync_last_success_timestamp_seconds`, `af_mcp_credmon_sync_credentials_total{kind,outcome}`, `af_mcp_credmon_sync_duration_seconds`; see [Observability](observability.md). |
+| `POST /v1/admin/credmon/sync` (admins) | Runs a cycle now on the replica that receives the request. 409 `A credmon sync cycle is already running (the scheduled job or another replica) -- retry shortly.` while the job or another replica runs one; 404 when credmon is not enabled. |
+| CronJob history | `kubectl get jobs` shows each scheduled run; a failed cycle is a failed Job. |
+| Metrics port | `af_mcp_credmon_sync_last_success_timestamp_seconds` and `af_mcp_credmon_sync_last_cycle_users{kind,outcome}`, which every replica reads from the status record; `af_mcp_credmon_sync_runs_total{outcome,trigger}`, `af_mcp_credmon_sync_credentials_total{kind,outcome}` and `af_mcp_credmon_sync_duration_seconds`, which count only the cycles a replica ran itself (manual runs: Prometheus does not scrape the job's pod); see [Observability](observability.md). |
 | Audit log | One `credmon_top_token_store` line per user and kind, never the token, and one `credmon_top_token_remove` line per removal. |
 
 A cycle's outcome is one of:
@@ -503,9 +525,9 @@ A cycle's outcome is one of:
   failed. It does not move the last success, so the stale-sync alert fires
   when every store is rejected.
 
-`af_mcp_credmon_sync_runs_total` also counts `skipped_lease`: this replica
-did not run a cycle because another replica held the lease. It is not a
-failure.
+`af_mcp_credmon_sync_runs_total` also counts `skipped_lease`: a manual run
+did not start because the scheduled job or another replica held the lease.
+It is not a failure.
 
 Every replica publishes the shared last success, so alert on the maximum
 across replicas. `broker.credmon.prometheusRule.enabled` adds two alerts:
@@ -517,8 +539,11 @@ reset either alert, because every replica re-publishes the last success
 from the Vault status record each minute.
 
 Useful log events: `credmon_sync.completed` (each cycle's counts),
-`credmon_sync.failed`, `credmon_sync.tick_failed` (the lease or status
-storage failed, for example a missing Vault grant),
+`credmon_sync.failed` (a cycle failed, or the job could not build the storer
+or reach the lease or status record, for example a missing Vault grant),
+`credmon_sync.skipped` (the job found the lease held),
+`credmon_sync.publish_failed` (`warning`: a replica could not read the
+status record to publish its gauges),
 `credmon.credential.removed` (`info`, one per removal),
 `credmon.credential.remove_failed` (`warning`), and
 `htcondor_api.store.unreachable`, `htcondor_api.store.failed`,
@@ -531,7 +556,7 @@ Common errors in the status record and the log, with their fixes:
 | `401 ... JWT missing exp claim` | The storer token was minted without `-lifetime`. | Mint it again with `-lifetime` ([step 1](#1-mint-the-storers-htcondor-api-token)) and replace the Secret. |
 | `not in user@domain format` | `userDomain` is empty or wrong. | Set `broker.credmon.userDomain` to the pool's `UID_DOMAIN`. |
 | Every store fails with `htcondor-api store failed (status <code>): <reason>`, where the reason (relayed from credd; its text is upstream and varies by version) names a permission or super-user check | The storer identity is not in `CRED_SUPER_USERS`, or is listed with its domain. | List the bare user part on the AP ([step 2](#2-prepare-the-access-point-htcondor-administrator)). |
-| `credmon_sync.tick_failed`, whose logged exception shows Vault's 403 `permission denied` | A Vault grant is missing. | Add the grants in [Narrower policies per store](deployment-runbook.md#narrower-policies-per-store). |
+| `credmon_sync.failed` or `credmon_sync.publish_failed`, whose logged error shows Vault's 403 `permission denied` | A Vault grant is missing. | Add the grants in [Narrower policies per store](deployment-runbook.md#narrower-policies-per-store). |
 | `htcondor_api.store.unreachable` | Wrong `htcondorApiUrl`, or a NetworkPolicy blocks it. | Check the URL and the egress endpoint ([step 3](#3-enable-credmon-in-the-broker)). |
 | Every cycle fails, where earlier cycles succeeded | The storer token expired. | Mint a new token and replace the Secret; no restart is needed. |
 
@@ -550,5 +575,6 @@ take the gateway down.
   portal panel shows an error) until the next cycle rewrites it;
   `POST /v1/admin/credmon/sync` rewrites it at once. The panel keeps its
   "Run sync now" button next to the error for this reason.
-- A failed cycle is retried at the next interval, not sooner. The top token
+- A failed cycle is retried by the Job (twice), then at the next scheduled
+  run. The top token
   TTL (by default six times the interval) covers missed cycles.

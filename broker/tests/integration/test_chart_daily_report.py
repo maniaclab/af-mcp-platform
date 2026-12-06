@@ -75,7 +75,8 @@ _JOB_POLICY = ("NetworkPolicy", "af-mcp-platform-broker-job")
 
 
 def test_no_cronjob_or_job_policy_by_default() -> None:
-    docs = _render(*_POSTGRES)
+    # The base values turn the token sweep on, which has its own job pods.
+    docs = _render(*_POSTGRES, "tokenSweep.enabled=false")
     assert _CRONJOB not in docs
     assert _JOB_POLICY not in docs
 

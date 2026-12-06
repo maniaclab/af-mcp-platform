@@ -416,8 +416,8 @@ broker:
     # see the broker's BROKER_TOKEN_TTL_SECONDS comment.
     ttlSeconds: ""
 
-  # HTCondor credmon integration (docs/credmon.md). When enabled, the broker
-  # periodically stores a per-user, per-kind "top token" in the facility's
+  # HTCondor credmon integration (docs/credmon.md). When enabled, the
+  # credmon-sync CronJob periodically stores a per-user, per-kind "top token" in the facility's
   # credd (through golang-htcondor's htcondor-api), and each credential
   # redeem endpoint accepts it, so an AP-side credmon can place the user's
   # x509/krb5/servicex credential on worker nodes as
@@ -447,10 +447,16 @@ broker:
     # Lifetime of each top token in seconds. Empty means broker defaults:
     # 86400s top-token TTL, 14400s interval. The TTL must exceed the interval.
     topTokenTtlSeconds: ""
-    # Seconds between syncs of every user's top tokens; empty means the broker
-    # default (14400).
+    # Cron schedule of the credmon-sync CronJob, evaluated in UTC: when every
+    # user's top tokens are stored again. The default runs every 4 hours.
+    syncSchedule: "0 */4 * * *"
+    # Longest gap in seconds between two runs of syncSchedule; empty means
+    # the broker default (14400, the default schedule's). Set it whenever you
+    # change syncSchedule: the broker refuses to start unless
+    # topTokenTtlSeconds exceeds it, the stale-sync alert fires after twice
+    # it, and the portal's admin page shows it.
     syncIntervalSeconds: ""
-    # Alert when no replica has finished a sync for 2x the interval.
+    # Alert when no sync has succeeded for 2x the interval.
     # Requires the Prometheus Operator (PrometheusRule CRD).
     prometheusRule:
       enabled: false
@@ -598,13 +604,15 @@ broker:
     # are folded into a daily rollup table (per day, user, service, method,
     # outcome) and deleted, so the events table stops growing without bound;
     # /v1/usage and af_usage read raw rows inside the window and the rollup
-    # beyond it, so totals do not change. 0 keeps raw rows forever. Every
-    # replica attempts the job each rollupIntervalSeconds; a Postgres advisory
-    # lock lets one run. Rendered as USAGE_RETENTION_DAYS /
-    # USAGE_ROLLUP_INTERVAL_SECONDS.
+    # beyond it, so totals do not change. 0 keeps raw rows forever. The
+    # usage-rollup CronJob does the folding on rollupSchedule; it renders only
+    # with backend postgres and retentionDays above 0. Rendered as
+    # USAGE_RETENTION_DAYS.
     retentionDays: 365
-    # Seconds between attempts of the retention rollup job.
-    rollupIntervalSeconds: 3600
+    # Cron schedule of the usage-rollup CronJob, evaluated in UTC. The cutoff
+    # moves once per UTC day, so the default runs once a day, just after
+    # midnight UTC.
+    rollupSchedule: "30 0 * * *"
 
   # State that must agree across broker replicas (unlock brute-force limiter;
   # see docs/architecture.md "Replica consistency"). The store is BYO, like
@@ -829,8 +837,7 @@ tokenSweep:
   # broker.tokenRegistry.backend="vault" — the CronJob's container refuses
   # to run otherwise (see token_sweep.py).
   enabled: false
-  # Cron schedule of the sweep, in standard cron syntax evaluated in the
-  # cluster's local time zone.
+  # Cron schedule of the sweep, in standard cron syntax evaluated in UTC.
   schedule: "17 3 * * *"
   # Grace window (seconds) a record is kept after its expires_at passes,
   # before the sweep removes it — see broker's TOKEN_SWEEP_GRACE_SECONDS

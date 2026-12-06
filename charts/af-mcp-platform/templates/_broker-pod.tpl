@@ -30,10 +30,11 @@ capabilities:
 {{- end }}
 
 {{/*
-HTCondor credmon storer settings (docs/credmon.md). The Deployment runs the
-storer; a job reads the storer's status record with the same settings. The
-token file is mounted only on the Deployment: Settings needs its path, and
-only the storer reads it.
+HTCondor credmon storer settings (docs/credmon.md). The credmon-sync job and
+a manual sync on the Deployment run the storer; the other jobs read the
+storer's status record with the same settings. The token file is mounted
+only where the storer runs (credmonVolumeMounts): Settings needs its path,
+and only the storer reads it.
 */}}
 {{- define "af-mcp-platform.broker.credmonEnv" -}}
 {{- if .Values.broker.credmon.enabled -}}
@@ -61,6 +62,96 @@ only the storer reads it.
 - name: CREDMON_SYNC_INTERVAL_SECONDS
   value: {{ . | quote }}
 {{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+The htcondor-api token the credmon storer authenticates with, mounted where
+the storer runs: the broker container (a manual sync) and the credmon-sync
+job.
+*/}}
+{{- define "af-mcp-platform.broker.credmonVolumeMounts" -}}
+{{- if .Values.broker.credmon.enabled -}}
+- name: credmon-htcondor-api-token
+  mountPath: /etc/af-mcp/credmon
+  readOnly: true
+{{- end }}
+{{- end }}
+
+{{- define "af-mcp-platform.broker.credmonVolumes" -}}
+{{- if .Values.broker.credmon.enabled -}}
+- name: credmon-htcondor-api-token
+  secret:
+    secretName: {{ required "broker.credmon.existingHtcondorApiTokenSecret is required when broker.credmon.enabled" .Values.broker.credmon.existingHtcondorApiTokenSecret | quote }}
+    items:
+      - key: token
+        path: token
+{{- end }}
+{{- end }}
+
+{{/*
+AF Broker Identity Token signing (issue #162): the signing key and any
+additional verification keys, mounted from
+broker.identityToken.existingSigningKeySecret and
+existingAdditionalPublicKeysSecret and pointed at through file-path env vars
+(never an inline env value), and the issuer and lifetime of the tokens. Used
+where tokens are signed: the broker container and the credmon-sync job, whose
+top tokens are identity tokens. The broker's own startup check refuses to
+boot when identityProviders has a broker-issued entry and the key is unset.
+*/}}
+{{- define "af-mcp-platform.broker.identityTokenEnv" -}}
+{{- if .Values.broker.identityToken.existingSigningKeySecret }}
+- name: BROKER_SIGNING_KEY_FILE
+  value: "/etc/af-mcp/identity-token/signing-key.pem"
+{{- end }}
+{{- if .Values.broker.identityToken.existingAdditionalPublicKeysSecret }}
+- name: BROKER_ADDITIONAL_PUBLIC_KEYS_DIR
+  value: "/etc/af-mcp/identity-token-public-keys"
+{{- end }}
+{{- /*
+Consumers verify the `iss` against the origin that serves the
+broker's JWKS (/.well-known/jwks.json), the MCP host, so that is
+the default; broker.publicOrigin can be the portal origin and is
+not a safe fallback. values.schema.json requires an explicit issuer
+when there is no ingress to derive it from.
+*/}}
+{{- $issuer := .Values.broker.identityToken.issuer }}
+{{- if and (not $issuer) .Values.ingress.enabled }}
+{{- $issuer = printf "https://%s" .Values.ingress.mcpHost }}
+{{- end }}
+{{- if $issuer }}
+- name: BROKER_TOKEN_ISSUER
+  value: {{ $issuer | quote }}
+{{- end }}
+{{- if .Values.broker.identityToken.ttlSeconds }}
+- name: BROKER_TOKEN_TTL_SECONDS
+  value: {{ .Values.broker.identityToken.ttlSeconds | quote }}
+{{- end }}
+{{- end }}
+
+{{- define "af-mcp-platform.broker.identityTokenVolumeMounts" -}}
+{{- if .Values.broker.identityToken.existingSigningKeySecret }}
+- name: identity-token-signing-key
+  mountPath: /etc/af-mcp/identity-token
+  readOnly: true
+{{- end }}
+{{- if .Values.broker.identityToken.existingAdditionalPublicKeysSecret }}
+- name: identity-token-public-keys
+  mountPath: /etc/af-mcp/identity-token-public-keys
+  readOnly: true
+{{- end }}
+{{- end }}
+
+{{- define "af-mcp-platform.broker.identityTokenVolumes" -}}
+{{- if .Values.broker.identityToken.existingSigningKeySecret }}
+- name: identity-token-signing-key
+  secret:
+    secretName: {{ .Values.broker.identityToken.existingSigningKeySecret | quote }}
+{{- end }}
+{{- if .Values.broker.identityToken.existingAdditionalPublicKeysSecret }}
+- name: identity-token-public-keys
+  secret:
+    secretName: {{ .Values.broker.identityToken.existingAdditionalPublicKeysSecret | quote }}
 {{- end }}
 {{- end }}
 
@@ -100,6 +191,22 @@ app.kubernetes.io/component: broker-job
 {{- end }}
 
 {{/*
+"true" when the usage-rollup CronJob renders: only the Postgres usage store
+keeps raw rows, and retentionDays 0 keeps them forever.
+*/}}
+{{- define "af-mcp-platform.broker.usageRollupEnabled" -}}
+{{- and (eq (.Values.broker.usage.backend | replace "-" "_") "postgres") (gt (int .Values.broker.usage.retentionDays) 0) -}}
+{{- end }}
+
+{{/*
+"true" when any of the broker's CronJobs renders, so their pods need the job
+NetworkPolicy (networkpolicy.yaml).
+*/}}
+{{- define "af-mcp-platform.broker.jobsEnabled" -}}
+{{- or .Values.broker.reports.daily.enabled .Values.broker.credmon.enabled .Values.tokenSweep.enabled (eq (include "af-mcp-platform.broker.usageRollupEnabled" .) "true") -}}
+{{- end }}
+
+{{/*
 A CronJob that runs one broker command in the broker's image, with the
 broker's settings, Secrets, service account, configuration files and egress.
 Takes a dict:
@@ -108,6 +215,13 @@ Takes a dict:
   name      the CronJob's name suffix and container name, e.g. daily-report
   schedule  its cron schedule, evaluated in UTC
   args      the command's arguments after af-mcp-broker, e.g. (list "report" "daily")
+
+and, optionally:
+
+  env                    more env entries for the container (a YAML list)
+  volumeMounts           more volume mounts for the container (a YAML list)
+  volumes                the volumes those mounts name (a YAML list)
+  activeDeadlineSeconds  how long one run may take (default 600)
 
 A run that is still going when the next is due is left alone
 (concurrencyPolicy: Forbid); a failed run is retried twice, so the command
@@ -130,7 +244,7 @@ spec:
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
-      activeDeadlineSeconds: 600
+      activeDeadlineSeconds: {{ .activeDeadlineSeconds | default 600 }}
       backoffLimit: 2
       template:
         metadata:
@@ -158,6 +272,9 @@ spec:
               env:
                 {{- include "af-mcp-platform.broker.env" $root | nindent 16 }}
                 {{- include "af-mcp-platform.broker.credmonEnv" $root | nindent 16 }}
+                {{- with .env }}
+                {{- . | nindent 16 }}
+                {{- end }}
               resources:
                 requests:
                   cpu: 50m
@@ -167,6 +284,12 @@ spec:
                   memory: 512Mi
               volumeMounts:
                 {{- include "af-mcp-platform.broker.configVolumeMounts" $root | nindent 16 }}
+                {{- with .volumeMounts }}
+                {{- . | nindent 16 }}
+                {{- end }}
           volumes:
             {{- include "af-mcp-platform.broker.configVolumes" $root | nindent 12 }}
+            {{- with .volumes }}
+            {{- . | nindent 12 }}
+            {{- end }}
 {{- end }}

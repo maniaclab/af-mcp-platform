@@ -74,45 +74,14 @@ spec:
                   name: {{ .Values.broker.tokenMint.existingClientSecretSecret | quote }}
                   key: token-mint-client-secret
             {{- end }}
-            # AF Broker Identity Token signing key (issue #162) — mounted
-            # from broker.identityToken.existingSigningKeySecret below and
-            # pointed at via a file-path env var (never an inline env
-            # value). Deployment-only, not part of the shared
-            # af-mcp-platform.broker.env template: the token-sweep CronJob
-            # never mints identity tokens, and the mounts these paths refer
-            # to only exist on this pod spec. The broker's own startup
-            # check refuses to boot when identityProviders has a
-            # broker-issued entry and this is unset.
-            {{- if .Values.broker.identityToken.existingSigningKeySecret }}
-            - name: BROKER_SIGNING_KEY_FILE
-              value: "/etc/af-mcp/identity-token/signing-key.pem"
-            {{- end }}
-            {{- if .Values.broker.identityToken.existingAdditionalPublicKeysSecret }}
-            - name: BROKER_ADDITIONAL_PUBLIC_KEYS_DIR
-              value: "/etc/af-mcp/identity-token-public-keys"
-            {{- end }}
-            {{- /*
-            Consumers verify the `iss` against the origin that serves the
-            broker's JWKS (/.well-known/jwks.json), the MCP host, so that is
-            the default; broker.publicOrigin can be the portal origin and is
-            not a safe fallback. values.schema.json requires an explicit issuer
-            when there is no ingress to derive it from.
-            */}}
-            {{- $issuer := .Values.broker.identityToken.issuer }}
-            {{- if and (not $issuer) .Values.ingress.enabled }}
-            {{- $issuer = printf "https://%s" .Values.ingress.mcpHost }}
-            {{- end }}
-            {{- if $issuer }}
-            - name: BROKER_TOKEN_ISSUER
-              value: {{ $issuer | quote }}
-            {{- end }}
-            {{- if .Values.broker.identityToken.ttlSeconds }}
-            - name: BROKER_TOKEN_TTL_SECONDS
-              value: {{ .Values.broker.identityToken.ttlSeconds | quote }}
-            {{- end }}
+            # AF Broker Identity Token signing (issue #162), shared with the
+            # credmon-sync job (_broker-pod.tpl). Not part of the shared
+            # af-mcp-platform.broker.env template: the other jobs never mint
+            # identity tokens.
+            {{- include "af-mcp-platform.broker.identityTokenEnv" . | nindent 12 }}
             # HTCondor credmon storer (docs/credmon.md), shared with the
-            # broker's jobs (_broker-pod.tpl); the token Secret is only
-            # mounted here.
+            # broker's jobs (_broker-pod.tpl); the token Secret is mounted
+            # here, for a manual sync, and on the credmon-sync job.
             {{- include "af-mcp-platform.broker.credmonEnv" . | nindent 12 }}
           livenessProbe:
             httpGet:
@@ -134,38 +103,9 @@ spec:
             {{- toYaml .Values.broker.resources | nindent 12 }}
           volumeMounts:
             {{- include "af-mcp-platform.broker.configVolumeMounts" . | nindent 12 }}
-            {{- if .Values.broker.identityToken.existingSigningKeySecret }}
-            - name: identity-token-signing-key
-              mountPath: /etc/af-mcp/identity-token
-              readOnly: true
-            {{- end }}
-            {{- if .Values.broker.identityToken.existingAdditionalPublicKeysSecret }}
-            - name: identity-token-public-keys
-              mountPath: /etc/af-mcp/identity-token-public-keys
-              readOnly: true
-            {{- end }}
-            {{- if .Values.broker.credmon.enabled }}
-            - name: credmon-htcondor-api-token
-              mountPath: /etc/af-mcp/credmon
-              readOnly: true
-            {{- end }}
+            {{- include "af-mcp-platform.broker.identityTokenVolumeMounts" . | nindent 12 }}
+            {{- include "af-mcp-platform.broker.credmonVolumeMounts" . | nindent 12 }}
       volumes:
         {{- include "af-mcp-platform.broker.configVolumes" . | nindent 8 }}
-        {{- if .Values.broker.identityToken.existingSigningKeySecret }}
-        - name: identity-token-signing-key
-          secret:
-            secretName: {{ .Values.broker.identityToken.existingSigningKeySecret | quote }}
-        {{- end }}
-        {{- if .Values.broker.identityToken.existingAdditionalPublicKeysSecret }}
-        - name: identity-token-public-keys
-          secret:
-            secretName: {{ .Values.broker.identityToken.existingAdditionalPublicKeysSecret | quote }}
-        {{- end }}
-        {{- if .Values.broker.credmon.enabled }}
-        - name: credmon-htcondor-api-token
-          secret:
-            secretName: {{ required "broker.credmon.existingHtcondorApiTokenSecret is required when broker.credmon.enabled" .Values.broker.credmon.existingHtcondorApiTokenSecret | quote }}
-            items:
-              - key: token
-                path: token
-        {{- end }}
+        {{- include "af-mcp-platform.broker.identityTokenVolumes" . | nindent 8 }}
+        {{- include "af-mcp-platform.broker.credmonVolumes" . | nindent 8 }}

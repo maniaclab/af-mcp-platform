@@ -222,11 +222,14 @@ root_package = "af_mcp_broker"
 # from layers below its own. ``exhaustive`` makes a new top-level module fail
 # the check until it is placed in a layer on purpose.
 #
-#   1. app           app builds the FastAPI app and the lifespan; token_sweep and
-#                    __main__ are entry points.
+#   1. app           app builds the FastAPI app and the lifespan; __main__ is
+#                    the entry point, and runs the CronJob commands.
+#      token_sweep   the token-sweep job's command, run by __main__ (and
+#                    runnable as python -m).
 #   2. wiring        the builders the lifespan calls: glue that needs several
 #                    subsystems at once (a builder that needs one subsystem
-#                    lives beside it).
+#                    lives beside it), and the credmon-sync job, which builds
+#                    the same subsystems.
 #   3. edges         api (/v1 routers), mcp (aggregator + ASGI/FastMCP
 #                    middleware) and reports (the scheduled reports __main__
 #                    runs as CronJob commands). Independent: anything two of
@@ -259,7 +262,8 @@ type = "layers"
 containers = ["af_mcp_broker"]
 exhaustive = true
 layers = [
-  "app | token_sweep | __main__",
+  "app | __main__",
+  "token_sweep",
   "wiring",
   "api | mcp | reports",
   "service_tools",
