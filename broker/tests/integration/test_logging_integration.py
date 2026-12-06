@@ -6,11 +6,16 @@ import json
 import logging
 import logging.config
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
+import structlog
+from fastmcp import Client, FastMCP
+from fastmcp.exceptions import PromptError, ResourceError, ToolError
+from mcp import MCPError
 
 import af_mcp_broker
+from af_mcp_broker.logging import AUDIT_LOGGER_NAME, configure_logging
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -88,3 +93,96 @@ def test_uvicorn_log_config_keeps_access_lines_off(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == ""
+
+
+# ---------------------------------------------------------------------------
+# fastmcp's per-call error lines
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def restore_broker_logging() -> Iterator[None]:
+    """Undo ``configure_logging``'s changes to the root and fastmcp loggers and to structlog."""
+    loggers = [logging.getLogger(name) for name in ("", "fastmcp", AUDIT_LOGGER_NAME)]
+    saved = [(lg, lg.handlers[:], lg.level, lg.propagate) for lg in loggers]
+    structlog_config = structlog.get_config()
+    yield
+    for lg, handlers, level, propagate in saved:
+        lg.handlers = handlers
+        lg.setLevel(level)
+        lg.propagate = propagate
+    structlog.configure(**structlog_config)
+
+
+def _failing_server(exc: Exception) -> FastMCP:
+    """A server whose one tool, resource and prompt each raise *exc*."""
+    server = FastMCP(name="failing")
+
+    @server.tool
+    def fail_tool() -> str:
+        raise exc
+
+    @server.resource("data://fail")
+    def fail_resource() -> str:
+        raise exc
+
+    @server.prompt
+    def fail_prompt() -> str:
+        raise exc
+
+    return server
+
+
+async def _call_each(client: Client) -> None:
+    """Call the tool, read the resource and render the prompt, each of which fails."""
+    with pytest.raises(ToolError):
+        await client.call_tool("fail_tool", {})
+    with pytest.raises(MCPError):
+        await client.read_resource("data://fail")
+    with pytest.raises(MCPError):
+        await client.get_prompt("fail_prompt")
+
+
+def _fastmcp_server_lines(out: str) -> list[dict[str, Any]]:
+    records = [json.loads(line) for line in out.splitlines()]
+    return [r for r in records if r["logger"] == "fastmcp.server.server"]
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        pytest.param(ToolError("Feedback report not found."), id="ToolError"),
+        pytest.param(ResourceError("No such data."), id="ResourceError"),
+        pytest.param(PromptError("No such prompt."), id="PromptError"),
+    ],
+)
+async def test_expected_fastmcp_errors_log_no_error_line(
+    exc: Exception,
+    capsys: pytest.CaptureFixture[str],
+    restore_broker_logging: None,
+) -> None:
+    """A tool, resource or prompt that raises a fastmcp error on purpose (not found, refused) is an expected outcome the audit line already records, so fastmcp's own ``Error calling tool`` line (an ``error`` with a prose event name) is dropped."""
+    configure_logging("INFO", audit_log_file="-")
+
+    async with Client(_failing_server(exc)) as client:
+        await _call_each(client)
+
+    assert _fastmcp_server_lines(capsys.readouterr().out) == []
+
+
+async def test_unexpected_exceptions_still_log_at_error(
+    capsys: pytest.CaptureFixture[str], restore_broker_logging: None
+) -> None:
+    """An exception a tool, resource or prompt did not mean to raise is a broker bug: fastmcp's line for it stays at ``error``, with the traceback."""
+    configure_logging("INFO", audit_log_file="-")
+
+    async with Client(_failing_server(RuntimeError("boom"))) as client:
+        await _call_each(client)
+
+    lines = _fastmcp_server_lines(capsys.readouterr().out)
+    assert [(r["event"], r["level"]) for r in lines] == [
+        ("Error calling tool 'fail_tool'", "error"),
+        ("Error reading resource 'data://fail'", "error"),
+        ("Error rendering prompt 'fail_prompt'", "error"),
+    ]
+    assert all("RuntimeError: boom" in r["exception"] for r in lines)
