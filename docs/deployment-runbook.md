@@ -325,10 +325,8 @@ HTTP 403
 To check a user, decode their access token: `read-token` must appear in
 `resource_access.broker.roles`. A user without the role sees "Access required"
 for that provider on the portal's Identities page, not "Not linked", and the
-portal tells them to contact the platform team instead of linking again. (The
-contact address is not configurable yet;
-[issue #556](https://github.com/maniaclab/af-mcp-platform/issues/556) tracks
-it.)
+portal tells them to contact the facility's support contact (see
+[Support contact](#support-contact)) instead of linking again.
 
 Users link the upstream account from the portal's Identities page, which uses
 Keycloak's account-linking action. Until they link, the tools that need the
@@ -624,6 +622,22 @@ permission that no group grants, and names the service and the permission.
   `admin` to a group, nobody is an admin. Grant it before you rely on
   maintenance mode, which a broker without admins cannot turn off through the
   API.
+
+#### Support contact
+
+Set `support.name` and `support.url` so that users know whom to contact. Every
+broker error and portal message that tells a user to contact someone names
+this contact: `Contact <name> (<url>)` in the broker's messages, and a link in
+the portal. `support.url` is an `https://` URL (a help desk or a ticket form)
+or a `mailto:` address; the schema rejects any other scheme. With only
+`support.url` set, the messages show the URL in place of the name. With
+neither set, they say `your facility's administrators`, which names no one.
+
+```yaml
+support:
+  name: "AF support"
+  url: "mailto:support@example.org"
+```
 
 #### Network policy values
 

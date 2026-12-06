@@ -216,6 +216,11 @@ The messages below are the exact texts the gateway returns. "You" means you
 can fix it; "Wait" means it is temporary; "Facility" means you must contact
 the people who run the gateway at your site.
 
+`<contact>` in a message is your facility's support contact: its name and its
+web address or email address, as `<name> (<url>)`, when the facility has
+configured one, and `your facility's administrators` when it has not. The
+portal shows the same contact as a link.
+
 A message that ends with `(audit_id: <id>)` names the call's audit record, and
 the id identifies the exact call; quote it when you contact your facility. The
 gateway adds it to a call it refuses (permission, unknown tool, rate limit) and
@@ -229,7 +234,7 @@ maintenance messages, which come before the call is recorded.
 |---|---|---|
 | `Missing Authorization: Bearer <token> header` | You | The client sent no credential. Configure OAuth discovery or a PAT. |
 | `Invalid or expired token` | You | Sign in again, or create a new PAT; the old one is wrong, expired, or revoked. |
-| `Your account is not authorized to use this platform yet. Contact your AF administrators and quote this ID: <id>` | Facility | Quote the ID. |
+| `Your account is not authorized to use this platform yet. Contact <contact> and quote this ID: <id>` | Facility | Quote the ID. |
 | `You don't have access to this platform. It requires membership in one of: <groups>. Ask to join one of these groups.` | Facility | Ask to join one of the groups named. |
 | `Unable to determine your current group membership and POSIX identity right now -- the authorization directory is temporarily unavailable. …` | Wait | Try again shortly; your credential is fine. |
 | `Authorization denied: <reason>. Granted by membership in: <groups>. (audit_id: <id>)` | Facility | Ask to join a group named. Without the second sentence, no group grants the permission; ask your facility. |
