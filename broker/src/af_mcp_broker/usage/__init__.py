@@ -23,7 +23,7 @@ from af_mcp_broker.usage.otel_events import (
     OtelUsageEventEmitter,
 )
 from af_mcp_broker.usage.postgres import PostgresUsageStore
-from af_mcp_broker.usage.service import UsageService
+from af_mcp_broker.usage.service import MAX_USAGE_WINDOW_DAYS, UsageService
 from af_mcp_broker.usage.store import (
     InMemoryUsageStore,
     SubjectActivity,
@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from af_mcp_broker.config import Settings
 
 __all__ = [
+    "MAX_USAGE_WINDOW_DAYS",
     "EventEmittingUsageStore",
     "InMemoryUsageStore",
     "OtelUsageEventEmitter",

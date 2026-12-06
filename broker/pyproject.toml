@@ -229,6 +229,9 @@ root_package = "af_mcp_broker"
 #                    lives beside it).
 #   3. edges         api (/v1 routers) and mcp (aggregator + ASGI/FastMCP
 #                    middleware). Independent: anything both need lives below.
+#      service_tools one service's tools as a caller sees them, shared by the
+#                    /v1 catalog and rate-limit routes. Below the edges, above
+#                    the broker_state it reads.
 #   4. credentials   pat_auth resolves a broker PAT to a Principal; identity
 #                    validates a Keycloak JWT (the /v1 auth dependencies live in
 #                    api/auth.py).
@@ -238,7 +241,7 @@ root_package = "af_mcp_broker"
 #                    subsystem it holds; construction stays in wiring.
 #   6. features      services built on the subsystems below that the edges share:
 #                    credential monitor, backend client, service status, lint
-#                    observations, maintenance gate store.
+#                    observations, maintenance gate store, the PAT service.
 #      notifications named notification channels: per-type formatting, the
 #                    outbox a feature writes in its own transaction, and the
 #                    worker that delivers it. Below the features that notify.
@@ -257,10 +260,11 @@ layers = [
   "app | token_sweep | __main__",
   "wiring",
   "api | mcp",
+  "service_tools",
   "pat_auth",
   "identity",
   "broker_state",
-  "credmon | backend_client | service_status | lint_observations | maintenance | user_search | feedback",
+  "credmon | backend_client | service_status | lint_observations | maintenance | user_search | feedback | tokens",
   "notifications",
   "credentials | service_registry",
   "metering",
@@ -277,3 +281,34 @@ layers = [
 name = "api and mcp are independent edges"
 type = "independence"
 modules = ["af_mcp_broker.api", "af_mcp_broker.mcp"]
+
+# A /v1 route module may not import another route module, directly or
+# transitively: what two routes share (a model, a helper, a rule) lives in
+# a service, its views, or a lower layer, so a route stays a thin adapter
+# and its rules have one home. Not route modules, and so free to be
+# imported by routes: api.auth (the auth dependencies), api.errors (the
+# HTTPException subclasses), api.maintenance_gate (the maintenance
+# dependency), and api.router, which aggregates the routers and is
+# imported only by app. A new route module goes in this list;
+# tests/unit/test_import_contracts.py fails until it does.
+[[tool.importlinter.contracts]]
+name = "/v1 route modules are independent"
+type = "independence"
+modules = [
+  "af_mcp_broker.api.admin",
+  "af_mcp_broker.api.admin_tokens",
+  "af_mcp_broker.api.admin_usage",
+  "af_mcp_broker.api.admin_users",
+  "af_mcp_broker.api.catalog_tools",
+  "af_mcp_broker.api.credentials",
+  "af_mcp_broker.api.feedback",
+  "af_mcp_broker.api.health",
+  "af_mcp_broker.api.identities",
+  "af_mcp_broker.api.mcp_oauth",
+  "af_mcp_broker.api.oauth21",
+  "af_mcp_broker.api.permissions",
+  "af_mcp_broker.api.rate_limits",
+  "af_mcp_broker.api.tokens",
+  "af_mcp_broker.api.usage",
+  "af_mcp_broker.api.wellknown",
+]

@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from starlette.requests import Request
 
 from af_mcp_broker.broker_state import BrokerState, broker_state_of, get_broker_state
+from af_mcp_broker.tokens import TokenService
 from af_mcp_broker.usage import UsageService
 from af_mcp_broker.wiring.state import build_broker_state
 
@@ -44,6 +45,7 @@ _FIELDS = {
     "broker_token_issuer",
     "usage_store",
     "usage",
+    "tokens",
     "maintenance_mode_store",
     "lint_observations",
     "shared_state",
@@ -80,6 +82,7 @@ _FROM_GROUPS_OR_CREATED = {
     "servicex_vault_store",
     "tool_listing_cache",
     "usage",
+    "tokens",
 }
 
 
@@ -111,6 +114,8 @@ def test_accessor_raises_when_no_state_is_stored() -> None:
 
 def test_build_flattens_the_groups_the_lifespan_builds() -> None:
     marks: dict[str, Any] = {name: object() for name in _FIELDS}
+    # build_broker_state reads the PAT default expiry for the token service.
+    marks["settings"] = SimpleNamespace(pat_default_expiry_days=90)
     catalog = SimpleNamespace(
         entitlement_policy=marks["entitlement_policy"],
         service_registry=marks["service_registry"],
@@ -144,7 +149,8 @@ def test_build_flattens_the_groups_the_lifespan_builds() -> None:
         **passed_through,
     )
 
-    for name in _FIELDS - {"tool_listing_cache", "usage"}:
+    for name in _FIELDS - {"tool_listing_cache", "usage", "tokens"}:
         assert getattr(state, name) is marks[name], name
     assert state.tool_listing_cache.get("any", 60) is None
     assert isinstance(state.usage, UsageService)
+    assert isinstance(state.tokens, TokenService)

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from af_mcp_broker.api import tokens as tokens_api
+from af_mcp_broker.tokens import service as tokens_service
 
 if TYPE_CHECKING:
     from af_mcp_broker.audit import AuditRecord
@@ -42,7 +42,7 @@ def audited(monkeypatch: pytest.MonkeyPatch) -> list[AuditRecord]:
     async def _capture(record: AuditRecord) -> None:
         records.append(record)
 
-    monkeypatch.setattr(tokens_api, "write_audit", _capture)
+    monkeypatch.setattr(tokens_service, "write_audit", _capture)
     return records
 
 

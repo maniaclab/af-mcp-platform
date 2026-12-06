@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from af_mcp_broker.backend_client import ToolListingCache
 from af_mcp_broker.broker_state import BrokerState
+from af_mcp_broker.tokens import TokenService
 from af_mcp_broker.usage import UsageService
 
 if TYPE_CHECKING:
@@ -61,7 +62,7 @@ def build_broker_state(
     dev_bypass_principal: Principal | None,
     metrics_port: int | None,
 ) -> BrokerState:
-    """Flatten the lifespan's built subsystems (and the groups they come in) into one ``BrokerState``, with a cold tool-listing cache and the usage service over *usage_store*."""
+    """Flatten the lifespan's built subsystems (and the groups they come in) into one ``BrokerState``, with a cold tool-listing cache, the usage service over *usage_store* and the PAT service over *token_registry*."""
     return BrokerState(
         settings=settings,
         http_client=http_client,
@@ -83,6 +84,11 @@ def build_broker_state(
         oauth21_token_store=providers.oauth21_token_store,
         oauth21_state_cipher=oauth21_state_cipher,
         token_registry=token_registry,
+        tokens=TokenService(
+            token_registry,
+            catalog.entitlement_policy,
+            settings.pat_default_expiry_days,
+        ),
         principal_cache=principal_cache,
         user_search=user_search,
         mcp_auth_code_store=mcp_auth_code_store,

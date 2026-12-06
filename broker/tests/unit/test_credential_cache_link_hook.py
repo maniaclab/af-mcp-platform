@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
+from af_mcp_broker.config import KeycloakBrokeredProviderConfig
 from af_mcp_broker.credentials.base import (
     CredentialKind,
     ExecutionModel,
@@ -74,5 +77,32 @@ async def test_revoke_does_not_call_on_link_hook():
     )
 
     await cache.revoke("sub-1", TARGET)
+
+    assert calls == []
+
+
+def test_notify_identity_linked_notifies_every_target_of_the_entry():
+    calls: list[tuple[str, str]] = []
+    cache = CredentialCache(
+        on_link=lambda subject, target: calls.append((subject, target))
+    )
+    configs = {
+        "oidc": KeycloakBrokeredProviderConfig(alias="oidc", targets=["rucio", "ami"])
+    }
+
+    cache.notify_identity_linked("sub-1", "oidc", configs)
+
+    assert calls == [("sub-1", "rucio"), ("sub-1", "ami")]
+
+
+@pytest.mark.parametrize("alias", [None, "unknown"])
+def test_notify_identity_linked_ignores_a_missing_or_unknown_alias(alias):
+    calls: list[tuple[str, str]] = []
+    cache = CredentialCache(
+        on_link=lambda subject, target: calls.append((subject, target))
+    )
+    configs = {"oidc": KeycloakBrokeredProviderConfig(alias="oidc", targets=["rucio"])}
+
+    cache.notify_identity_linked("sub-1", alias, configs)
 
     assert calls == []

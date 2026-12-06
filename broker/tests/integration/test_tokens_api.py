@@ -20,12 +20,12 @@ from request_logging_support import _capturing_info
 
 from af_mcp_broker import identity
 from af_mcp_broker import retry_after as retry_after_module
-from af_mcp_broker.api import tokens as tokens_api
 from af_mcp_broker.api.auth import keycloak_dependency
 from af_mcp_broker.app import app
 from af_mcp_broker.config import get_settings
 from af_mcp_broker.pat import PAT_PREFIX
 from af_mcp_broker.token_registry import TokenRecord
+from af_mcp_broker.tokens import service as tokens_service
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -526,7 +526,7 @@ def failing_audit(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _fail(record: AuditRecord) -> None:
         raise OSError("audit sink unavailable")
 
-    monkeypatch.setattr(tokens_api, "write_audit", _fail)
+    monkeypatch.setattr(tokens_service, "write_audit", _fail)
 
 
 def test_mint_fails_when_the_audit_write_fails(
@@ -547,7 +547,7 @@ def test_revoke_fails_when_the_audit_write_fails(
     async def _fail(record: AuditRecord) -> None:
         raise OSError("audit sink unavailable")
 
-    monkeypatch.setattr(tokens_api, "write_audit", _fail)
+    monkeypatch.setattr(tokens_service, "write_audit", _fail)
 
     with pytest.raises(OSError, match="audit sink unavailable"):
         client.delete(f"/v1/tokens/{lookup_id}", headers=_AUTH)
@@ -628,7 +628,7 @@ def audited(monkeypatch: pytest.MonkeyPatch) -> list[AuditRecord]:
     async def _capture(record: AuditRecord) -> None:
         records.append(record)
 
-    monkeypatch.setattr(tokens_api, "write_audit", _capture)
+    monkeypatch.setattr(tokens_service, "write_audit", _capture)
     return records
 
 

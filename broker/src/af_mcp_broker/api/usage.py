@@ -28,6 +28,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from af_mcp_broker.api.auth import keycloak_dependency
 from af_mcp_broker.broker_state import get_broker_state
 from af_mcp_broker.principal import Principal
+from af_mcp_broker.usage import MAX_USAGE_WINDOW_DAYS
 from af_mcp_broker.usage.summary import TOKEN_ESTIMATE_CAVEAT
 from af_mcp_broker.usage.views import UsageResponse
 
@@ -55,7 +56,7 @@ router = APIRouter(prefix="/usage", tags=["usage"])
 async def get_usage(
     request: Request,
     principal: Annotated[Principal, Depends(keycloak_dependency)],
-    days: Annotated[int, Query(ge=1, le=365)] = 30,
+    days: Annotated[int, Query(ge=1, le=MAX_USAGE_WINDOW_DAYS)] = 30,
     subject: Annotated[
         str | None,
         Query(

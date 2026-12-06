@@ -14,7 +14,6 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict
 
 from af_mcp_broker.api.auth import keycloak_dependency
-from af_mcp_broker.api.catalog_tools import list_service_tools
 from af_mcp_broker.authorization.rate_limit import (
     RATE_LIMIT_MAX_TOOLS,
     RateLimitStatus,
@@ -24,6 +23,7 @@ from af_mcp_broker.authorization.rate_limit import (
 )
 from af_mcp_broker.broker_state import get_broker_state
 from af_mcp_broker.principal import Principal
+from af_mcp_broker.service_tools import list_service_tools
 
 if TYPE_CHECKING:
     from af_mcp_broker.broker_state import BrokerState

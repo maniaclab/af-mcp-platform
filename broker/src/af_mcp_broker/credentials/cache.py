@@ -10,7 +10,9 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Mapping
+
+    from af_mcp_broker.config import IdentityProviderConfig
 
 from af_mcp_broker import metrics
 from af_mcp_broker.credentials.base import IssuedCredential
@@ -387,6 +389,25 @@ class CredentialCache:
         """
         if self._on_link is not None:
             self._on_link(subject, target)
+
+    def notify_identity_linked(
+        self,
+        subject: str,
+        alias: str | None,
+        identity_provider_configs: Mapping[str, IdentityProviderConfig],
+    ) -> None:
+        """Signal that *subject* just completed a link for identity-provider entry *alias* (issue #355), so its cached listings for every service that entry targets are dropped.
+
+        Every target of the entry is notified, not just the one the caller named:
+        ``is_linked`` is per subject, so a link made through one target makes the
+        entry's other targets usable too (the same fan-out ``unlink_identity``
+        uses). A no-op for an unknown *alias*, mirroring
+        ``unlink_identity``'s own tolerance.
+        """
+        if alias is None or alias not in identity_provider_configs:
+            return
+        for target in identity_provider_configs[alias].targets:
+            self.notify_linked(subject, target)
 
     async def _expire(self, subject: str, target: str) -> None:
         """Drop an expired cache entry -- bookkeeping, not an identity change.

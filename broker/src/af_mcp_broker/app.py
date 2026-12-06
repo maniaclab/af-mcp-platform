@@ -70,6 +70,16 @@ from af_mcp_broker.retry_after import (
     retry_after_seconds,
     retry_at_timestamp,
 )
+from af_mcp_broker.tokens import (
+    TokenError,
+    TokenGrantError,
+    TokenMintRateLimitedError,
+    TokenNameConflictError,
+    TokenNotFoundError,
+    TokenNotOwnedError,
+    TokenPermissionRequiredError,
+    TokenStillActiveError,
+)
 from af_mcp_broker.tracing import init_tracing, instrument_fastapi, shutdown_tracing
 from af_mcp_broker.usage import UsageForbiddenError
 from af_mcp_broker.wiring.aggregator import (
@@ -695,6 +705,41 @@ async def _usage_forbidden_error_handler(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=permission_required_detail(exc.permission, policy),
         ),
+    )
+
+
+_TOKEN_ERROR_STATUS: dict[type[TokenError], int] = {
+    TokenNotFoundError: status.HTTP_404_NOT_FOUND,
+    TokenNotOwnedError: status.HTTP_403_FORBIDDEN,
+    TokenGrantError: status.HTTP_400_BAD_REQUEST,
+    TokenNameConflictError: status.HTTP_409_CONFLICT,
+    TokenStillActiveError: status.HTTP_409_CONFLICT,
+}
+
+
+@app.exception_handler(TokenError)
+async def _token_error_handler(request: Request, exc: TokenError) -> Response:
+    if isinstance(exc, TokenMintRateLimitedError):
+        return await _http_exception_handler(
+            request,
+            RateLimitedHTTPException(
+                exc.detail,
+                limiter=RateLimiter.PAT_MINT,
+                retry_after_seconds=exc.retry_after_seconds,
+            ),
+        )
+    if isinstance(exc, TokenPermissionRequiredError):
+        policy = broker_state_of(request.app).entitlement_policy
+        return await _http_exception_handler(
+            request,
+            HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=permission_required_detail(exc.permission, policy),
+            ),
+        )
+    return await _http_exception_handler(
+        request,
+        HTTPException(status_code=_TOKEN_ERROR_STATUS[type(exc)], detail=exc.detail),
     )
 
 

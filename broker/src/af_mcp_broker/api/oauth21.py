@@ -17,7 +17,6 @@ from fastapi import (
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from af_mcp_broker.api.auth import keycloak_dependency
-from af_mcp_broker.api.credentials import notify_identity_linked
 from af_mcp_broker.broker_state import get_broker_state, get_state_settings
 from af_mcp_broker.config import (
     Settings,  # noqa: TC001 -- FastAPI resolves the dependency annotations at runtime
@@ -408,7 +407,10 @@ async def callback(
         )
 
     log.info("oauth21.callback.linked", alias=alias, subject=payload.sub)
-    notify_identity_linked(request, payload.sub, alias)
+    broker = get_broker_state(request)
+    broker.credential_cache.notify_identity_linked(
+        payload.sub, alias, broker.identity_provider_configs
+    )
 
     # Tell the portal which provider was just linked so the Identities page
     # can show a confirmation banner without an extra round trip — appended

@@ -9,8 +9,6 @@ profiles) is in ``user_search.py``.
 
 from __future__ import annotations
 
-import asyncio
-import time
 from datetime import (
     datetime,  # noqa: TC003 -- pydantic resolves the response model annotations at runtime
 )
@@ -20,14 +18,12 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict
 
 from af_mcp_broker.api.auth import require_admin
-from af_mcp_broker.api.tokens import get_token_registry
 from af_mcp_broker.broker_state import get_broker_state
 from af_mcp_broker.principal import Principal
+from af_mcp_broker.usage import MAX_USAGE_WINDOW_DAYS
 
 router = APIRouter(prefix="/admin/users", tags=["admin"])
 
-# The longest trailing window usage is queryable over (see GET /v1/usage).
-USER_SEARCH_WINDOW_DAYS = 365
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 50
 
@@ -75,15 +71,13 @@ async def search_users(
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
 ) -> AdminUserSearchResponse:
     state = get_broker_state(request)
-    activity = await state.usage.subject_activity(admin, USER_SEARCH_WINDOW_DAYS)
+    activity = await state.usage.subject_activity(admin, MAX_USAGE_WINDOW_DAYS)
     result = await state.user_search.search(activity, search, limit=limit)
 
     # One registry read per returned row: at most ``limit`` rows.
-    registry = get_token_registry(request)
-    token_lists = await asyncio.gather(
-        *(registry.list_for_principal(u.subject) for u in result.users)
+    pat_counts = await state.tokens.active_token_counts(
+        admin, [u.subject for u in result.users]
     )
-    now = time.time()
     return AdminUserSearchResponse(
         users=[
             AdminUser(
@@ -92,9 +86,9 @@ async def search_users(
                 email=u.email,
                 display_name=u.display_name,
                 last_seen=u.last_seen,
-                pat_count=sum(1 for t in tokens if t.is_active(now)),
+                pat_count=pat_count,
             )
-            for u, tokens in zip(result.users, token_lists, strict=True)
+            for u, pat_count in zip(result.users, pat_counts, strict=True)
         ],
         more=result.more,
         partial=result.partial,
