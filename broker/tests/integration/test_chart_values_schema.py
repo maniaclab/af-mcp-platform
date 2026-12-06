@@ -137,6 +137,54 @@ def test_facility_url_must_be_an_http_url(url: str) -> None:
     assert "facilityUrl" in result.stderr
 
 
+@pytest.mark.parametrize(
+    "url", ["", "https://support.example.org/help", "mailto:support@example.org"]
+)
+def test_support_contact_reaches_the_broker_and_the_portal(url: str) -> None:
+    """``support.name``/``support.url`` render as the broker's SUPPORT_NAME/SUPPORT_URL and the portal config's ``support`` block (issue #556)."""
+    result = _helm_template(
+        set_jsons=('support.name="AF support"', f'support.url="{url}"')
+    )
+
+    assert result.returncode == 0, result.stderr
+    env = _broker_env(result.stdout)
+    assert env["SUPPORT_NAME"]["value"] == "AF support"
+    assert env["SUPPORT_URL"]["value"] == url
+    assert re.search(
+        rf'"support": \{{\n\s+"name": "AF support",\n\s+"url": "{re.escape(url)}"\n\s+\}}',
+        result.stdout,
+    ), result.stdout
+
+
+def test_support_contact_defaults_to_empty() -> None:
+    result = _helm_template()
+
+    assert result.returncode == 0, result.stderr
+    env = _broker_env(result.stdout)
+    assert env["SUPPORT_NAME"]["value"] == ""
+    assert env["SUPPORT_URL"]["value"] == ""
+    assert re.search(
+        r'"support": \{\n\s+"name": "",\n\s+"url": ""\n\s+\}', result.stdout
+    ), result.stdout
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "javascript:alert(1)",
+        "http://support.example.org",
+        "support.example.org",
+        "mailto:",
+    ],
+)
+def test_support_url_must_be_https_or_mailto(url: str) -> None:
+    result = _helm_template(set_jsons=(f'support.url="{url}"',))
+
+    assert result.returncode != 0
+    assert "values don't meet the specifications of the schema" in result.stderr
+    assert "url" in result.stderr
+
+
 def test_usage_retention_zero_keeps_raw_rows_forever() -> None:
     """``retentionDays: 0`` is the broker's documented "keep raw rows forever" (usage_retention_days ge=0), so the schema accepts it."""
     result = _helm_template(set_jsons=("broker.usage.retentionDays=0",))

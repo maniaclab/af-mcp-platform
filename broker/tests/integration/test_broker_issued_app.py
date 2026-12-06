@@ -31,6 +31,7 @@ from x509_fakes import seed_x509_link
 
 import af_mcp_broker.app as app_module
 from af_mcp_broker.authorization import EntitlementPolicy
+from af_mcp_broker.config import SUPPORT_CONTACT_FALLBACK
 from af_mcp_broker.credentials import (
     BrokerIssuedProvider,
     BrokerIssuedTokenOptions,
@@ -253,6 +254,7 @@ async def test_aggregator_injects_broker_identity_token(
         alias="af-native",
         targets=frozenset({"toy"}),
         token_options={"toy": BrokerIssuedTokenOptions(audience="toy-svc")},
+        support_contact=SUPPORT_CONTACT_FALLBACK,
     )
     credential_registry = CredentialRegistry()
     credential_registry.register("toy", provider)

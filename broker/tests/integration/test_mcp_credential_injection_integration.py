@@ -23,6 +23,7 @@ from pydantic import SecretStr
 from starlette.responses import JSONResponse
 
 from af_mcp_broker.authorization import EntitlementPolicy
+from af_mcp_broker.config import SUPPORT_CONTACT_FALLBACK
 from af_mcp_broker.credentials import (
     CredentialKind,
     CredentialProvider,
@@ -591,7 +592,12 @@ async def _catalog_view(
     credentials = CredentialRegistry()
     credentials.register("toy", provider)
     status, _detail, _request_id, link_state = await service_status(
-        spec, principal, {"read_data"}, credentials, service_registry
+        spec,
+        principal,
+        {"read_data"},
+        credentials,
+        service_registry,
+        support_contact=SUPPORT_CONTACT_FALLBACK,
     )
     return status, link_state
 

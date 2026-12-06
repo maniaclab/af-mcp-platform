@@ -29,6 +29,10 @@ data:
         "accentColor": {{ .Values.portal.branding.accentColor | default "" | quote }},
         "accentColorDark": {{ .Values.portal.branding.accentColorDark | default "" | quote }}
       },
+      "support": {
+        "name": {{ .Values.support.name | default "" | quote }},
+        "url": {{ .Values.support.url | default "" | quote }}
+      },
       "features": {
         "feedback": {{ .Values.broker.feedback.enabled | toJson }}
       }

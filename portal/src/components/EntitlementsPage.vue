@@ -32,6 +32,7 @@ import EntitlementMark from './EntitlementMark.vue';
 import RateLimitsSection from './RateLimitsSection.vue';
 import AsyncState from './ui/AsyncState.vue';
 import InfoTip from './ui/InfoTip.vue';
+import SupportContact from './ui/SupportContact.vue';
 
 const groupPermissions = ref<Record<string, string[]>>({});
 const catalog = ref<EntitlementsResponse['permissions']>([]);
@@ -166,7 +167,7 @@ function meHasPermission(permission: string): boolean {
       <p class="af-help">
         Every permission this platform grants, and which groups hold each one. The You column is
         your own resolved access. Columns for your groups are marked “you”. Missing something you
-        need? Contact the AF admins.
+        need? Contact <SupportContact />.
       </p>
 
       <p class="ep__summary" data-testid="ep-summary">

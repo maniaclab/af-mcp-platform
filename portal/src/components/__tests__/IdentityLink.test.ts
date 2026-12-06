@@ -17,7 +17,13 @@ vi.mock('../../lib/api', async (importOriginal) => ({
   unlinkIdentity: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock('../../lib/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/auth')>()),
+  getSupportContact: vi.fn().mockResolvedValue({ text: "your facility's administrators" }),
+}));
+
 import { unlinkIdentity } from '../../lib/api';
+import { getSupportContact } from '../../lib/auth';
 import { LINK_ACTION_LABEL, RELINK_ACTION_LABEL } from '../../lib/identityLinkLabel';
 import IdentityLink from '../IdentityLink.vue';
 
@@ -43,6 +49,22 @@ describe('IdentityLink permission-denied state', () => {
     expect(wrapper.find('.il__status--permission-denied').exists()).toBe(true);
     expect(wrapper.text()).toContain('Access required');
     expect(wrapper.find('.il__notice').exists()).toBe(true);
+  });
+
+  it.each([
+    [{ text: "your facility's administrators" }, undefined],
+    [{ text: 'AF support', href: 'mailto:support@example.org' }, 'mailto:support@example.org'],
+  ])('names the support contact in the notice (%o)', async (contact, href) => {
+    vi.mocked(getSupportContact).mockResolvedValueOnce(contact);
+    const wrapper = mountLink(true);
+    await flushPromises();
+
+    const notice = wrapper.find('.il__notice');
+    expect(notice.text()).toBe(
+      `Your account isn't authorized to use this identity yet. Contact ${contact.text} to request access.`,
+    );
+    expect(notice.find('a').exists()).toBe(href !== undefined);
+    if (href) expect(notice.find('a').attributes('href')).toBe(href);
   });
 
   it('renders the ordinary not-linked state when permission is not denied', () => {

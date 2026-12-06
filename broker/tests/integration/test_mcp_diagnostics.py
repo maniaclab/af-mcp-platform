@@ -1053,7 +1053,9 @@ async def test_af_list_mcp_servers_reports_docs_url_and_granting_groups(
     assert rows["own-link"]["status"] == "permission_required"
     assert rows["own-link"]["granting_groups"] == ["/connect/atlas-af"]
     assert rows["own-link"]["docs_url"] == "https://docs.example.org/own"
-    assert "Contact the AF admins." in rows["own-link"]["status_detail"]
+    assert (
+        "Contact your facility's administrators." in rows["own-link"]["status_detail"]
+    )
     assert rows["default-link"]["docs_url"] is None
     assert rows["open"]["status"] == "available"
     assert rows["open"]["granting_groups"] == []

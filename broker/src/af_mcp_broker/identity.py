@@ -455,8 +455,8 @@ async def get_principal(
                 "error": "insufficient_scope",
                 "message": (
                     "Your account is not authorized to use this platform "
-                    "yet. Contact your AF administrators and quote this "
-                    f"ID: {request_id}"
+                    f"yet. Contact {settings.support_contact} and quote "
+                    f"this ID: {request_id}"
                 ),
                 "request_id": request_id,
             }

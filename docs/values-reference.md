@@ -71,6 +71,13 @@ each entry must set the field.
 | --- | --- | --- | --- | --- |
 | `oidc.issuer` | string | `""` | yes | Realm URL of the OIDC issuer that both the broker and the portal trust, e.g. "`https://keycloak.example.com/realms/your-realm`". |
 
+## 📋 `support`
+
+| Key | Type | Default | Required | Description |
+| --- | --- | --- | --- | --- |
+| `support.name` | string | `""` | no | Display name, e.g. "AF support". |
+| `support.url` | string | `""` | no | An https:// URL (a help desk or ticket form) or a mailto: address, e.g. "mailto:support@example.org". |
+
 ## 📋 `broker`
 
 | Key | Type | Default | Required | Description |

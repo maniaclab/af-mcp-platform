@@ -352,12 +352,16 @@ class BrokerIssuedProvider(CredentialProvider):
         alias: str,
         targets: frozenset[str],
         token_options: Mapping[str, BrokerIssuedTokenOptions],
+        *,
+        support_contact: str,
     ) -> None:
         self._issuer = issuer
         self._cache = cache
         self._alias = alias
         self._targets = targets
         self._token_options = token_options
+        # Settings.support_contact, named by the no-POSIX-identity error.
+        self._support_contact = support_contact
         self._log = structlog.get_logger(__name__).bind(
             provider="BrokerIssuedProvider", alias=alias
         )
@@ -391,8 +395,8 @@ class BrokerIssuedProvider(CredentialProvider):
                     detail=(
                         f"Service {target!r} requires POSIX identity claims "
                         "(uid/gid/unixname) in its AF Broker Identity Token, "
-                        "which your account does not have. Contact your "
-                        "Analysis Facility operator to request a POSIX "
+                        "which your account does not have. Contact "
+                        f"{self._support_contact} to request a POSIX "
                         "identity."
                     ),
                 )

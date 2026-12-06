@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_BRANDING } from '../branding';
+import { SUPPORT_CONTACT_FALLBACK } from '../supportContact';
 
 const realFetch = globalThis.fetch;
 
@@ -103,6 +104,33 @@ describe('auth — isFeedbackEnabled()', () => {
     globalThis.fetch = vi.fn().mockRejectedValue(new Error('network down'));
     const { isFeedbackEnabled } = await import('../auth');
     await expect(isFeedbackEnabled()).resolves.toBe(false);
+  });
+});
+
+describe('auth — getSupportContact()', () => {
+  it('resolves the support block of /config.json', async () => {
+    mockConfig({
+      oidc: { issuer: '', clientId: '', scope: 'openid' },
+      brokerOrigin: '',
+      support: { name: 'AF support', url: 'mailto:support@example.org' },
+    });
+    const { getSupportContact } = await import('../auth');
+    await expect(getSupportContact()).resolves.toEqual({
+      text: 'AF support',
+      href: 'mailto:support@example.org',
+    });
+  });
+
+  it('falls back to the neutral wording when /config.json has no support field', async () => {
+    mockConfig({ oidc: { issuer: '', clientId: '', scope: 'openid' }, brokerOrigin: '' });
+    const { getSupportContact } = await import('../auth');
+    await expect(getSupportContact()).resolves.toEqual({ text: SUPPORT_CONTACT_FALLBACK });
+  });
+
+  it('falls back to the neutral wording when /config.json is unreachable', async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new Error('network down'));
+    const { getSupportContact } = await import('../auth');
+    await expect(getSupportContact()).resolves.toEqual({ text: SUPPORT_CONTACT_FALLBACK });
   });
 });
 

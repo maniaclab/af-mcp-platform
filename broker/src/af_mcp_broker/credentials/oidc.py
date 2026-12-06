@@ -311,8 +311,8 @@ class OIDCProvider(CredentialProvider):
             raise CredentialForbiddenError(
                 detail=(
                     "Your account isn't authorized to retrieve a stored "
-                    "ATLAS IAM token. Contact the platform team to be "
-                    "granted access, then link (or re-link) your ATLAS "
+                    f"ATLAS IAM token. Contact {self._settings.support_contact} "
+                    "to be granted access, then link (or re-link) your ATLAS "
                     "account from the portal's Identities page."
                 ),
             )

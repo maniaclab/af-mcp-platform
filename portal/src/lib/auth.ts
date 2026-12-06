@@ -28,6 +28,7 @@
 import { UserManager, WebStorageStateStore, type User } from 'oidc-client-ts';
 
 import { DEFAULT_BRANDING, type BrandingConfig } from './branding';
+import { supportContact, type SupportConfig, type SupportContact } from './supportContact';
 
 interface RuntimeConfig {
   oidc: {
@@ -42,6 +43,8 @@ interface RuntimeConfig {
   brokerOrigin: string;
   /** Optional -- which optional broker features this deployment runs, rendered by the chart from the same values the broker reads. Absent means off. */
   features?: { feedback?: boolean };
+  /** Optional -- the facility's support contact (chart values `support.*`). Absent means unset. */
+  support?: SupportConfig;
 }
 
 /** Custom OIDC state round-tripped through Keycloak so callback.astro knows where to send the user back. */
@@ -181,6 +184,20 @@ export async function isFeedbackEnabled(): Promise<boolean> {
     return cfg.features?.feedback === true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Returns who a "Contact …" message names (`/config.json`'s `support`,
+ * resolved by supportContact.ts). Never throws: a missing field or an
+ * unreachable config.json resolves to the neutral fallback.
+ */
+export async function getSupportContact(): Promise<SupportContact> {
+  try {
+    const cfg = await loadConfig();
+    return supportContact(cfg.support);
+  } catch {
+    return supportContact(undefined);
   }
 }
 

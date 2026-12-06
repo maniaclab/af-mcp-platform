@@ -23,7 +23,8 @@ router = APIRouter(tags=["permissions"])
 
 # One sentence per service_tools.ToolListingStatus. Sentences are short,
 # human, and internals-free -- portal-facing, so unlike permissions.py's
-# _STATUS_DETAILS they never name the af_* diagnostic tools.
+# _STATUS_DETAILS they never name the af_* diagnostic tools. A "{contact}"
+# in a sentence is filled with Settings.support_contact.
 _STATUS_DETAILS: dict[str, str] = {
     "ok": "Methods listed.",
     "not_linked": "Link your identity to see this service's methods.",
@@ -42,11 +43,10 @@ _STATUS_DETAILS: dict[str, str] = {
     "timeout": (
         "This service did not respond in time. It may be slow or "
         "temporarily down, or it may have returned something unexpected — "
-        "contact the AF admins if this persists."
+        "contact {contact} if this persists."
     ),
     "permission_required": (
-        "Your account doesn't have the access this service requires. "
-        "Contact the AF admins."
+        "Your account doesn't have the access this service requires. Contact {contact}."
     ),
 }
 
@@ -97,6 +97,8 @@ async def get_service_tools(
         display_name=spec.display_name or spec.name,
         description=spec.description,
         status=listing.status,
-        status_detail=_STATUS_DETAILS[listing.status],
+        status_detail=_STATUS_DETAILS[listing.status].format(
+            contact=state.settings.support_contact
+        ),
         tools=listing.tools,
     )

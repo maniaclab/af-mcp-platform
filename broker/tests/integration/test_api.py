@@ -750,7 +750,7 @@ def test_catalog_permission_required_names_the_granting_groups(
     assert rucio["status"] == "permission_required"
     assert rucio["granting_groups"] == _READ_DATA_GROUPS
     # The sentence is the same canned text whether or not a docs link exists.
-    assert "Contact the AF admins." in rucio["status_detail"]
+    assert "Contact your facility's administrators." in rucio["status_detail"]
     assert "Request access" not in rucio["status_detail"]
 
 

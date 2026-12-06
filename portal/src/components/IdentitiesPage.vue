@@ -26,6 +26,7 @@ import Krb5IdentityCard from './Krb5IdentityCard.vue';
 import ServiceXIdentityCard from './ServiceXIdentityCard.vue';
 import X509IdentityCard from './X509IdentityCard.vue';
 import AsyncState from './ui/AsyncState.vue';
+import SupportContact from './ui/SupportContact.vue';
 
 const providers = ref<IdentityProvider[]>([]);
 const { loading, error, sessionExpired, accessDenied, run } = useLoadState();
@@ -487,7 +488,7 @@ function handleServiceXRevoked(id: string) {
         <template #empty>
           <header>
             <h3>No identity providers configured</h3>
-            <p>Contact your facility administrator to enable external identity providers.</p>
+            <p>Contact <SupportContact /> to enable external identity providers.</p>
           </header>
         </template>
       </AsyncState>

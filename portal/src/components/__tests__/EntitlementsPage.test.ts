@@ -19,6 +19,11 @@ vi.mock('../../lib/api', () => ({
   AccessDeniedError: class AccessDeniedError extends Error {},
 }));
 
+vi.mock('../../lib/auth', () => ({
+  getSupportContact: vi.fn(),
+}));
+
+import { getSupportContact } from '../../lib/auth';
 import {
   fetchEntitlements,
   fetchPermissions,
@@ -62,6 +67,7 @@ async function mountPage(permissions = PERMISSIONS) {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.mocked(getSupportContact).mockResolvedValue({ text: "your facility's administrators" });
   vi.mocked(fetchRateLimits).mockResolvedValue({
     rate_limits: [],
     usage_available: true,
@@ -70,6 +76,19 @@ beforeEach(() => {
 });
 
 describe('EntitlementsPage', () => {
+  it.each([
+    [{ text: "your facility's administrators" }, undefined],
+    [{ text: 'AF support', href: 'mailto:support@example.org' }, 'mailto:support@example.org'],
+  ])('names the support contact in the help text (%o)', async (contact, href) => {
+    vi.mocked(getSupportContact).mockResolvedValue(contact);
+    const wrapper = await mountPage();
+
+    const help = wrapper.find('.ep .af-help');
+    expect(help.text()).toContain(`Missing something you need? Contact ${contact.text}.`);
+    expect(help.find('a').exists()).toBe(href !== undefined);
+    if (href) expect(help.find('a').attributes('href')).toBe(href);
+  });
+
   it('follows the matrix with the rate limits section', async () => {
     const wrapper = await mountPage();
 

@@ -239,6 +239,7 @@ def _build_broker_issued_provider(
         alias=cfg.alias,
         targets=frozenset(cfg.targets),
         token_options=token_options,
+        support_contact=deps.settings.support_contact,
     )
 
 
@@ -280,6 +281,7 @@ def _build_signed_provider(
                 service_url=str(cfg.service_url),
                 audience=cfg.audience,
                 http_client=deps.http_client,
+                support_contact=deps.settings.support_contact,
             )
         case KrbTokenProviderConfig():
             return KrbTokenProvider(

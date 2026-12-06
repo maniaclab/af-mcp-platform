@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 import httpx2
 import pytest
 
-from af_mcp_broker.config import Settings
+from af_mcp_broker.config import SUPPORT_CONTACT_FALLBACK, Settings
 from af_mcp_broker.credentials import CredentialCache, CredentialRegistry
 from af_mcp_broker.credentials.oidc import OIDCProvider
 from af_mcp_broker.service_registry import ServiceRegistry, ServiceSpec
@@ -51,6 +51,7 @@ async def test_recorded_backend_failure_shows_unavailable_to_every_caller(
         set(),
         CredentialRegistry(),
         registry,
+        support_contact=SUPPORT_CONTACT_FALLBACK,
     )
 
     assert status == "unavailable"
@@ -108,6 +109,7 @@ async def test_open_tool_service_is_available_to_caller_without_gated_permission
         set(),
         CredentialRegistry(),
         registry,
+        support_contact=SUPPORT_CONTACT_FALLBACK,
     )
 
     assert status == "available"
@@ -153,6 +155,7 @@ async def test_pat_caller_sees_session_required_for_a_keycloak_brokered_service(
         set(),
         credential_registry,
         registry,
+        support_contact=SUPPORT_CONTACT_FALLBACK,
     )
 
     assert (status, detail, request_id, link_state) == (
