@@ -289,7 +289,8 @@ modules = ["af_mcp_broker.api", "af_mcp_broker.mcp"]
 # imported by routes: api.auth (the auth dependencies), api.errors (the
 # HTTPException subclasses), api.maintenance_gate (the maintenance
 # dependency), and api.router, which aggregates the routers and is
-# imported only by app. A new route module goes in this list.
+# imported only by app. A new route module goes in this list;
+# tests/unit/test_import_contracts.py fails until it does.
 [[tool.importlinter.contracts]]
 name = "/v1 route modules are independent"
 type = "independence"

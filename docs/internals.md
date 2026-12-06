@@ -31,8 +31,9 @@ includes it:
 - The `/v1` route modules under `api/` are independent of each other: code two
   routes share lives in a service, its views, or a lower layer. `api/auth.py`,
   `api/errors.py`, `api/maintenance_gate.py` and `api/router.py` are not route
-  modules. The contract lists the route modules by name, so a new route module
-  is added to it by hand.
+  modules. The contract lists the route modules by name;
+  `broker/tests/unit/test_import_contracts.py` fails until a new module under
+  `api/` is either in that list or named in the test as not a route module.
 
 ### Where shared code lives
 
