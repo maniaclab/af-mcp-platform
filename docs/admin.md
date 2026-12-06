@@ -856,13 +856,19 @@ status report; a CronJob sends it to [notification channels](#notification-chann
     by kind. Only when `broker.credmon.enabled` is `true`.
   - **Notifications**: outbox messages delivered and abandoned in the last
     24 hours, and messages still waiting.
-- **Unavailable sections.** A section whose data cannot be read shows
-  `unavailable`, and the rest of the report is still sent; the CronJob logs
-  `report.daily.section_failed` with `section`, `exc_type` and `error`. Data
-  that each broker replica holds in its own memory cannot be read from the
-  CronJob pod: with `broker.usage.backend: in_memory` the usage and top-user
-  sections are `unavailable`, and with an in-memory maintenance-mode backend
-  the maintenance line is.
+- **Unavailable sections.** A section whose data cannot be read shows a
+  sentence starting `Not available` in place of its data, and the rest of the
+  report is still sent. Data that each broker replica holds in its own memory
+  cannot be read from the CronJob pod, so the sentence names the setting to
+  change: with `broker.usage.backend: in-memory` the usage and top-user
+  sections say `Not available with the in-memory usage store: set
+  USAGE_STORE_BACKEND (chart value broker.usage.backend) to postgres.`, and
+  with `broker.maintenanceMode.backend: in-memory` the maintenance line says
+  the same for that store. The CronJob logs these at `info` as
+  `report.daily.section_unavailable` with `section` and `detail`. A read that
+  fails for any other reason shows `Not available: reading it failed` and is
+  logged at `warning` as `report.daily.section_failed` with `section`,
+  `exc_type` and `error`.
 - **Format.** The subject is `Daily status report for <host> (<YYYY-MM-DD>)`,
   where `<host>` is `ingress.mcpHost` and the date is the UTC date of the
   run. A `mailgun` channel receives the subject, the plain text and a simple

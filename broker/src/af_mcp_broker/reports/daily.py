@@ -2,8 +2,8 @@
 
 ``build_daily_report`` asks a ``DailyReportSource`` for each section's data
 and lays it out as sections of ``key: value`` fields and small tables; a
-section whose data cannot be read says "unavailable" and the others still
-render. ``render_text`` and ``render_html`` turn the same sections into a
+section whose data cannot be read says why, in a sentence that starts "Not
+available", and the others still render. ``render_text`` and ``render_html`` turn the same sections into a
 plain text body (an uppercase heading per section, in the spirit of REANA's
 daily report) and a simple HTML body (headings and plain tables, inline
 styles only, every value escaped). ``daily_report_messages`` makes one
@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from af_mcp_broker.errors import BrokerError
 from af_mcp_broker.notifications import header_line, render_preformatted
 from af_mcp_broker.notifications.outbox import OutboxMessage
 
@@ -45,7 +46,12 @@ log = structlog.get_logger(__name__)
 SOURCE_PREFIX = "report.daily"
 WINDOW = timedelta(hours=24)
 _TOP = 5
-_UNAVAILABLE = "unavailable"
+# What a section or field says when reading it raised anything other than
+# ReportSourceUnavailableError; the log line carries the exception.
+_FAILED = (
+    "Not available: reading it failed; the report job's "
+    "report.daily.section_failed log line says why."
+)
 # The credmon status record's per-kind counts the report shows, by key, with
 # their labels.
 _CREDMON_COUNTS = (
@@ -55,6 +61,17 @@ _CREDMON_COUNTS = (
     ("removed", "removed"),
     ("failed", "failed"),
 )
+
+
+class ReportSourceUnavailableError(BrokerError):
+    """A part of the report this deployment cannot serve; the message is the sentence the report shows instead, saying what to change."""
+
+
+@dataclass(frozen=True)
+class Unavailable:
+    """A part of the report that could not be read, and the *reason* the report shows in its place."""
+
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -85,10 +102,10 @@ class Table:
 
 @dataclass(frozen=True)
 class Section:
-    """One report section; *items* is None when its data could not be read."""
+    """One report section: its *items*, or why its data could not be read."""
 
     title: str
-    items: tuple[Field | Table, ...] | None
+    items: tuple[Field | Table, ...] | Unavailable
 
 
 @dataclass(frozen=True)
@@ -102,7 +119,9 @@ class DailyReport:
 
     @property
     def unavailable(self) -> tuple[str, ...]:
-        return tuple(s.title.lower() for s in self.sections if s.items is None)
+        return tuple(
+            s.title.lower() for s in self.sections if isinstance(s.items, Unavailable)
+        )
 
 
 @dataclass(frozen=True)
@@ -117,7 +136,7 @@ class DailyReportOptions:
 
 
 class DailyReportSource(abc.ABC):
-    """Where the report's data comes from; each method may raise, which makes its part of the report "unavailable"."""
+    """Where the report's data comes from; each method may raise, which makes its part of the report unavailable: ``ReportSourceUnavailableError`` for a part the deployment cannot serve."""
 
     @abc.abstractmethod
     async def maintenance(self) -> MaintenanceState:
@@ -152,10 +171,14 @@ class DailyReportSource(abc.ABC):
         """Return the notification outbox's counts since *since*."""
 
 
-async def _read[T](section: str, read: Callable[[], Awaitable[T]]) -> T | None:
-    """Return what *read* returns, or None (logged) when it raises."""
+async def _read[T](section: str, read: Callable[[], Awaitable[T]]) -> T | Unavailable:
+    """Return what *read* returns, or (logged) why it could not be read."""
     try:
         return await read()
+    except ReportSourceUnavailableError as exc:
+        # The deployment's configuration, not a fault: the report says it.
+        log.info("report.daily.section_unavailable", section=section, detail=str(exc))
+        return Unavailable(str(exc))
     except Exception as exc:  # noqa: BLE001 -- one source failing must not stop the report
         log.warning(
             "report.daily.section_failed",
@@ -163,7 +186,7 @@ async def _read[T](section: str, read: Callable[[], Awaitable[T]]) -> T | None:
             exc_type=type(exc).__name__,
             error=str(exc),
         )
-        return None
+        return Unavailable(_FAILED)
 
 
 async def _boxed[T](value: Awaitable[T]) -> tuple[T]:
@@ -191,9 +214,11 @@ def _top(counts: Counter[str], n: int | None = _TOP) -> tuple[tuple[str, str], .
     return tuple((name, str(count)) for name, count in ranked[:n])
 
 
-def _gateway(options: DailyReportOptions, state: MaintenanceState | None) -> Section:
-    if state is None:
-        maintenance = _UNAVAILABLE
+def _gateway(
+    options: DailyReportOptions, state: MaintenanceState | Unavailable
+) -> Section:
+    if isinstance(state, Unavailable):
+        maintenance = state.reason
     elif state.enabled:
         maintenance = f"on ({state.reason})" if state.reason else "on"
     else:
@@ -208,9 +233,9 @@ def _gateway(options: DailyReportOptions, state: MaintenanceState | None) -> Sec
     )
 
 
-def _services(lines: list[ServiceLine] | None) -> Section:
-    if lines is None:
-        return Section("Services", None)
+def _services(lines: list[ServiceLine] | Unavailable) -> Section:
+    if isinstance(lines, Unavailable):
+        return Section("Services", lines)
     return Section(
         "Services",
         (
@@ -225,9 +250,11 @@ def _services(lines: list[ServiceLine] | None) -> Section:
     )
 
 
-def _usage(calls: list[UsageCallCount] | None, active_7d: int | None) -> Section:
-    if calls is None:
-        return Section("Usage", None)
+def _usage(
+    calls: list[UsageCallCount] | Unavailable, active_7d: int | Unavailable
+) -> Section:
+    if isinstance(calls, Unavailable):
+        return Section("Usage", calls)
     by_outcome: Counter[str] = Counter()
     by_service: Counter[str] = Counter()
     by_method: Counter[str] = Counter()
@@ -246,7 +273,11 @@ def _usage(calls: list[UsageCallCount] | None, active_7d: int | None) -> Section
             Field("active users (24 h)", str(len({row.subject for row in calls}))),
             Field(
                 "active users (7 d)",
-                _UNAVAILABLE if active_7d is None else str(active_7d),
+                (
+                    active_7d.reason
+                    if isinstance(active_7d, Unavailable)
+                    else str(active_7d)
+                ),
             ),
             Table("busiest services", ("service", "calls"), _top(by_service)),
             Table("busiest tools", ("tool", "calls"), _top(by_method)),
@@ -256,10 +287,10 @@ def _usage(calls: list[UsageCallCount] | None, active_7d: int | None) -> Section
 
 
 async def _top_users(
-    source: DailyReportSource, calls: list[UsageCallCount] | None
+    source: DailyReportSource, calls: list[UsageCallCount] | Unavailable
 ) -> Section:
-    if calls is None:
-        return Section("Top users", None)
+    if isinstance(calls, Unavailable):
+        return Section("Top users", calls)
     by_subject: Counter[str] = Counter()
     for row in calls:
         by_subject[row.subject] += row.calls
@@ -268,15 +299,14 @@ async def _top_users(
         "display_names", lambda: source.display_names([s for s, _ in top])
     )
     # The subject stands in for a user the directory does not name.
-    named = tuple(
-        ((names or {}).get(subject, subject), calls) for subject, calls in top
-    )
+    known = {} if isinstance(names, Unavailable) else names
+    named = tuple((known.get(subject, subject), calls) for subject, calls in top)
     return Section("Top users", (Table(None, ("user", "calls"), named),))
 
 
-def _feedback(summary: FeedbackSummary | None, now: datetime) -> Section:
-    if summary is None:
-        return Section("Feedback", None)
+def _feedback(summary: FeedbackSummary | Unavailable, now: datetime) -> Section:
+    if isinstance(summary, Unavailable):
+        return Section("Feedback", summary)
     oldest = (
         "none"
         if summary.oldest_open_at is None
@@ -297,9 +327,9 @@ def _feedback(summary: FeedbackSummary | None, now: datetime) -> Section:
     )
 
 
-def _credmon(boxed: tuple[dict[str, Any] | None] | None) -> Section:
-    if boxed is None:
-        return Section("Credmon", None)
+def _credmon(boxed: tuple[dict[str, Any] | None] | Unavailable) -> Section:
+    if isinstance(boxed, Unavailable):
+        return Section("Credmon", boxed)
     [status] = boxed
     if status is None:
         return Section("Credmon", (Field("last sync", "never"),))
@@ -334,9 +364,9 @@ def _credmon(boxed: tuple[dict[str, Any] | None] | None) -> Section:
     )
 
 
-def _notifications(counts: OutboxCounts | None) -> Section:
-    if counts is None:
-        return Section("Notifications", None)
+def _notifications(counts: OutboxCounts | Unavailable) -> Section:
+    if isinstance(counts, Unavailable):
+        return Section("Notifications", counts)
     return Section(
         "Notifications",
         (
@@ -367,7 +397,7 @@ async def build_daily_report(
     )
     if options.credmon_enabled:
         # None is a real answer here (no cycle has run yet), so the status
-        # travels in a one-element tuple and a failure is the missing tuple.
+        # travels in a one-element tuple, apart from Unavailable.
         boxed = await _read("credmon", lambda: _boxed(source.credmon_status()))
         sections.append(_credmon(boxed))
     sections.append(
@@ -412,8 +442,8 @@ def render_text(report: DailyReport) -> str:
     ]
     for section in report.sections:
         lines += ["", section.title.upper()]
-        if section.items is None:
-            lines.append(_UNAVAILABLE)
+        if isinstance(section.items, Unavailable):
+            lines.append(_one_line(section.items.reason))
             continue
         for item in section.items:
             if isinstance(item, Field):
@@ -455,8 +485,10 @@ def render_html(report: DailyReport) -> str:
             '<h2 style="font-size:16px;margin:16px 0 4px 0">'
             f"{html_escape(section.title)}</h2>"
         )
-        if section.items is None:
-            parts.append(f'<p style="color:#a00">{_UNAVAILABLE}</p>')
+        if isinstance(section.items, Unavailable):
+            parts.append(
+                f'<p style="color:#a00">{html_escape(section.items.reason)}</p>'
+            )
             continue
         fields = [item for item in section.items if isinstance(item, Field)]
         if fields:

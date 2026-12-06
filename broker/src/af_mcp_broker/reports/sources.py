@@ -5,8 +5,8 @@ outside their own memory: the Postgres usage store, the feedback inbox and
 its outbox, the maintenance-mode store, the credmon status record in Vault,
 and the Keycloak directory for display names. Anything a replica keeps in
 memory (an ``in_memory`` backend, a backend's last listing failure) is not
-visible here; a section built on it says "unavailable" instead of showing
-a job pod's empty copy. A service's status is therefore what the job sees
+visible here; a section built on it says what setting to change instead of
+showing a job pod's empty copy. A service's status is therefore what the job sees
 itself: whether the service's URL answers an HTTP request.
 """
 
@@ -18,10 +18,13 @@ from typing import TYPE_CHECKING, Any
 import httpx2
 
 from af_mcp_broker.credmon.vault import VaultCredmonSyncState
-from af_mcp_broker.errors import BrokerError
 from af_mcp_broker.maintenance import build_maintenance_store
 from af_mcp_broker.principal_directory import KeycloakPrincipalDirectory
-from af_mcp_broker.reports.daily import DailyReportSource, ServiceLine
+from af_mcp_broker.reports.daily import (
+    DailyReportSource,
+    ReportSourceUnavailableError,
+    ServiceLine,
+)
 from af_mcp_broker.service_registry import ServiceRegistry
 from af_mcp_broker.usage import PostgresUsageStore
 from af_mcp_broker.user_search import UserSearch
@@ -43,10 +46,6 @@ if TYPE_CHECKING:
 
 # How long a service's URL has to answer the status probe.
 _PROBE_TIMEOUT_SECONDS = 5.0
-
-
-class ReportSourceUnavailableError(BrokerError):
-    """A section's data is not readable from a job pod; the message says why."""
 
 
 class BrokerDailyReportSource(DailyReportSource):
@@ -142,13 +141,16 @@ async def open_daily_report_source(
         stack.push_async_callback(usage.aclose)
     else:
         unavailable["usage"] = (
-            "USAGE_STORE_BACKEND is in_memory: each replica counts its own usage"
+            "Not available with the in-memory usage store: set USAGE_STORE_BACKEND "
+            "(chart value broker.usage.backend) to postgres."
         )
 
     maintenance = None
     if settings.maintenance_mode_backend == "in_memory":
         unavailable["maintenance"] = (
-            "MAINTENANCE_MODE_BACKEND is in_memory: each replica holds its own flag"
+            "Not available with the in-memory maintenance-mode store: set "
+            "MAINTENANCE_MODE_BACKEND (chart value broker.maintenanceMode.backend) "
+            "to postgres or vault."
         )
     else:
         maintenance = build_maintenance_store(settings, vaults)
@@ -164,7 +166,10 @@ async def open_daily_report_source(
             )
         )
     else:
-        unavailable["users"] = "the Keycloak admin service account is not configured"
+        unavailable["users"] = (
+            "Not available without the Keycloak admin service account: set "
+            "KEYCLOAK_ADMIN_CLIENT_ID and KEYCLOAK_ADMIN_CLIENT_SECRET."
+        )
 
     credmon_state = None
     api = settings.credmon_api
@@ -174,7 +179,7 @@ async def open_daily_report_source(
             kv_path_prefix=settings.vault_kv_paths.credmon_state,
         )
     else:
-        unavailable["credmon"] = "CREDMON_ENABLED is false"
+        unavailable["credmon"] = "Not available while CREDMON_ENABLED is false."
 
     return BrokerDailyReportSource(
         feedback=feedback,

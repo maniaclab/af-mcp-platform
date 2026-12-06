@@ -242,6 +242,33 @@ async def test_the_report_is_enqueued_once_per_channel(
     }
 
 
+async def test_in_memory_stores_make_sections_say_what_to_change(
+    settings: Settings, postgres_dsn: str, feedback: PostgresFeedbackStore
+) -> None:
+    in_memory = settings.model_copy(
+        update={
+            "usage_store_backend": "in_memory",
+            "maintenance_mode_backend": "in_memory",
+        }
+    )
+    with structlog.testing.capture_logs() as logs:
+        assert await run_daily_report(in_memory, force=False, now=_NOW) == 0
+
+    _, mail = await _outbox_rows(postgres_dsn)
+    assert (
+        "USAGE\nNot available with the in-memory usage store: set "
+        "USAGE_STORE_BACKEND (chart value broker.usage.backend) to postgres.\n"
+    ) in mail["text"]
+    assert (
+        "maintenance mode: Not available with the in-memory maintenance-mode "
+        "store: set MAINTENANCE_MODE_BACKEND (chart value "
+        "broker.maintenanceMode.backend) to postgres or vault.\n"
+    ) in mail["text"]
+    [enqueued] = [e for e in logs if e["event"] == "report.daily.enqueued"]
+    assert enqueued["unavailable"] == ["usage"]
+    assert not [e for e in logs if e["event"] == "report.daily.section_failed"]
+
+
 async def test_a_second_run_on_the_same_day_enqueues_nothing(
     settings: Settings, postgres_dsn: str, feedback: PostgresFeedbackStore
 ) -> None:

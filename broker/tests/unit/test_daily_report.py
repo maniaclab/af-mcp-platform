@@ -1,4 +1,4 @@
-"""The daily status report (issue #662) built from a fake source: its sections, the "unavailable" fallback, the top-users opt-in, the text layout and the HTML escaping."""
+"""The daily status report (issue #662) built from a fake source: its sections, what an unavailable section says, the top-users opt-in, the text layout and the HTML escaping."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from af_mcp_broker.notifications.outbox import OutboxCounts
 from af_mcp_broker.reports.daily import (
     DailyReportOptions,
     DailyReportSource,
+    ReportSourceUnavailableError,
     ServiceLine,
     build_daily_report,
     daily_report_messages,
@@ -41,14 +42,22 @@ def _calls(
 
 
 class _FakeSource(DailyReportSource):
-    """Answers every section from fixed data; a name in *failing* raises instead."""
+    """Answers every section from fixed data; a name in *failing* raises instead, and a name in *not_configured* says why it cannot be read."""
 
-    def __init__(self, *, failing: frozenset[str] = frozenset()) -> None:
+    def __init__(
+        self,
+        *,
+        failing: frozenset[str] = frozenset(),
+        not_configured: dict[str, str] | None = None,
+    ) -> None:
         self.failing = failing
+        self.not_configured = not_configured or {}
         self.usage_since: datetime | None = None
         self.named: list[str] = []
 
     def _maybe_fail(self, name: str) -> None:
+        if name in self.not_configured:
+            raise ReportSourceUnavailableError(self.not_configured[name])
         if name in self.failing:
             raise RuntimeError(f"{name} is down")
 
@@ -199,24 +208,32 @@ async def test_usage_reads_the_24_hours_before_now() -> None:
     assert source.usage_since == _NOW - timedelta(hours=24)
 
 
-async def test_a_failing_section_renders_unavailable_and_the_rest_still_renders() -> (
-    None
-):
+_FAILED = (
+    "Not available: reading it failed; the report job's "
+    "report.daily.section_failed log line says why."
+)
+_IN_MEMORY_USAGE = (
+    "Not available with the in-memory usage store: set USAGE_STORE_BACKEND "
+    "(chart value broker.usage.backend) to postgres."
+)
+
+
+async def test_a_failing_section_says_so_and_the_rest_still_renders() -> None:
     text = await _text(_FakeSource(failing=frozenset({"services", "feedback"})))
 
-    assert "SERVICES\nunavailable\n" in text
-    assert "FEEDBACK\nunavailable\n" in text
+    assert f"SERVICES\n{_FAILED}\n" in text
+    assert f"FEEDBACK\n{_FAILED}\n" in text
     assert "USAGE\ntool calls: 64\n" in text
     assert "NOTIFICATIONS\ndelivered (24 h): 12\n" in text
 
 
-async def test_a_failing_field_renders_unavailable_in_its_section() -> None:
+async def test_a_failing_field_says_so_in_its_section() -> None:
     text = await _text(
         _FakeSource(failing=frozenset({"maintenance", "active_users_7d"}))
     )
 
-    assert "maintenance mode: unavailable\n" in text
-    assert "active users (7 d): unavailable\n" in text
+    assert f"maintenance mode: {_FAILED}\n" in text
+    assert f"active users (7 d): {_FAILED}\n" in text
 
 
 async def test_the_report_lists_its_unavailable_sections() -> None:
@@ -224,7 +241,7 @@ async def test_the_report_lists_its_unavailable_sections() -> None:
     with structlog.testing.capture_logs() as logs:
         report = await build_daily_report(source, _options(), now=_NOW)
 
-    assert "NOTIFICATIONS\nunavailable\n" in render_text(report)
+    assert f"NOTIFICATIONS\n{_FAILED}\n" in render_text(report)
     assert report.unavailable == ("notifications",)
     assert logs == [
         {
@@ -235,6 +252,31 @@ async def test_the_report_lists_its_unavailable_sections() -> None:
             "error": "outbox is down",
         }
     ]
+
+
+async def test_a_section_the_deployment_cannot_serve_says_how_to_fix_it() -> None:
+    source = _FakeSource(not_configured={"usage": _IN_MEMORY_USAGE})
+    with structlog.testing.capture_logs() as logs:
+        report = await build_daily_report(
+            source, _options(include_users=True), now=_NOW
+        )
+    text = render_text(report)
+
+    assert f"USAGE\n{_IN_MEMORY_USAGE}\n" in text
+    assert f"TOP USERS\n{_IN_MEMORY_USAGE}\n" in text
+    assert report.unavailable == ("usage", "top users")
+    # The deployment's choice, not a failure: logged once per read at info.
+    assert {(log["event"], log["log_level"]) for log in logs} == {
+        ("report.daily.section_unavailable", "info")
+    }
+    assert {log["detail"] for log in logs} == {_IN_MEMORY_USAGE}
+
+
+async def test_a_field_the_deployment_cannot_serve_says_how_to_fix_it() -> None:
+    reason = "Not available with the in-memory maintenance-mode store: set it."
+    text = await _text(_FakeSource(not_configured={"maintenance": reason}))
+
+    assert f"maintenance mode: {reason}\n" in text
 
 
 async def test_credmon_is_left_out_when_it_is_not_enabled() -> None:
@@ -297,11 +339,16 @@ async def test_the_html_report_escapes_every_value_and_has_no_active_content() -
     assert tags <= {"div", "h1", "h2", "h3", "p", "table", "tr", "th", "td"}
 
 
-async def test_the_html_report_marks_an_unavailable_section() -> None:
+async def test_the_html_report_says_why_a_section_is_unavailable() -> None:
     report = await build_daily_report(
-        _FakeSource(failing=frozenset({"usage"})), _options(), now=_NOW
+        _FakeSource(not_configured={"usage": "Not <b>available</b> & set X."}),
+        _options(),
+        now=_NOW,
     )
-    assert re.search(r"Usage</h2>\s*<p[^>]*>unavailable</p>", render_html(report))
+    assert re.search(
+        r"Usage</h2>\s*<p[^>]*>Not &lt;b&gt;available&lt;/b&gt; &amp; set X\.</p>",
+        render_html(report),
+    )
 
 
 def _channels(monkeypatch: pytest.MonkeyPatch) -> dict[str, NotificationChannelConfig]:
