@@ -17,11 +17,13 @@ import structlog
 from af_mcp_broker import metrics
 from af_mcp_broker.config import InMemoryUsageStoreConfig, PostgresUsageStoreConfig
 from af_mcp_broker.usage.batcher import UsageBatcher
+from af_mcp_broker.usage.errors import UsageError, UsageForbiddenError
 from af_mcp_broker.usage.otel_events import (
     EventEmittingUsageStore,
     OtelUsageEventEmitter,
 )
 from af_mcp_broker.usage.postgres import PostgresUsageStore
+from af_mcp_broker.usage.service import UsageService
 from af_mcp_broker.usage.store import (
     InMemoryUsageStore,
     SubjectActivity,
@@ -43,6 +45,9 @@ __all__ = [
     "UsageActivityCounts",
     "UsageAggregate",
     "UsageBatcher",
+    "UsageError",
+    "UsageForbiddenError",
+    "UsageService",
     "UsageStore",
     "build_usage_store",
     "counts_as_usage",

@@ -1,8 +1,10 @@
 """Assemble a caller's usage summary.
 
 The single implementation behind both ``GET /v1/usage`` (``api/usage.py``)
-and the ``af_usage`` MCP tool (``mcp/diagnostics.py``): store query and
-aggregation shaping live here so the two surfaces can never drift apart.
+and the ``af_usage`` MCP tool (``mcp/diagnostics.py``), both reached through
+``UsageService`` (``service.py``): store query and aggregation shaping live
+here so the two surfaces can never drift apart. The response models are in
+``views.py``.
 
 Honesty caveats (``TOKEN_ESTIMATE_CAVEAT``, repeated in both surfaces'
 descriptions): the token numbers are an ESTIMATE of what each tool result
@@ -16,18 +18,21 @@ high-resolution tier (``audit/image_tokens.py``).
 from __future__ import annotations
 
 from collections import defaultdict
-
-# Runtime import (not TYPE_CHECKING): pydantic must resolve UsageByDay.date's
-# annotation when the model class is built.
-from datetime import date  # noqa: TC003
 from typing import TYPE_CHECKING
-
-from pydantic import BaseModel, ConfigDict
 
 from af_mcp_broker.audit.image_tokens import ASSUMED_TIER
 from af_mcp_broker.usage.store import add_content
+from af_mcp_broker.usage.views import (
+    UsageByContentType,
+    UsageByDay,
+    UsageByService,
+    UsageResponse,
+    UsageTotals,
+)
 
 if TYPE_CHECKING:
+    from datetime import date
+
     from af_mcp_broker.audit.measure import ContentMeasure
     from af_mcp_broker.usage.store import UsageAggregate, UsageStore
 
@@ -45,67 +50,6 @@ TOKEN_ESTIMATE_CAVEAT = (
     "totals per content type and may sum to less than the totals for calls "
     "recorded before the breakdown existed."
 )
-
-# ---------------------------------------------------------------------------
-# Response models
-# ---------------------------------------------------------------------------
-
-
-class UsageTotals(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    calls: int
-    errors: int
-    duration_ms: float
-    result_bytes: int
-    result_tokens_est: int
-
-
-class UsageByService(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    service: str
-    calls: int
-    errors: int
-    result_bytes: int
-    result_tokens_est: int
-
-
-class UsageByDay(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    date: date
-    calls: int
-    result_tokens_est: int
-
-
-class UsageByContentType(BaseModel):
-    """One MCP content type's share of the window's tool results.
-
-    ``content_type`` is an open set (``text``, ``image``, ``audio``,
-    ``resource``, ``resource_link``, ``structured``, and whatever MCP adds).
-    Calls recorded without a breakdown appear in ``totals`` but in no entry
-    here, so the entries can sum to less than ``totals``.
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    content_type: str
-    blocks: int
-    bytes: int
-    tokens_est: int
-
-
-class UsageResponse(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    subject: str
-    window_days: int
-    totals: UsageTotals
-    by_service: list[UsageByService]
-    by_day: list[UsageByDay]
-    by_content_type: list[UsageByContentType]
-
 
 # ---------------------------------------------------------------------------
 # Assembly
