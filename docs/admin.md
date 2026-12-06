@@ -647,10 +647,16 @@ named notification channels once; a feature that notifies, the
   says an app still receives an interaction payload when a link button is
   clicked. An app without a Request URL has nowhere to receive it, and
   Slack's documentation does not say what the user sees in that case.
-- **Delivery.** Messages wait in an outbox table in the notifying feature's
+- **Delivery.** Messages wait in an outbox table in the platform's Postgres
   database (`af_mcp_notification_outbox`), so a slow or unreachable chat
-  system never fails or delays the request that caused the message. Every
-  broker replica runs a worker that sends due messages; a message is held by
+  system never fails or delays the request that caused the message. Defining
+  a channel therefore needs `broker.postgres`, as
+  [Postgres](deployment-runbook.md#4-postgres-optional) describes; the chart
+  refuses to render without `broker.postgres.existingSecret.name`. The
+  feedback inbox writes a report and its notification in one transaction, so
+  a notification exists exactly when its report does. Every broker replica
+  runs a worker that sends due messages, whether or not the feedback inbox is
+  on; a message is held by
   one replica at a time, so replicas do not send it twice in parallel.
   Delivery is at least once: a replica that stops during a send leaves the
   message to be sent again after 60 seconds, so a channel can occasionally
@@ -861,7 +867,8 @@ status report; a CronJob sends it to [notification channels](#notification-chann
     Keycloak `sub` when the directory has none). Only when
     `broker.reports.daily.includeUsers` is `true`.
   - **Feedback**: new reports in the last 24 hours, open reports, the age
-    of the oldest open report, and new reports by category.
+    of the oldest open report, and new reports by category. Only when
+    `broker.feedback.enabled` is `true`.
   - **Credmon**: the last sync, the last successful sync, and the credentials
     by kind. Only when `broker.credmon.enabled` is `true`.
   - **Notifications**: outbox messages delivered and abandoned in the last
@@ -887,9 +894,9 @@ status report; a CronJob sends it to [notification channels](#notification-chann
   plain text in a code block.
 - **Delivery.** The CronJob runs `af-mcp-broker report daily` with the broker's
   image, settings and Secrets. It writes one message per channel to the
-  notification outbox of the [feedback inbox](#feedback-inbox) and exits; the
+  [notification outbox](#what-a-notification-channel-does) and exits; the
   broker replicas deliver the messages as they deliver feedback
-  notifications. The report therefore needs `broker.feedback.enabled: true`.
+  notifications.
 - **Once a day.** Each message's `source` is `report.daily:<YYYY-MM-DD>`. The
   command adds a message only when the outbox has none with the same source
   and channel, so a retried job or a second run on the same UTC day adds
@@ -910,9 +917,10 @@ status report; a CronJob sends it to [notification channels](#notification-chann
 
 ### 🔧 Turn on the daily status report
 
-1. Turn on the [feedback inbox](#turn-on-the-feedback-inbox), and
+1. Make the platform's Postgres database available in `broker.postgres`, as
+   [Postgres](deployment-runbook.md#4-postgres-optional) describes, and
    [define a notification channel](#add-a-notification-channel) for the
-   report if none fits.
+   report if none fits. The report does not need the feedback inbox.
 2. Name the channels in the chart values, and optionally change the schedule
    (a cron expression in UTC; the default is 15:00 UTC):
 
@@ -927,8 +935,7 @@ status report; a CronJob sends it to [notification channels](#notification-chann
    ```
 
    The chart refuses to render when `channels` is empty, when it names a
-   channel that `broker.notifications.channels` does not define, when
-   `broker.feedback.enabled` is `false`, or when
+   channel that `broker.notifications.channels` does not define, or when
    `broker.postgres.existingSecret.name` is empty.
 3. Decide on `includeUsers`. With `true`, the report names the 5 busiest
    users by their display names. Display names are personal data, and the
