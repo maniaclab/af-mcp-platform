@@ -439,11 +439,8 @@ def register_diagnostic_tools(
         caller has connected it yet (link it from the portal's Identities
         page). `linked: null` means the link cannot be checked with the
         caller's personal access token; relay `detail` to the user instead
-        of telling them to link. Also call it before submitting an HTCondor
-        batch job that needs a credential, or when one fails without it
-        (for example no x509 proxy): `job_credential`, where set, shows how
-        a batch job receives that linked credential. Needs no permission of
-        its own and never contacts a service.
+        of telling them to link. Needs no permission of its own and never
+        contacts a service.
         """
         principal = await _require_principal()
         providers: list[DiagnosticIdentityProvider] = []
