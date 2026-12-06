@@ -98,6 +98,11 @@ class WhoamiResult(BaseModel):
     display_name: str
     groups: list[str]
     permissions: list[str]
+    # POSIX identity is optional (issue #148): null for a principal whose
+    # account has no filesystem/grid identity, as on /v1/identities.
+    unixname: str | None
+    uid: int | None
+    gid: int | None
 
 
 class DiagnosticJobCredential(BaseModel):
@@ -404,7 +409,13 @@ def register_diagnostic_tools(
         ),
     )
     async def _whoami() -> WhoamiResult:
-        """Return the caller's own subject, display name, groups, and effective permissions.
+        """Return the caller's own subject, display name, POSIX identity, groups, and effective permissions.
+
+        ``unixname`` is the caller's username at the facility: the account
+        user-tier backends act as (filesystem access, notebook ownership,
+        HTCondor job owner). ``uid``/``gid`` are its numeric ids, useful when
+        a filesystem permission is denied. All three are null when the
+        caller's account has no POSIX identity.
 
         Call this when a tool call fails with a permission/permission error
         (e.g. "requires permission '...'") to see exactly which groups and
@@ -420,6 +431,9 @@ def register_diagnostic_tools(
             display_name=principal.display_name or principal.subject,
             groups=sorted(principal.groups),
             permissions=sorted(caps),
+            unixname=principal.unixname,
+            uid=principal.uid,
+            gid=principal.gid,
         )
 
     @mcp.tool(

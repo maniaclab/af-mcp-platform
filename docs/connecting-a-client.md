@@ -287,7 +287,7 @@ permission and no linked identity, so they work when other tools do not.
 
 | Tool | Call it when |
 |---|---|
-| `af_whoami` | A call is denied: shows your subject (your account's identifier at the facility's login), the name the facility shows for you, your groups, and effective permissions. |
+| `af_whoami` | A call is denied: shows your subject (your account's identifier at the facility's login), the name the facility shows for you, your unix username with its uid and gid (the account the facility's services act as, or null if your account has none), your groups, and effective permissions. |
 | `af_list_identities` | A call says "not linked", or a service's tools fail: shows which identity providers exist and whether you have linked each (`linked`; `rejected: true` when a service refused the stored credential). |
 | `af_list_mcp_servers` | A tool you expect is missing, or a call fails for no clear reason: lists every service with its tool prefix, the identity provider it needs, and its status (see [Service status in the catalog](#service-status-in-the-catalog)). |
 | `af_link_identity` | You must link or re-link an identity: returns the portal address that does it. |
