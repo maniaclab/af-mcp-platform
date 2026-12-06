@@ -177,10 +177,14 @@ section or from `GET /v1/admin/credmon`:
 
 - `stored` counts per kind show users whose top token reached credd.
 - `not_linked` and `skipped_no_posix` count users skipped because the
-  identity is not linked or the user has no POSIX unixname.
-- `failed` counts and `errors` show stores that credd or htcondor-api
-  refused; [Operating it](#operating-it) lists the common errors and their
-  fixes.
+  identity is not linked (or the user is deleted or disabled in Keycloak)
+  or the user has no POSIX unixname.
+- `removed` counts credentials removed from credd because their user stopped
+  qualifying ([How it works](#how-it-works)). `GET /v1/admin/credmon` and
+  the portal do not show it; it is in the metrics and the log.
+- `failed` counts and `errors` show stores and removals that credd or
+  htcondor-api refused, and users the directory could not answer for;
+  [Operating it](#operating-it) lists the common errors and their fixes.
 
 On the AP, the user's credential directory then holds `af_<kind>.top` and,
 after the AP credmon's next scan, `af_<kind>.use`.
@@ -241,10 +245,35 @@ for the user: the VOMS proxy stored in Vault (minted by voms-token-service),
 the Kerberos ticket, or the ServiceX token. The credmon path adds a way to
 deliver it, not a new way to obtain it.
 
-Revocation works through expiry and through the redeem route's own checks.
-A user who unlinks an identity gets no new top token, and the existing one
-stops redeeming as soon as the identity is gone: the redeem route answers
-404. There is no early revocation of a single top token.
+Revocation works through the redeem route's own checks and through removal
+from credd. A user who unlinks an identity gets no new top token, and the
+existing one stops redeeming as soon as the identity is gone: the redeem
+route answers 404. At the next cycle the storer also removes the user's
+`af_<kind>` credential from credd, which deletes both `af_<kind>.top` and
+`af_<kind>.use`:
+
+- credd answers only per-user queries, so the storer cannot list what it
+  holds. It records each credential it stores in Vault
+  (`<kvRoot>/credmon/stored`: per kind, unixname and subject), and checks
+  every recorded user again each cycle, even when the kind's identity store
+  no longer lists them.
+- It removes a recorded credential only on a definite answer: the identity
+  is not linked, the user has no POSIX unixname, Keycloak reports the user
+  deleted or disabled, or the user's unixname changed (the credential under
+  the old name is removed). When the directory cannot be reached, or a
+  link check fails, it removes nothing.
+- It removes only credentials it recorded, and only the `<prefix><kind>`
+  services of the kinds it syncs; other credentials in credd are not
+  touched.
+- The record is written before a store and an entry is dropped only after
+  its removal succeeds, so a restart or a cycle that stops part-way loses
+  nothing. Only the lease holder runs a cycle, so replicas do not compete
+  for it. A failed removal is retried at the next cycle.
+
+The removal goes through htcondor-api (`DELETE
+/api/v1/creds/service/<service>?user=<unixname>@<domain>`), which uses the
+same storer token and `CRED_SUPER_USERS` entry as a store. There is no early
+revocation of a single top token.
 
 ## 📋 Broker settings and boot checks
 
@@ -435,7 +464,7 @@ answers status queries from the same Vault record.
 | `GET /v1/admin/credmon` (admins) | The same record as JSON. |
 | `POST /v1/admin/credmon/sync` (admins) | Runs a cycle now on the replica that receives the request. 409 `A credmon sync cycle is already running on another replica -- retry shortly.` while another replica runs one; 404 when credmon is not enabled. |
 | Metrics port | `af_mcp_credmon_sync_runs_total{outcome,trigger}`, `af_mcp_credmon_sync_last_success_timestamp_seconds`, `af_mcp_credmon_sync_credentials_total{kind,outcome}`, `af_mcp_credmon_sync_duration_seconds`; see [Observability](observability.md). |
-| Audit log | One `credmon_top_token_store` line per user and kind, never the token. |
+| Audit log | One `credmon_top_token_store` line per user and kind, never the token, and one `credmon_top_token_remove` line per removal. |
 
 A cycle's outcome is one of:
 
@@ -462,7 +491,10 @@ from the Vault status record each minute.
 Useful log events: `credmon_sync.completed` (each cycle's counts),
 `credmon_sync.failed`, `credmon_sync.tick_failed` (the lease or status
 storage failed, for example a missing Vault grant),
-`htcondor_api.store.unreachable` and `htcondor_api.store.failed`.
+`credmon.credential.removed` (`info`, one per removal),
+`credmon.credential.remove_failed` (`warning`), and
+`htcondor_api.store.unreachable`, `htcondor_api.store.failed`,
+`htcondor_api.remove.unreachable` and `htcondor_api.remove.failed`.
 
 Common errors in the status record and the log, with their fixes:
 
@@ -480,8 +512,13 @@ take the gateway down.
 
 ## 📋 Known limitations
 
-- Unlinking does not delete the user's `af_*` entry from credd. The top
-  token stays there until its TTL ends, but stops redeeming as soon as the
-  identity is unlinked.
+- A credential is removed from credd at the next cycle, up to one sync
+  interval after the user stops qualifying; until then its top token stays
+  in credd, but stops redeeming as soon as the identity is unlinked.
+- A credential stored by a broker release that did not record its stores is
+  not in the record, so it is not removed; it expires at the end of its TTL.
+- The storer checks the identity link and the POSIX unixname, not
+  `ACCESS_GROUPS` membership or the permission of a service, so a user who
+  loses those keeps a stored credential.
 - A failed cycle is retried at the next interval, not sooner. The top token
   TTL (by default six times the interval) covers missed cycles.
