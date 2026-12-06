@@ -1,7 +1,9 @@
 """The feedback inbox's MCP tools on the gateway service (issue #587).
 
 Thin wrappers over ``FeedbackService``: each reads the authenticated
-principal and passes it on; no tool argument names the acting user. The
+principal and passes it on; no tool argument names the acting user. Every
+tool that writes records it as ``via="agent"``: ``/mcp`` is an agent's
+surface, with a JWT or a PAT alike. The
 gateway's own check (``AuthorizationMiddleware``: ``report_feedback`` for the
 user tools, ``manage_feedback`` for the ``af_triage_*`` tools) runs before
 these, and the service layer checks again.
@@ -337,7 +339,7 @@ def register_feedback_tools(
                 detail="The user did not confirm; nothing was sent.",
             )
         try:
-            report = await feedback.submit(principal, draft)
+            report = await feedback.submit(principal, draft, via="agent")
         except FeedbackError as exc:
             raise _submit_error(exc, principal) from exc
         return FeedbackSubmitResult(
@@ -411,7 +413,7 @@ def register_feedback_tools(
         ctx = get_context()
         try:
             report = await feedback.add_own_followup(
-                await _principal(ctx), report_id, body
+                await _principal(ctx), report_id, body, via="agent"
             )
         except FeedbackError as exc:
             raise ToolError(exc.detail) from exc
@@ -560,7 +562,9 @@ def register_feedback_tools(
                     report=None,
                 )
         try:
-            report = await feedback.triage_update(principal, report_id, update)
+            report = await feedback.triage_update(
+                principal, report_id, update, via="agent"
+            )
         except FeedbackError as exc:
             raise ToolError(exc.detail) from exc
         return TriageUpdateResult(

@@ -68,6 +68,7 @@ import AsyncState from './ui/AsyncState.vue';
 import ConfirmDialog from './ui/ConfirmDialog.vue';
 import Pager from './ui/Pager.vue';
 import SegmentedControl from './ui/SegmentedControl.vue';
+import ViaMark from './ui/ViaMark.vue';
 
 type Gate = 'checking' | 'off' | 'denied' | 'open';
 const gate = ref<Gate>('checking');
@@ -258,6 +259,7 @@ const conversation = computed<ConversationEntry[]>(() => {
       key: 'report',
       author: report.reporter_name,
       authorTitle: report.reporter_subject,
+      via: report.via,
       role: roleLabel('reporter'),
       createdAt: report.created_at,
       body: report.reporter_details,
@@ -266,6 +268,7 @@ const conversation = computed<ConversationEntry[]>(() => {
       key: `followup-${i}`,
       author: f.author_name,
       authorTitle: f.author_subject,
+      via: f.via,
       role: roleLabel(f.author_role),
       internal: f.internal,
       createdAt: f.created_at,
@@ -623,7 +626,10 @@ onMounted(async () => {
                   <tr v-for="(h, i) in history" :key="i">
                     <td class="af-sub">{{ formatEpochSeconds(h.at) }}</td>
                     <td>
-                      <span :title="h.actor_subject">{{ h.actor_name }}</span>
+                      <span class="tr__actor">
+                        <ViaMark :via="h.via" :id="`tr-history-via-${i}`" />
+                        <span :title="h.actor_subject">{{ h.actor_name }}</span>
+                      </span>
                     </td>
                     <td>
                       {{ h.change.text }}
@@ -662,6 +668,13 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* A history entry's author: how it was written, then the name. */
+.tr__actor {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
 /* Report and tracker links sit in tables and lists, where the design system
    leaves links unstyled; underline them as links in prose are. */
 .tr__link {

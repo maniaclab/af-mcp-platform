@@ -97,6 +97,7 @@ async def test_a_new_report_is_posted_to_every_feedback_channel(
                 client_name=None,
                 idempotency_key=None,
             ),
+            via="human",
         )
         async with asyncio.timeout(5):
             while len(posts) < 2:
@@ -197,6 +198,7 @@ async def test_a_new_report_is_mailed_through_mailgun(
                 client_name=None,
                 idempotency_key=None,
             ),
+            via="human",
         )
         async with asyncio.timeout(5):
             while not requests:

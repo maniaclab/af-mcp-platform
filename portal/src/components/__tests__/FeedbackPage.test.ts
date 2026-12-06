@@ -66,7 +66,10 @@ const REPORT: FeedbackReport = {
   details: 'It returns a 500 after 30 s.',
   audit_ids: [],
   external_links: ['https://issues.example.org/123'],
-  followups: [{ author_role: 'manager', body: 'We are looking into it.', created_at: 1 }],
+  via: 'human',
+  followups: [
+    { author_role: 'manager', body: 'We are looking into it.', created_at: 1, via: 'agent' },
+  ],
 };
 
 function setUrl(search: string): void {
@@ -298,6 +301,10 @@ describe('FeedbackPage', () => {
     expect(messages.map((m) => m.get('b').text())).toEqual(['You', 'Feedback team']);
     expect(messages[0].text()).toContain('It returns a 500 after 30 s.');
     expect(messages[1].text()).toContain('We are looking into it.');
+    expect(messages.map((m) => m.get('[data-af-via]').attributes('data-af-via'))).toEqual([
+      'human',
+      'agent',
+    ]);
   });
 
   it('adds a follow-up to the open report', async () => {
@@ -306,7 +313,7 @@ describe('FeedbackPage', () => {
       ...REPORT,
       followups: [
         ...REPORT.followups,
-        { author_role: 'reporter', body: 'Still failing.', created_at: 2 },
+        { author_role: 'reporter', body: 'Still failing.', created_at: 2, via: 'human' },
       ],
     });
     const wrapper = await mountPage();

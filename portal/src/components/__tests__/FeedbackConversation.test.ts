@@ -79,6 +79,34 @@ describe('FeedbackConversation', () => {
     expect(wrapper.get('b').attributes('title')).toBe('sub-ada');
   });
 
+  it('marks how each entry was written with an icon left of the name, and nothing when unknown', async () => {
+    const wrapper = await render([
+      entry({ key: 'a', via: 'agent' }),
+      entry({ key: 'h', via: 'human' }),
+      entry({ key: 'u', via: null }),
+    ]);
+
+    const [agent, human, unknown] = wrapper.findAll('[data-af-message]');
+    for (const [message, via] of [
+      [agent, 'agent'],
+      [human, 'human'],
+    ] as const) {
+      const head = message.get('.fb-msg__head');
+      const mark = head.get('[data-af-via]');
+      expect(mark.attributes('data-af-via')).toBe(via);
+      // Left of the name: the mark comes before the bold author.
+      expect(head.html().indexOf('data-af-via')).toBeLessThan(head.html().indexOf('<b'));
+      expect(mark.get('svg').attributes('aria-hidden')).toBe('true');
+      // The tooltip text is also the screen-reader text.
+      expect(head.get('[role="tooltip"]').text()).toBe(via);
+      expect(head.get('[popover]').text()).toBe(via);
+    }
+    expect(agent.get('[data-af-via] svg').classes()).toContain('lucide-bot');
+    expect(human.get('[data-af-via] svg').classes()).toContain('lucide-user');
+    expect(unknown.find('[data-af-via]').exists()).toBe(false);
+    expect(unknown.find('[role="tooltip"]').exists()).toBe(false);
+  });
+
   it.each([
     ['raw HTML', '<img src=x onerror="window.pwned = 1"><script>window.pwned = 1</script>'],
     ['a javascript: link', '[click me](javascript:window.pwned=1)'],

@@ -1033,6 +1033,23 @@ ALTER TABLE af_mcp_notification_outbox
 
 Until then, enqueuing a notification fails, for every channel type.
 
+#### The feedback tables gain a `via` column
+
+Only for a deployment that ran the feedback inbox before it recorded whether
+each entry was written through an agent or in the portal. The broker creates
+the report, follow-up and history tables with a `via` column but does not add
+the column to existing tables, so add it once, before or right after the
+upgrade, in the database that holds the feedback tables:
+
+```sql
+ALTER TABLE af_mcp_feedback_reports ADD COLUMN IF NOT EXISTS via text;
+ALTER TABLE af_mcp_feedback_followups ADD COLUMN IF NOT EXISTS via text;
+ALTER TABLE af_mcp_feedback_history ADD COLUMN IF NOT EXISTS via text;
+```
+
+Until then, every feedback request fails. Existing rows keep no value, and the
+portal and the tools show no `via` for them.
+
 #### `broker.adminGroup` is replaced by the `admin` permission
 
 Admin access is the `admin` permission in `policy.yaml`, not membership in the

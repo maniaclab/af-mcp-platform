@@ -232,10 +232,17 @@ const conversation = computed<ConversationEntry[]>(() => {
   const report = selected.value;
   if (!report) return [];
   return [
-    { key: 'report', author: 'You', createdAt: report.created_at, body: report.details },
+    {
+      key: 'report',
+      author: 'You',
+      via: report.via,
+      createdAt: report.created_at,
+      body: report.details,
+    },
     ...report.followups.map((f, i) => ({
       key: `followup-${i}`,
       author: authorLabel(f.author_role),
+      via: f.via,
       createdAt: f.created_at,
       body: f.body,
     })),

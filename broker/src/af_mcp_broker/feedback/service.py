@@ -1,7 +1,9 @@
 """The feedback inbox's one service layer (issue #587), shared by the MCP tools and the /v1 routes.
 
 Every function takes the authenticated ``Principal`` and derives the scope
-from it; no argument names the acting user. The user functions reach only
+from it; no argument names the acting user. Every function that writes takes
+``via``, the surface the request arrived on (``models.Via``), from its
+adapter: the MCP tools pass ``agent``, the ``/v1`` routes ``human``. The user functions reach only
 the store's ``*_own_*`` methods, keyed by ``principal.subject``. Every
 function checks its permission itself (``report_feedback`` for the user
 functions, ``manage_feedback`` for the triage ones), even though the gateway
@@ -55,6 +57,7 @@ if TYPE_CHECKING:
         FeedbackPage,
         FeedbackReport,
         TriageUpdate,
+        Via,
     )
     from af_mcp_broker.feedback.notify import FeedbackNotify
     from af_mcp_broker.feedback.store import PostgresFeedbackStore
@@ -139,7 +142,7 @@ class FeedbackService:
     # -- the reporter's own reports ------------------------------------------
 
     async def submit(
-        self, principal: Principal, draft: FeedbackDraft
+        self, principal: Principal, draft: FeedbackDraft, *, via: Via
     ) -> FeedbackReport:
         """Store *draft* as a report owned by *principal*; a repeated idempotency key returns the first report."""
         self._check_draft(principal, draft)
@@ -159,7 +162,8 @@ class FeedbackService:
             audit_ids=draft.audit_ids,
             context=context,
             idempotency_key=draft.idempotency_key,
-            notifications=self._announcement(principal, draft),
+            via=via,
+            notifications=self._announcement(principal, draft, via),
         )
         if self._submit_interval_seconds:
             await self._shared_state.incr_window(
@@ -168,12 +172,12 @@ class FeedbackService:
         return await self._own_report(principal, report_id)
 
     def _announcement(
-        self, principal: Principal, draft: FeedbackDraft
+        self, principal: Principal, draft: FeedbackDraft, via: Via
     ) -> Callable[[str], list[OutboxMessage]] | None:
         notify = self._notify
         if notify is None:
             return None
-        return lambda report_id: notify.submitted(report_id, draft, principal)
+        return lambda report_id: notify.submitted(report_id, draft, principal, via)
 
     async def check_can_submit(
         self, principal: Principal, draft: FeedbackDraft
@@ -237,7 +241,7 @@ class FeedbackService:
         return draft
 
     async def submit_draft(
-        self, principal: Principal, draft_id: str, edited: FeedbackDraft
+        self, principal: Principal, draft_id: str, edited: FeedbackDraft, *, via: Via
     ) -> FeedbackReport:
         """Send the draft *draft_id* with the text the user *edited* in the portal.
 
@@ -253,6 +257,7 @@ class FeedbackService:
                 client_name=saved.client_name,
                 idempotency_key=saved.idempotency_key or f"draft:{draft_id}",
             ),
+            via=via,
         )
         await self._drafts.delete(draft_id)
         return report
@@ -295,7 +300,7 @@ class FeedbackService:
         )
 
     async def add_own_followup(
-        self, principal: Principal, report_id: str, body: str
+        self, principal: Principal, report_id: str, body: str, *, via: Via
     ) -> FeedbackReport:
         """Append a follow-up to one of *principal*'s reports."""
         self._require(principal, REPORT_FEEDBACK_PERMISSION)
@@ -309,6 +314,7 @@ class FeedbackService:
             author_role="reporter",
             body=body,
             internal=False,
+            via=via,
         )
         return await self._own_report(principal, report_id)
 
@@ -359,7 +365,7 @@ class FeedbackService:
         )
 
     async def triage_update(
-        self, principal: Principal, report_id: str, update: TriageUpdate
+        self, principal: Principal, report_id: str, update: TriageUpdate, *, via: Via
     ) -> FeedbackReport:
         """Apply one triage change to any report and return the result."""
         self._require(principal, MANAGE_FEEDBACK_PERMISSION)
@@ -378,6 +384,7 @@ class FeedbackService:
             add_external_link=update.add_external_link,
             internal_note=update.internal_note,
             followup=update.followup,
+            via=via,
             service=update.service,
             expected_updated_at=update.expected_updated_at,
         ):

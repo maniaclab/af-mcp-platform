@@ -644,6 +644,45 @@ async def test_the_triage_tools_name_people_and_keep_manager_text_out_of_reporte
     ]
 
 
+async def test_everything_written_through_mcp_is_recorded_as_agent(
+    server, sign_in
+) -> None:
+    """/mcp is an agent's surface, with a JWT or a PAT alike: the broker records via=agent."""
+    reporter_token = sign_in()
+    async with _client(server, reporter_token, handler=_Answer(confirm=True)) as c:
+        report_id = (
+            await c.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        ).structured_content["report_id"]
+        await c.call_tool(
+            "af_add_feedback_followup", {"report_id": report_id, "body": "More."}
+        )
+
+    async with _client(server, sign_in(["triage"])) as manager:
+        updated = await manager.call_tool(
+            "af_triage_update_feedback",
+            {
+                "report_id": report_id,
+                "status": "acknowledged",
+                "internal_note": "Known bug.",
+                "followup": "Fixed in the next release.",
+            },
+        )
+
+    seen = updated.structured_content["report"]
+    assert seen["via"] == "agent"
+    assert [f["via"] for f in seen["followups"]] == ["agent"] * 3
+    assert [h["via"] for h in seen["history"]] == ["agent"] * 4
+
+    async with _client(server, reporter_token) as c:
+        mine = await c.call_tool("af_get_feedback", {"report_id": report_id})
+
+    assert mine.structured_content["via"] == "agent"
+    assert [f["via"] for f in mine.structured_content["followups"]] == [
+        "agent",
+        "agent",
+    ]
+
+
 async def test_a_manager_corrects_a_reports_service_through_the_tool(
     server, sign_in
 ) -> None:
