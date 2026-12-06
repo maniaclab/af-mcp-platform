@@ -1696,22 +1696,25 @@ audit because a backend that cannot meet them cannot be registered.
   sentences for the agent, saying which operations are safe reads and which
   change real facility state and should be confirmed with the user first. Keep
   it separate from `description`, which is user-facing catalog text.
-- **Why.** The aggregator composes every service's `agent_policy` into the MCP
-  server `instructions` the model reads before calling anything. It is the
-  model-facing half of dual enforcement (`docs/architecture.md`). It is
-  guidance, not an access-control boundary: `required_permission` stays
-  authoritative. The policies come after the platform-wide sections, and a
-  client may truncate long instructions from the end (Claude Code keeps the
-  first 4096 characters by default), so a short policy is more likely to
-  reach the model.
+- **Why.** `af_list_mcp_servers` returns the service's `agent_policy` in the
+  service's entry, and the gateway's server `instructions` tell the model to
+  call it before its first call to the service's tools and to follow the
+  policy. The instructions name the services that declare one but do not
+  carry the text: a client may truncate long instructions (Claude Code keeps
+  the first 4096 characters by default). It is the model-facing half of dual
+  enforcement (`docs/architecture.md`). It is guidance, not an access-control
+  boundary: `required_permission` stays authoritative. The model reads the
+  policy as one more tool result, so a short one is easier to follow.
   Put facility know-how that does not fit one tool (how storage and queues
   actually work) in the server's `instructions`, a resource or a published
   skill, not in every tool description: MCP gives the agent hands, skills give it
   expertise.
-- **Verify.** Reading `services.yaml`. On a deployment, `af_list_mcp_servers`
-  and the gateway's server `instructions` show the composed text.
-- **Spec.** Platform-specific. The spec's `instructions` field on `initialize`
-  is the carrier.
+- **Verify.** Reading `services.yaml`. On a deployment, the service's entry
+  in `af_list_mcp_servers` shows the policy, and the gateway's server
+  `instructions` name the service.
+- **Spec.** Platform-specific. The carrier is the gateway's
+  `af_list_mcp_servers` result, which the spec's `instructions` field on
+  `initialize` points to.
 - **In this repo.** `broker/src/af_mcp_broker/mcp/services.yaml` carries one for
   every reference service. Rucio's says queries are safe and rule changes need
   confirmation.
