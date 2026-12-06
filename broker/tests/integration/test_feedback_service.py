@@ -6,6 +6,8 @@ random subjects and asserts only on its own reports.
 
 from __future__ import annotations
 
+import json
+import time
 import uuid
 from typing import TYPE_CHECKING
 
@@ -17,7 +19,6 @@ from shared_state_helpers import DownSharedState
 from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.config import NotificationChannelConfig
 from af_mcp_broker.feedback import (
-    DRAFT_TTL_SECONDS,
     FeedbackConflictError,
     FeedbackDraft,
     FeedbackDraftNotFoundError,
@@ -29,7 +30,6 @@ from af_mcp_broker.feedback import (
     FeedbackValidationError,
     PostgresFeedbackStore,
     TriageUpdate,
-    draft_key,
 )
 from af_mcp_broker.notifications.delivery import Notifier
 from af_mcp_broker.shared_state import InMemorySharedState, SharedState
@@ -1001,16 +1001,26 @@ async def test_a_submitted_draft_is_gone(service, user) -> None:
         await service.get_draft(alice, draft_id)
 
 
-async def test_submitting_one_draft_twice_stores_one_report(store, user) -> None:
+async def test_submitting_one_draft_twice_stores_one_report(
+    service, user, postgres_dsn
+) -> None:
     """Two portal tabs sending one draft: the draft's idempotency key makes the second return the first report."""
-    shared = InMemorySharedState()
-    service = _service(store, submit_interval_seconds=0, shared_state=shared)
     alice = user()
     draft_id = await service.save_draft(alice, _draft())
-    stored = await shared.get(draft_key(draft_id))
-
-    first = await service.submit_draft(alice, draft_id, _draft(), via="human")
-    await shared.set(draft_key(draft_id), stored or "", DRAFT_TTL_SECONDS)
+    conn = await asyncpg.connect(postgres_dsn)
+    try:
+        stored = await conn.fetchrow(
+            "SELECT * FROM af_mcp_feedback_drafts WHERE draft_id = $1", draft_id
+        )
+        first = await service.submit_draft(alice, draft_id, _draft(), via="human")
+        # The second tab read the draft before the first send deleted it.
+        await conn.execute(
+            "INSERT INTO af_mcp_feedback_drafts SELECT * FROM "
+            "jsonb_populate_record(NULL::af_mcp_feedback_drafts, $1::jsonb)",
+            json.dumps(dict(stored)),
+        )
+    finally:
+        await conn.close()
     second = await service.submit_draft(alice, draft_id, _draft(), via="human")
 
     assert second.report_id == first.report_id
@@ -1021,3 +1031,124 @@ async def test_another_user_cannot_submit_a_draft(service, user) -> None:
 
     with pytest.raises(FeedbackDraftNotFoundError):
         await service.submit_draft(user(), draft_id, _draft(), via="human")
+
+
+async def _expire_draft(postgres_dsn: str, draft_id: str) -> None:
+    conn = await asyncpg.connect(postgres_dsn)
+    try:
+        await conn.execute(
+            "UPDATE af_mcp_feedback_drafts SET expires_at = $2 WHERE draft_id = $1",
+            draft_id,
+            time.time() - 1,
+        )
+    finally:
+        await conn.close()
+
+
+async def test_an_expired_draft_is_not_found(service, user, postgres_dsn) -> None:
+    alice = user()
+    draft_id = await service.save_draft(alice, _draft())
+    await _expire_draft(postgres_dsn, draft_id)
+
+    with pytest.raises(FeedbackDraftNotFoundError):
+        await service.get_draft(alice, draft_id)
+    with pytest.raises(FeedbackDraftNotFoundError):
+        await service.submit_draft(alice, draft_id, _draft(), via="human")
+    assert await service.list_drafts(alice) == ()
+
+
+async def test_list_drafts_returns_the_callers_drafts_newest_first(
+    service, user
+) -> None:
+    alice = user()
+    older = await service.save_draft(alice, _draft(summary="older"))
+    newer = await service.save_draft(alice, _draft(summary="newer"))
+    await service.save_draft(user(), _draft())
+
+    listed = await service.list_drafts(alice)
+
+    assert [(d.draft_id, d.draft.summary) for d in listed] == [
+        (newer, "newer"),
+        (older, "older"),
+    ]
+
+
+async def test_a_sent_draft_leaves_the_list(service, user) -> None:
+    alice = user()
+    draft_id = await service.save_draft(alice, _draft())
+
+    await service.submit_draft(alice, draft_id, _draft(), via="human")
+
+    assert await service.list_drafts(alice) == ()
+
+
+async def test_discard_draft_removes_it(service, user) -> None:
+    alice = user()
+    draft_id = await service.save_draft(alice, _draft())
+
+    await service.discard_draft(alice, draft_id)
+
+    assert await service.list_drafts(alice) == ()
+    with pytest.raises(FeedbackDraftNotFoundError):
+        await service.get_draft(alice, draft_id)
+
+
+async def test_discarding_another_users_draft_is_not_found_and_keeps_it(
+    service, user
+) -> None:
+    alice = user()
+    draft = _draft()
+    draft_id = await service.save_draft(alice, draft)
+
+    with pytest.raises(FeedbackDraftNotFoundError):
+        await service.discard_draft(user(), draft_id)
+
+    assert await service.get_draft(alice, draft_id) == draft
+
+
+async def test_discarding_an_unknown_or_expired_draft_is_not_found(
+    service, user, postgres_dsn
+) -> None:
+    alice = user()
+    draft_id = await service.save_draft(alice, _draft())
+    await _expire_draft(postgres_dsn, draft_id)
+
+    with pytest.raises(FeedbackDraftNotFoundError):
+        await service.discard_draft(alice, draft_id)
+    with pytest.raises(FeedbackDraftNotFoundError):
+        await service.discard_draft(alice, "no-such-draft")
+
+
+async def test_discarding_a_draft_logs_who_without_its_text(service, user) -> None:
+    alice = user()
+    draft_id = await service.save_draft(alice, _draft(summary="secret-ish summary"))
+
+    with structlog.testing.capture_logs() as logs:
+        await service.discard_draft(alice, draft_id)
+
+    assert logs == [
+        {
+            "event": "feedback.draft_discarded",
+            "log_level": "info",
+            "subject": alice.subject,
+            "draft_id": draft_id,
+        }
+    ]
+
+
+@pytest.mark.parametrize("method", ["list_drafts", "discard_draft"])
+async def test_draft_list_and_discard_require_report_feedback(
+    store, user, method
+) -> None:
+    service = FeedbackService(
+        store,
+        EntitlementPolicy(group_permissions={"triage": ["manage_feedback"]}),
+        InMemorySharedState(),
+        broker_version="9.9.9",
+        service_names=frozenset(),
+        submit_interval_seconds=0,
+    )
+    args = (user(),) if method == "list_drafts" else (user(), "some-draft")
+
+    with pytest.raises(FeedbackForbiddenError):
+        await getattr(service, method)(*args)

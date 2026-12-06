@@ -7,13 +7,15 @@ across the session, so every test acts as fresh, random subjects.
 
 from __future__ import annotations
 
+import time
 import uuid
 from typing import TYPE_CHECKING, Any
 
+import asyncpg
 import pytest
 from broker_state_helpers import set_broker_state
 
-from af_mcp_broker.feedback import FeedbackDraft
+from af_mcp_broker.feedback import DRAFT_TTL_SECONDS, FeedbackDraft
 from af_mcp_broker.principal_directory import (
     PrincipalNotFoundError,
     UserProfile,
@@ -470,7 +472,8 @@ def test_another_users_draft_is_404(api) -> None:
 
     assert resp.status_code == 404
     assert resp.json()["detail"] == (
-        "Feedback draft not found. Drafts last seven days and can be sent once."
+        "Feedback draft not found. Drafts last seven days, and a sent or "
+        "discarded draft is gone."
     )
 
 
@@ -497,6 +500,122 @@ def test_submitting_another_users_draft_is_404(api) -> None:
     assert resp.status_code == 404
 
 
+def _expire_draft(client: TestClient, postgres_dsn: str, draft_id: str) -> None:
+    """Move *draft_id*'s expiry into the past, on the app's own event loop."""
+
+    async def _expire() -> None:
+        conn = await asyncpg.connect(postgres_dsn)
+        try:
+            await conn.execute(
+                "UPDATE af_mcp_feedback_drafts SET expires_at = $2 WHERE draft_id = $1",
+                draft_id,
+                time.time() - 1,
+            )
+        finally:
+            await conn.close()
+
+    client.portal.call(_expire)  # type: ignore[union-attr]
+
+
+def test_the_owner_lists_their_drafts_newest_first(api) -> None:
+    client, act_as = api
+    alice = act_as()
+    older = _save_draft(client, alice, summary="older")
+    newer = _save_draft(client, alice, summary="newer", service="docs")
+    _save_draft(client, act_as())
+    act_as(subject=alice.subject)
+
+    resp = client.get("/v1/feedback/drafts")
+
+    assert resp.status_code == 200, resp.text
+    drafts = resp.json()["drafts"]
+    assert [d["draft_id"] for d in drafts] == [newer, older]
+    first = drafts[0]
+    assert set(first) == {
+        "draft_id",
+        "summary",
+        "category",
+        "service",
+        "created_at",
+        "expires_at",
+    }
+    assert (first["summary"], first["category"], first["service"]) == (
+        "newer",
+        _REPORT["category"],
+        "docs",
+    )
+    assert first["expires_at"] == pytest.approx(first["created_at"] + DRAFT_TTL_SECONDS)
+
+
+def test_the_draft_list_is_empty_without_drafts(api) -> None:
+    client, _act_as = api
+
+    resp = client.get("/v1/feedback/drafts")
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"drafts": []}
+
+
+def test_an_expired_draft_is_not_listed_read_or_discarded(api, postgres_dsn) -> None:
+    client, act_as = api
+    draft_id = _save_draft(client, act_as())
+    _expire_draft(client, postgres_dsn, draft_id)
+
+    assert client.get("/v1/feedback/drafts").json() == {"drafts": []}
+    assert client.get(f"/v1/feedback/drafts/{draft_id}").status_code == 404
+    assert client.delete(f"/v1/feedback/drafts/{draft_id}").status_code == 404
+
+
+def test_the_owner_discards_a_draft(api) -> None:
+    client, act_as = api
+    draft_id = _save_draft(client, act_as())
+
+    resp = client.delete(f"/v1/feedback/drafts/{draft_id}")
+
+    assert resp.status_code == 204
+    assert resp.content == b""
+    assert client.get(f"/v1/feedback/drafts/{draft_id}").status_code == 404
+    assert client.get("/v1/feedback/drafts").json() == {"drafts": []}
+
+
+def test_discarding_another_users_or_an_unknown_draft_is_the_same_404(api) -> None:
+    client, act_as = api
+    alice = act_as()
+    draft_id = _save_draft(client, alice)
+    act_as()
+
+    others = client.delete(f"/v1/feedback/drafts/{draft_id}")
+    unknown = client.delete("/v1/feedback/drafts/no-such-draft")
+
+    assert others.status_code == unknown.status_code == 404
+    assert others.json() == unknown.json()
+    act_as(subject=alice.subject)
+    assert client.get(f"/v1/feedback/drafts/{draft_id}").status_code == 200
+
+
+def test_a_sent_draft_leaves_the_list(api) -> None:
+    client, act_as = api
+    draft_id = _save_draft(client, act_as())
+
+    _submit(client, draft_id=draft_id)
+
+    assert client.get("/v1/feedback/drafts").json() == {"drafts": []}
+
+
+def test_a_caller_without_report_feedback_cannot_list_or_discard_drafts(api) -> None:
+    client, act_as = api
+    act_as(permission_grant=frozenset({"read_data"}))
+
+    responses = [
+        client.get("/v1/feedback/drafts"),
+        client.delete("/v1/feedback/drafts/some-draft"),
+    ]
+
+    for resp in responses:
+        assert resp.status_code == 403
+        assert "report_feedback" in resp.json()["detail"]
+
+
 # ---------------------------------------------------------------------------
 
 
@@ -509,7 +628,9 @@ def test_every_route_is_404_when_the_inbox_is_off(app_client) -> None:
         client.post("/v1/feedback", json=_REPORT),
         client.get(f"/v1/feedback/{report_id}"),
         client.post(f"/v1/feedback/{report_id}/followups", json={"body": "x"}),
+        client.get("/v1/feedback/drafts"),
         client.get("/v1/feedback/drafts/some-draft"),
+        client.delete("/v1/feedback/drafts/some-draft"),
         client.get("/v1/triage/feedback"),
         client.get(f"/v1/triage/feedback/{report_id}"),
         client.patch(f"/v1/triage/feedback/{report_id}", json={"status": "closed"}),

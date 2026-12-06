@@ -5,10 +5,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   addFeedbackFollowup,
+  discardFeedbackDraft,
   fetchFeedbackDraft,
   fetchFeedbackReport,
   fetchTriageReport,
   listFeedback,
+  listFeedbackDrafts,
   listTriageFeedback,
   submitFeedback,
   updateTriageFeedback,
@@ -90,6 +92,32 @@ describe('feedback client', () => {
     expect(lastCall()[0]).toMatch(new RegExp(`/v1/feedback/${REPORT_ID}$`));
     await fetchFeedbackDraft('a/b');
     expect(lastCall()[0]).toMatch(/\/v1\/feedback\/drafts\/a%2Fb$/);
+  });
+
+  it('listFeedbackDrafts() GETs the caller’s drafts', async () => {
+    const drafts = {
+      drafts: [
+        {
+          draft_id: 'd1',
+          summary: 's',
+          category: 'broken_tool',
+          service: null,
+          created_at: 1,
+          expires_at: 2,
+        },
+      ],
+    };
+    globalThis.fetch = mockJson(200, drafts);
+    await expect(listFeedbackDrafts()).resolves.toEqual(drafts.drafts);
+    expect(lastCall()[0]).toMatch(/\/v1\/feedback\/drafts$/);
+  });
+
+  it('discardFeedbackDraft() DELETEs the draft, its id encoded into the path', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    await expect(discardFeedbackDraft('a/b')).resolves.toBeUndefined();
+    const [url, init] = lastCall();
+    expect(url).toMatch(/\/v1\/feedback\/drafts\/a%2Fb$/);
+    expect(init.method).toBe('DELETE');
   });
 
   it('addFeedbackFollowup() POSTs the body to the report’s followups', async () => {

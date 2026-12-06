@@ -439,10 +439,11 @@ async def test_review_in_the_portal_saves_a_draft_and_sends_nothing(
     assert "cannot ask" not in saved["detail"]
     assert listed.structured_content["reports"] == []
     draft_id = saved["review_url"].rsplit("=", 1)[1]
-    draft = await feedback.get_draft(
-        make_principal(subject=_subject_of(token), groups=["reporters"]), draft_id
-    )
+    owner = make_principal(subject=_subject_of(token), groups=["reporters"])
+    draft = await feedback.get_draft(owner, draft_id)
     assert (draft.summary, draft.details) == (_REPORT["summary"], _REPORT["details"])
+    # The portal's draft list shows it, so a lost review link is not a lost draft.
+    assert [d.draft_id for d in await feedback.list_drafts(owner)] == [draft_id]
 
 
 @pytest.mark.parametrize("mode", ["2026-07-28", "legacy"])

@@ -5,13 +5,16 @@
  *
  * The page shows one view at a time, as an issue tracker does
  * (useFeedbackView.ts):
- *   - the list of the caller's reports, with a "New report" button;
+ *   - the list of the caller's reports, with a "New report" button, and
+ *     above it the drafts agents saved for the caller (GET
+ *     /v1/feedback/drafts), shown only when there are any;
  *   - `?new=1`: the form, alone;
  *   - `?draft=<id>`: the form, prefilled from a report an agent saved because
  *     its client could not ask the user to confirm (af_report_feedback's
  *     review_url; GET /v1/feedback/drafts/<id>). Sending it passes the draft
  *     id, so the report records the agent's client and a second send returns
- *     the first report;
+ *     the first report. Discard deletes the draft unsent, after its own
+ *     confirmation, and returns to the list;
  *   - `?report=<id>`: one report, alone: its details and the conversation,
  *     with a follow-up form (a notification's or a reply's link).
  *
@@ -28,14 +31,21 @@ import { ArrowLeft } from '@lucide/vue';
 import { computed, onMounted, ref } from 'vue';
 import {
   addFeedbackFollowup,
+  discardFeedbackDraft,
   fetchCatalog,
   fetchFeedbackDraft,
   fetchFeedbackReport,
   fetchPermissions,
   listFeedback,
+  listFeedbackDrafts,
   submitFeedback,
 } from '../lib/api';
-import type { FeedbackDraft, FeedbackReport, FeedbackSummary } from '../lib/api';
+import type {
+  FeedbackDraft,
+  FeedbackDraftSummary,
+  FeedbackReport,
+  FeedbackSummary,
+} from '../lib/api';
 import { describeApiError } from '../lib/apiError';
 import { isFeedbackEnabled } from '../lib/auth';
 import {
@@ -98,6 +108,24 @@ function loadReports(): Promise<void> {
   }, 'Failed to load your reports.');
 }
 
+// ── The caller's drafts ──────────────────────────────────────────────────
+// Shown above the reports only when there are any, so a user who never had
+// an agent save a draft sees no empty section.
+const drafts = ref<FeedbackDraftSummary[]>([]);
+const draftsError = ref<string | null>(null);
+// Set by a discard; the list says so until the user opens another view.
+const discarded = ref(false);
+
+async function loadDrafts(): Promise<void> {
+  draftsError.value = null;
+  try {
+    drafts.value = await listFeedbackDrafts();
+  } catch (err) {
+    drafts.value = [];
+    draftsError.value = describe(err, 'Could not load your drafts.');
+  }
+}
+
 function changeState(state: string): void {
   listState.value = state as ListState;
   page.value = 1;
@@ -123,6 +151,8 @@ const draft = ref<FeedbackDraft | null>(null);
 const draftError = ref<string | null>(null);
 
 const confirmOpen = ref(false);
+const discardOpen = ref(false);
+const discard = useAsyncAction((err) => describe(err, 'Could not discard the draft. Try again.'));
 // The report just sent from the form; its view says so.
 const sentReportId = ref<string | null>(null);
 const send = useAsyncAction((err) => describe(err, 'Could not send the report. Try again.'));
@@ -199,6 +229,24 @@ async function handleSend(): Promise<void> {
   await navigate({ kind: 'report', reportId }, 'replace');
 }
 
+function askToDiscard(): void {
+  discard.error.value = null;
+  discardOpen.value = true;
+}
+
+async function handleDiscard(): Promise<void> {
+  const current = draft.value;
+  if (!current) return;
+  const ok = await discard.run(() => discardFeedbackDraft(current.draft_id));
+  discardOpen.value = false;
+  if (!ok) return;
+  clearForm();
+  // Replace, not push: Back from the list must not reopen a draft that no
+  // longer exists.
+  await navigate(LIST, 'replace');
+  discarded.value = true;
+}
+
 // ── One report ───────────────────────────────────────────────────────────
 const selected = ref<FeedbackReport | null>(null);
 const detailState = useLoadState();
@@ -251,7 +299,8 @@ const conversation = computed<ConversationEntry[]>(() => {
 
 // ── Views ────────────────────────────────────────────────────────────────
 async function enter(next: FeedbackView): Promise<void> {
-  if (next.kind === 'list') await loadReports();
+  discarded.value = false;
+  if (next.kind === 'list') await Promise.all([loadReports(), loadDrafts()]);
   else if (next.kind === 'report') await openReport(next.reportId);
   else if (next.draftId) await loadDraft(next.draftId);
   else draftError.value = null;
@@ -309,76 +358,120 @@ onMounted(async () => {
 
     <template v-else-if="gate === 'open'">
       <!-- ── The list ─────────────────────────────────────────────────── -->
-      <section v-if="view.kind === 'list'" class="af-sect" aria-labelledby="fb-mine-title">
-        <div class="fb__head">
-          <h2 id="fb-mine-title">My reports</h2>
-          <a
-            class="btn"
-            :href="href(NEW_REPORT)"
-            data-af-new-report
-            @click.prevent="navigate(NEW_REPORT)"
-            >New report</a
-          >
+      <template v-if="view.kind === 'list'">
+        <div v-if="discarded" class="alert af-note ok" role="status" data-af-discarded>
+          <span class="af-mark ok" aria-hidden="true"></span>
+          <span>Draft discarded. Nothing was sent.</span>
         </div>
-        <div data-af-state>
-          <SegmentedControl
-            :model-value="listState"
-            :options="stateOptions(counts)"
-            ariaLabel="Active or finished reports"
-            @update:model-value="changeState"
-          />
+        <div v-if="draftsError" class="alert af-note bad" role="alert">
+          <span class="af-mark bad" aria-hidden="true"></span>
+          <span>{{ draftsError }}</span>
         </div>
-        <AsyncState
-          inline
-          :loading="listLoad.loading.value"
-          :error="listLoad.error.value"
-          error-title="Could not load your reports"
-          :session-expired="listLoad.sessionExpired.value"
-          :access-denied="listLoad.accessDenied.value"
-          :empty="reports.length === 0"
-        >
-          <template #empty>
-            <p v-if="listState === 'all'">
-              You have not sent any reports. Use New report when a tool or service misbehaves.
-            </p>
-            <p v-else>You have no {{ listState }} reports.</p>
-          </template>
-          <div class="table-container af-box" data-af-feedback-list>
+        <section v-if="drafts.length > 0" class="af-sect" aria-labelledby="fb-drafts-title">
+          <h2 id="fb-drafts-title" class="fb__heading">Drafts to review</h2>
+          <p class="af-help">
+            Reports your agent prepared for you. Nothing has been sent; open one to review and send
+            it, or to discard it.
+          </p>
+          <div class="table-container af-box" data-af-draft-list>
             <table class="table">
               <thead>
                 <tr>
                   <th scope="col">Summary</th>
-                  <th scope="col">Status</th>
                   <th scope="col">Category</th>
-                  <th scope="col">Updated</th>
+                  <th scope="col">Expires</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="r in reports" :key="r.report_id">
+                <tr v-for="d in drafts" :key="d.draft_id">
                   <td class="af-wrap">
                     <a
                       class="fb__link"
-                      :href="href({ kind: 'report', reportId: r.report_id })"
-                      @click.prevent="navigate({ kind: 'report', reportId: r.report_id })"
-                      >{{ r.summary }}</a
+                      :href="href({ kind: 'new', draftId: d.draft_id })"
+                      @click.prevent="navigate({ kind: 'new', draftId: d.draft_id })"
+                      >{{ d.summary }}</a
                     >
                   </td>
-                  <td>{{ statusLabel(r.status) }}</td>
-                  <td>{{ categoryLabel(r.category) }}</td>
-                  <td class="af-sub">{{ formatEpochSeconds(r.updated_at) }}</td>
+                  <td>{{ categoryLabel(d.category) }}</td>
+                  <td class="af-sub" data-af-draft-expires>
+                    {{ formatEpochSeconds(d.expires_at) }}
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
-        </AsyncState>
-        <Pager
-          :page="page"
-          :page-count="pageCount(listState, counts)"
-          label="Report pages"
-          hide-single
-          @update:page="changePage"
-        />
-      </section>
+        </section>
+        <section class="af-sect" aria-labelledby="fb-mine-title">
+          <div class="fb__head">
+            <h2 id="fb-mine-title">My reports</h2>
+            <a
+              class="btn"
+              :href="href(NEW_REPORT)"
+              data-af-new-report
+              @click.prevent="navigate(NEW_REPORT)"
+              >New report</a
+            >
+          </div>
+          <div data-af-state>
+            <SegmentedControl
+              :model-value="listState"
+              :options="stateOptions(counts)"
+              ariaLabel="Active or finished reports"
+              @update:model-value="changeState"
+            />
+          </div>
+          <AsyncState
+            inline
+            :loading="listLoad.loading.value"
+            :error="listLoad.error.value"
+            error-title="Could not load your reports"
+            :session-expired="listLoad.sessionExpired.value"
+            :access-denied="listLoad.accessDenied.value"
+            :empty="reports.length === 0"
+          >
+            <template #empty>
+              <p v-if="listState === 'all'">
+                You have not sent any reports. Use New report when a tool or service misbehaves.
+              </p>
+              <p v-else>You have no {{ listState }} reports.</p>
+            </template>
+            <div class="table-container af-box" data-af-feedback-list>
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th scope="col">Summary</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Category</th>
+                    <th scope="col">Updated</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="r in reports" :key="r.report_id">
+                    <td class="af-wrap">
+                      <a
+                        class="fb__link"
+                        :href="href({ kind: 'report', reportId: r.report_id })"
+                        @click.prevent="navigate({ kind: 'report', reportId: r.report_id })"
+                        >{{ r.summary }}</a
+                      >
+                    </td>
+                    <td>{{ statusLabel(r.status) }}</td>
+                    <td>{{ categoryLabel(r.category) }}</td>
+                    <td class="af-sub">{{ formatEpochSeconds(r.updated_at) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </AsyncState>
+          <Pager
+            :page="page"
+            :page-count="pageCount(listState, counts)"
+            label="Report pages"
+            hide-single
+            @update:page="changePage"
+          />
+        </section>
+      </template>
 
       <!-- ── The form ─────────────────────────────────────────────────── -->
       <template v-else-if="view.kind === 'new'">
@@ -470,8 +563,23 @@ onMounted(async () => {
                 placeholder="The audit_id at the end of a failed call's error, one per line."
               ></textarea>
             </div>
-            <div>
+            <div v-if="discard.error.value" class="alert af-note bad" role="alert">
+              <span class="af-mark bad" aria-hidden="true"></span>
+              <span>{{ discard.error.value }}</span>
+            </div>
+            <div class="fb__actions">
               <button type="submit" class="btn" :disabled="send.busy.value">Review and send</button>
+              <button
+                v-if="draft"
+                type="button"
+                class="btn af-danger"
+                data-variant="outline"
+                data-af-discard-draft
+                :disabled="discard.busy.value"
+                @click="askToDiscard"
+              >
+                Discard
+              </button>
             </div>
           </form>
         </section>
@@ -501,6 +609,19 @@ onMounted(async () => {
               and that {{ draft.client_name }} prepared it</template
             >. Only you and the feedback managers can read it.
           </p>
+        </ConfirmDialog>
+
+        <ConfirmDialog
+          v-model:open="discardOpen"
+          title="Discard this draft?"
+          confirm-label="Discard draft"
+          busy-label="Discarding…"
+          danger
+          :busy="discard.busy.value"
+          data-af-discard-dialog
+          @confirm="handleDiscard"
+        >
+          <p>“{{ draft?.summary }}” is deleted without being sent. This cannot be undone.</p>
         </ConfirmDialog>
       </template>
 
@@ -623,8 +744,16 @@ onMounted(async () => {
   gap: var(--space-12);
 }
 
-.fb__head h2 {
+.fb__head h2,
+.fb__heading {
   font: 600 var(--text-16) / 1.4 var(--font-sans);
+}
+
+/* Send first, Discard beside it. */
+.fb__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
 }
 
 /* The way back to the list sits above the view; the negative inline margin

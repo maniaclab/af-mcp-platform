@@ -7,7 +7,13 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FeedbackReport, FeedbackSummary, PermissionGrant } from '../../lib/api';
+import type {
+  FeedbackDraft,
+  FeedbackDraftSummary,
+  FeedbackReport,
+  FeedbackSummary,
+  PermissionGrant,
+} from '../../lib/api';
 
 vi.mock('../../lib/api', () => ({
   fetchPermissions: vi.fn(),
@@ -15,6 +21,8 @@ vi.mock('../../lib/api', () => ({
   listFeedback: vi.fn(),
   fetchFeedbackReport: vi.fn(),
   fetchFeedbackDraft: vi.fn(),
+  listFeedbackDrafts: vi.fn(),
+  discardFeedbackDraft: vi.fn(),
   submitFeedback: vi.fn(),
   addFeedbackFollowup: vi.fn(),
   APIError: class APIError extends Error {
@@ -34,11 +42,13 @@ vi.mock('../../lib/auth', () => ({ isFeedbackEnabled: vi.fn() }));
 import {
   APIError,
   addFeedbackFollowup,
+  discardFeedbackDraft,
   fetchCatalog,
   fetchFeedbackDraft,
   fetchFeedbackReport,
   fetchPermissions,
   listFeedback,
+  listFeedbackDrafts,
   submitFeedback,
 } from '../../lib/api';
 import { isFeedbackEnabled } from '../../lib/auth';
@@ -70,6 +80,25 @@ const REPORT: FeedbackReport = {
   followups: [
     { author_role: 'manager', body: 'We are looking into it.', created_at: 1, via: 'agent' },
   ],
+};
+
+const DRAFT: FeedbackDraft = {
+  draft_id: 'd1',
+  category: 'schema_problem',
+  summary: 'Outdated schema',
+  details: 'The tool schema lists a removed field.',
+  service: 'servicex_service',
+  audit_ids: ['6f1c1b4e-8f63-4c2a-9a39-2b1f5b0c1d2e'],
+  client_name: 'claude-code',
+};
+
+const DRAFT_SUMMARY: FeedbackDraftSummary = {
+  draft_id: 'd1',
+  summary: 'Outdated schema',
+  category: 'schema_problem',
+  service: 'servicex_service',
+  created_at: 1_764_800_000,
+  expires_at: 1_765_404_800,
 };
 
 function setUrl(search: string): void {
@@ -111,6 +140,7 @@ beforeEach(() => {
     finished_count: 4,
   });
   vi.mocked(fetchFeedbackReport).mockResolvedValue(REPORT);
+  vi.mocked(listFeedbackDrafts).mockResolvedValue([]);
   setUrl('');
 });
 
@@ -246,15 +276,7 @@ describe('FeedbackPage', () => {
 
   it('opens a draft an agent saved in the form, prefilled, and sends it with its id', async () => {
     setUrl('?draft=d1');
-    vi.mocked(fetchFeedbackDraft).mockResolvedValue({
-      draft_id: 'd1',
-      category: 'schema_problem',
-      summary: 'Outdated schema',
-      details: 'The tool schema lists a removed field.',
-      service: 'servicex_service',
-      audit_ids: ['6f1c1b4e-8f63-4c2a-9a39-2b1f5b0c1d2e'],
-      client_name: 'claude-code',
-    });
+    vi.mocked(fetchFeedbackDraft).mockResolvedValue(DRAFT);
     vi.mocked(submitFeedback).mockResolvedValue(REPORT);
     const wrapper = await mountPage();
 
@@ -357,5 +379,79 @@ describe('FeedbackPage', () => {
 
     expect(window.location.search).toBe('?state=finished');
     expect(listFeedback).toHaveBeenCalledWith({ state: 'finished', limit: 25, offset: 0 });
+  });
+
+  it('lists the caller’s drafts above the reports, each linking to its review', async () => {
+    vi.mocked(listFeedbackDrafts).mockResolvedValue([DRAFT_SUMMARY]);
+    vi.mocked(fetchFeedbackDraft).mockResolvedValue(DRAFT);
+
+    const wrapper = await mountPage();
+
+    const drafts = wrapper.get('[data-af-draft-list]');
+    expect(drafts.text()).toContain('Outdated schema');
+    expect(drafts.text()).toContain('Wrong or outdated schema');
+    expect(drafts.get('a').attributes('href')).toBe('/feedback/?draft=d1');
+    expect(drafts.get('[data-af-draft-expires]').text()).not.toBe('');
+    const html = wrapper.html();
+    expect(html.indexOf('data-af-draft-list')).toBeLessThan(html.indexOf('data-af-feedback-list'));
+
+    await drafts.get('a').trigger('click');
+    await flushPromises();
+
+    expect(window.location.search).toBe('?draft=d1');
+    expect(fetchFeedbackDraft).toHaveBeenCalledWith('d1');
+  });
+
+  it('shows no drafts section when the caller has none', async () => {
+    const wrapper = await mountPage();
+
+    expect(listFeedbackDrafts).toHaveBeenCalled();
+    expect(wrapper.find('[data-af-draft-list]').exists()).toBe(false);
+    expect(wrapper.find('[data-af-feedback-list]').exists()).toBe(true);
+  });
+
+  it('offers Discard only on a draft, not on a new report', async () => {
+    setUrl('?new=1');
+    const wrapper = await mountPage();
+
+    expect(wrapper.find('[data-af-discard-draft]').exists()).toBe(false);
+  });
+
+  it('discards a draft only once confirmed, then returns to the list and says so', async () => {
+    setUrl('?draft=d1');
+    vi.mocked(fetchFeedbackDraft).mockResolvedValue(DRAFT);
+    vi.mocked(discardFeedbackDraft).mockResolvedValue(undefined);
+    const wrapper = await mountPage();
+
+    await wrapper.get('[data-af-discard-draft]').trigger('click');
+    expect(discardFeedbackDraft).not.toHaveBeenCalled();
+    const dialog = wrapper.get('[data-af-discard-dialog]');
+    expect(dialog.text()).toContain('Outdated schema');
+
+    await dialog.findAll('button').at(-1)!.trigger('click');
+    await flushPromises();
+
+    expect(discardFeedbackDraft).toHaveBeenCalledWith('d1');
+    expect(submitFeedback).not.toHaveBeenCalled();
+    expect(window.location.search).toBe('');
+    expect(wrapper.find('[data-af-feedback-form]').exists()).toBe(false);
+    expect(wrapper.get('[data-af-discarded]').text()).toContain('Draft discarded');
+    expect(listFeedbackDrafts).toHaveBeenCalled();
+  });
+
+  it('keeps the draft open and shows the reason when a discard fails', async () => {
+    setUrl('?draft=d1');
+    vi.mocked(fetchFeedbackDraft).mockResolvedValue(DRAFT);
+    vi.mocked(discardFeedbackDraft).mockRejectedValue(
+      new APIError(404, 'Not Found', JSON.stringify({ detail: 'Feedback draft not found.' })),
+    );
+    const wrapper = await mountPage();
+
+    await wrapper.get('[data-af-discard-draft]').trigger('click');
+    await wrapper.get('[data-af-discard-dialog]').findAll('button').at(-1)!.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Feedback draft not found.');
+    expect(window.location.search).toBe('?draft=d1');
   });
 });

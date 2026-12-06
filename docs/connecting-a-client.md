@@ -358,8 +358,10 @@ client asks with an MCP elicitation, a form the client shows you.
 2. Decide what a report from the run does. Without a hook, the confirmation
    is cancelled, and the outcome is the "cancel" row of the table below:
    where your facility runs the portal, the report is saved as a draft and
-   the run's result contains its `review_url`. Open that link within seven
-   days to review and send the report; after that the draft is gone.
+   the run's result contains its `review_url`. Within seven days, open that
+   link, or the draft in the list at the top of the portal's **Feedback**
+   page, to review and send the report or to discard it; after that the
+   draft is gone.
 3. To have the run send reports without asking, add an `Elicitation` hook,
    matched on the name you gave the server in Claude Code (`af-mcp` in
    [Claude Code](#claude-code)), to the project's `.claude/settings.json`:
