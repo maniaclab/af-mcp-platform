@@ -866,6 +866,89 @@ describe('AdminPage credmon', () => {
     await flushPromises();
     expect(wrapper.get('[role="alert"]').text()).toContain('credd unreachable');
   });
+
+  it('offers no sync button when the broker has credmon off', async () => {
+    const wrapper = mount(AdminPage);
+    await flushPromises();
+    expect(wrapper.find('[data-af-credmon-sync]').exists()).toBe(false);
+  });
+
+  describe('when the status cannot be loaded (issue #658)', () => {
+    async function statusFails(): Promise<void> {
+      const { APIError } = await import('../../lib/api');
+      vi.mocked(fetchCredmonStatus).mockRejectedValueOnce(
+        new APIError(500, 'Internal Server Error', '{"detail":"Internal server error"}'),
+      );
+    }
+
+    it('shows the load error and still offers the sync button', async () => {
+      await statusFails();
+      const wrapper = mount(AdminPage);
+      await flushPromises();
+
+      const section = wrapper.get('[aria-labelledby="ap-credmon-title"]');
+      expect(section.get('[role="alert"]').text()).toContain('Could not load credmon status');
+      expect(section.get('[data-af-credmon-sync]').text()).toBe('Run sync now');
+    });
+
+    it('runs the sync and reloads the status, which replaces the error', async () => {
+      await statusFails();
+      vi.mocked(fetchCredmonStatus).mockResolvedValueOnce(ENABLED_CREDMON);
+      vi.mocked(runCredmonSync).mockResolvedValue(RUN as NonNullable<CredmonStatus['last_run']>);
+      const wrapper = mount(AdminPage);
+      await flushPromises();
+
+      await wrapper.get('[data-af-credmon-sync]').trigger('click');
+      await flushPromises();
+
+      const section = wrapper.get('[aria-labelledby="ap-credmon-title"]');
+      expect(runCredmonSync).toHaveBeenCalledTimes(1);
+      expect(fetchCredmonStatus).toHaveBeenCalledTimes(2);
+      expect(section.find('[role="alert"]').exists()).toBe(false);
+      expect(section.get('[data-af-credmon-health]').text()).toBe('Needs attention');
+    });
+
+    it('shows a 409 (a cycle already running) as a message and does not reload', async () => {
+      await statusFails();
+      const { APIError } = await import('../../lib/api');
+      vi.mocked(runCredmonSync).mockRejectedValue(
+        new APIError(
+          409,
+          'Conflict',
+          JSON.stringify({
+            detail: 'A credmon sync cycle is already running on another replica -- retry shortly.',
+          }),
+        ),
+      );
+      const wrapper = mount(AdminPage);
+      await flushPromises();
+
+      await wrapper.get('[data-af-credmon-sync]').trigger('click');
+      await flushPromises();
+
+      const section = wrapper.get('[aria-labelledby="ap-credmon-title"]');
+      const alerts = section.findAll('[role="alert"]').map((a) => a.text());
+      expect(alerts.some((t) => t.includes('Could not run sync'))).toBe(true);
+      expect(alerts.some((t) => t.includes('already running on another replica'))).toBe(true);
+      expect(alerts.some((t) => t.includes('Could not load credmon status'))).toBe(true);
+      expect(fetchCredmonStatus).toHaveBeenCalledTimes(1);
+    });
+
+    it('says credmon is not enabled when the sync answers 404', async () => {
+      await statusFails();
+      const { APIError } = await import('../../lib/api');
+      vi.mocked(runCredmonSync).mockRejectedValue(new APIError(404, 'Not Found', '{}'));
+      const wrapper = mount(AdminPage);
+      await flushPromises();
+
+      await wrapper.get('[data-af-credmon-sync]').trigger('click');
+      await flushPromises();
+
+      expect(wrapper.get('[aria-labelledby="ap-credmon-title"]').text()).toContain(
+        'The HTCondor credmon integration is not enabled on this broker.',
+      );
+    });
+  });
 });
 
 describe('AdminPage lint observation status (issue #332)', () => {

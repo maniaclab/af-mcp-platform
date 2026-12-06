@@ -548,6 +548,7 @@ take the gateway down.
 - A status record written by a broker release without the `not_entitled`
   and `removed` counts cannot be read by `GET /v1/admin/credmon` (and the
   portal panel shows an error) until the next cycle rewrites it;
-  `POST /v1/admin/credmon/sync` rewrites it at once.
+  `POST /v1/admin/credmon/sync` rewrites it at once. The panel keeps its
+  "Run sync now" button next to the error for this reason.
 - A failed cycle is retried at the next interval, not sooner. The top token
   TTL (by default six times the interval) covers missed cycles.

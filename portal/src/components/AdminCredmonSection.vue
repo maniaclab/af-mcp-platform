@@ -4,7 +4,7 @@
  * (docs/credmon.md): sync health, the last run, per-credential counts, and a
  * manual "Run sync now".
  */
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { fetchCredmonStatus, runCredmonSync } from '../lib/api';
 import type { CredmonStatus } from '../lib/api';
 import {
@@ -42,11 +42,25 @@ async function refreshCredmon(): Promise<void> {
   credmonErrorsOpen.value = (credmon.value.last_run?.errors.length ?? 0) <= CREDMON_ERRORS_OPEN_MAX;
 }
 
+function loadCredmon(): Promise<void> {
+  return credmonState.run(refreshCredmon, 'Failed to load credmon status.');
+}
+
+// "Enabled" comes from the status, but a status that cannot be loaded (e.g.
+// a stored record an older release wrote, #658) must not hide the sync that
+// would rewrite it: the button stays, and the sync's own 404 says when
+// credmon is in fact off.
+const syncAvailable = computed(() => credmon.value?.enabled ?? credmonState.error.value !== null);
+
 async function syncCredmonNow(): Promise<void> {
-  await runSync(async () => {
+  // The reload runs outside the action so a failed reload reads as a load
+  // error, not as a failed sync.
+  const synced = await runSync(async () => {
     await runCredmonSync();
-    await refreshCredmon();
   });
+  if (synced) {
+    await loadCredmon();
+  }
 }
 
 const CREDMON_HEALTH_LABELS: Record<CredmonHealth, string> = {
@@ -66,7 +80,7 @@ const CREDMON_HEALTH_TONES: Record<CredmonHealth, 'ok' | 'busy' | 'off' | 'warn'
 };
 
 onMounted(() => {
-  void credmonState.run(refreshCredmon, 'Failed to load credmon status.');
+  void loadCredmon();
 });
 </script>
 
@@ -78,6 +92,36 @@ onMounted(() => {
       jobs that request <code>use_oauth_services = af_krb5, af_x509</code> get the user's
       credentials on the worker node. Only one broker replica runs each sync.
     </p>
+    <div v-if="syncAvailable" class="ap__summary">
+      <span v-if="credmon" data-af-credmon-health>
+        <StatusMark
+          :tone="CREDMON_HEALTH_TONES[credmonHealth(credmon, nowSeconds())]"
+          :label="CREDMON_HEALTH_LABELS[credmonHealth(credmon, nowSeconds())]"
+        />
+      </span>
+      <button
+        type="button"
+        data-af-credmon-sync
+        class="btn"
+        data-variant="outline"
+        data-size="sm"
+        :disabled="credmonSyncing"
+        :aria-busy="credmonSyncing"
+        @click="syncCredmonNow"
+      >
+        {{ credmonSyncing ? 'Syncing…' : 'Run sync now' }}
+      </button>
+    </div>
+
+    <AsyncState
+      inline
+      :loading="false"
+      :error="credmonSyncError"
+      error-title="Could not run sync"
+      :session-expired="false"
+      :access-denied="null"
+    />
+
     <AsyncState
       inline
       :loading="credmonState.loading.value"
@@ -94,36 +138,6 @@ onMounted(() => {
       </p>
 
       <template v-else-if="credmon">
-        <div class="ap__summary">
-          <span data-af-credmon-health>
-            <StatusMark
-              :tone="CREDMON_HEALTH_TONES[credmonHealth(credmon, nowSeconds())]"
-              :label="CREDMON_HEALTH_LABELS[credmonHealth(credmon, nowSeconds())]"
-            />
-          </span>
-          <button
-            type="button"
-            data-af-credmon-sync
-            class="btn"
-            data-variant="outline"
-            data-size="sm"
-            :disabled="credmonSyncing"
-            :aria-busy="credmonSyncing"
-            @click="syncCredmonNow"
-          >
-            {{ credmonSyncing ? 'Syncing…' : 'Run sync now' }}
-          </button>
-        </div>
-
-        <AsyncState
-          inline
-          :loading="false"
-          :error="credmonSyncError"
-          error-title="Could not run sync"
-          :session-expired="false"
-          :access-denied="null"
-        />
-
         <dl class="af-kv ap__kv">
           <dt>Last run</dt>
           <dd v-if="credmon.last_run">
