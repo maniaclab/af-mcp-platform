@@ -96,7 +96,7 @@ const REPORT: TriageReport = {
       reporter_body: null,
       body: 'Thanks, we can reproduce it.',
       created_at: 3,
-      via: null,
+      via: 'human',
     },
   ],
   history: [
@@ -393,12 +393,12 @@ describe('TriagePage', () => {
     const wrapper = await mountPage();
 
     const messages = wrapper.findAll('[data-af-message]');
-    expect(
-      messages.map((m) => {
-        const mark = m.find('[data-af-via]');
-        return mark.exists() ? mark.attributes('data-af-via') : null;
-      }),
-    ).toEqual(['agent', 'agent', 'human', null]);
+    expect(messages.map((m) => m.get('[data-af-via]').attributes('data-af-via'))).toEqual([
+      'agent',
+      'agent',
+      'human',
+      'human',
+    ]);
     const rows = wrapper.get('[data-af-history]').findAll('tbody tr');
     expect(rows.map((r) => r.get('[data-af-via]').attributes('data-af-via'))).toEqual([
       'agent',

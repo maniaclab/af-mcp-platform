@@ -1352,7 +1352,7 @@ export async function runCredmonSync(): Promise<CredmonRun> {
 /**
  * How a report, follow-up or history entry was written, set by the broker
  * from the surface the request arrived on: `agent` through MCP, `human` in
- * the portal. Null for an entry stored before the broker recorded it.
+ * the portal.
  */
 export type Via = 'agent' | 'human';
 
@@ -1361,7 +1361,7 @@ export interface FeedbackFollowup {
   body: string;
   /** Epoch seconds. */
   created_at: number;
-  via: Via | null;
+  via: Via;
 }
 
 export interface FeedbackReport {
@@ -1375,7 +1375,7 @@ export interface FeedbackReport {
   external_links: string[];
   created_at: number;
   updated_at: number;
-  via: Via | null;
+  via: Via;
   followups: FeedbackFollowup[];
 }
 
@@ -1420,7 +1420,7 @@ export interface FeedbackDraft {
 export interface TriageFollowup {
   author_subject: string;
   author_name: string;
-  via: Via | null;
+  via: Via;
   author_role: 'reporter' | 'manager';
   internal: boolean;
   /** Set on the reporter's follow-ups; null on a manager's. */
@@ -1433,7 +1433,7 @@ export interface TriageFollowup {
 export interface TriageHistoryEntry {
   actor_subject: string;
   actor_name: string;
-  via: Via | null;
+  via: Via;
   field: string;
   old_value: string | null;
   new_value: string | null;
@@ -1456,7 +1456,7 @@ export interface TriageReport {
   external_links: string[];
   created_at: number;
   updated_at: number;
-  via: Via | null;
+  via: Via;
   followups: TriageFollowup[];
   history: TriageHistoryEntry[];
 }

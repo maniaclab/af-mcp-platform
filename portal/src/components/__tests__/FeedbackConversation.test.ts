@@ -18,6 +18,7 @@ function entry(overrides: Partial<ConversationEntry> = {}): ConversationEntry {
   return {
     key: 'e1',
     author: 'Ada Lovelace',
+    via: 'agent',
     createdAt: NOW_S - 3 * 3600,
     body: 'It returns a **500**.',
     ...overrides,
@@ -79,14 +80,13 @@ describe('FeedbackConversation', () => {
     expect(wrapper.get('b').attributes('title')).toBe('sub-ada');
   });
 
-  it('marks how each entry was written with an icon left of the name, and nothing when unknown', async () => {
+  it('marks how each entry was written with an icon left of the name', async () => {
     const wrapper = await render([
       entry({ key: 'a', via: 'agent' }),
       entry({ key: 'h', via: 'human' }),
-      entry({ key: 'u', via: null }),
     ]);
 
-    const [agent, human, unknown] = wrapper.findAll('[data-af-message]');
+    const [agent, human] = wrapper.findAll('[data-af-message]');
     for (const [message, via] of [
       [agent, 'agent'],
       [human, 'human'],
@@ -103,8 +103,6 @@ describe('FeedbackConversation', () => {
     }
     expect(agent.get('[data-af-via] svg').classes()).toContain('lucide-bot');
     expect(human.get('[data-af-via] svg').classes()).toContain('lucide-user');
-    expect(unknown.find('[data-af-via]').exists()).toBe(false);
-    expect(unknown.find('[role="tooltip"]').exists()).toBe(false);
   });
 
   it.each([

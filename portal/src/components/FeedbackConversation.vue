@@ -8,8 +8,8 @@ export interface ConversationEntry {
   author: string;
   /** Shown on hover over the name, such as the author's subject on the Triage page. */
   authorTitle?: string;
-  /** How it was written: an icon left of the name; none when null or absent. */
-  via?: Via | null;
+  /** How it was written: an icon left of the name. */
+  via: Via;
   /** A neutral label beside the name, such as "Reporter". */
   role?: string;
   /** A feedback manager's internal note, never shown to the reporter. */
