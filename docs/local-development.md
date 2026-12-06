@@ -247,7 +247,7 @@ principal's groups to see the Triage page:
 ```bash
 pixi run -e bypass env \
   FEEDBACK_ENABLED=true \
-  FEEDBACK_POSTGRES_DSN=postgresql://postgres:postgres@localhost:5432/postgres \
+  POSTGRES_DSN=postgresql://postgres:postgres@localhost:5432/postgres \
   BROKER_DEV_INSECURE_PRINCIPAL='{"uid":1000,"gid":1000,"unixname":"devuser","email":"dev@localhost","groups":["atlas","af-admins"]}' \
   uvicorn af_mcp_broker.app:app --port 8080 --reload
 ```

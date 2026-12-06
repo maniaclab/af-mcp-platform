@@ -336,7 +336,7 @@ flag is stored. The value keys are in the
 | --- | --- | --- | --- |
 | `in-memory` (default; `in_memory` is also accepted) | The broker process | Not applicable | Lost on restart, and seen only by the replica that handled the `POST`. The chart default `broker.replicaCount` is 2, so default values give a toggle that reaches only one of two replicas; the broker then logs `maintenance.in_memory_multi_replica` at `warning` at startup and starts anyway. Use it only with one replica or for local development. |
 | `vault` | `{broker.vault.kvRoot}/maintenance-mode`, in the Vault or OpenBao instance of the other Vault-backed stores | Compare-and-set; a lost race returns 409 | |
-| `postgres` | The single-row table `af_mcp_maintenance_mode`, created at startup | Last writer wins | The connection string (DSN) comes from the Secret in `broker.maintenanceMode.postgres.existingSecret` (`MAINTENANCE_MODE_POSTGRES_DSN`), or, when that is unset, from the usage store's DSN, which requires `broker.usage.backend: postgres` with `broker.usage.postgres.existingSecret.name` set; otherwise the chart refuses to render. A separate database needs its own egress rule; see [Postgres](deployment-runbook.md#4-postgres-optional). |
+| `postgres` | The single-row table `af_mcp_maintenance_mode`, created at startup | Last writer wins | The table is in the platform's Postgres database, whose connection string (DSN) comes from the Secret in `broker.postgres.existingSecret` (`POSTGRES_DSN`); the chart refuses to render without it. See [Postgres](deployment-runbook.md#4-postgres-optional). |
 
 ## Feedback inbox
 
@@ -532,11 +532,11 @@ on them through their own agents.
 
 ### 🔧 Turn on the feedback inbox
 
-1. Make Postgres available: either set `broker.feedback.postgres.existingSecret`
-   to a Secret holding a connection string (DSN), or leave it unset to reuse
-   the usage store's (`broker.usage.backend: postgres` with
-   `broker.usage.postgres.existingSecret.name` set). The chart refuses to render
-   with neither. The broker creates its tables at startup.
+1. Make the platform's Postgres database available in `broker.postgres`, as
+   [Postgres](deployment-runbook.md#4-postgres-optional) describes. The chart
+   refuses to render an enabled inbox without
+   `broker.postgres.existingSecret.name`. The broker creates its tables at
+   startup.
 2. Set `broker.feedback.enabled: true` (`FEEDBACK_ENABLED`). Optionally,
    change `broker.feedback.submitIntervalSeconds` from its default of 600.
 3. In `group_permissions` of `policy.yaml`, grant `report_feedback` to the
@@ -927,8 +927,9 @@ status report; a CronJob sends it to [notification channels](#notification-chann
    ```
 
    The chart refuses to render when `channels` is empty, when it names a
-   channel that `broker.notifications.channels` does not define, or when
-   `broker.feedback.enabled` is `false`.
+   channel that `broker.notifications.channels` does not define, when
+   `broker.feedback.enabled` is `false`, or when
+   `broker.postgres.existingSecret.name` is empty.
 3. Decide on `includeUsers`. With `true`, the report names the 5 busiest
    users by their display names. Display names are personal data, and the
    report leaves the cluster to the chat system or mail provider of each

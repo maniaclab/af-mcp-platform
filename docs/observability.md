@@ -81,8 +81,8 @@ The usage store holds the per-user aggregates behind `GET /v1/usage`,
 | Setting | Chart value | Default | Meaning |
 |---|---|---|---|
 | `USAGE_STORE_BACKEND` | `broker.usage.backend` | `in_memory` (chart: `in-memory`) | `in_memory`: one replica, lost on restart. `postgres`: one raw row per tool-call audit record, through asyncpg. |
-| `USAGE_POSTGRES_DSN` | `broker.usage.postgres.existingSecret.name`, `.key` | key `uri` | The asyncpg DSN, read from that Secret key. Required for `postgres`. |
-| none | `broker.usage.postgres.networkPolicy.podSelector`, `.namespace`, `.port` | port `5432` | The Postgres pods for the broker's NetworkPolicy egress rule. `networkPolicy.enabled` defaults to `true`, and then the chart refuses to render a `postgres` backend without `podSelector`. |
+| `POSTGRES_DSN` | `broker.postgres.existingSecret.name`, `.key` | key `uri` | The asyncpg DSN of the platform's Postgres database, read from that Secret key. Required for `postgres`. |
+| none | `broker.postgres.networkPolicy.podSelector`, `.namespace`, `.port` | port `5432` | The Postgres pods for the broker's NetworkPolicy egress rule. `networkPolicy.enabled` defaults to `true`, and then the chart refuses to render `broker.postgres.existingSecret.name` without `podSelector`. |
 | `USAGE_BATCH_MAX` | `broker.usage.batchMax` | `100` | Write a batch as soon as this many records are buffered. |
 | `USAGE_BATCH_INTERVAL_MS` | `broker.usage.batchIntervalMs` | `1000` | Write a batch once its oldest record has waited this long, even if the batch is not full. |
 | `USAGE_RETENTION_DAYS` | `broker.usage.retentionDays` | `365` | Postgres only: raw rows older than this many UTC days are rolled up and deleted. `0` keeps raw rows forever and runs no job. |
