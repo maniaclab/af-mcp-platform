@@ -133,8 +133,9 @@ each entry must set the field.
 | `broker.credmon.servicePrefix` | string | `""` | no | Prefix of the credd service names: jobs request `use_oauth_services = af_krb5, af_x509`. |
 | `broker.credmon.kinds` | array | `[]` | no | Kinds to sync (subset of x509, krb5, servicex). |
 | `broker.credmon.topTokenTtlSeconds` | string / integer | `""` | no | Lifetime of each top token in seconds. Empty means broker defaults: 86400s top-token TTL, 14400s interval. |
-| `broker.credmon.syncIntervalSeconds` | string / integer | `""` | no | Seconds between syncs of every user's top tokens; empty means the broker default (14400). |
-| `broker.credmon.prometheusRule.enabled` | boolean | `false` | no | Alert when no replica has finished a sync for 2x the interval. |
+| `broker.credmon.syncSchedule` | string | `"0 */4 * * *"` | no | Cron schedule of the credmon-sync CronJob, evaluated in UTC: when every user's top tokens are stored again. |
+| `broker.credmon.syncIntervalSeconds` | string / integer | `""` | no | Longest gap in seconds between two runs of syncSchedule; empty means the broker default (14400, the default schedule's). |
+| `broker.credmon.prometheusRule.enabled` | boolean | `false` | no | Alert when no sync has succeeded for 2x the interval. |
 | `broker.credmon.prometheusRule.namespace` | string | `""` | no | Namespace for the PrometheusRule; defaults to the release namespace. |
 | `broker.credmon.prometheusRule.labels` | object | `{}` | no | Extra labels so your Prometheus' ruleSelector picks the rule up. |
 | `broker.vault.kvRoot` | string | `""` | no | Root path under oauth21.tokenStore.vault.kvMount from which the broker derives the KV-v2 prefix of every Vault-backed store: tokens, token-registry, principal-cache, maintenance-mode, x509, krb5, servicex and credmon, each as {kvRoot}/<name>. |
@@ -156,7 +157,7 @@ each entry must set the field.
 | `broker.usage.batchMax` | integer | `100` | no | The metering worker buffers usage records and writes them to the store as one batch (one round trip, not one per tool call) once batchMax records are buffered or batchIntervalMs have passed since the first one, whichever comes first, and on graceful shutdown. |
 | `broker.usage.batchIntervalMs` | integer | `1000` | no | Longest time in milliseconds a usage record waits in the buffer before its batch is written. |
 | `broker.usage.retentionDays` | integer | `365` | no | Days of raw usage rows kept in the events table (Postgres backend only). |
-| `broker.usage.rollupIntervalSeconds` | integer | `3600` | no | Seconds between attempts of the retention rollup job. |
+| `broker.usage.rollupSchedule` | string | `"30 0 * * *"` | no | Cron schedule of the usage-rollup CronJob, evaluated in UTC. |
 | `broker.sharedState.url` | string | `""` | no | URL of the shared store (redis:// or rediss://), rendered as SHARED_STATE_URL. |
 | `broker.sharedState.existingSecret.name` | string | `""` | no | Secret carrying the URL, rendered as SHARED_STATE_URL via secretKeyRef. |
 | `broker.sharedState.existingSecret.key` | string | `"url"` | no | Secret carrying the URL, rendered as SHARED_STATE_URL via secretKeyRef. |
@@ -198,7 +199,7 @@ each entry must set the field.
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
 | `tokenSweep.enabled` | boolean | `false` | no | Deploys the CronJob below. Only useful when broker.tokenRegistry.backend="vault" — the CronJob's container refuses to run otherwise (see token_sweep.py). |
-| `tokenSweep.schedule` | string | `"17 3 * * *"` | no | Cron schedule of the sweep, in standard cron syntax evaluated in the cluster's local time zone. |
+| `tokenSweep.schedule` | string | `"17 3 * * *"` | no | Cron schedule of the sweep, in standard cron syntax evaluated in UTC. |
 | `tokenSweep.graceSeconds` | string / integer | `""` | no | Grace window (seconds) a record is kept after its expires_at passes, before the sweep removes it — see broker's TOKEN_SWEEP_GRACE_SECONDS (config.py). |
 
 ## 📋 `aggregator`

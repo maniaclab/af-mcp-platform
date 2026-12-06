@@ -1,7 +1,9 @@
 {{- if and .Values.broker.credmon.enabled .Values.broker.credmon.prometheusRule.enabled }}
-# Stale-sync alert for the HTCondor credmon storer (docs/credmon.md). Only
-# the replica holding the cycle lease runs a sync, so the rule takes the max
-# of the last-success gauge across replicas: nobody succeeding for 2x the
+# Stale-sync alert for the HTCondor credmon storer (docs/credmon.md). The
+# credmon-sync CronJob runs the syncs in a pod Prometheus does not scrape;
+# every broker replica publishes the last success from the shared status
+# record, so the rule takes the max of the last-success gauge across
+# replicas: nobody succeeding for 2x the
 # interval means credd stopped receiving fresh top tokens, and jobs will
 # lose their credentials once the stored ones expire.
 apiVersion: monitoring.coreos.com/v1
@@ -27,9 +29,9 @@ spec:
           annotations:
             summary: HTCondor credmon sync has not succeeded recently
             description: >-
-              No broker replica has finished a credmon sync in over twice the
-              sync interval. Check GET /v1/admin/credmon (or the portal Admin
-              page) for the last cycle's errors.
+              No credmon sync has succeeded in over twice the sync interval.
+              Check GET /v1/admin/credmon (or the portal Admin page) for the
+              last cycle's errors, and the credmon-sync CronJob's recent Jobs.
         - alert: AfMcpCredmonSyncNeverSucceeded
           expr: |
             absent(af_mcp_credmon_sync_last_success_timestamp_seconds) or max(af_mcp_credmon_sync_last_success_timestamp_seconds) == 0
@@ -41,6 +43,7 @@ spec:
             description: >-
               The credmon integration is enabled but the shared credmon status
               records no successful sync. Every replica re-publishes the last
-              success on each tick, so a restart does not reset this. Check
-              GET /v1/admin/credmon.
+              success from that record every minute, so a restart does not
+              reset this. Check GET /v1/admin/credmon and the credmon-sync
+              CronJob's recent Jobs.
 {{- end }}
