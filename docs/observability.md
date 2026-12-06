@@ -489,6 +489,13 @@ not, and keeps uvicorn's plain-text lines
 `uvicorn.access` stays at `warning`; the `http.request.*` lines cover every
 request.
 
+FastMCP's own lines are JSON lines on loggers under `fastmcp`. Its
+`Error calling tool`, `Error reading resource` and `Error rendering prompt`
+lines on `fastmcp.server.server` appear only for an unexpected exception, at
+`error` with the traceback. A tool, resource or prompt that fails on purpose
+(not found, not linked, refused) logs no such line; its `audit` line records
+the failure with `outcome=error`.
+
 The portal's nginx writes its standard access log, without two kinds of line:
 a successful kubelet probe (user agent `kube-probe/*` answered 2xx or 3xx; a
 failing probe is still logged), and the `[error] open() failed` line for the
