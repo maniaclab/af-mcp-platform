@@ -229,6 +229,44 @@ def test_a_manager_triages_and_the_reporter_sees_the_reply(api) -> None:
     assert [f["body"] for f in mine["followups"]] == ["Thanks, we are looking into it."]
 
 
+def test_everything_written_through_v1_is_recorded_as_human(api) -> None:
+    """/v1 is the portal: the broker records via=human whatever the body says."""
+    client, act_as = api
+    reporter = act_as()
+    submitted = _submit(client)
+    report_id = submitted["report_id"]
+    client.post(f"/v1/feedback/{report_id}/followups", json={"body": "More detail."})
+
+    act_as(["af-admins"])
+    seen = client.patch(
+        f"/v1/triage/feedback/{report_id}",
+        json={
+            "status": "acknowledged",
+            "internal_note": "Known bug.",
+            "followup": "Fixed in the next release.",
+        },
+    ).json()
+
+    assert submitted["via"] == "human"
+    assert seen["via"] == "human"
+    assert [f["via"] for f in seen["followups"]] == ["human"] * 3
+    assert [h["via"] for h in seen["history"]] == ["human"] * 4
+
+    act_as(subject=reporter.subject)
+    mine = client.get(f"/v1/feedback/{report_id}").json()
+
+    assert mine["via"] == "human"
+    assert [f["via"] for f in mine["followups"]] == ["human", "human"]
+
+
+def test_a_client_cannot_choose_via(api) -> None:
+    client, _act_as = api
+
+    resp = client.post("/v1/feedback", json={**_REPORT, "via": "agent"})
+
+    assert resp.status_code == 422
+
+
 class _Profiles(UserProfileDirectory):
     """A user directory that knows the people named in ``profiles``."""
 
@@ -286,7 +324,8 @@ def test_the_triage_routes_name_people_and_keep_manager_text_out_of_reporter_fie
 
     assert "reporter_name" not in mine
     assert all(
-        set(f) == {"author_role", "body", "created_at"} for f in mine["followups"]
+        set(f) == {"author_role", "body", "created_at", "via"}
+        for f in mine["followups"]
     )
 
 

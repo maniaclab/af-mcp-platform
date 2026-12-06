@@ -116,7 +116,7 @@ async def test_submit_owns_the_report_by_the_callers_subject(service, user) -> N
     alice = user()
     draft = _draft()
 
-    report = await service.submit(alice, draft)
+    report = await service.submit(alice, draft, via="human")
 
     assert report.reporter_subject == alice.subject
     assert report.status == "submitted"
@@ -131,9 +131,9 @@ async def test_resubmitting_with_the_same_idempotency_key_returns_the_first(
 ) -> None:
     alice = user()
 
-    first = await service.submit(alice, _draft(idempotency_key="k-1"))
+    first = await service.submit(alice, _draft(idempotency_key="k-1"), via="human")
     second = await service.submit(
-        alice, _draft(idempotency_key="k-1", summary="a retry")
+        alice, _draft(idempotency_key="k-1", summary="a retry"), via="human"
     )
 
     assert second.report_id == first.report_id
@@ -146,20 +146,20 @@ async def test_resubmitting_with_the_same_idempotency_key_returns_the_first(
 async def test_the_same_idempotency_key_from_another_user_is_a_new_report(
     service, user
 ) -> None:
-    first = await service.submit(user(), _draft(idempotency_key="shared"))
-    second = await service.submit(user(), _draft(idempotency_key="shared"))
+    first = await service.submit(user(), _draft(idempotency_key="shared"), via="human")
+    second = await service.submit(user(), _draft(idempotency_key="shared"), via="human")
     assert second.report_id != first.report_id
 
 
 async def test_submit_refuses_a_service_that_is_not_registered(service, user) -> None:
     with pytest.raises(FeedbackValidationError, match="no_such_service"):
-        await service.submit(user(), _draft(service="no_such_service"))
+        await service.submit(user(), _draft(service="no_such_service"), via="human")
 
 
 async def test_submit_accepts_a_report_about_no_particular_service(
     service, user
 ) -> None:
-    report = await service.submit(user(), _draft(service=None))
+    report = await service.submit(user(), _draft(service=None), via="human")
     assert report.service is None
 
 
@@ -167,22 +167,22 @@ async def test_user_functions_refuse_a_caller_without_report_feedback(
     service, user
 ) -> None:
     alice = user()
-    report = await service.submit(alice, _draft())
+    report = await service.submit(alice, _draft(), via="human")
     narrowed = user(token_id="pat-1", permission_grant=frozenset({"read_data"}))
 
     with pytest.raises(FeedbackForbiddenError):
-        await service.submit(narrowed, _draft())
+        await service.submit(narrowed, _draft(), via="human")
     with pytest.raises(FeedbackForbiddenError):
         await service.list_own(narrowed)
     with pytest.raises(FeedbackForbiddenError):
         await service.get_own(narrowed, report.report_id)
     with pytest.raises(FeedbackForbiddenError):
-        await service.add_own_followup(narrowed, report.report_id, "x")
+        await service.add_own_followup(narrowed, report.report_id, "x", via="human")
 
 
 async def test_submit_validates_the_draft(service, user) -> None:
     with pytest.raises(FeedbackValidationError):
-        await service.submit(user(), _draft(category="feature_request"))
+        await service.submit(user(), _draft(category="feature_request"), via="human")
 
 
 # ---------------------------------------------------------------------------
@@ -193,7 +193,7 @@ async def test_submit_validates_the_draft(service, user) -> None:
 async def test_another_users_report_looks_missing(service, user) -> None:
     """Indistinguishable from an id that does not exist."""
     alice, mallory = user(), user()
-    report = await service.submit(alice, _draft())
+    report = await service.submit(alice, _draft(), via="human")
 
     with pytest.raises(FeedbackNotFoundError) as other:
         await service.get_own(mallory, report.report_id)
@@ -209,9 +209,9 @@ async def test_list_own_returns_only_the_callers_reports_newest_first(
     service, user
 ) -> None:
     alice, bob = user(), user()
-    older = await service.submit(alice, _draft(summary="older"))
-    newer = await service.submit(alice, _draft(summary="newer"))
-    await service.submit(bob, _draft())
+    older = await service.submit(alice, _draft(summary="older"), via="human")
+    newer = await service.submit(alice, _draft(summary="newer"), via="human")
+    await service.submit(bob, _draft(), via="human")
 
     listed = (await service.list_own(alice)).reports
 
@@ -220,18 +220,20 @@ async def test_list_own_returns_only_the_callers_reports_newest_first(
 
 async def test_list_own_filters_by_status(service, user) -> None:
     alice = user()
-    await service.submit(alice, _draft())
+    await service.submit(alice, _draft(), via="human")
     assert (await service.list_own(alice, status="resolved")).reports == ()
 
 
 async def _finish(service, manager, report_id: str, status: str = "resolved") -> None:
-    await service.triage_update(manager, report_id, TriageUpdate(status=status))
+    await service.triage_update(
+        manager, report_id, TriageUpdate(status=status), via="human"
+    )
 
 
 async def test_list_own_filters_by_state_and_counts_both(service, user) -> None:
     alice, manager = user(), user(groups=["triage"])
-    active_report = await service.submit(alice, _draft(summary="open"))
-    done = await service.submit(alice, _draft(summary="done"))
+    active_report = await service.submit(alice, _draft(summary="open"), via="human")
+    done = await service.submit(alice, _draft(summary="done"), via="human")
     await _finish(service, manager, done.report_id)
 
     active = await service.list_own(alice, state="active")
@@ -247,7 +249,10 @@ async def test_list_own_filters_by_state_and_counts_both(service, user) -> None:
 
 async def test_list_own_says_whether_another_page_follows(service, user) -> None:
     alice = user()
-    reports = [await service.submit(alice, _draft(summary=f"r{i}")) for i in range(3)]
+    reports = [
+        await service.submit(alice, _draft(summary=f"r{i}"), via="human")
+        for i in range(3)
+    ]
     newest_first = [r.report_id for r in reversed(reports)]
 
     first = await service.list_own(alice, limit=2)
@@ -268,10 +273,10 @@ async def test_an_unknown_state_is_refused(service, user) -> None:
 
 async def test_a_followup_on_another_users_report_looks_missing(service, user) -> None:
     alice, mallory = user(), user()
-    report = await service.submit(alice, _draft())
+    report = await service.submit(alice, _draft(), via="human")
 
     with pytest.raises(FeedbackNotFoundError):
-        await service.add_own_followup(mallory, report.report_id, "me too")
+        await service.add_own_followup(mallory, report.report_id, "me too", via="human")
 
     assert (await service.get_own(alice, report.report_id)).followups == ()
 
@@ -280,8 +285,10 @@ async def test_the_reporter_sees_their_followups_but_no_triage_internals(
     service, user
 ) -> None:
     alice, manager = user(), user(groups=["triage"])
-    report = await service.submit(alice, _draft())
-    await service.add_own_followup(alice, report.report_id, "It happens daily.")
+    report = await service.submit(alice, _draft(), via="human")
+    await service.add_own_followup(
+        alice, report.report_id, "It happens daily.", via="human"
+    )
     await service.triage_update(
         manager,
         report.report_id,
@@ -291,6 +298,7 @@ async def test_the_reporter_sees_their_followups_but_no_triage_internals(
             internal_note="Probably the ServiceX download bug.",
             followup="Thanks, we are looking into it.",
         ),
+        via="human",
     )
 
     seen = await service.get_own(alice, report.report_id)
@@ -304,6 +312,83 @@ async def test_the_reporter_sees_their_followups_but_no_triage_internals(
     assert seen.history == ()
 
 
+async def test_every_entry_records_the_surface_it_was_written_through(
+    service, user
+) -> None:
+    """The adapter names the surface: a report sent by an agent, a reply from the portal."""
+    alice, manager = user(), user(groups=["triage"])
+    report = await service.submit(alice, _draft(), via="agent")
+    await service.add_own_followup(
+        alice, report.report_id, "It happens daily.", via="agent"
+    )
+    await service.triage_update(
+        manager,
+        report.report_id,
+        TriageUpdate(
+            status="acknowledged",
+            internal_note="Probably the ServiceX download bug.",
+            followup="Thanks, we are looking into it.",
+        ),
+        via="human",
+    )
+
+    seen = await service.triage_get(manager, report.report_id)
+
+    assert report.via == "agent"
+    assert seen.via == "agent"
+    assert [(f.author_role, f.internal, f.via) for f in seen.followups] == [
+        ("reporter", False, "agent"),
+        ("manager", True, "human"),
+        ("manager", False, "human"),
+    ]
+    assert [(h.field, h.via) for h in seen.history] == [
+        ("followup", "agent"),
+        ("status", "human"),
+        ("internal_note", "human"),
+        ("followup", "human"),
+    ]
+
+
+async def test_a_draft_sent_from_the_portal_is_recorded_as_written_there(
+    service, user
+) -> None:
+    alice = user()
+    draft_id = await service.save_draft(alice, _draft())
+
+    report = await service.submit_draft(alice, draft_id, _draft(), via="human")
+
+    assert report.via == "human"
+
+
+async def test_an_entry_stored_without_a_surface_reads_as_unknown(
+    service, user, postgres_dsn
+) -> None:
+    """Rows written before the via columns existed keep NULL; no backfill."""
+    alice, manager = user(), user(groups=["triage"])
+    report = await service.submit(alice, _draft(), via="agent")
+    await service.add_own_followup(alice, report.report_id, "More.", via="agent")
+    conn = await asyncpg.connect(postgres_dsn)
+    try:
+        report_uuid = uuid.UUID(report.report_id)
+        for table in (
+            "af_mcp_feedback_reports",
+            "af_mcp_feedback_followups",
+            "af_mcp_feedback_history",
+        ):
+            await conn.execute(
+                f"UPDATE {table} SET via = NULL WHERE report_id = $1",
+                report_uuid,
+            )
+    finally:
+        await conn.close()
+
+    seen = await service.triage_get(manager, report.report_id)
+
+    assert seen.via is None
+    assert [f.via for f in seen.followups] == [None]
+    assert [h.via for h in seen.history] == [None]
+
+
 # ---------------------------------------------------------------------------
 # Feedback managers
 # ---------------------------------------------------------------------------
@@ -312,14 +397,14 @@ async def test_the_reporter_sees_their_followups_but_no_triage_internals(
 async def test_triage_functions_refuse_a_caller_without_manage_feedback(
     service, user
 ) -> None:
-    report = await service.submit(user(), _draft())
+    report = await service.submit(user(), _draft(), via="human")
     with pytest.raises(FeedbackForbiddenError):
         await service.triage_get(user(), report.report_id)
 
 
 async def test_a_pat_with_manage_feedback_may_triage(service, user) -> None:
     """Agents hold PATs, so triage through an agent must work."""
-    report = await service.submit(user(), _draft())
+    report = await service.submit(user(), _draft(), via="human")
     pat_manager = user(groups=["triage"], token_id="pat-1")
 
     seen = await service.triage_get(pat_manager, report.report_id)
@@ -332,7 +417,7 @@ async def test_triage_functions_refuse_a_pat_narrowed_without_manage_feedback(
 ) -> None:
     """The service layer checks again, so a future caller that skips the
     middleware (a new /v1 route) cannot skip the check."""
-    report = await service.submit(user(), _draft())
+    report = await service.submit(user(), _draft(), via="human")
     pat_manager = user(
         groups=["triage"],
         token_id="pat-1",
@@ -345,14 +430,14 @@ async def test_triage_functions_refuse_a_pat_narrowed_without_manage_feedback(
         await service.triage_list(pat_manager)
     with pytest.raises(FeedbackForbiddenError):
         await service.triage_update(
-            pat_manager, report.report_id, TriageUpdate(status="closed")
+            pat_manager, report.report_id, TriageUpdate(status="closed"), via="human"
         )
 
 
 async def test_triage_list_reporter_argument_only_narrows(service, user) -> None:
     alice, bob, manager = user(), user(), user(groups=["triage"])
-    a = await service.submit(alice, _draft())
-    b = await service.submit(bob, _draft())
+    a = await service.submit(alice, _draft(), via="human")
+    b = await service.submit(bob, _draft(), via="human")
 
     narrowed = await service.triage_list(manager, reporter=alice.subject)
     everything = await service.triage_list(manager, limit=100)
@@ -365,8 +450,8 @@ async def test_triage_list_counts_active_and_finished_within_the_other_filters(
     service, user
 ) -> None:
     alice, manager = user(), user(groups=["triage"])
-    await service.submit(alice, _draft())
-    done = await service.submit(alice, _draft())
+    await service.submit(alice, _draft(), via="human")
+    done = await service.submit(alice, _draft(), via="human")
     await _finish(service, manager, done.report_id, status="closed")
 
     finished = await service.triage_list(
@@ -382,7 +467,7 @@ async def test_triage_update_records_history_and_never_touches_the_submission(
     service, user
 ) -> None:
     alice, manager = user(), user(groups=["triage"])
-    report = await service.submit(alice, _draft())
+    report = await service.submit(alice, _draft(), via="human")
 
     await service.triage_update(
         manager,
@@ -391,6 +476,7 @@ async def test_triage_update_records_history_and_never_touches_the_submission(
             status="forwarded",
             add_external_link="https://github.com/example-org/example/issues/7",
         ),
+        via="human",
     )
     seen = await service.triage_get(manager, report.report_id)
 
@@ -416,9 +502,9 @@ async def test_triage_update_records_history_and_never_touches_the_submission(
 
 async def test_admin_sees_internal_notes(service, user) -> None:
     manager = user(groups=["triage"])
-    report = await service.submit(user(), _draft())
+    report = await service.submit(user(), _draft(), via="human")
     await service.triage_update(
-        manager, report.report_id, TriageUpdate(internal_note="dup of #12")
+        manager, report.report_id, TriageUpdate(internal_note="dup of #12"), via="human"
     )
 
     seen = await service.triage_get(manager, report.report_id)
@@ -432,15 +518,18 @@ async def test_triage_update_refuses_a_report_changed_since_it_was_read(
     service, user
 ) -> None:
     alice, manager = user(), user(groups=["triage"])
-    report = await service.submit(alice, _draft())
+    report = await service.submit(alice, _draft(), via="human")
     seen = await service.triage_get(manager, report.report_id)
-    await service.add_own_followup(alice, report.report_id, "It fails for MC too.")
+    await service.add_own_followup(
+        alice, report.report_id, "It fails for MC too.", via="human"
+    )
 
     with pytest.raises(FeedbackConflictError, match="changed since you loaded it"):
         await service.triage_update(
             manager,
             report.report_id,
             TriageUpdate(status="acknowledged", expected_updated_at=seen.updated_at),
+            via="human",
         )
     unchanged = await service.triage_get(manager, report.report_id)
     assert unchanged.status == "submitted"
@@ -451,13 +540,14 @@ async def test_triage_update_applies_when_the_report_is_unchanged(
     service, user
 ) -> None:
     manager = user(groups=["triage"])
-    report = await service.submit(user(), _draft())
+    report = await service.submit(user(), _draft(), via="human")
     seen = await service.triage_get(manager, report.report_id)
 
     updated = await service.triage_update(
         manager,
         report.report_id,
         TriageUpdate(status="acknowledged", expected_updated_at=seen.updated_at),
+        via="human",
     )
 
     assert updated.status == "acknowledged"
@@ -467,10 +557,12 @@ async def test_triage_corrects_the_service_and_history_keeps_the_reporters(
     service, user
 ) -> None:
     alice, manager = user(), user(groups=["triage"])
-    report = await service.submit(alice, _draft(service="servicex_service"))
+    report = await service.submit(
+        alice, _draft(service="servicex_service"), via="human"
+    )
 
     await service.triage_update(
-        manager, report.report_id, TriageUpdate(service="gateway_service")
+        manager, report.report_id, TriageUpdate(service="gateway_service"), via="human"
     )
     seen = await service.triage_get(manager, report.report_id)
     listed = await service.triage_list(
@@ -491,9 +583,13 @@ async def test_triage_corrects_the_service_to_none_with_an_empty_string(
     service, user
 ) -> None:
     manager = user(groups=["triage"])
-    report = await service.submit(user(), _draft(service="servicex_service"))
+    report = await service.submit(
+        user(), _draft(service="servicex_service"), via="human"
+    )
 
-    await service.triage_update(manager, report.report_id, TriageUpdate(service=""))
+    await service.triage_update(
+        manager, report.report_id, TriageUpdate(service=""), via="human"
+    )
     seen = await service.triage_get(manager, report.report_id)
 
     assert seen.service is None
@@ -506,10 +602,12 @@ async def test_triage_setting_the_same_service_records_no_history(
     service, user
 ) -> None:
     manager = user(groups=["triage"])
-    report = await service.submit(user(), _draft(service="servicex_service"))
+    report = await service.submit(
+        user(), _draft(service="servicex_service"), via="human"
+    )
 
     await service.triage_update(
-        manager, report.report_id, TriageUpdate(service="servicex_service")
+        manager, report.report_id, TriageUpdate(service="servicex_service"), via="human"
     )
     seen = await service.triage_get(manager, report.report_id)
 
@@ -518,11 +616,13 @@ async def test_triage_setting_the_same_service_records_no_history(
 
 async def test_triage_refuses_a_service_that_is_not_registered(service, user) -> None:
     manager = user(groups=["triage"])
-    report = await service.submit(user(), _draft(service="servicex_service"))
+    report = await service.submit(
+        user(), _draft(service="servicex_service"), via="human"
+    )
 
     with pytest.raises(FeedbackValidationError) as excinfo:
         await service.triage_update(
-            manager, report.report_id, TriageUpdate(service="af-credmon")
+            manager, report.report_id, TriageUpdate(service="af-credmon"), via="human"
         )
     assert excinfo.value.detail == (
         "Unknown service 'af-credmon'; use a service name from "
@@ -537,9 +637,13 @@ async def test_a_service_correction_to_a_report_changed_since_it_was_read_is_ref
     service, user
 ) -> None:
     alice, manager = user(), user(groups=["triage"])
-    report = await service.submit(alice, _draft(service="servicex_service"))
+    report = await service.submit(
+        alice, _draft(service="servicex_service"), via="human"
+    )
     seen = await service.triage_get(manager, report.report_id)
-    await service.add_own_followup(alice, report.report_id, "It fails for MC too.")
+    await service.add_own_followup(
+        alice, report.report_id, "It fails for MC too.", via="human"
+    )
 
     with pytest.raises(FeedbackConflictError):
         await service.triage_update(
@@ -548,6 +652,7 @@ async def test_a_service_correction_to_a_report_changed_since_it_was_read_is_ref
             TriageUpdate(
                 service="gateway_service", expected_updated_at=seen.updated_at
             ),
+            via="human",
         )
     unchanged = await service.triage_get(manager, report.report_id)
     assert unchanged.service == "servicex_service"
@@ -556,7 +661,10 @@ async def test_a_service_correction_to_a_report_changed_since_it_was_read_is_ref
 async def test_triage_update_of_a_missing_report_is_not_found(service, user) -> None:
     with pytest.raises(FeedbackNotFoundError):
         await service.triage_update(
-            user(groups=["triage"]), str(uuid.uuid4()), TriageUpdate(status="closed")
+            user(groups=["triage"]),
+            str(uuid.uuid4()),
+            TriageUpdate(status="closed"),
+            via="human",
         )
 
 
@@ -567,10 +675,10 @@ async def test_triage_update_of_a_missing_report_is_not_found(service, user) -> 
 
 async def test_a_second_report_within_the_interval_is_refused(limited, user) -> None:
     alice = user()
-    await limited.submit(alice, _draft())
+    await limited.submit(alice, _draft(), via="human")
 
     with pytest.raises(FeedbackRateLimitedError) as excinfo:
-        await limited.submit(alice, _draft(summary="another problem"))
+        await limited.submit(alice, _draft(summary="another problem"), via="human")
 
     assert 0 < excinfo.value.retry_after_seconds <= 600
     assert excinfo.value.detail == (
@@ -586,7 +694,7 @@ async def test_check_can_submit_refuses_before_anything_is_stored(
     """The MCP tool asks it before showing the confirmation."""
     alice = user()
     await limited.check_can_submit(alice, _draft())
-    await limited.submit(alice, _draft())
+    await limited.submit(alice, _draft(), via="human")
 
     with pytest.raises(FeedbackRateLimitedError):
         await limited.check_can_submit(alice, _draft(summary="another problem"))
@@ -596,33 +704,33 @@ async def test_a_retry_with_the_same_idempotency_key_is_not_refused(
     limited, user
 ) -> None:
     alice = user()
-    first = await limited.submit(alice, _draft(idempotency_key="form-1"))
+    first = await limited.submit(alice, _draft(idempotency_key="form-1"), via="human")
 
     await limited.check_can_submit(alice, _draft(idempotency_key="form-1"))
-    again = await limited.submit(alice, _draft(idempotency_key="form-1"))
+    again = await limited.submit(alice, _draft(idempotency_key="form-1"), via="human")
 
     assert again.report_id == first.report_id
 
 
 async def test_the_limit_is_per_user(limited, user) -> None:
-    await limited.submit(user(), _draft())
+    await limited.submit(user(), _draft(), via="human")
 
-    await limited.submit(user(), _draft())
+    await limited.submit(user(), _draft(), via="human")
 
 
 async def test_followups_are_not_limited(limited, user) -> None:
     alice = user()
-    report = await limited.submit(alice, _draft())
+    report = await limited.submit(alice, _draft(), via="human")
 
-    await limited.add_own_followup(alice, report.report_id, "first")
-    await limited.add_own_followup(alice, report.report_id, "second")
+    await limited.add_own_followup(alice, report.report_id, "first", via="human")
+    await limited.add_own_followup(alice, report.report_id, "second", via="human")
 
 
 async def test_an_interval_of_zero_means_no_limit(service, user) -> None:
     alice = user()
 
-    await service.submit(alice, _draft())
-    await service.submit(alice, _draft(summary="another problem"))
+    await service.submit(alice, _draft(), via="human")
+    await service.submit(alice, _draft(summary="another problem"), via="human")
 
     assert len((await service.list_own(alice)).reports) == 2
 
@@ -637,9 +745,9 @@ async def test_an_unreachable_store_degrades_the_limit_to_this_replica(
     alice = user()
 
     with structlog.testing.capture_logs() as logs:
-        await service.submit(alice, _draft())
+        await service.submit(alice, _draft(), via="human")
         with pytest.raises(FeedbackRateLimitedError):
-            await service.submit(alice, _draft(summary="another problem"))
+            await service.submit(alice, _draft(summary="another problem"), via="human")
 
     assert any(entry["event"] == "feedback.shared_state_unavailable" for entry in logs)
 
@@ -696,7 +804,7 @@ async def _outbox_texts(postgres_dsn: str, report_id: str) -> dict[str, str]:
 async def test_a_new_report_is_enqueued_once_per_channel(
     notifying, user, postgres_dsn
 ) -> None:
-    report = await notifying().submit(user(), _draft())
+    report = await notifying().submit(user(), _draft(), via="human")
 
     texts = await _outbox_texts(postgres_dsn, report.report_id)
 
@@ -705,6 +813,7 @@ async def test_a_new_report_is_enqueued_once_per_channel(
         "*New feedback report*\n"
         "*Category:* broken_tool\n"
         "*Service:* servicex_service\n"
+        "*Via:* human\n"
         f"*Report:* {report.report_id}\n"
         "*Status:* submitted\n"
         "> servicex_get_structure fails\n"
@@ -714,10 +823,24 @@ async def test_a_new_report_is_enqueued_once_per_channel(
     assert "**Category:** broken\\_tool" in texts["cern"]
 
 
+@pytest.mark.parametrize("via", ["agent", "human"])
+async def test_a_new_reports_notice_says_how_it_was_written(
+    notifying, user, postgres_dsn, via: str
+) -> None:
+    report = await notifying().submit(user(), _draft(), via=via)
+
+    texts = await _outbox_texts(postgres_dsn, report.report_id)
+
+    assert f"*Via:* {via}\n" in texts["ops"]
+    assert f"**Via:** {via}" in texts["cern"]
+
+
 async def test_the_reporter_is_not_named_by_default(
     notifying, user, postgres_dsn
 ) -> None:
-    report = await notifying().submit(user(display_name="Ada Example"), _draft())
+    report = await notifying().submit(
+        user(display_name="Ada Example"), _draft(), via="human"
+    )
 
     texts = await _outbox_texts(postgres_dsn, report.report_id)
 
@@ -729,7 +852,7 @@ async def test_the_reporter_is_named_when_the_deployment_allows_it(
     notifying, user, postgres_dsn
 ) -> None:
     report = await notifying(include_reporter=True).submit(
-        user(display_name="Ada <!channel> Example"), _draft()
+        user(display_name="Ada <!channel> Example"), _draft(), via="human"
     )
 
     texts = await _outbox_texts(postgres_dsn, report.report_id)
@@ -743,7 +866,7 @@ async def test_a_reporter_without_a_display_name_is_named_by_subject(
     notifying, user, postgres_dsn
 ) -> None:
     alice = user()
-    report = await notifying(include_reporter=True).submit(alice, _draft())
+    report = await notifying(include_reporter=True).submit(alice, _draft(), via="human")
 
     texts = await _outbox_texts(postgres_dsn, report.report_id)
 
@@ -753,7 +876,7 @@ async def test_a_reporter_without_a_display_name_is_named_by_subject(
 async def test_without_a_portal_url_the_notice_has_no_link(
     notifying, user, postgres_dsn
 ) -> None:
-    report = await notifying(portal_url="").submit(user(), _draft())
+    report = await notifying(portal_url="").submit(user(), _draft(), via="human")
 
     texts = await _outbox_texts(postgres_dsn, report.report_id)
 
@@ -766,8 +889,8 @@ async def test_a_retried_submission_is_not_announced_again(
 ) -> None:
     service = notifying()
     alice = user()
-    first = await service.submit(alice, _draft(idempotency_key="form-1"))
-    await service.submit(alice, _draft(idempotency_key="form-1"))
+    first = await service.submit(alice, _draft(idempotency_key="form-1"), via="human")
+    await service.submit(alice, _draft(idempotency_key="form-1"), via="human")
 
     conn = await asyncpg.connect(postgres_dsn)
     try:
@@ -785,7 +908,7 @@ async def test_a_retried_submission_is_not_announced_again(
 async def test_without_the_submitted_event_nothing_is_enqueued(
     notifying, user, postgres_dsn
 ) -> None:
-    report = await notifying(events=frozenset()).submit(user(), _draft())
+    report = await notifying(events=frozenset()).submit(user(), _draft(), via="human")
 
     assert await _outbox_texts(postgres_dsn, report.report_id) == {}
 
@@ -793,10 +916,10 @@ async def test_without_the_submitted_event_nothing_is_enqueued(
 async def test_a_refused_submission_is_not_announced(notifying, user) -> None:
     service = notifying(submit_interval_seconds=600)
     alice = user()
-    await service.submit(alice, _draft())
+    await service.submit(alice, _draft(), via="human")
 
     with pytest.raises(FeedbackRateLimitedError):
-        await service.submit(alice, _draft(summary="another problem"))
+        await service.submit(alice, _draft(summary="another problem"), via="human")
 
     assert len((await service.list_own(alice)).reports) == 1
 
@@ -853,7 +976,10 @@ async def test_submit_draft_stores_the_edited_text_with_the_agents_client(
     draft_id = await service.save_draft(alice, _draft(client_name="claude-code"))
 
     report = await service.submit_draft(
-        alice, draft_id, _draft(summary="Edited in the portal", client_name=None)
+        alice,
+        draft_id,
+        _draft(summary="Edited in the portal", client_name=None),
+        via="human",
     )
 
     assert report.summary == "Edited in the portal"
@@ -864,7 +990,7 @@ async def test_a_submitted_draft_is_gone(service, user) -> None:
     alice = user()
     draft_id = await service.save_draft(alice, _draft())
 
-    await service.submit_draft(alice, draft_id, _draft())
+    await service.submit_draft(alice, draft_id, _draft(), via="human")
 
     with pytest.raises(FeedbackDraftNotFoundError):
         await service.get_draft(alice, draft_id)
@@ -878,9 +1004,9 @@ async def test_submitting_one_draft_twice_stores_one_report(store, user) -> None
     draft_id = await service.save_draft(alice, _draft())
     stored = await shared.get(draft_key(draft_id))
 
-    first = await service.submit_draft(alice, draft_id, _draft())
+    first = await service.submit_draft(alice, draft_id, _draft(), via="human")
     await shared.set(draft_key(draft_id), stored or "", DRAFT_TTL_SECONDS)
-    second = await service.submit_draft(alice, draft_id, _draft())
+    second = await service.submit_draft(alice, draft_id, _draft(), via="human")
 
     assert second.report_id == first.report_id
 
@@ -889,4 +1015,4 @@ async def test_another_user_cannot_submit_a_draft(service, user) -> None:
     draft_id = await service.save_draft(user(), _draft())
 
     with pytest.raises(FeedbackDraftNotFoundError):
-        await service.submit_draft(user(), draft_id, _draft())
+        await service.submit_draft(user(), draft_id, _draft(), via="human")

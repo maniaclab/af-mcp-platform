@@ -11,6 +11,10 @@ The triage view also names each person beside their subject
 the view is built, through the ``SubjectNames`` lookup the edge passes in (the
 user directory's profile cache); a subject it has no name for is shown as
 itself. The reporter's own view carries no names or subjects.
+
+Both views say how the report, each follow-up and each history entry was
+written: ``via`` is ``agent`` (through MCP) or ``human`` (in the portal), and
+null for an entry stored before the broker recorded it.
 """
 
 from __future__ import annotations
@@ -19,6 +23,10 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict
+
+from af_mcp_broker.feedback.models import (
+    Via,  # noqa: TC001 -- pydantic resolves the view annotations at runtime
+)
 
 if TYPE_CHECKING:
     from af_mcp_broker.feedback.models import FeedbackReport
@@ -43,6 +51,7 @@ class FeedbackFollowupView(BaseModel):
     author_role: str
     body: str
     created_at: float
+    via: Via | None
 
 
 class FeedbackReportView(BaseModel):
@@ -60,6 +69,7 @@ class FeedbackReportView(BaseModel):
     external_links: list[str]
     created_at: float
     updated_at: float
+    via: Via | None
     followups: list[FeedbackFollowupView]
 
 
@@ -89,6 +99,7 @@ class TriageFollowupView(BaseModel):
 
     author_subject: str
     author_name: str
+    via: Via | None
     author_role: str
     internal: bool
     reporter_body: str | None
@@ -103,6 +114,7 @@ class TriageHistoryView(BaseModel):
 
     actor_subject: str
     actor_name: str
+    via: Via | None
     field: str
     old_value: str | None
     new_value: str | None
@@ -129,6 +141,7 @@ class TriageReportView(BaseModel):
     external_links: list[str]
     created_at: float
     updated_at: float
+    via: Via | None
     followups: list[TriageFollowupView]
     history: list[TriageHistoryView]
 
@@ -162,9 +175,13 @@ def report_view(report: FeedbackReport) -> FeedbackReportView:
         external_links=list(report.external_links),
         created_at=report.created_at,
         updated_at=report.updated_at,
+        via=report.via,
         followups=[
             FeedbackFollowupView(
-                author_role=f.author_role, body=f.body, created_at=f.created_at
+                author_role=f.author_role,
+                body=f.body,
+                created_at=f.created_at,
+                via=f.via,
             )
             for f in report.followups
         ],
@@ -199,10 +216,12 @@ async def triage_view(report: FeedbackReport, names: SubjectNames) -> TriageRepo
         external_links=list(report.external_links),
         created_at=report.created_at,
         updated_at=report.updated_at,
+        via=report.via,
         followups=[
             TriageFollowupView(
                 author_subject=f.author_subject,
                 author_name=known.get(f.author_subject, f.author_subject),
+                via=f.via,
                 author_role=f.author_role,
                 internal=f.internal,
                 reporter_body=f.body if f.author_role == "reporter" else None,
@@ -215,6 +234,7 @@ async def triage_view(report: FeedbackReport, names: SubjectNames) -> TriageRepo
             TriageHistoryView(
                 actor_subject=h.actor_subject,
                 actor_name=known.get(h.actor_subject, h.actor_subject),
+                via=h.via,
                 field=h.field,
                 old_value=h.old_value,
                 new_value=h.new_value,

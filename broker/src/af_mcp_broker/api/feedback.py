@@ -8,7 +8,8 @@ is read, with the groups that grant it. No argument names the acting user;
 ``reporter`` on the triage list only narrows it.
 
 There is no confirmation step: ``/v1`` accepts only a Keycloak JWT, so a
-request here is the user's own action in the portal, never an agent's. An
+request here is the user's own action in the portal, never an agent's; every
+route that writes records it as ``via="human"``. An
 agent reports through the MCP tools, which ask the user first.
 
 A draft is a report an agent prepared for a client that could not ask the
@@ -194,9 +195,11 @@ async def submit_feedback(
         idempotency_key=submission.idempotency_key,
     )
     if submission.draft_id is None:
-        report = await feedback.submit(principal, draft)
+        report = await feedback.submit(principal, draft, via="human")
     else:
-        report = await feedback.submit_draft(principal, submission.draft_id, draft)
+        report = await feedback.submit_draft(
+            principal, submission.draft_id, draft, via="human"
+        )
     return report_view(report)
 
 
@@ -268,7 +271,9 @@ async def add_feedback_followup(
 ) -> FeedbackReportView:
     """Append a follow-up to one of the caller's reports and return the report."""
     return report_view(
-        await feedback.add_own_followup(principal, report_id, submission.body)
+        await feedback.add_own_followup(
+            principal, report_id, submission.body, via="human"
+        )
     )
 
 
@@ -347,5 +352,6 @@ async def triage_update_feedback(
             service=change.service,
             expected_updated_at=change.expected_updated_at,
         ),
+        via="human",
     )
     return await triage_view(report, _names(request))

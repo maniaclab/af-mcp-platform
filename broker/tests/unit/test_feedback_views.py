@@ -33,6 +33,7 @@ def _report() -> FeedbackReport:
         classification=None,
         external_links=(),
         updated_at=3.0,
+        via="agent",
         followups=(
             Followup(
                 followup_id="f1",
@@ -41,6 +42,7 @@ def _report() -> FeedbackReport:
                 body="Still failing.",
                 internal=False,
                 created_at=2.0,
+                via="agent",
             ),
             Followup(
                 followup_id="f2",
@@ -49,6 +51,7 @@ def _report() -> FeedbackReport:
                 body="Same bug as last week.",
                 internal=True,
                 created_at=3.0,
+                via="human",
             ),
         ),
         history=(
@@ -58,6 +61,16 @@ def _report() -> FeedbackReport:
                 old_value="submitted",
                 new_value="acknowledged",
                 at=3.0,
+                via="human",
+            ),
+            # Written before the broker recorded how an entry was written.
+            HistoryEntry(
+                actor_subject=_MANAGER,
+                field="classification",
+                old_value=None,
+                new_value="servicex-client",
+                at=3.0,
+                via=None,
             ),
         ),
     )
@@ -84,7 +97,7 @@ async def test_the_triage_view_names_every_person_with_the_subject_as_fallback()
     assert names.asked == [{_REPORTER, _MANAGER}]
     assert view.reporter_name == _REPORTER
     assert [f.author_name for f in view.followups] == [_REPORTER, "Grace Hopper"]
-    assert [h.actor_name for h in view.history] == ["Grace Hopper"]
+    assert [h.actor_name for h in view.history] == ["Grace Hopper", "Grace Hopper"]
 
 
 async def test_reporter_text_is_reporter_body_and_manager_text_is_body() -> None:
@@ -109,3 +122,27 @@ def test_the_reporters_own_view_carries_no_names_or_subjects() -> None:
     fields = set(view.model_dump()) | set(view.followups[0].model_dump())
 
     assert not {f for f in fields if f.endswith(("_name", "_subject"))}
+
+
+async def test_the_triage_view_says_how_every_entry_was_written() -> None:
+    view = await triage_view(_report(), _Names())
+
+    assert view.via == "agent"
+    assert [(f.author_name, f.via) for f in view.followups] == [
+        (_REPORTER, "agent"),
+        ("Grace Hopper", "human"),
+    ]
+    # An entry stored before via was recorded has none.
+    assert [(h.actor_name, h.via) for h in view.history] == [
+        ("Grace Hopper", "human"),
+        ("Grace Hopper", None),
+    ]
+
+
+def test_the_reporters_own_view_says_how_the_report_and_followups_were_written() -> (
+    None
+):
+    view = report_view(_report())
+
+    assert view.via == "agent"
+    assert [f.via for f in view.followups] == ["agent", "human"]

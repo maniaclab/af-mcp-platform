@@ -12,6 +12,10 @@ feedback manager may correct (``apply_triage``, with a history entry); any
 other correction is a follow-up.
 Tables are created with ``CREATE TABLE IF NOT EXISTS``, like the usage and
 maintenance stores.
+
+Every report, follow-up and history entry records ``via``, the surface it was
+written through (``models.Via``); the column is nullable because rows written
+before it existed have none.
 """
 
 from __future__ import annotations
@@ -40,7 +44,7 @@ if TYPE_CHECKING:
 
     from asyncpg.pool import PoolConnectionProxy
 
-    from af_mcp_broker.feedback.models import AuthorRole
+    from af_mcp_broker.feedback.models import AuthorRole, Via
     from af_mcp_broker.notifications.outbox import OutboxMessage
 
 _DDL = """
@@ -59,6 +63,7 @@ CREATE TABLE IF NOT EXISTS af_mcp_feedback_reports (
     classification text,
     external_links text[] NOT NULL DEFAULT '{}',
     updated_at double precision NOT NULL,
+    via text,
     UNIQUE (reporter_subject, idempotency_key)
 );
 CREATE INDEX IF NOT EXISTS af_mcp_feedback_reports_reporter
@@ -75,7 +80,8 @@ CREATE TABLE IF NOT EXISTS af_mcp_feedback_followups (
     author_role text NOT NULL,
     body text NOT NULL,
     internal boolean NOT NULL,
-    created_at double precision NOT NULL
+    created_at double precision NOT NULL,
+    via text
 );
 CREATE INDEX IF NOT EXISTS af_mcp_feedback_followups_report
     ON af_mcp_feedback_followups (report_id, seq);
@@ -87,7 +93,8 @@ CREATE TABLE IF NOT EXISTS af_mcp_feedback_history (
     field text NOT NULL,
     old_value text,
     new_value text,
-    at double precision NOT NULL
+    at double precision NOT NULL,
+    via text
 );
 CREATE INDEX IF NOT EXISTS af_mcp_feedback_history_report
     ON af_mcp_feedback_history (report_id, history_id);
@@ -96,7 +103,7 @@ CREATE INDEX IF NOT EXISTS af_mcp_feedback_history_report
 _REPORT_COLUMNS = """
     report_id, reporter_subject, category, service, summary, details,
     audit_ids, context::text AS context, created_at, status, classification,
-    external_links, updated_at
+    external_links, updated_at, via
 """
 
 _FINAL_STATUSES = sorted(FINAL_STATUSES)
@@ -129,6 +136,7 @@ def _report(
         classification=row["classification"],
         external_links=tuple(row["external_links"]),
         updated_at=row["updated_at"],
+        via=row["via"],
         followups=followups,
         history=history,
     )
@@ -175,6 +183,7 @@ class PostgresFeedbackStore:
         audit_ids: tuple[str, ...],
         context: dict[str, Any],
         idempotency_key: str | None,
+        via: Via,
         notifications: Callable[[str], Sequence[OutboxMessage]] | None = None,
     ) -> str:
         """Store a new report owned by *reporter_subject* and return its id; a repeated *idempotency_key* from the same reporter returns the first report's id instead.
@@ -198,6 +207,7 @@ class PostgresFeedbackStore:
                 audit_ids=audit_ids,
                 context=context,
                 idempotency_key=idempotency_key,
+                via=via,
                 now=now,
             )
             if report_id is not None and notifications is not None:
@@ -225,6 +235,7 @@ class PostgresFeedbackStore:
         audit_ids: tuple[str, ...],
         context: dict[str, Any],
         idempotency_key: str | None,
+        via: Via,
         now: float,
     ) -> uuid.UUID | None:
         """Insert the report row; None when *idempotency_key* was already used."""
@@ -233,10 +244,10 @@ class PostgresFeedbackStore:
             INSERT INTO af_mcp_feedback_reports (
                 report_id, reporter_subject, category, service, summary,
                 details, audit_ids, context, idempotency_key, created_at,
-                status, updated_at
+                status, updated_at, via
             )
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10,
-                    'submitted', $10)
+                    'submitted', $10, $11)
             ON CONFLICT (reporter_subject, idempotency_key) DO NOTHING
             RETURNING report_id
             """,
@@ -250,6 +261,7 @@ class PostgresFeedbackStore:
             json.dumps(context),
             idempotency_key,
             now,
+            via,
         )
 
     async def report_id_for_idempotency_key(
@@ -394,6 +406,7 @@ class PostgresFeedbackStore:
         author_role: AuthorRole,
         body: str,
         internal: bool,
+        via: Via,
     ) -> None:
         """Append a follow-up and its history entry in one transaction."""
         now = time.time()
@@ -405,6 +418,7 @@ class PostgresFeedbackStore:
                 author_role,
                 body,
                 internal=internal,
+                via=via,
                 now=now,
             )
             await conn.execute(
@@ -424,6 +438,7 @@ class PostgresFeedbackStore:
         add_external_link: str | None,
         internal_note: str | None,
         followup: str | None,
+        via: Via,
         service: str | None = None,
         expected_updated_at: float | None = None,
     ) -> bool:
@@ -489,7 +504,14 @@ class PostgresFeedbackStore:
             )
             for field, old_value, new_value in changes:
                 await self._insert_history(
-                    conn, report_id, actor_subject, field, old_value, new_value, now
+                    conn,
+                    report_id,
+                    actor_subject,
+                    field,
+                    old_value,
+                    new_value,
+                    via=via,
+                    now=now,
                 )
             if internal_note is not None:
                 await self._insert_followup(
@@ -499,6 +521,7 @@ class PostgresFeedbackStore:
                     "manager",
                     internal_note,
                     internal=True,
+                    via=via,
                     now=now,
                 )
             if followup is not None:
@@ -509,6 +532,7 @@ class PostgresFeedbackStore:
                     "manager",
                     followup,
                     internal=False,
+                    via=via,
                     now=now,
                 )
         return True
@@ -522,13 +546,14 @@ class PostgresFeedbackStore:
         body: str,
         *,
         internal: bool,
+        via: Via,
         now: float,
     ) -> None:
         followup_id = uuid.uuid4()
         await conn.execute(
             "INSERT INTO af_mcp_feedback_followups (followup_id, report_id, "
-            "author_subject, author_role, body, internal, created_at) "
-            "VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            "author_subject, author_role, body, internal, created_at, via) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             followup_id,
             report_id,
             author_subject,
@@ -536,6 +561,7 @@ class PostgresFeedbackStore:
             body,
             internal,
             now,
+            via,
         )
         await self._insert_history(
             conn,
@@ -544,7 +570,8 @@ class PostgresFeedbackStore:
             "internal_note" if internal else "followup",
             None,
             str(followup_id),
-            now,
+            via=via,
+            now=now,
         )
 
     @staticmethod
@@ -555,17 +582,21 @@ class PostgresFeedbackStore:
         field: str,
         old_value: str | None,
         new_value: str | None,
+        *,
+        via: Via,
         now: float,
     ) -> None:
         await conn.execute(
             "INSERT INTO af_mcp_feedback_history (report_id, actor_subject, "
-            "field, old_value, new_value, at) VALUES ($1, $2, $3, $4, $5, $6)",
+            "field, old_value, new_value, at, via) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7)",
             report_id,
             actor_subject,
             field,
             old_value,
             new_value,
             now,
+            via,
         )
 
     @staticmethod
@@ -575,7 +606,7 @@ class PostgresFeedbackStore:
         """Return the report's follow-ups in order; internal notes only when *internal* is True."""
         rows = await pool.fetch(
             "SELECT followup_id, author_subject, author_role, body, internal, "
-            "created_at FROM af_mcp_feedback_followups "
+            "created_at, via FROM af_mcp_feedback_followups "
             "WHERE report_id = $1 AND ($2 OR NOT internal) "
             "ORDER BY seq",
             report_id,
@@ -589,6 +620,7 @@ class PostgresFeedbackStore:
                 body=row["body"],
                 internal=row["internal"],
                 created_at=row["created_at"],
+                via=row["via"],
             )
             for row in rows
         )
@@ -598,7 +630,7 @@ class PostgresFeedbackStore:
         pool: asyncpg.Pool, report_id: uuid.UUID
     ) -> tuple[HistoryEntry, ...]:
         rows = await pool.fetch(
-            "SELECT actor_subject, field, old_value, new_value, at "
+            "SELECT actor_subject, field, old_value, new_value, at, via "
             "FROM af_mcp_feedback_history WHERE report_id = $1 "
             "ORDER BY history_id",
             report_id,
@@ -610,6 +642,7 @@ class PostgresFeedbackStore:
                 old_value=row["old_value"],
                 new_value=row["new_value"],
                 at=row["at"],
+                via=row["via"],
             )
             for row in rows
         )

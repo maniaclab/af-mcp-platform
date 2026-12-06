@@ -49,6 +49,12 @@ STATES: frozenset[str] = frozenset(get_args(State))
 
 AuthorRole = Literal["reporter", "manager"]
 
+# The surface an entry was written through, set by the broker from where the
+# request arrived, never from client input: "agent" through /mcp (an AI agent
+# drafted it), "human" through /v1 (a person typed it in the portal). Entries
+# stored before the broker recorded it have None.
+Via = Literal["agent", "human"]
+
 MAX_SUMMARY_CHARS = 200
 MAX_DETAILS_CHARS = 10_000
 MAX_FOLLOWUP_CHARS = 5_000
@@ -193,6 +199,7 @@ class Followup:
     # True for a manager's internal note, never shown to the reporter.
     internal: bool
     created_at: float
+    via: Via | None
 
 
 @dataclass(frozen=True)
@@ -205,6 +212,7 @@ class HistoryEntry:
     old_value: str | None
     new_value: str | None
     at: float
+    via: Via | None
 
 
 @dataclass(frozen=True)
@@ -224,6 +232,8 @@ class FeedbackReport:
     classification: str | None
     external_links: tuple[str, ...]
     updated_at: float
+    # How the report itself was submitted.
+    via: Via | None
     followups: tuple[Followup, ...] = field(default=())
     history: tuple[HistoryEntry, ...] = field(default=())
 

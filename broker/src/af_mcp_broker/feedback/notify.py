@@ -1,7 +1,8 @@
 """What the feedback inbox announces on its notification channels (issue #587).
 
 Only enough for a feedback manager to decide to look: the category, the
-service, the report id and status, the reporter's one-line summary and a
+service, how the report was written (``agent`` through MCP, ``human`` in the
+portal), the report id and status, the reporter's one-line summary and a
 link to the report in the portal's Triage page, plus the reporter's display
 name when the deployment allows it (FEEDBACK_NOTIFY_INCLUDE_REPORTER: a
 name is personal data, and a chat is a third party).
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING
 from af_mcp_broker.notifications import Notice
 
 if TYPE_CHECKING:
-    from af_mcp_broker.feedback.models import FeedbackDraft
+    from af_mcp_broker.feedback.models import FeedbackDraft, Via
     from af_mcp_broker.notifications.delivery import Notifier
     from af_mcp_broker.notifications.outbox import OutboxMessage
     from af_mcp_broker.principal import Principal
@@ -43,7 +44,7 @@ class FeedbackNotify:
     include_reporter: bool = False
 
     def submitted(
-        self, report_id: str, draft: FeedbackDraft, reporter: Principal
+        self, report_id: str, draft: FeedbackDraft, reporter: Principal, via: Via
     ) -> list[OutboxMessage]:
         """Return the messages announcing a new report, or none when that event is off."""
         if SUBMITTED_EVENT not in self.events:
@@ -67,6 +68,7 @@ class FeedbackNotify:
                 *named,
                 ("Category", draft.category),
                 ("Service", draft.service or "none"),
+                ("Via", via),
                 ("Report", report_id),
                 # Every new report starts in this status (FeedbackStore).
                 ("Status", "submitted"),
