@@ -438,10 +438,11 @@ class TestRedeem:
     def test_cache_hit_with_90_seconds_remaining_still_redeems(
         self, krb5_redeem_env, app_client_factory
     ) -> None:
-        """Redeem must use a zero-second freshness buffer, not issue()'s
-        normal 300s "plenty of runway" default -- a ticket with only 90
-        seconds left is still genuinely usable and must be served, not
-        404'd as if it were already stale. Regression guard for the route
+        """Redeem must look up the ticket with a zero-second freshness buffer,
+        not issue()'s normal 300s "plenty of runway" default -- a ticket with
+        only 90 seconds left that nothing can renew (no renewable ticket or
+        keytab stored here) is still genuinely usable and must be served,
+        not 404'd as if it were already stale. Regression guard for the route
         calling peek_ticket() with no explicit min_remaining_seconds, which
         silently inherited peek_ticket's own default of 300."""
         krb5_redeem_env()
@@ -772,6 +773,83 @@ class TestRedeemHandsFreeRenewal:
         record = captured_audits[0]
         assert record.outcome == "error"
         assert record.error
+
+
+def _store_renewable_ticket(store: FakeKrb5VaultStore, *, remaining: float) -> None:
+    """Seed *store* with a still-valid ticket that has *remaining* seconds left and an open renewal window."""
+    asyncio.run(
+        store.store_ticket(
+            "sub-abc",
+            ccache_b64=SecretStr("c3RvcmVk"),
+            principal="tuser@CERN.CH",
+            realm="CERN.CH",
+            not_after=time.time() + remaining,
+            renew_until=time.time() + 86400,
+        )
+    )
+
+
+class TestRedeemNearExpiry:
+    """A stored ticket too close to expiry is renewed, not released (issue #631)."""
+
+    def test_ticket_close_to_expiry_is_renewed(
+        self, krb5_redeem_env, app_client_factory
+    ) -> None:
+        krb5_redeem_env()
+        with app_client_factory() as (client, _):
+            store = _fake_vault_store(client)
+            _store_renewable_ticket(
+                store, remaining=credentials_api.REDEEM_MIN_REMAINING_SECONDS - 300
+            )
+            fake_client = _fake_service_client(
+                client, renew_ticket=_minted_ticket(ccache_b64="cmVuZXdlZA==")
+            )
+            token = _mint(client)
+            resp = client.post(
+                _REDEEM, json={}, headers={"Authorization": f"Bearer {token}"}
+            )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["ccache_b64"] == "cmVuZXdlZA=="
+        assert len(fake_client.renew_calls) == 1
+
+    def test_ticket_with_the_margin_left_is_served_as_is(
+        self, krb5_redeem_env, app_client_factory
+    ) -> None:
+        krb5_redeem_env()
+        with app_client_factory() as (client, _):
+            store = _fake_vault_store(client)
+            _store_renewable_ticket(
+                store, remaining=credentials_api.REDEEM_MIN_REMAINING_SECONDS + 300
+            )
+            fake_client = _fake_service_client(
+                client, renew_ticket=_minted_ticket(ccache_b64="cmVuZXdlZA==")
+            )
+            token = _mint(client)
+            resp = client.post(
+                _REDEEM, json={}, headers={"Authorization": f"Bearer {token}"}
+            )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["ccache_b64"] == "c3RvcmVk"
+        assert fake_client.renew_calls == []
+
+    def test_ticket_close_to_expiry_is_served_when_the_renewal_fails(
+        self, krb5_redeem_env, app_client_factory
+    ) -> None:
+        krb5_redeem_env()
+        with app_client_factory() as (client, _):
+            store = _fake_vault_store(client)
+            _store_renewable_ticket(store, remaining=120)
+            _fake_service_client(
+                client,
+                renew_error=Krb5TokenMintError("krb5-token-service unreachable"),
+            )
+            token = _mint(client)
+            resp = client.post(
+                _REDEEM, json={}, headers={"Authorization": f"Bearer {token}"}
+            )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["ccache_b64"] == "c3RvcmVk"
+        assert 0 < resp.json()["remaining_seconds"] <= 120
 
 
 def _enable_credmon(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

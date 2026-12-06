@@ -43,7 +43,9 @@ from af_mcp_broker.retry_after import RateLimiter, retry_after_seconds
 
 if TYPE_CHECKING:
     from af_mcp_broker.config import IdentityProviderConfig
+    from af_mcp_broker.credentials import X509Proxy
     from af_mcp_broker.credentials.base import IssuedCredential as _IssuedCredential
+    from af_mcp_broker.credentials.servicex_vault import ServiceXToken
 
 log = structlog.get_logger(__name__)
 
@@ -804,6 +806,39 @@ _SERVICEX_REDEEM_RELINK_HINT = (
     "POST /v1/servicex/link and retry."
 )
 
+# A redeem route renews a stored credential that has less than this many
+# seconds left instead of releasing it (issue #631). A redeemer that keeps
+# the credential, such as the AP credmon (it hands its .use file to HTCondor
+# and refuses a credential with less than its --min-remaining, 600 s by
+# default), would otherwise get the same nearly expired credential back on
+# every renewal until it expired. 900 s stays above af-credmon's default plus
+# one of its 60 s scans, and far below every kind's lifetime (hours to days),
+# so it costs at most one extra mint per lifetime.
+REDEEM_MIN_REMAINING_SECONDS = 900
+
+
+def _log_stored_credential_released(
+    *, subject: str, target: str, remaining_seconds: float, refusal: HTTPException
+) -> None:
+    """Log that a redeem releases a stored credential close to expiry because no fresher one could be obtained.
+
+    *refusal* is what the redeem would have answered with no valid credential
+    stored. A 404 (nothing to renew from: an x509 link without a stored
+    passphrase, no renewable ticket or keytab) is the expected end of such a
+    credential's life and logs at ``info``; any other refusal is a failed
+    renewal and logs at ``warning``.
+    """
+    renewable = refusal.status_code != status.HTTP_404_NOT_FOUND
+    emit = log.warning if renewable else log.info
+    emit(
+        "credential_redeem.stored_released",
+        subject=subject,
+        target=target,
+        reason="renewal_failed" if renewable else "not_renewable",
+        remaining_seconds=int(remaining_seconds),
+        detail=str(refusal.detail),
+    )
+
 
 def _release_audit(
     *,
@@ -847,77 +882,31 @@ async def _redeem_from_vault(
     uid: Any,
     jti: str,
 ) -> ProxyRedeemResponse:
-    """Serve the Vault-stored proxy, renewing hands-free when it has expired.
+    """Serve the Vault-stored proxy, renewing hands-free when it has expired or is close to expiry.
 
-    The body of ``redeem_x509_proxy``: Vault is authoritative. An expired
-    proxy with a stored passphrase is re-minted via
-    ``X509Provider.renew_from_stored_link``; a bad-passphrase
-    failure there has already UNLINKED the identity, so the 404 tells the
-    user to re-link rather than merely re-mint. Failed renewals write
-    ``outcome="error"`` audit records; infra failures keep the link and
-    surface as 502.
+    The body of ``redeem_x509_proxy``: Vault is authoritative. A proxy that
+    has expired, or has less than ``REDEEM_MIN_REMAINING_SECONDS`` left, is
+    re-minted with the stored passphrase (``_renew_proxy_hands_free``). When
+    that renewal is not possible, a proxy that is still valid is served as
+    is; only a caller with no valid proxy gets the renewal's error.
     """
     record = await provider.vault_store.get_proxy(subject)
     renewed = False
-    if record is None:
+    if record is None or record.not_after - time.time() < REDEEM_MIN_REMAINING_SECONDS:
         try:
-            record = await provider.renew_from_stored_link(subject, audience)
-        except NeedsUnlockError as exc:
-            if exc.reason == "not_linked":
-                # Same actionable 404 as "nothing cached".
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND, detail=_REDEEM_MINT_HINT
-                ) from exc
-            await write_audit(
-                _release_audit(
-                    subject=subject,
-                    uid=uid,
-                    audience=audience,
-                    jti=jti,
-                    outcome="error",
-                    args_summary="hands-free renewal failed: stored passphrase rejected; identity unlinked",
-                    error="stored Globus passphrase rejected by voms-token-service",
-                )
+            record = await _renew_proxy_hands_free(
+                provider, subject=subject, audience=audience, uid=uid, jti=jti
             )
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail=_REDEEM_RELINK_HINT
-            ) from exc
-        except VomsServiceRejectedError as exc:
-            # af-mcp-platform#288: safe to relay verbatim (see
-            # VomsServiceRejectedError's docstring) -- the link itself is
-            # untouched (a stored Globus passphrase isn't what's wrong
-            # here), only the proxy mint was rejected, so no unlink.
-            await write_audit(
-                _release_audit(
-                    subject=subject,
-                    uid=uid,
-                    audience=audience,
-                    jti=jti,
-                    outcome="error",
-                    args_summary="hands-free renewal failed: request rejected by voms-token-service",
-                    error=exc.detail,
-                )
+            renewed = True
+        except HTTPException as exc:
+            if record is None:
+                raise
+            _log_stored_credential_released(
+                subject=subject,
+                target=audience,
+                remaining_seconds=record.not_after - time.time(),
+                refusal=exc,
             )
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=exc.detail
-            ) from exc
-        except VomsServiceMintError as exc:
-            await write_audit(
-                _release_audit(
-                    subject=subject,
-                    uid=uid,
-                    audience=audience,
-                    jti=jti,
-                    outcome="error",
-                    args_summary="hands-free renewal failed: voms-token-service unavailable",
-                    error=str(exc),
-                )
-            )
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Proxy renewal is temporarily unavailable — retry later.",
-            ) from exc
-        renewed = True
 
     await write_audit(
         _release_audit(
@@ -943,6 +932,82 @@ async def _redeem_from_vault(
         remaining_seconds=max(0, int(record.not_after - now)),
         nickname=record.nickname,
     )
+
+
+async def _renew_proxy_hands_free(
+    provider: X509Provider,
+    *,
+    subject: str,
+    audience: str,
+    uid: Any,
+    jti: str,
+) -> X509Proxy:
+    """Re-mint *subject*'s proxy with the stored passphrase, raising the redeem route's ``HTTPException`` when that fails.
+
+    Re-minted via ``X509Provider.renew_from_stored_link``; a bad-passphrase
+    failure there has already UNLINKED the identity, so the 404 tells the
+    user to re-link rather than merely re-mint. Failed renewals write
+    ``outcome="error"`` audit records; infra failures keep the link and
+    surface as 502.
+    """
+    try:
+        record = await provider.renew_from_stored_link(subject, audience)
+    except NeedsUnlockError as exc:
+        if exc.reason == "not_linked":
+            # Same actionable 404 as "nothing cached".
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail=_REDEEM_MINT_HINT
+            ) from exc
+        await write_audit(
+            _release_audit(
+                subject=subject,
+                uid=uid,
+                audience=audience,
+                jti=jti,
+                outcome="error",
+                args_summary="hands-free renewal failed: stored passphrase rejected; identity unlinked",
+                error="stored Globus passphrase rejected by voms-token-service",
+            )
+        )
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=_REDEEM_RELINK_HINT
+        ) from exc
+    except VomsServiceRejectedError as exc:
+        # af-mcp-platform#288: safe to relay verbatim (see
+        # VomsServiceRejectedError's docstring) -- the link itself is
+        # untouched (a stored Globus passphrase isn't what's wrong
+        # here), only the proxy mint was rejected, so no unlink.
+        await write_audit(
+            _release_audit(
+                subject=subject,
+                uid=uid,
+                audience=audience,
+                jti=jti,
+                outcome="error",
+                args_summary="hands-free renewal failed: request rejected by voms-token-service",
+                error=exc.detail,
+            )
+        )
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=exc.detail
+        ) from exc
+    except VomsServiceMintError as exc:
+        await write_audit(
+            _release_audit(
+                subject=subject,
+                uid=uid,
+                audience=audience,
+                jti=jti,
+                outcome="error",
+                args_summary="hands-free renewal failed: voms-token-service unavailable",
+                error=str(exc),
+            )
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Proxy renewal is temporarily unavailable — retry later.",
+        ) from exc
+    return record
 
 
 @backend_router.post(
@@ -1020,11 +1085,11 @@ async def redeem_x509_proxy(request: Request) -> ProxyRedeemResponse:
         )
 
     # Vault is authoritative — serve the stored proxy, renewing hands-free
-    # with the stored passphrase when it has expired (issue #112's
-    # Vault-backed linking). Resolved per audience: each x509
-    # identity_providers entry has its own provider (and possibly its own
-    # voms-token-service), so the redeeming backend's target picks the mint
-    # path.
+    # with the stored passphrase when it has expired or is close to expiry
+    # (issue #112's Vault-backed linking, issue #631). Resolved per
+    # audience: each x509 identity_providers entry has its own provider (and
+    # possibly its own voms-token-service), so the redeeming backend's target
+    # picks the mint path.
     provider = await _x509_provider(request, audience)
     return await _redeem_from_vault(
         provider,
@@ -1033,6 +1098,42 @@ async def redeem_x509_proxy(request: Request) -> ProxyRedeemResponse:
         uid=claims.get("uid"),
         jti=jti,
     )
+
+
+async def _renew_ticket_hands_free(
+    provider: KrbTokenProvider, *, subject: str, target: str, uid: Any, jti: str
+) -> _IssuedCredential:
+    """Renew or remint *subject*'s ticket with no password (``renew_or_remint``), raising the redeem route's ``HTTPException`` when that fails."""
+    try:
+        cred = await provider.renew_or_remint(
+            subject, target, min_remaining_seconds=REDEEM_MIN_REMAINING_SECONDS
+        )
+    except NeedsUnlockError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=_KRB5_REDEEM_MINT_HINT
+        ) from exc
+    except Krb5TokenMintError as exc:
+        await write_audit(
+            AuditRecord(
+                subject=subject,
+                uid=uid,
+                permission=None,
+                target=target,
+                action="krb5_ticket_release",
+                action_type="read",
+                args_summary="hands-free renewal/remint failed: krb5-token-service unavailable",
+                timestamp=time.time(),
+                request_id=current_request_id(),
+                jti=jti,
+                outcome="error",
+                error=str(exc),
+            )
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Kerberos ticket renewal is temporarily unavailable — retry later.",
+        ) from exc
+    return cred
 
 
 @backend_router.post(
@@ -1054,10 +1155,11 @@ async def redeem_krb5_ticket(request: Request) -> KrbTicketRedeemResponse:
     peek_ticket`` finds already cached or Vault-stored, and falls back to a
     hands-free renewal/remint (``renew_or_remint()``, tiers 3-4 -- both
     credential-free) when that finds nothing, before ever 404ing
-    (af-mcp-platform#286). It still never prompts for a CERN password: a
-    synchronous backend-to-backend call has no way to obtain one, so a
-    caller with nothing renewable/reminted still gets the same
-    actionable 404 as before.
+    (af-mcp-platform#286), or finds a ticket with less than
+    ``REDEEM_MIN_REMAINING_SECONDS`` left (issue #631). It still never
+    prompts for a CERN password: a synchronous backend-to-backend call has
+    no way to obtain one, so a caller with nothing renewable/reminted still
+    gets the same actionable 404 as before.
     """
     issuer = get_broker_state(request).broker_token_issuer
     if issuer is None:
@@ -1123,42 +1225,31 @@ async def redeem_krb5_ticket(request: Request) -> KrbTicketRedeemResponse:
     # right now, not what has 5 minutes of margin left.
     cred = await provider.peek_ticket(subject, target, min_remaining_seconds=0)
     renewed = False
-    if cred is None:
+    if (
+        cred is None
+        or _krb5_expires_at(cred) - time.time() < REDEEM_MIN_REMAINING_SECONDS
+    ):
         # af-mcp-platform#286: nothing cached/Vault-fresh doesn't mean
         # nothing is available -- a still-renewable ticket or a linked
         # keytab can produce one hands-free, with no password, exactly like
         # redeem_x509_proxy's own renew_from_stored_link fallback above.
-        # Only genuinely nothing (NeedsUnlockError) still 404s with the mint hint.
+        # Only genuinely nothing (NeedsUnlockError) still 404s with the mint
+        # hint. A ticket close to expiry is renewed the same way (issue
+        # #631), and served as is when that is not possible.
         try:
-            cred = await provider.renew_or_remint(
-                subject, target, min_remaining_seconds=0
+            cred = await _renew_ticket_hands_free(
+                provider, subject=subject, target=target, uid=claims.get("uid"), jti=jti
             )
-        except NeedsUnlockError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail=_KRB5_REDEEM_MINT_HINT
-            ) from exc
-        except Krb5TokenMintError as exc:
-            await write_audit(
-                AuditRecord(
-                    subject=subject,
-                    uid=claims.get("uid"),
-                    permission=None,
-                    target=target,
-                    action="krb5_ticket_release",
-                    action_type="read",
-                    args_summary="hands-free renewal/remint failed: krb5-token-service unavailable",
-                    timestamp=time.time(),
-                    request_id=current_request_id(),
-                    jti=jti,
-                    outcome="error",
-                    error=str(exc),
-                )
+            renewed = True
+        except HTTPException as exc:
+            if cred is None:
+                raise
+            _log_stored_credential_released(
+                subject=subject,
+                target=target,
+                remaining_seconds=_krb5_expires_at(cred) - time.time(),
+                refusal=exc,
             )
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Kerberos ticket renewal is temporarily unavailable — retry later.",
-            ) from exc
-        renewed = True
 
     payload = cred.payload
     renew_until = payload.get("renew_until")
@@ -1199,6 +1290,62 @@ async def redeem_krb5_ticket(request: Request) -> KrbTicketRedeemResponse:
     )
 
 
+async def _redeem_servicex_hands_free(
+    provider: ServiceXProvider, *, subject: str, target: str, uid: Any, jti: str
+) -> ServiceXToken:
+    """Redeem a fresh access token from *subject*'s stored refresh token (``redeem_from_link``), raising the redeem route's ``HTTPException`` when that fails."""
+    try:
+        record = await provider.redeem_from_link(subject, target)
+    except NeedsUnlockError as exc:
+        if exc.reason == "not_linked":
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=_SERVICEX_REDEEM_MINT_HINT,
+            ) from exc
+        await write_audit(
+            AuditRecord(
+                subject=subject,
+                uid=uid,
+                permission=None,
+                target=target,
+                action="servicex_token_release",
+                action_type="read",
+                args_summary="hands-free redeem failed: stored refresh token rejected; identity unlinked",
+                timestamp=time.time(),
+                request_id=current_request_id(),
+                jti=jti,
+                outcome="error",
+                error="stored ServiceX refresh token rejected by servicex-token-service",
+            )
+        )
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=_SERVICEX_REDEEM_RELINK_HINT,
+        ) from exc
+    except ServiceXServiceMintError as exc:
+        await write_audit(
+            AuditRecord(
+                subject=subject,
+                uid=uid,
+                permission=None,
+                target=target,
+                action="servicex_token_release",
+                action_type="read",
+                args_summary="hands-free redeem failed: servicex-token-service unavailable",
+                timestamp=time.time(),
+                request_id=current_request_id(),
+                jti=jti,
+                outcome="error",
+                error=str(exc),
+            )
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="ServiceX token redemption is temporarily unavailable — retry later.",
+        ) from exc
+    return record
+
+
 @backend_router.post(
     "/credentials/servicex/redeem",
     response_model=ServiceXRedeemResponse,
@@ -1216,10 +1363,12 @@ async def redeem_servicex_token(request: Request) -> ServiceXRedeemResponse:
     against (``POST /v1/credentials/servicex/redeem`` -- see
     af-mcp-platform#295).
 
-    Serves the Vault-stored access token if still valid, else redeems
-    hands-free from the stored refresh token (``ServiceXProvider.
-    redeem_from_link``) -- no principal is available here (only a
-    broker-token subject), which is exactly what that method is built for.
+    Serves the Vault-stored access token if it has at least
+    ``REDEEM_MIN_REMAINING_SECONDS`` left, else redeems hands-free from the
+    stored refresh token (``ServiceXProvider.redeem_from_link``) -- no
+    principal is available here (only a broker-token subject), which is
+    exactly what that method is built for. A still-valid token is served as
+    is when that redeem is not possible.
     """
     issuer = get_broker_state(request).broker_token_issuer
     if issuer is None:
@@ -1284,57 +1433,21 @@ async def redeem_servicex_token(request: Request) -> ServiceXRedeemResponse:
     provider = await _servicex_provider(request, target)
     record = await provider.vault_store.get_token(subject)
     renewed = False
-    if record is None:
+    if record is None or record.expires_at - time.time() < REDEEM_MIN_REMAINING_SECONDS:
         try:
-            record = await provider.redeem_from_link(subject, target)
-        except NeedsUnlockError as exc:
-            if exc.reason == "not_linked":
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=_SERVICEX_REDEEM_MINT_HINT,
-                ) from exc
-            await write_audit(
-                AuditRecord(
-                    subject=subject,
-                    uid=claims.get("uid"),
-                    permission=None,
-                    target=target,
-                    action="servicex_token_release",
-                    action_type="read",
-                    args_summary="hands-free redeem failed: stored refresh token rejected; identity unlinked",
-                    timestamp=time.time(),
-                    request_id=current_request_id(),
-                    jti=jti,
-                    outcome="error",
-                    error="stored ServiceX refresh token rejected by servicex-token-service",
-                )
+            record = await _redeem_servicex_hands_free(
+                provider, subject=subject, target=target, uid=claims.get("uid"), jti=jti
             )
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=_SERVICEX_REDEEM_RELINK_HINT,
-            ) from exc
-        except ServiceXServiceMintError as exc:
-            await write_audit(
-                AuditRecord(
-                    subject=subject,
-                    uid=claims.get("uid"),
-                    permission=None,
-                    target=target,
-                    action="servicex_token_release",
-                    action_type="read",
-                    args_summary="hands-free redeem failed: servicex-token-service unavailable",
-                    timestamp=time.time(),
-                    request_id=current_request_id(),
-                    jti=jti,
-                    outcome="error",
-                    error=str(exc),
-                )
+            renewed = True
+        except HTTPException as exc:
+            if record is None:
+                raise
+            _log_stored_credential_released(
+                subject=subject,
+                target=target,
+                remaining_seconds=record.expires_at - time.time(),
+                refusal=exc,
             )
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="ServiceX token redemption is temporarily unavailable — retry later.",
-            ) from exc
-        renewed = True
 
     now = time.time()
 

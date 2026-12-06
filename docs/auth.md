@@ -491,10 +491,10 @@ does, and runs `voms-proxy-init` for the broker.
 
 The backend obtains the proxy itself. The broker calls it with a broker-signed
 identity token whose audience is that backend, and the backend redeems the
-proxy with `POST /v1/credentials/x509/redeem`, which renews an expired proxy in
-the same request. This is the one place a proxy leaves the broker: only to an
-authenticated backend, once per request, over in-cluster TLS, audited as
-`x509_proxy_release`. The backend must not store it: the broker keeps custody
+proxy with `POST /v1/credentials/x509/redeem`, which renews a proxy that has
+expired, or has less than 900 seconds left, in the same request. This is the
+one place a proxy leaves the broker: only to an authenticated backend, once per
+request, over in-cluster TLS, audited as `x509_proxy_release`. The backend must not store it: the broker keeps custody
 so that revoking, renewing, and auditing the proxy stay in one place (see
 [U4: Redeem credentials through the broker](mcp-design.md#u4-redeem-credentials-through-the-broker)).
 If the stored passphrase is rejected during x509 redemption, the backend

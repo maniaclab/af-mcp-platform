@@ -786,6 +786,14 @@ with that token. The three routes share one contract
   that names the subject and target and never the credential. The redeem's log
   lines carry the minting call's id as `parent_request_id` (from the token's
   `rid`).
+- A stored credential with less than 900 seconds (15 minutes) left is
+  renewed before it is released: the x509 proxy is minted again with the stored
+  passphrase, the Kerberos ticket is renewed or minted again from a linked
+  keytab, and the ServiceX token is redeemed again from the stored refresh
+  token. When that is not possible, the stored credential is released while it
+  is still valid, and the broker logs `credential_redeem.stored_released`. A
+  caller that keeps the credential, such as the AP credmon, therefore gets a
+  fresh one before the old one expires.
 - A credential is released once per request, over in-cluster TLS, to an
   authenticated backend target only. It is the one deliberate exception to
   "credentials never leave the broker". The backend keeps it for one call (U4).
@@ -793,8 +801,8 @@ with that token. The three routes share one contract
 | Route | Releases | Response fields | Audit action |
 |-------|----------|-----------------|--------------|
 | `POST /v1/credentials/x509/redeem` | The caller's VOMS proxy, minted by voms-token-service and stored in Vault | `pem`, `dn`, `voms_attributes`, `expires_at`, `remaining_seconds`, `nickname` | `x509_proxy_release` |
-| `POST /v1/credentials/krb5/redeem` | The caller's Kerberos ticket, served at zero freshness margin: a ticket that has not yet expired is released | `ccache_b64`, `principal`, `realm`, `expires_at`, `remaining_seconds`, `renew_until` (null when not renewable) | `krb5_ticket_release` |
-| `POST /v1/credentials/servicex/redeem` | The caller's ServiceX access token, from Vault while valid, otherwise redeemed from the stored refresh token | `access_token`, `expires_at`, `remaining_seconds` | `servicex_token_release` |
+| `POST /v1/credentials/krb5/redeem` | The caller's Kerberos ticket; a ticket that cannot be renewed is released until it expires | `ccache_b64`, `principal`, `realm`, `expires_at`, `remaining_seconds`, `renew_until` (null when not renewable) | `krb5_ticket_release` |
+| `POST /v1/credentials/servicex/redeem` | The caller's ServiceX access token, from Vault while it has at least 900 seconds left, otherwise redeemed from the stored refresh token | `access_token`, `expires_at`, `remaining_seconds` | `servicex_token_release` |
 
 Responses a backend must handle:
 

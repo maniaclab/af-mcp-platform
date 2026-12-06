@@ -28,6 +28,7 @@ from pydantic import SecretStr
 from x509_fakes import FakeVomsClient, FakeX509Store
 from x509_redeem_support import _BACKENDS_YAML
 
+from af_mcp_broker.api import credentials as credentials_api
 from af_mcp_broker.credentials.cache import ProxyMeta
 from af_mcp_broker.credentials.errors import (
     VomsServiceBadPassphraseError,
@@ -439,6 +440,72 @@ class TestRedeemUntilExpiry:
         assert voms_client.calls == []  # renewal never attempted
         assert store.deleted == []
         assert "sub-abc" in store.records
+
+
+class TestRedeemNearExpiry:
+    """A stored proxy too close to expiry is renewed, not released (issue #631)."""
+
+    async def test_proxy_close_to_expiry_with_link_is_renewed(
+        self, service_app
+    ) -> None:
+        client, store, voms_client, _ = service_app
+        await _seed_link(store)
+        await _seed_proxy(
+            store, remaining=credentials_api.REDEEM_MIN_REMAINING_SECONDS - 300
+        )
+
+        resp = _redeem(client, _mint_token(client))
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["pem"] == voms_client.outcome.pem
+        assert len(voms_client.calls) == 1
+
+    async def test_proxy_with_the_margin_left_is_served_as_is(
+        self, service_app
+    ) -> None:
+        client, store, voms_client, _ = service_app
+        await _seed_link(store)
+        await _seed_proxy(
+            store, remaining=credentials_api.REDEEM_MIN_REMAINING_SECONDS + 300
+        )
+
+        resp = _redeem(client, _mint_token(client))
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["pem"] == _PEM
+        assert voms_client.calls == []
+
+    async def test_proxy_close_to_expiry_without_passphrase_is_served(
+        self, service_app
+    ) -> None:
+        """remember=false custody: nothing can renew it, so the still-valid proxy is released."""
+        client, store, voms_client, _ = service_app
+        await _seed_unremembered_link(store)
+        await _seed_proxy(store, remaining=120)
+
+        resp = _redeem(client, _mint_token(client))
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["pem"] == _PEM
+        assert 0 < resp.json()["remaining_seconds"] <= 120
+        assert voms_client.calls == []
+
+    async def test_proxy_close_to_expiry_is_served_when_the_renewal_fails(
+        self, service_app
+    ) -> None:
+        client, store, _, state = service_app
+        client.app.state.broker.x509_provider._voms_client = FakeVomsClient(
+            VomsServiceMintError("service down")
+        )
+        await _seed_link(store)
+        await _seed_proxy(store, remaining=120)
+
+        resp = _redeem(client, _mint_token(client))
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["pem"] == _PEM
+        releases = _release_audit_records(state)
+        assert [rec["outcome"] for rec in releases] == ["error", "success"]
 
 
 class TestUnlockEndpointCustodyConsent:
