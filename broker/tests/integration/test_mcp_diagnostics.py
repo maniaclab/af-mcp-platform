@@ -15,6 +15,7 @@ from pydantic import SecretStr
 from af_mcp_broker.audit import AuditRecord
 from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.config import KeycloakBrokeredProviderConfig, KrbTokenProviderConfig
+from af_mcp_broker.constants import BUILTIN_SERVICE_NAME
 from af_mcp_broker.credentials import (
     CredentialProvider,
     CredentialRegistry,
@@ -1060,6 +1061,75 @@ async def test_af_list_mcp_servers_reports_docs_url_and_granting_groups(
     assert rows["open"]["status"] == "available"
     assert rows["open"]["granting_groups"] == []
     assert rows["open"]["docs_url"] == "https://docs.example.org/open"
+
+
+async def test_af_list_mcp_servers_reports_each_services_agent_policy(
+    settings: Any, sig_key: Any, prime_jwks: Any, static_principal_cache: Any
+) -> None:
+    """issue #651: each row carries its service's agent_policy (null when
+    unset), so the instructions need not hold every policy. A row the caller
+    lacks permission for carries it too, like the row's other fields."""
+    principal_cache, directory = static_principal_cache
+    directory.groups_by_subject["user-123"] = []
+    prime_jwks([sig_key.jwk])
+    token = sig_key.sign(make_claims())
+
+    registry = ServiceRegistry()
+    registry.register(
+        ServiceSpec(
+            name="open",
+            prefix="open",
+            url="http://open.invalid/mcp",
+            transport="http",
+            required_permission="__none__",
+            auth_type="none",
+            agent_policy="Open tools are read-only.",
+        )
+    )
+    registry.register(
+        ServiceSpec(
+            name="gated",
+            prefix="gated",
+            url="http://gated.invalid/mcp",
+            transport="http",
+            required_permission="read_data",
+            auth_type="none",
+            agent_policy="Confirm before writing.",
+        )
+    )
+    registry.register(
+        ServiceSpec(
+            name="no-policy",
+            prefix="nopolicy",
+            url="http://nopolicy.invalid/mcp",
+            transport="http",
+            required_permission="__none__",
+            auth_type="none",
+        )
+    )
+
+    mcp = build_aggregator(
+        registry,
+        settings,
+        EntitlementPolicy(group_permissions={"/connect/atlas-af": ["read_data"]}),
+        CredentialRegistry(),
+        **aggregator_inputs(),
+    )
+
+    async with (
+        run_aggregator_async(
+            mcp, path="/mcp", settings=settings, principal_cache=principal_cache
+        ) as server,
+        server.client(headers={"Authorization": f"Bearer {token}"}) as client,
+    ):
+        result = await client.call_tool(LIST_MCP_SERVERS_TOOL_NAME, {})
+
+    rows = {row["name"]: row for row in result.structured_content["servers"]}
+    assert rows["open"]["agent_policy"] == "Open tools are read-only."
+    assert rows["gated"]["status"] == "permission_required"
+    assert rows["gated"]["agent_policy"] == "Confirm before writing."
+    assert rows["no-policy"]["agent_policy"] is None
+    assert "af_whoami" in rows[BUILTIN_SERVICE_NAME]["agent_policy"]
 
 
 async def test_af_list_mcp_servers_lists_excluded_tools_with_reasons(
