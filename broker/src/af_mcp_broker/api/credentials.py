@@ -42,7 +42,6 @@ from af_mcp_broker.principal import Principal
 from af_mcp_broker.retry_after import RateLimiter, retry_after_seconds
 
 if TYPE_CHECKING:
-    from af_mcp_broker.config import IdentityProviderConfig
     from af_mcp_broker.credentials import X509Proxy
     from af_mcp_broker.credentials.base import IssuedCredential as _IssuedCredential
     from af_mcp_broker.credentials.servicex_vault import ServiceXToken
@@ -273,27 +272,18 @@ def _bind_parent_request_id(claims: dict[str, Any]) -> None:
         bind_parent_request_id(rid)
 
 
-def notify_identity_linked(request: Request, subject: str, alias: str | None) -> None:
-    """Tell the credential cache that *subject* just completed a link for identity-provider entry *alias* (issue #355), so its cached listings for every service that entry targets are dropped.
-
-    Every target of the entry is notified, not just the one the caller named:
-    ``is_linked`` is per subject, so a link made through one target makes the
-    entry's other targets usable too (the same fan-out ``unlink_identity``
-    uses). A no-op for an unknown *alias*, mirroring
-    ``unlink_identity``'s own tolerance.
-    """
-    state = get_broker_state(request)
-    configs: dict[str, IdentityProviderConfig] = state.identity_provider_configs
-    if alias is None or alias not in configs:
-        return
-    for target in configs[alias].targets:
-        state.credential_cache.notify_linked(subject, target)
-
-
 def _alias_for_target(request: Request, target: str) -> str | None:
     """Return the identity-provider entry alias serving *target*, if any."""
     target_to_alias: dict[str, str] = get_broker_state(request).target_to_alias
     return target_to_alias.get(target)
+
+
+def _notify_identity_linked(request: Request, subject: str, target: str) -> None:
+    """Tell the credential cache that *subject* just completed a link through *target*'s identity-provider entry."""
+    state = get_broker_state(request)
+    state.credential_cache.notify_identity_linked(
+        subject, _alias_for_target(request, target), state.identity_provider_configs
+    )
 
 
 async def _x509_provider(request: Request, target: str) -> X509Provider:
@@ -468,9 +458,7 @@ async def create_proxy(
             detail="Proxy minting is temporarily unavailable — retry later.",
         ) from exc
 
-    notify_identity_linked(
-        request, principal.subject, _alias_for_target(request, target)
-    )
+    _notify_identity_linked(request, principal.subject, target)
     meta = get_broker_state(request).credential_cache.get_proxy_meta(
         principal.subject, target
     )
@@ -524,9 +512,7 @@ async def link_servicex(
             detail="ServiceX token redemption is temporarily unavailable — retry later.",
         ) from exc
 
-    notify_identity_linked(
-        request, principal.subject, _alias_for_target(request, target)
-    )
+    _notify_identity_linked(request, principal.subject, target)
 
     record = await provider.vault_store.get_token(principal.subject)
     if record is None:  # pragma: no cover - link succeeded but nothing cached
@@ -606,9 +592,7 @@ async def create_krb5_ticket(
             detail="Kerberos ticket issuance is temporarily unavailable — retry later.",
         ) from exc
 
-    notify_identity_linked(
-        request, principal.subject, _alias_for_target(request, target)
-    )
+    _notify_identity_linked(request, principal.subject, target)
     payload = cred.payload
     renew_until = payload.get("renew_until")
     expires_at = _krb5_expires_at(cred)
@@ -669,9 +653,7 @@ async def link_krb5_keytab(
             detail="Kerberos ticket issuance is temporarily unavailable — retry later.",
         ) from exc
 
-    notify_identity_linked(
-        request, principal.subject, _alias_for_target(request, target)
-    )
+    _notify_identity_linked(request, principal.subject, target)
     payload = cred.payload
     renew_until = payload.get("renew_until")
     expires_at = _krb5_expires_at(cred)
