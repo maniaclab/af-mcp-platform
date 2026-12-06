@@ -30,6 +30,7 @@ import asyncpg
 
 from af_mcp_broker.constants import POOL_MAX_SIZE, POOL_MIN_SIZE
 from af_mcp_broker.errors import require
+from af_mcp_broker.feedback.drafts import DRAFTS_DDL, FeedbackDraftStore
 from af_mcp_broker.feedback.errors import FeedbackConflictError
 from af_mcp_broker.feedback.models import (
     FINAL_STATUSES,
@@ -156,6 +157,7 @@ class PostgresFeedbackStore:
         )
         async with self._pool.acquire() as conn:
             await conn.execute(_DDL)
+            await conn.execute(DRAFTS_DDL)
             await conn.execute(OUTBOX_DDL)
 
     async def aclose(self) -> None:
@@ -167,6 +169,10 @@ class PostgresFeedbackStore:
     def outbox(self) -> PostgresOutbox:
         """Return the notification outbox in this store's database, for the delivery worker."""
         return PostgresOutbox(self._require_pool())
+
+    def drafts(self) -> FeedbackDraftStore:
+        """Return the saved drafts in this store's database."""
+        return FeedbackDraftStore(self._require_pool())
 
     def _require_pool(self) -> asyncpg.Pool:
         if self._pool is None:

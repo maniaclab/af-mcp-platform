@@ -131,6 +131,17 @@ class FeedbackDraft:
 
 
 @dataclass(frozen=True)
+class SavedDraft:
+    """A draft as stored for its owner: the report an agent prepared, with its id and lifetime."""
+
+    draft_id: str
+    draft: FeedbackDraft
+    # Unix times, seconds; the draft is gone from expires_at on.
+    created_at: float
+    expires_at: float
+
+
+@dataclass(frozen=True)
 class TriageUpdate:
     """One feedback manager change: any combination of the fields below, at least one."""
 
