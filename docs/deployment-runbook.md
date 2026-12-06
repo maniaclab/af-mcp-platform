@@ -1359,6 +1359,25 @@ at most one job at a time (`concurrencyPolicy: Forbid`), on a schedule in UTC:
   Service does not select them, and the NetworkPolicy
   `<release>-af-mcp-platform-broker-job` gives them the broker's egress rules
   and no ingress. That policy now renders when any broker CronJob renders.
+- **Before upgrading, check each backend's own ingress policy.** A backend
+  NetworkPolicy that admits only `app.kubernetes.io/component: broker`
+  refuses the job pods. Make it admit both components (see
+  [MCP Design Guide](mcp-design.md#when-gateway-authorization-is-enough)):
+
+  ```yaml
+  - podSelector:
+      matchLabels:
+        app.kubernetes.io/name: af-mcp-platform
+      matchExpressions:
+        - key: app.kubernetes.io/component
+          operator: In
+          values: [broker, broker-job]
+  ```
+
+  Otherwise the credmon sync job logs `htcondor_api.store.unreachable` for
+  every user and stores no top token when htcondor-api sits behind such a
+  policy, and the daily report lists those backends as
+  `down (ConnectTimeout)`.
 - The scheduled credmon cycles run in the job pod, which Prometheus does not
   scrape. Each replica reads the last cycle from the credmon status record in
   Vault and publishes `af_mcp_credmon_sync_last_success_timestamp_seconds`

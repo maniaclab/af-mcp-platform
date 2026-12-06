@@ -145,6 +145,12 @@ defaults), the render fails without the entry and names the host.
 4. Check the rendered policy:
    `helm template ... | yq 'select(.kind == "NetworkPolicy")'`.
 
+The backend's own ingress policy, if it has one, is deployed with the backend.
+It must admit both the broker's replicas and its CronJob pods
+(`app.kubernetes.io/component` `broker` and `broker-job`), as the example in
+[MCP Design Guide](mcp-design.md#when-gateway-authorization-is-enough) does; a backend that admits
+only `broker` is unreachable from the credmon sync and the daily report.
+
 The same entry also lets a backend that receives a broker identity token reach
 the broker's JSON Web Key Set (JWKS). External hosts, a public hostname served
 in the same cluster, and the other policy values are in

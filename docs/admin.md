@@ -913,7 +913,9 @@ status report; a CronJob sends it to [notification channels](#notification-chann
   the label `app.kubernetes.io/component: broker-job`, so the broker Service
   does not send them requests, and the NetworkPolicy
   `<release>-af-mcp-platform-broker-job` gives them the broker's egress rules
-  and no ingress.
+  and no ingress. A backend whose own ingress policy admits only
+  `component: broker` refuses them and is listed as `down (ConnectTimeout)`;
+  see [Deployment Runbook](deployment-runbook.md#the-credmon-sync-and-the-usage-rollup-run-as-cronjobs).
 
 ### 🔧 Turn on the daily status report
 
