@@ -422,7 +422,9 @@ site's `CREDMON_SERVICE_PREFIX` (default `af_`, written `<prefix>` below)
 and the credmon kinds wired at the site.
 
 - **Session instructions.** When credmon is enabled, the MCP `initialize`
-  instructions gain one paragraph that names no kind: request a credential
+  instructions gain one paragraph, ahead of the per-service policies so that
+  a client that truncates long instructions still shows it, that names no
+  kind: request a credential
   with `use_oauth_services = <prefix><kind>`, find it at
   `$_CONDOR_CREDS/<prefix><kind>.use`, look up the details in
   `af_list_identities`, never print the files, and send unlinked users to

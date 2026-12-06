@@ -1698,7 +1698,10 @@ audit because a backend that cannot meet them cannot be registered.
   server `instructions` the model reads before calling anything. It is the
   model-facing half of dual enforcement (`docs/architecture.md`). It is
   guidance, not an access-control boundary: `required_permission` stays
-  authoritative.
+  authoritative. The policies come after the platform-wide sections, and a
+  client may truncate long instructions from the end (Claude Code keeps the
+  first 4096 characters by default), so a short policy is more likely to
+  reach the model.
   Put facility know-how that does not fit one tool (how storage and queues
   actually work) in the server's `instructions`, a resource or a published
   skill, not in every tool description: MCP gives the agent hands, skills give it
