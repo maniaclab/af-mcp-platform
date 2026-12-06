@@ -113,6 +113,19 @@
       ],
       "additionalProperties": false
     },
+    "support": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^((https://|mailto:)[^\\s]+)?$"
+        }
+      },
+      "additionalProperties": false
+    },
     "broker": {
       "type": "object",
       "properties": {

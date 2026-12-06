@@ -20,6 +20,8 @@
     "PRINCIPAL_DIRECTORY_GROUP_FULL_PATH": "false",
     "SHARED_STATE_KEY_PREFIX": "af-mcp-platform:",
     "SHARED_STATE_URL": "rediss://cache.example.com:6380/0",
+    "SUPPORT_NAME": "",
+    "SUPPORT_URL": "",
     "TOKEN_REGISTRY_BACKEND": "in_memory",
     "TOKEN_STORE_BACKEND": "in_memory",
     "USAGE_BATCH_INTERVAL_MS": "1000",

@@ -622,6 +622,12 @@ MAILGUN_US_API_BASE_URL is (broker config.py); the egress rule
 # always set, same visibility rationale as POSIX_UID_ATTRIBUTE below.
 - name: DISPLAY_NAME_ATTRIBUTES
   value: {{ join "," .Values.broker.displayNameAttributes | quote }}
+# The support contact user-facing "Contact ..." messages name (support.*) --
+# always set, so the rendered env shows when it is unset.
+- name: SUPPORT_NAME
+  value: {{ .Values.support.name | default "" | quote }}
+- name: SUPPORT_URL
+  value: {{ .Values.support.url | default "" | quote }}
 {{- include "af-mcp-platform.validateOtlp" . }}
 {{- if or .Values.broker.tracing.enabled .Values.broker.metrics.otlp.enabled .Values.broker.usageEvents.otlp.enabled }}
 # OTLP transport (broker.otlp), rendered once for every enabled OpenTelemetry

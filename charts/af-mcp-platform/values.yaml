@@ -64,6 +64,21 @@ oidc:
   issuer: ""
 
 # ---------------------------------------------------------------------------
+# Support contact — shared by the broker and the portal
+# ---------------------------------------------------------------------------
+# Who users should contact for access and account problems. Every user-facing
+# message that tells the user to contact someone names it: "Contact <name>
+# (<url>)" in broker error messages (SUPPORT_NAME/SUPPORT_URL), and a link in
+# the portal (config.json's support block). With only url set, the url is the
+# name; with neither set, messages say "your facility's administrators".
+support:
+  # Display name, e.g. "AF support".
+  name: ""
+  # An https:// URL (a help desk or ticket form) or a mailto: address, e.g.
+  # "mailto:support@example.org". Any other scheme is rejected.
+  url: ""
+
+# ---------------------------------------------------------------------------
 # Broker: FastAPI (/v1 REST) + FastMCP aggregator (/mcp) — same pod
 # Trust tier (Elwood v5 / Shannon): infrastructure-tier — holds the
 # identity-token signing key + Vault access; see docs/architecture.md

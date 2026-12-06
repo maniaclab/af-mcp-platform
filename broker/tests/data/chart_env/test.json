@@ -31,6 +31,8 @@
     "PRINCIPAL_DIRECTORY_GROUP_FULL_PATH": "false",
     "SHARED_STATE_KEY_PREFIX": "af-mcp-platform:",
     "SHARED_STATE_URL": "<secret:example-redis-url/url>",
+    "SUPPORT_NAME": "",
+    "SUPPORT_URL": "",
     "TOKEN_MINT_CLIENT_ID": "example-token-mint-client",
     "TOKEN_MINT_CLIENT_SECRET": "<secret:example-token-mint-client-secret/token-mint-client-secret>",
     "TOKEN_REGISTRY_BACKEND": "vault",
