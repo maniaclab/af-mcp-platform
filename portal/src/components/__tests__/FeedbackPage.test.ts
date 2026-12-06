@@ -141,6 +141,8 @@ describe('FeedbackPage', () => {
     expect(listFeedback).toHaveBeenCalledWith({ state: 'active', limit: 25, offset: 0 });
     expect(wrapper.get('[data-af-feedback-list]').text()).toContain('servicex_get_structure fails');
     expect(wrapper.get('[data-af-feedback-list]').text()).toContain('Acknowledged');
+    // The summary wraps so the table fits its box instead of pushing Updated off the edge.
+    expect(wrapper.get('[data-af-feedback-list] tbody td').classes()).toContain('af-wrap');
     expect(wrapper.get('[data-af-state]').text()).toContain('Finished (4)');
     expect(wrapper.get('[data-af-new-report]').text()).toBe('New report');
     expect(wrapper.find('[data-af-feedback-form]').exists()).toBe(false);

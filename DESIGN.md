@@ -251,7 +251,7 @@ Sentence case everywhere; no filler ("Token created", not "successfully created!
 | `btn` | No variant: the primary action. `data-variant="outline"`: ordinary action. `data-variant="ghost"`: low emphasis (Cancel, row links). `data-size="sm"` 32px in tables and banners; default 36px; `data-size="lg"` 40px; `data-size="icon"` 36px square. | One primary per page. Danger is `btn af-danger` with `data-variant="outline"`. |
 | `badge` | `data-variant="outline"`: a neutral pill label for a category (permission, credential type, read or write). | 20px, 12px text. Never status. |
 | `alert` | The box for banners and notes, with `af-banner` or `af-note`. | See Banner, note and hint. |
-| `table-container` + `table` | With `af-box` (frame); `af-compact`, `af-num`, `af-act`, `af-sub` on top. | Three or more items with the same fields. |
+| `table-container` + `table` | With `af-box` (frame); `af-compact`, `af-num`, `af-act`, `af-sub`, `af-wrap` on top. | Three or more items with the same fields. |
 | `field`, `input`, `native-select`, `textarea`, `label`, checkbox | A label above the control, hint or error below. `field` with `data-orientation="horizontal"` for a checkbox. `af-narrow` caps a field at 360px (a readable width in a page section). | A placeholder never stands in for a label. |
 | `button-group` | With `af-toggle`: a single-choice switch (`SegmentedControl`). The selected button is ink, not the accent. | A range or filter, not page navigation. |
 | `dialog` | Native `<dialog>` with `af-modal` (scrim, overlay shadow). `ConfirmDialog` wraps it; focus starts on Cancel. | Decisions that cannot be undone, or a short form. |
@@ -264,7 +264,7 @@ Sentence case everywhere; no filler ("Token created", not "successfully created!
 | --- | --- |
 | `af-danger` | Basecoat's destructive variant is a tinted fill; the contract wants a red outline and label, never a fill, so it cannot be mistaken for a red facility accent. |
 | `af-banner` / `af-note` (`ok`, `warn`, `bad`, `info`) on `alert` | Basecoat's `alert` has no status treatments and expects an svg; these add the solid banner fills and tinted notes and lay a mark, text and action in one wrapping row. `af-banner slim` is the one-line shell bar. |
-| `af-box`, `af-compact`, `af-num`, `af-act`, `af-sub` | The table frame, 32px density, right-aligned numbers, the action cell and secondary cells. |
+| `af-box`, `af-compact`, `af-num`, `af-act`, `af-sub`, `af-wrap` | The table frame, 32px density, right-aligned numbers, the action cell, secondary cells, and a free-text cell that wraps (Basecoat's cells never wrap, so a long summary would push the last column out of the box). |
 | `af-toggle` | Fills the selected `button-group` button with ink rather than the accent. |
 | `af-modal` | The scrim and overlay shadow on `dialog`. |
 | `af-btn-xl` | The one 52px call to action on the landing page. |

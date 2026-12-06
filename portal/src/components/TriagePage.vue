@@ -409,7 +409,7 @@ onMounted(async () => {
               </thead>
               <tbody>
                 <tr v-for="r in reports" :key="r.report_id">
-                  <td>
+                  <td class="af-wrap">
                     <a
                       class="tr__link"
                       :href="href({ kind: 'report', reportId: r.report_id })"
