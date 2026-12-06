@@ -177,6 +177,21 @@ async def test_remove_deletes_the_service_credential_of_the_user(make_store) -> 
     assert request.headers["Authorization"] == "Bearer storer-idtoken"
 
 
+@pytest.mark.parametrize("service", ["", "   "])
+async def test_remove_refuses_an_empty_service_before_any_request(
+    make_store, service: str
+) -> None:
+    """credd's delete with no service removes the user's whole credential
+    directory, so the client never sends one."""
+    store, requests = make_store()
+
+    with pytest.raises(CredentialStoreError, match="service"):
+        await store.remove_service_credential(
+            user="alice@af.example.org", service=service
+        )
+    assert requests == []
+
+
 async def test_remove_of_a_credential_already_gone_succeeds(make_store) -> None:
     store, _ = make_store(httpx2.Response(404, json={"error": "Credential not found"}))
 

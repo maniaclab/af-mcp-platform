@@ -98,12 +98,15 @@ class HTCondorApiCredentialStore(CredentialStoreClient):
             )
 
     async def remove_service_credential(self, *, user: str, service: str) -> None:
+        # credd deletes <service>.top and <service>.use. A delete naming no
+        # service removes the user's whole credential directory, so an empty
+        # service is refused here rather than left to htcondor-api's routing.
+        if not service.strip():
+            raise CredentialStoreError(
+                "Refusing to remove a credential with an empty service name."
+            )
         token = self._read_token()
         try:
-            # credd deletes <service>.top and <service>.use. The service in
-            # the path is never empty (the route 404s without one), which
-            # matters: a delete naming no service removes the user's whole
-            # credential directory.
             resp = await self._http_client.delete(
                 f"{self._base_url}/api/v1/creds/service/{service}",
                 params={"user": user},
