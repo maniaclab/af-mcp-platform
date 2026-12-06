@@ -11,13 +11,12 @@ request-path enforcement gate that reads a store; it is wired into /v1 (see
 ``mcp.middleware.maintenance_mw.AsgiMaintenanceMiddleware``). The admin-facing
 endpoint to toggle the state is ``api/admin.py``'s ``POST /v1/admin/maintenance``.
 
-``MaintenanceModeStore`` has ``start()``/``aclose()`` like ``UsageStore``
-(not the simpler get/put-only shape of ``PrincipalCacheBackend``/
-``TokenRegistryBackend``) because the postgres backend creates its table at
-start; the in-memory and Vault backends' start/aclose are no-ops, matching
-``InMemoryUsageStore``'s asymmetry with ``PostgresUsageStore``. The postgres
-backend runs over the process's shared pool (``postgres.py``), which its
-opener closes, so its aclose is a no-op too.
+``MaintenanceModeStore`` has a ``start()`` (not the simpler get/put-only
+shape of ``PrincipalCacheBackend``/``TokenRegistryBackend``) because the
+postgres backend creates its table at start; the in-memory and Vault
+backends' start is a no-op. It has no ``aclose()``: no backend holds a
+resource of its own. The postgres backend runs over the process's shared
+pool (``postgres.py``), which its opener closes.
 """
 
 from __future__ import annotations
@@ -89,10 +88,6 @@ class MaintenanceModeStore(abc.ABC):
         """Acquire whatever the backend needs (connections, schema)."""
 
     @abc.abstractmethod
-    async def aclose(self) -> None:
-        """Release the backend's resources."""
-
-    @abc.abstractmethod
     async def get(self) -> MaintenanceState:
         """Return the current maintenance state -- disabled if never set."""
 
@@ -121,9 +116,6 @@ class InMemoryMaintenanceModeStore(MaintenanceModeStore):
 
     async def start(self) -> None:
         """Nothing to acquire."""
-
-    async def aclose(self) -> None:
-        """Nothing to release."""
 
     async def get(self) -> MaintenanceState:
         return self._state
@@ -166,9 +158,6 @@ class VaultMaintenanceModeStore(MaintenanceModeStore):
 
     async def start(self) -> None:
         """Nothing to acquire -- vault_kv is already authenticated by wiring/vault.py's startup trial authentication."""
-
-    async def aclose(self) -> None:
-        """Nothing to release."""
 
     async def get(self) -> MaintenanceState:
         current = await self._vault_kv.get(self._path)
@@ -241,9 +230,6 @@ class PostgresMaintenanceModeStore(MaintenanceModeStore):
         async with self._pool.acquire() as conn:
             await conn.execute(_DDL)
 
-    async def aclose(self) -> None:
-        """Nothing to release: the pool is its opener's to close (postgres.py)."""
-
     async def get(self) -> MaintenanceState:
         row = await self._pool.fetchrow(_SELECT)
         if row is None:
@@ -301,9 +287,6 @@ class CachingMaintenanceModeStore(MaintenanceModeStore):
 
     async def start(self) -> None:
         await self._store.start()
-
-    async def aclose(self) -> None:
-        await self._store.aclose()
 
     async def get(self) -> MaintenanceState:
         if self._ttl_seconds <= 0:

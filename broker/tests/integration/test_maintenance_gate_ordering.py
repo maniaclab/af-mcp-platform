@@ -60,9 +60,6 @@ class _BrokenMaintenanceModeStore(MaintenanceModeStore):
     async def start(self) -> None:
         """Nothing to acquire."""
 
-    async def aclose(self) -> None:
-        """Nothing to release."""
-
     async def get(self) -> MaintenanceState:
         raise RuntimeError("maintenance store unreachable (test)")
 

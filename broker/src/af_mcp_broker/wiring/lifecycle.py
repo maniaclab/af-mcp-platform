@@ -68,18 +68,14 @@ async def start_maintenance_store(
     settings: Settings,
     vaults: VaultConnections,
     pool: asyncpg.Pool | None,
-    stack: AsyncExitStack,
 ) -> MaintenanceModeStore:
-    """Build and start the process-wide maintenance-mode store (maintenance.py), on the platform database's *pool* when it is the postgres backend, and register its close on *stack*.
+    """Build and start the process-wide maintenance-mode store (maintenance.py), on the platform database's *pool* when it is the postgres backend.
 
-    The store has no ordering dependency on the audit/metering/usage chain:
-    it is never read or written from the tool-call path those drain, only
-    from the /v1 and /mcp request-gate checks (both already stopped serving
-    new requests by the time shutdown reaches it) and the admin API.
+    The store has nothing of its own to close: the postgres backend runs on
+    *pool*, which its opener closes after every store.
     """
     store = build_maintenance_store(settings, vaults, pool)
     await store.start()
-    stack.push_async_callback(store.aclose)
     return store
 
 

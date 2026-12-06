@@ -112,20 +112,16 @@ async def test_expired_entry_is_not_served_when_store_fails(
         await cache.get()
 
 
-async def test_start_and_aclose_delegate(clock: _Clock):
+async def test_start_delegates(clock: _Clock):
     calls: list[str] = []
 
     class _Recording(InMemoryMaintenanceModeStore):
         async def start(self) -> None:
             calls.append("start")
 
-        async def aclose(self) -> None:
-            calls.append("aclose")
-
     cache = CachingMaintenanceModeStore(_Recording(), ttl_seconds=5.0, clock=clock)
     await cache.start()
-    await cache.aclose()
-    assert calls == ["start", "aclose"]
+    assert calls == ["start"]
 
 
 def test_ttl_setting_defaults_to_five_and_rejects_negative():

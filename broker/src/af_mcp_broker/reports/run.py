@@ -71,9 +71,7 @@ async def run_daily_report(
             notifications = PostgresNotificationStore(pool)
             await notifications.start()
             outbox = notifications.outbox()
-            source = await open_daily_report_source(
-                settings, pool, outbox, http_client, stack
-            )
+            source = await open_daily_report_source(settings, pool, outbox, http_client)
             report = await build_daily_report(source, options, now=now)
             messages = daily_report_messages(
                 report, channels, settings.report_daily_channels
