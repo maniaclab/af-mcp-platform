@@ -151,6 +151,7 @@ each entry must set the field.
 | `broker.metering.backend` | `in_process`, `in-process`, `inline` | `"in-process"` | no | Transport carrying success/error audit records from the tool-call hot path to the metering worker that measures and writes them (broker metering.py). |
 | `broker.postgres.existingSecret.name` | string | `""` | no | Secret carrying the asyncpg DSN, rendered as POSTGRES_DSN via secretKeyRef. |
 | `broker.postgres.existingSecret.key` | string | `"uri"` | no | Secret carrying the asyncpg DSN, rendered as POSTGRES_DSN via secretKeyRef. |
+| `broker.postgres.pool.maxSize` | integer | `10` | no | Most connections one process opens to the platform database; at least 1. |
 | `broker.postgres.networkPolicy.namespace` | string | `""` | no | Namespace of the postgres pods; empty means the release namespace. |
 | `broker.postgres.networkPolicy.port` | integer | `5432` | no | Port of the postgres pods. |
 | `broker.usage.backend` | `in_memory`, `in-memory`, `postgres` | `"in-memory"` | no | Where usage records are stored: "in-memory" or "postgres". |

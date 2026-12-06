@@ -19,7 +19,7 @@ from af_mcp_broker.audit.measure import ContentMeasure
 from af_mcp_broker.usage import PostgresUsageStore
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Awaitable, Callable
 
 _ALL_TABLES = (
     "af_mcp_usage_daily_content, af_mcp_usage_daily, "
@@ -128,19 +128,28 @@ async def fresh_dsn(postgres_dsn: str) -> AsyncIterator[str]:
     await _execute(postgres_dsn, f"DROP TABLE IF EXISTS {_ALL_TABLES} CASCADE")
 
 
-async def _start(dsn: str) -> PostgresUsageStore:
-    store = PostgresUsageStore(dsn)
-    await store.start()
-    return store
+@pytest.fixture
+def start_store(
+    postgres_pool: asyncpg.Pool,
+) -> Callable[[], Awaitable[PostgresUsageStore]]:
+    """Start a store on the session database's pool (as a broker start would)."""
+
+    async def _start() -> PostgresUsageStore:
+        store = PostgresUsageStore(postgres_pool)
+        await store.start()
+        return store
+
+    return _start
 
 
 # --- storage -----------------------------------------------------------------
 
 
-async def test_record_stores_one_child_row_per_content_type(fresh_dsn: str) -> None:
-    store = await _start(fresh_dsn)
+async def test_record_stores_one_child_row_per_content_type(
+    fresh_dsn: str, start_store: Callable[[], Awaitable[PostgresUsageStore]]
+) -> None:
+    store = await start_store()
     await store.record(_record(audit_id="a1", result_content=_IMAGE))
-    await store.aclose()
 
     rows = await _fetch(
         fresh_dsn,
@@ -151,16 +160,15 @@ async def test_record_stores_one_child_row_per_content_type(fresh_dsn: str) -> N
 
 
 async def test_record_many_writes_parents_and_children_together(
-    fresh_dsn: str,
+    fresh_dsn: str, start_store: Callable[[], Awaitable[PostgresUsageStore]]
 ) -> None:
-    store = await _start(fresh_dsn)
+    store = await start_store()
     await store.record_many(
         [
             _record(audit_id="a1", result_content=_IMAGE),
             _record(audit_id="a2", result_bytes=None, result_content=None),
         ]
     )
-    await store.aclose()
 
     rows = await _fetch(
         fresh_dsn,
@@ -172,23 +180,22 @@ async def test_record_many_writes_parents_and_children_together(
 
 
 async def test_redelivery_does_not_duplicate_or_fail_on_children(
-    fresh_dsn: str,
+    fresh_dsn: str, start_store: Callable[[], Awaitable[PostgresUsageStore]]
 ) -> None:
-    store = await _start(fresh_dsn)
+    store = await start_store()
     record = _record(audit_id="a1", result_content=_IMAGE)
     await store.record(record)
     await store.record(record)
     await store.record_many([record, record])
-    await store.aclose()
 
     (n,) = await _fetch(fresh_dsn, "SELECT count(*) FROM af_mcp_usage_event_content")
     assert n[0] == 2
 
 
 async def test_query_reports_the_breakdown_and_treats_childless_parents_as_unknown(
-    fresh_dsn: str,
+    fresh_dsn: str, start_store: Callable[[], Awaitable[PostgresUsageStore]]
 ) -> None:
-    store = await _start(fresh_dsn)
+    store = await start_store()
     await store.record(_record(audit_id="a1", result_content=_IMAGE))
     await store.record(_record(audit_id="a2", result_content=_IMAGE))
     # A parent with no children: a not-yet-updated replica's row.
@@ -200,7 +207,6 @@ async def test_query_reports_the_breakdown_and_treats_childless_parents_as_unkno
     )  # fmt: skip
 
     (agg,) = await store.query("sub-abc", days=30)
-    await store.aclose()
 
     assert agg.calls == 3
     assert agg.result_bytes == 100 + 100 + 500  # parent totals include every row
@@ -213,9 +219,11 @@ async def test_query_reports_the_breakdown_and_treats_childless_parents_as_unkno
 # --- migration ---------------------------------------------------------------
 
 
-async def test_ddl_on_a_fresh_database_is_idempotent(fresh_dsn: str) -> None:
+async def test_ddl_on_a_fresh_database_is_idempotent(
+    fresh_dsn: str, start_store: Callable[[], Awaitable[PostgresUsageStore]]
+) -> None:
     for _ in range(2):
-        await (await _start(fresh_dsn)).aclose()
+        await start_store()
 
     tables = {
         r[0]
@@ -253,12 +261,12 @@ async def _seed_previous_release(dsn: str) -> None:
 
 
 async def test_ddl_backfills_a_previous_release_database_exactly_once(
-    fresh_dsn: str,
+    fresh_dsn: str, start_store: Callable[[], Awaitable[PostgresUsageStore]]
 ) -> None:
     await _seed_previous_release(fresh_dsn)
 
     for _ in range(2):  # the second start must not backfill again
-        await (await _start(fresh_dsn)).aclose()
+        await start_store()
 
     events = await _fetch(
         fresh_dsn,
@@ -282,14 +290,14 @@ async def test_ddl_backfills_a_previous_release_database_exactly_once(
 
 
 async def test_previous_release_replica_insert_fails_loudly_after_migration(
-    fresh_dsn: str,
+    fresh_dsn: str, start_store: Callable[[], Awaitable[PostgresUsageStore]]
 ) -> None:
     """A replica that still writes ``principal_sub`` gets an error, not a silent drop.
 
     Its batch is logged as ``usage.record_batch_failed`` with the audit ids, and
     the audit log keeps the records, so the rows can be rebuilt.
     """
-    store = await _start(fresh_dsn)
+    await start_store()
     with pytest.raises(asyncpg.UndefinedColumnError):
         await _execute(
             fresh_dsn,
@@ -297,15 +305,14 @@ async def test_previous_release_replica_insert_fails_loudly_after_migration(
             "old-replica", "req", "sub-abc", "rucio", "rucio_list_dids", "read",
             "success", datetime.now(tz=UTC), 1.0, 500, 100, None, None,
         )  # fmt: skip
-    await store.aclose()
 
 
 async def test_ddl_renames_principal_sub_to_subject_in_every_table(
-    fresh_dsn: str,
+    fresh_dsn: str, start_store: Callable[[], Awaitable[PostgresUsageStore]]
 ) -> None:
     # A deployed database: the content tables exist and the user column is
     # still `principal_sub` everywhere.
-    await (await _start(fresh_dsn)).aclose()
+    await start_store()
     for table in (
         "af_mcp_usage_events",
         "af_mcp_usage_daily",
@@ -334,7 +341,7 @@ async def test_ddl_renames_principal_sub_to_subject_in_every_table(
     )
 
     for _ in range(2):  # a second start is a no-op
-        await (await _start(fresh_dsn)).aclose()
+        await start_store()
 
     columns = await _fetch(
         fresh_dsn,
@@ -348,12 +355,9 @@ async def test_ddl_renames_principal_sub_to_subject_in_every_table(
         ("af_mcp_usage_daily_content", "subject"),
         ("af_mcp_usage_events", "subject"),
     ]
-    store = await _start(fresh_dsn)
-    try:
-        aggregates = await store.query("sub-abc", days=365)
-        subjects = [a.subject for a in await store.list_subject_activity(365)]
-    finally:
-        await store.aclose()
+    store = await start_store()
+    aggregates = await store.query("sub-abc", days=365)
+    subjects = [a.subject for a in await store.list_subject_activity(365)]
     # Rows written before the rename (raw and rolled up) are read under the new name.
     assert {(a.service, a.calls) for a in aggregates} == {("jhub", 1), ("rucio", 4)}
     assert subjects == ["sub-abc"]
@@ -363,9 +367,9 @@ async def test_ddl_renames_principal_sub_to_subject_in_every_table(
 
 
 async def test_fold_moves_children_into_the_daily_content_rollup(
-    fresh_dsn: str,
+    fresh_dsn: str, start_store: Callable[[], Awaitable[PostgresUsageStore]]
 ) -> None:
-    store = await _start(fresh_dsn)
+    store = await start_store()
     await store.record_many(
         [
             _record(audit_id="o1", timestamp=_days_ago(100), result_content=_IMAGE),
@@ -390,15 +394,16 @@ async def test_fold_moves_children_into_the_daily_content_rollup(
     assert n[0] == 2
     # A window covering both answers the same as before the fold.
     aggs = await store.query("sub-abc", days=365)
-    await store.aclose()
     assert sum(a.calls for a in aggs) == 3
     assert {
         t: sum(a.content[t].bytes for a in aggs if t in a.content) for t in _IMAGE
     } == {"text": 87, "image": 96_000}
 
 
-async def test_fold_adds_to_an_existing_daily_content_row(fresh_dsn: str) -> None:
-    store = await _start(fresh_dsn)
+async def test_fold_adds_to_an_existing_daily_content_row(
+    fresh_dsn: str, start_store: Callable[[], Awaitable[PostgresUsageStore]]
+) -> None:
+    store = await start_store()
     await store.record(
         _record(audit_id="o1", timestamp=_days_ago(100), result_content=_IMAGE)
     )
@@ -407,7 +412,6 @@ async def test_fold_adds_to_an_existing_daily_content_row(fresh_dsn: str) -> Non
         _record(audit_id="o2", timestamp=_days_ago(100), result_content=_IMAGE)
     )
     await store.rollup_and_prune(retention_days=90)
-    await store.aclose()
 
     (image,) = await _fetch(
         fresh_dsn,
@@ -417,8 +421,10 @@ async def test_fold_adds_to_an_existing_daily_content_row(fresh_dsn: str) -> Non
     assert tuple(image) == (2, 64_000, 828)
 
 
-async def test_fold_of_a_childless_parent_keeps_its_totals(fresh_dsn: str) -> None:
-    store = await _start(fresh_dsn)
+async def test_fold_of_a_childless_parent_keeps_its_totals(
+    fresh_dsn: str, start_store: Callable[[], Awaitable[PostgresUsageStore]]
+) -> None:
+    store = await start_store()
     await _execute(
         fresh_dsn,
         CHILDLESS_INSERT,
@@ -436,5 +442,4 @@ async def test_fold_of_a_childless_parent_keeps_its_totals(fresh_dsn: str) -> No
     (n,) = await _fetch(fresh_dsn, "SELECT count(*) FROM af_mcp_usage_daily_content")
     assert n[0] == 0
     (agg,) = await store.query("sub-abc", days=365)
-    await store.aclose()
     assert (agg.calls, agg.result_bytes, agg.content) == (1, 500, {})

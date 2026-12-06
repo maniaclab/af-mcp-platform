@@ -19,7 +19,6 @@ import httpx2
 
 from af_mcp_broker.config import PostgresUsageStoreConfig
 from af_mcp_broker.credmon.vault import VaultCredmonSyncState
-from af_mcp_broker.errors import require
 from af_mcp_broker.feedback import PostgresFeedbackStore
 from af_mcp_broker.maintenance import build_maintenance_store
 from af_mcp_broker.principal_directory import KeycloakPrincipalDirectory
@@ -37,6 +36,8 @@ if TYPE_CHECKING:
     from collections.abc import Collection
     from contextlib import AsyncExitStack
     from datetime import datetime
+
+    import asyncpg
 
     from af_mcp_broker.config import Settings
     from af_mcp_broker.credmon.state import CredmonSyncState
@@ -126,11 +127,12 @@ class BrokerDailyReportSource(DailyReportSource):
 
 async def open_daily_report_source(
     settings: Settings,
+    pool: asyncpg.Pool,
     outbox: PostgresOutbox,
     http_client: httpx2.AsyncClient,
     stack: AsyncExitStack,
 ) -> BrokerDailyReportSource:
-    """Open the stores the report reads, beside the started notification *outbox*, and register their closes on *stack*."""
+    """Open the stores the report reads, on the platform database's *pool* beside the started notification *outbox*, and register their closes on *stack*."""
     unavailable: dict[str, str] = {}
     registry = ServiceRegistry(settings.builtin_service_name)
     registry.load(settings.services_file)
@@ -141,9 +143,8 @@ async def open_daily_report_source(
     usage_store = settings.usage_store
     if isinstance(usage_store, PostgresUsageStoreConfig):
         # retention_days=0: the replicas run the rollup, not the report.
-        usage = PostgresUsageStore(usage_store.dsn.get_secret_value())
+        usage = PostgresUsageStore(pool)
         await usage.start()
-        stack.push_async_callback(usage.aclose)
     else:
         unavailable["usage"] = (
             "Not available with the in-memory usage store: set USAGE_STORE_BACKEND "
@@ -152,13 +153,8 @@ async def open_daily_report_source(
 
     feedback = None
     if settings.feedback_enabled:
-        dsn = require(
-            settings.postgres_dsn,
-            "Settings' Postgres validator requires a DSN when feedback is enabled",
-        )
-        feedback = PostgresFeedbackStore(dsn.get_secret_value())
+        feedback = PostgresFeedbackStore(pool)
         await feedback.start()
-        stack.push_async_callback(feedback.aclose)
     else:
         unavailable["feedback"] = "Not available while FEEDBACK_ENABLED is false."
 
@@ -170,7 +166,7 @@ async def open_daily_report_source(
             "to postgres or vault."
         )
     else:
-        maintenance = build_maintenance_store(settings, vaults)
+        maintenance = build_maintenance_store(settings, vaults, pool)
         await maintenance.start()
         stack.push_async_callback(maintenance.aclose)
 

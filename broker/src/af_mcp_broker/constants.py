@@ -22,6 +22,7 @@ MAX_CAS_RETRIES = 5
 # unbounded defaults exhausted the instance max_connections during a
 # routine rolling restart, once a second platform instance (sharing the same
 # Postgres server) was stood up alongside this one (2026-09-19 production
-# incident). Bounded down here rather than left at the driver default.
+# incident). Bounded down here rather than left at the driver default. The
+# stores share one pool per process (postgres.py), whose max_size is the
+# operator's POSTGRES_POOL_MAX_SIZE.
 POOL_MIN_SIZE = 1
-POOL_MAX_SIZE = 5

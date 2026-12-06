@@ -15,11 +15,14 @@ retention is off).
 
 from __future__ import annotations
 
+from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING
 
 import structlog
 
 from af_mcp_broker.config import PostgresUsageStoreConfig
+from af_mcp_broker.errors import require
+from af_mcp_broker.postgres import open_pool
 from af_mcp_broker.usage.postgres import PostgresUsageStore
 
 if TYPE_CHECKING:
@@ -30,8 +33,7 @@ log = structlog.get_logger(__name__)
 
 async def run_usage_rollup(settings: Settings) -> int:
     """Run one retention pass; return the process exit code."""
-    backend = settings.usage_store
-    if not isinstance(backend, PostgresUsageStoreConfig):
+    if not isinstance(settings.usage_store, PostgresUsageStoreConfig):
         log.error(
             "usage.rollup_refused",
             reason="usage_store_not_postgres",
@@ -46,15 +48,18 @@ async def run_usage_rollup(settings: Settings) -> int:
             detail="USAGE_RETENTION_DAYS is 0, which keeps raw rows forever.",
         )
         return 2
-    store = PostgresUsageStore(backend.dsn.get_secret_value())
     try:
-        await store.start()
-        rolled_up = await store.rollup_and_prune(retention_days)
+        async with AsyncExitStack() as stack:
+            pool = require(
+                await open_pool(settings, stack),
+                "the postgres usage backend opens the platform pool",
+            )
+            store = PostgresUsageStore(pool)
+            await store.start()
+            rolled_up = await store.rollup_and_prune(retention_days)
     except Exception:
         log.exception("usage.rollup_failed")
         return 1
-    finally:
-        await store.aclose()
     if not rolled_up:
         log.info("usage.rollup_skipped", reason="locked")
     return 0

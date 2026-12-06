@@ -15,6 +15,7 @@ import pytest
 from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.config import Settings
 from af_mcp_broker.feedback import FeedbackDraft
+from af_mcp_broker.postgres import open_pool
 from af_mcp_broker.service_registry import ServiceRegistry
 from af_mcp_broker.shared_state import InMemorySharedState
 from af_mcp_broker.wiring.lifecycle import (
@@ -77,8 +78,9 @@ async def test_a_new_report_is_posted_to_every_feedback_channel(
         httpx2.AsyncClient(transport=httpx2.MockTransport(_hook)) as client,
         AsyncExitStack() as stack,
     ):
+        pool = await open_pool(settings, stack)
         notifications = await start_notifications(
-            settings, client, stack, poll_interval_seconds=0.01
+            settings, pool, client, stack, poll_interval_seconds=0.01
         )
         feedback = await start_feedback_service(
             settings,
@@ -88,7 +90,7 @@ async def test_a_new_report_is_posted_to_every_feedback_channel(
             ServiceRegistry(),
             InMemorySharedState(),
             notifications,
-            stack,
+            pool,
         )
         assert feedback is not None
         report = await feedback.submit(
@@ -178,8 +180,9 @@ async def test_a_new_report_is_mailed_through_mailgun(
         httpx2.AsyncClient(transport=httpx2.MockTransport(_mailgun)) as client,
         AsyncExitStack() as stack,
     ):
+        pool = await open_pool(settings, stack)
         notifications = await start_notifications(
-            settings, client, stack, poll_interval_seconds=0.01
+            settings, pool, client, stack, poll_interval_seconds=0.01
         )
         feedback = await start_feedback_service(
             settings,
@@ -189,7 +192,7 @@ async def test_a_new_report_is_mailed_through_mailgun(
             ServiceRegistry(),
             InMemorySharedState(),
             notifications,
-            stack,
+            pool,
         )
         assert feedback is not None
         report = await feedback.submit(

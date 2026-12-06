@@ -7,7 +7,7 @@ each test here empties them first.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import asyncpg
 import pytest
@@ -38,9 +38,9 @@ async def _count(dsn: str, table: str) -> int:
 
 
 @pytest.fixture
-async def seeded(postgres_dsn: str) -> AsyncIterator[str]:
+async def seeded(postgres_dsn: str, postgres_pool: asyncpg.Pool) -> AsyncIterator[str]:
     """Empty usage tables holding one row past a 90-day retention and one inside it."""
-    store = PostgresUsageStore(postgres_dsn)
+    store = PostgresUsageStore(postgres_pool)
     await store.start()
     conn = await asyncpg.connect(postgres_dsn)
     try:
@@ -53,7 +53,6 @@ async def seeded(postgres_dsn: str) -> AsyncIterator[str]:
             _record(audit_id="new", timestamp=_days_ago(1)),
         ]
     )
-    await store.aclose()
     return postgres_dsn
 
 
@@ -75,6 +74,26 @@ async def test_a_pass_folds_rows_past_retention_and_exits_zero(seeded: str) -> N
     assert await _count(seeded, "af_mcp_usage_daily") == 1
     [completed] = [e for e in logs if e["event"] == "usage.rollup_completed"]
     assert completed["retention_days"] == 90
+
+
+async def test_a_pass_opens_one_pool_of_the_configured_size_and_closes_it(
+    seeded: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #670: the job pod holds at most POSTGRES_POOL_MAX_SIZE connections, like a replica."""
+    pools: list[asyncpg.Pool] = []
+    real_create_pool = asyncpg.create_pool
+
+    def _create_pool(*args: Any, **kwargs: Any) -> asyncpg.Pool:
+        pools.append(real_create_pool(*args, **kwargs))
+        return pools[-1]
+
+    monkeypatch.setattr(asyncpg, "create_pool", _create_pool)
+
+    assert await run_usage_rollup(_settings(seeded, postgres_pool_max_size=2)) == 0
+
+    (pool,) = pools
+    assert pool.get_max_size() == 2
+    assert pool.is_closing()
 
 
 async def test_a_pass_while_another_run_holds_the_lock_is_skipped(

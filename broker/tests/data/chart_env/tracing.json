@@ -100,6 +100,7 @@
     "posix_uid_attribute": "uid",
     "posix_unixname_attribute": "unixname",
     "postgres_dsn": null,
+    "postgres_pool_max_size": 10,
     "principal_cache_backend": "in_memory",
     "principal_cache_heartbeat_seconds": 10800.0,
     "principal_cache_max_staleness_seconds": 21600.0,

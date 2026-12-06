@@ -11,37 +11,21 @@ from af_mcp_broker.maintenance import MaintenanceState, PostgresMaintenanceModeS
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
+    import asyncpg
+
 
 @pytest.fixture
-async def store(postgres_dsn: str) -> AsyncIterator[PostgresMaintenanceModeStore]:
-    s = PostgresMaintenanceModeStore(postgres_dsn)
+async def store(
+    postgres_pool: asyncpg.Pool,
+) -> AsyncIterator[PostgresMaintenanceModeStore]:
+    s = PostgresMaintenanceModeStore(postgres_pool)
     await s.start()
-    yield s
-    await s.aclose()
+    return s
 
 
 async def test_default_state_is_disabled(store: PostgresMaintenanceModeStore) -> None:
     state = await store.get()
     assert state.enabled is False
-
-
-async def test_start_bounds_the_pool_instead_of_asyncpgs_defaults(
-    postgres_dsn: str,
-) -> None:
-    """asyncpg.create_pool()'s own defaults (min_size=10, max_size=10) eagerly
-    open 10 connections per replica regardless of load -- with this store's
-    DSN commonly sharing a small Postgres instance with the usage store and a
-    second broker deployment, that exhausted the instance's max_connections
-    during a routine rolling restart (2026-09-19 production incident).
-    start() must request a much smaller pool."""
-    s = PostgresMaintenanceModeStore(postgres_dsn)
-    await s.start()
-    try:
-        assert s._pool is not None
-        assert s._pool.get_min_size() <= 2
-        assert s._pool.get_max_size() <= 5
-    finally:
-        await s.aclose()
 
 
 async def test_set_then_get_roundtrips(store: PostgresMaintenanceModeStore) -> None:
@@ -65,15 +49,13 @@ async def test_set_overwrites_previous_non_default_state(
     assert await store.get() == second
 
 
-async def test_start_ddl_is_idempotent(postgres_dsn: str) -> None:
-    first = PostgresMaintenanceModeStore(postgres_dsn)
+async def test_start_ddl_is_idempotent(postgres_pool: asyncpg.Pool) -> None:
+    first = PostgresMaintenanceModeStore(postgres_pool)
     await first.start()
-    second = PostgresMaintenanceModeStore(postgres_dsn)
+    second = PostgresMaintenanceModeStore(postgres_pool)
     await second.start()
     written = MaintenanceState(
         enabled=True, reason="upgrading", enabled_by="admin-sub", enabled_at=1234.0
     )
     await second.set(written)
     assert await first.get() == written
-    await first.aclose()
-    await second.aclose()

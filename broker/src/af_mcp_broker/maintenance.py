@@ -13,10 +13,11 @@ endpoint to toggle the state is ``api/admin.py``'s ``POST /v1/admin/maintenance`
 
 ``MaintenanceModeStore`` has ``start()``/``aclose()`` like ``UsageStore``
 (not the simpler get/put-only shape of ``PrincipalCacheBackend``/
-``TokenRegistryBackend``) because the postgres backend needs its own asyncpg
-connection pool lifecycle; the in-memory and Vault backends' start/aclose are
-no-ops, matching ``InMemoryUsageStore``'s asymmetry with
-``PostgresUsageStore``.
+``TokenRegistryBackend``) because the postgres backend creates its table at
+start; the in-memory and Vault backends' start/aclose are no-ops, matching
+``InMemoryUsageStore``'s asymmetry with ``PostgresUsageStore``. The postgres
+backend runs over the process's shared pool (``postgres.py``), which its
+opener closes, so its aclose is a no-op too.
 """
 
 from __future__ import annotations
@@ -26,7 +27,6 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, assert_never
 
-import asyncpg
 import structlog
 
 from af_mcp_broker import metrics
@@ -36,12 +36,13 @@ from af_mcp_broker.config import (
     PostgresMaintenanceStoreConfig,
     VaultMaintenanceStoreConfig,
 )
-from af_mcp_broker.constants import POOL_MAX_SIZE, POOL_MIN_SIZE
-from af_mcp_broker.errors import BrokerError
+from af_mcp_broker.errors import BrokerError, require
 from af_mcp_broker.vault_kv import CasConflictError, VaultConnections, VaultKV
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    import asyncpg
 
     from af_mcp_broker.authorization import EntitlementPolicy
     from af_mcp_broker.config import Settings
@@ -231,32 +232,20 @@ _SELECT = "SELECT enabled, reason, enabled_by, enabled_at FROM af_mcp_maintenanc
 
 
 class PostgresMaintenanceModeStore(MaintenanceModeStore):
-    """``MaintenanceModeStore`` backed by a single-row Postgres table (asyncpg)."""
+    """``MaintenanceModeStore`` backed by a single-row Postgres table, on the process's shared asyncpg *pool* (postgres.py)."""
 
-    def __init__(self, dsn: str) -> None:
-        self._dsn = dsn
-        self._pool: asyncpg.Pool | None = None
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
 
     async def start(self) -> None:
-        self._pool = await asyncpg.create_pool(
-            self._dsn, min_size=POOL_MIN_SIZE, max_size=POOL_MAX_SIZE
-        )
         async with self._pool.acquire() as conn:
             await conn.execute(_DDL)
 
     async def aclose(self) -> None:
-        if self._pool is None:
-            return
-        await self._pool.close()
-        self._pool = None
-
-    def _require_pool(self) -> asyncpg.Pool:
-        if self._pool is None:
-            raise RuntimeError("PostgresMaintenanceModeStore used before start()")
-        return self._pool
+        """Nothing to release: the pool is its opener's to close (postgres.py)."""
 
     async def get(self) -> MaintenanceState:
-        row = await self._require_pool().fetchrow(_SELECT)
+        row = await self._pool.fetchrow(_SELECT)
         if row is None:
             return _DISABLED
         return MaintenanceState(
@@ -267,7 +256,7 @@ class PostgresMaintenanceModeStore(MaintenanceModeStore):
         )
 
     async def set(self, state: MaintenanceState) -> None:
-        await self._require_pool().execute(
+        await self._pool.execute(
             _UPSERT, state.enabled, state.reason, state.enabled_by, state.enabled_at
         )
 
@@ -417,12 +406,14 @@ async def check_not_maintenance_or_fail_open(
 
 
 def build_maintenance_store(
-    settings: Settings, vaults: VaultConnections
+    settings: Settings, vaults: VaultConnections, pool: asyncpg.Pool | None
 ) -> MaintenanceModeStore:
     """Build the (not yet started) store selected by ``settings.maintenance_store``.
 
     *vaults* hands out the process-wide Vault transport for the
-    ``VaultConfig`` the selected backend carries. The ``match`` is exhaustive
+    ``VaultConfig`` the selected backend carries; *pool* is the process's
+    pool to the platform database (``postgres.py``), opened whenever the
+    postgres backend is selected. The ``match`` is exhaustive
     over the ``MaintenanceStoreConfig`` union:
     ``assert_never`` makes mypy fail when a backend is added without a branch
     here.
@@ -437,8 +428,12 @@ def build_maintenance_store(
                 vault_kv=vaults.connect(vault),
                 kv_path_prefix=settings.vault_kv_paths.maintenance_mode,
             )
-        case PostgresMaintenanceStoreConfig(dsn=dsn):
-            store = PostgresMaintenanceModeStore(dsn.get_secret_value())
+        case PostgresMaintenanceStoreConfig():
+            store = PostgresMaintenanceModeStore(
+                require(
+                    pool, "the postgres maintenance backend opens the platform pool"
+                )
+            )
         case _:
             assert_never(backend)
     # In-memory reads are a field access, so only the network-backed stores

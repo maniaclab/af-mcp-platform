@@ -16,6 +16,7 @@ import structlog
 
 from af_mcp_broker import metrics
 from af_mcp_broker.config import InMemoryUsageStoreConfig, PostgresUsageStoreConfig
+from af_mcp_broker.errors import require
 from af_mcp_broker.usage.batcher import UsageBatcher
 from af_mcp_broker.usage.errors import UsageError, UsageForbiddenError
 from af_mcp_broker.usage.otel_events import (
@@ -34,6 +35,8 @@ from af_mcp_broker.usage.store import (
 )
 
 if TYPE_CHECKING:
+    import asyncpg
+
     from af_mcp_broker.audit.logger import AuditRecord
     from af_mcp_broker.config import Settings
 
@@ -61,8 +64,11 @@ __all__ = [
 logger = structlog.get_logger(__name__)
 
 
-def build_usage_store(settings: Settings) -> UsageStore:
+def build_usage_store(settings: Settings, pool: asyncpg.Pool | None) -> UsageStore:
     """Build the (not yet started) store selected by ``settings.usage_store``.
+
+    *pool* is the process's pool to the platform database (``postgres.py``),
+    opened whenever the postgres backend is selected.
 
     With ``settings.usage_events_otlp_enabled`` the store is wrapped so each
     recorded usage is also emitted as an OTel log record (``otel_events.py``).
@@ -75,8 +81,10 @@ def build_usage_store(settings: Settings) -> UsageStore:
     match backend:
         case InMemoryUsageStoreConfig():
             store = InMemoryUsageStore()
-        case PostgresUsageStoreConfig(dsn=dsn):
-            store = PostgresUsageStore(dsn.get_secret_value())
+        case PostgresUsageStoreConfig():
+            store = PostgresUsageStore(
+                require(pool, "the postgres usage backend opens the platform pool")
+            )
         case _:
             assert_never(backend)
     if settings.usage_events_otlp_enabled:

@@ -26,9 +26,10 @@ Reads sum raw rows and rollup rows, so a window answers identically before and
 after a row moves. The usage-rollup CronJob runs the pass (usage/rollup.py);
 the store itself never does.
 
-The DSN is ``settings.postgres_dsn`` -- with Crunchy PGO, typically
-the ``uri`` key of the operator-generated ``<cluster>-pguser-<user>``
-secret.
+The store runs over the process's one pool to the platform database
+(``postgres.py``), whose DSN is ``settings.postgres_dsn`` -- with Crunchy
+PGO, typically the ``uri`` key of the operator-generated
+``<cluster>-pguser-<user>`` secret.
 """
 
 from __future__ import annotations
@@ -36,11 +37,9 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
-import asyncpg
 import structlog
 
 from af_mcp_broker.audit.measure import ContentMeasure
-from af_mcp_broker.constants import POOL_MAX_SIZE, POOL_MIN_SIZE
 from af_mcp_broker.usage.store import (
     SubjectActivity,
     UsageActivityCounts,
@@ -51,6 +50,8 @@ from af_mcp_broker.usage.store import (
 )
 
 if TYPE_CHECKING:
+    import asyncpg
+
     from af_mcp_broker.audit.logger import AuditRecord
 
 logger = structlog.get_logger(__name__)
@@ -408,29 +409,17 @@ def _utc_midnight(day: date) -> datetime:
 
 
 class PostgresUsageStore(UsageStore):
-    """asyncpg-pooled usage store over the ``af_mcp_usage_events`` table."""
+    """Usage store over the ``af_mcp_usage_events`` table, on the process's shared asyncpg *pool* (postgres.py)."""
 
-    def __init__(self, dsn: str) -> None:
-        self._dsn = dsn
-        self._pool: asyncpg.Pool | None = None
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
 
     async def start(self) -> None:
-        self._pool = await asyncpg.create_pool(
-            self._dsn, min_size=POOL_MIN_SIZE, max_size=POOL_MAX_SIZE
-        )
         async with self._pool.acquire() as conn:
             await conn.execute(_DDL)
 
     async def aclose(self) -> None:
-        if self._pool is None:
-            return
-        await self._pool.close()
-        self._pool = None
-
-    def _require_pool(self) -> asyncpg.Pool:
-        if self._pool is None:
-            raise RuntimeError("PostgresUsageStore used before start()")
-        return self._pool
+        """Nothing to release: the pool is its opener's to close (postgres.py)."""
 
     @staticmethod
     def _insert_args(record: AuditRecord) -> tuple[Any, ...]:
@@ -464,7 +453,7 @@ class PostgresUsageStore(UsageStore):
             return
         # Parent and children in one transaction: a reader never sees a
         # measured parent without its breakdown.
-        async with self._require_pool().acquire() as conn, conn.transaction():
+        async with self._pool.acquire() as conn, conn.transaction():
             await conn.execute(_INSERT, *self._insert_args(record))
             content_args = self._content_args(record)
             if content_args:
@@ -483,14 +472,14 @@ class PostgresUsageStore(UsageStore):
         if not usage:
             return
         content_args = [args for record in usage for args in self._content_args(record)]
-        async with self._require_pool().acquire() as conn, conn.transaction():
+        async with self._pool.acquire() as conn, conn.transaction():
             await conn.executemany(_INSERT, [self._insert_args(r) for r in usage])
             if content_args:
                 await conn.executemany(_INSERT_CONTENT, content_args)
 
     async def query(self, subject: str, days: int) -> list[UsageAggregate]:
         start = window_start(days)
-        pool = self._require_pool()
+        pool = self._pool
         rows = await pool.fetch(_QUERY, subject, _utc_midnight(start), start)
         content_rows = await pool.fetch(
             _CONTENT_QUERY, subject, _utc_midnight(start), start
@@ -520,7 +509,7 @@ class PostgresUsageStore(UsageStore):
 
     async def list_subject_activity(self, days: int) -> list[SubjectActivity]:
         start = window_start(days)
-        rows = await self._require_pool().fetch(
+        rows = await self._pool.fetch(
             _SUBJECT_ACTIVITY_QUERY, _utc_midnight(start), start
         )
         return [
@@ -530,7 +519,7 @@ class PostgresUsageStore(UsageStore):
 
     async def count_activity(self, days: int) -> UsageActivityCounts:
         start = window_start(days)
-        pool = self._require_pool()
+        pool = self._pool
         active = await pool.fetchval(
             _ACTIVE_SUBJECTS_QUERY, _utc_midnight(start), start
         )
@@ -548,7 +537,7 @@ class PostgresUsageStore(UsageStore):
         within the last 24 hours no row has been folded into the daily
         rollup yet.
         """
-        rows = await self._require_pool().fetch(_CALLS_SINCE_QUERY, since)
+        rows = await self._pool.fetch(_CALLS_SINCE_QUERY, since)
         return [
             UsageCallCount(
                 subject=row["subject"],
@@ -581,7 +570,7 @@ class PostgresUsageStore(UsageStore):
         cutoff = _utc_midnight(
             datetime.now(tz=UTC).date() - timedelta(days=retention_days)
         )
-        async with self._require_pool().acquire() as conn, conn.transaction():
+        async with self._pool.acquire() as conn, conn.transaction():
             if not await conn.fetchval(
                 "SELECT pg_try_advisory_xact_lock($1)", _ROLLUP_LOCK_KEY
             ):

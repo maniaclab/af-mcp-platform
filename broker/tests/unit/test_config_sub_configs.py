@@ -9,6 +9,7 @@ from af_mcp_broker.config import (
     InMemoryBackendConfig,
     InMemoryMaintenanceStoreConfig,
     InMemoryUsageStoreConfig,
+    PostgresConfig,
     PostgresMaintenanceStoreConfig,
     PostgresUsageStoreConfig,
     Settings,
@@ -97,16 +98,63 @@ class TestUsageStoreConfig:
             Settings(_env_file=None).usage_store, InMemoryUsageStoreConfig
         )
 
-    def test_postgres_carries_its_dsn(self) -> None:
+    def test_postgres_is_selected_by_its_backend(self) -> None:
         settings = Settings(
             _env_file=None,
             usage_store_backend="postgres",
             postgres_dsn="postgresql://u:p@h/db",
         )
 
-        store = settings.usage_store
-        assert isinstance(store, PostgresUsageStoreConfig)
-        assert store.dsn.get_secret_value() == "postgresql://u:p@h/db"
+        assert isinstance(settings.usage_store, PostgresUsageStoreConfig)
+
+
+class TestPostgresConfig:
+    """The platform database's one connection pool (issue #670)."""
+
+    def test_absent_when_no_feature_keeps_state_in_postgres(self) -> None:
+        settings = Settings(_env_file=None, postgres_dsn="postgresql://u:p@h/db")
+
+        assert settings.postgres is None
+
+    @pytest.mark.parametrize(
+        "feature",
+        [
+            {"usage_store_backend": "postgres"},
+            {"maintenance_mode_backend": "postgres"},
+            {"feedback_enabled": True},
+        ],
+    )
+    def test_carries_the_dsn_and_pool_size_when_a_feature_needs_it(
+        self, feature: dict[str, object]
+    ) -> None:
+        settings = Settings(
+            _env_file=None, postgres_dsn="postgresql://u:p@h/db", **feature
+        )
+
+        postgres = settings.postgres
+        assert isinstance(postgres, PostgresConfig)
+        assert postgres.dsn.get_secret_value() == "postgresql://u:p@h/db"
+        assert postgres.pool_max_size == 10
+
+    def test_the_pool_size_parses_from_env(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("POSTGRES_POOL_MAX_SIZE", "3")
+
+        settings = Settings(
+            _env_file=None,
+            usage_store_backend="postgres",
+            postgres_dsn="postgresql://u:p@h/db",
+        )
+
+        assert settings.postgres_pool_max_size == 3
+        assert settings.postgres is not None
+        assert settings.postgres.pool_max_size == 3
+
+    @pytest.mark.parametrize("size", [0, -1])
+    def test_a_pool_smaller_than_one_connection_is_refused(self, size: int) -> None:
+        with pytest.raises(ValueError, match="postgres_pool_max_size"):
+            Settings(_env_file=None, postgres_pool_max_size=size)
 
 
 @pytest.mark.parametrize(
@@ -152,16 +200,14 @@ class TestMaintenanceStoreConfig:
         assert isinstance(store, VaultMaintenanceStoreConfig)
         assert store.vault == settings.vault
 
-    def test_postgres_carries_the_platform_dsn(self) -> None:
+    def test_postgres_is_selected_by_its_backend(self) -> None:
         settings = Settings(
             _env_file=None,
             maintenance_mode_backend="postgres",
             postgres_dsn="postgresql://u/db",
         )
 
-        store = settings.maintenance_store
-        assert isinstance(store, PostgresMaintenanceStoreConfig)
-        assert store.dsn.get_secret_value() == "postgresql://u/db"
+        assert isinstance(settings.maintenance_store, PostgresMaintenanceStoreConfig)
 
 
 @pytest.mark.parametrize(

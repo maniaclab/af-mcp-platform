@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any, get_args, get_type_hints
 
+import asyncpg
 import httpx2
 import pytest
 
@@ -58,6 +59,12 @@ def _literal_values(field: str) -> tuple[str, ...]:
 @pytest.fixture
 def vaults() -> VaultConnections:
     return VaultConnections(httpx2.AsyncClient())
+
+
+@pytest.fixture
+async def pool() -> asyncpg.Pool:
+    """A pool that is never opened: building a store only hands it over."""
+    return asyncpg.create_pool(_DSN)
 
 
 def _settings(**overrides: Any) -> Settings:
@@ -119,9 +126,11 @@ def test_principal_cache_backend_covers_every_backend(
 
 @pytest.mark.parametrize("backend", _literal_values("maintenance_mode_backend"))
 def test_maintenance_store_covers_every_backend(
-    backend: str, vaults: VaultConnections
+    backend: str, vaults: VaultConnections, pool: asyncpg.Pool
 ) -> None:
-    built = build_maintenance_store(_settings(maintenance_mode_backend=backend), vaults)
+    built = build_maintenance_store(
+        _settings(maintenance_mode_backend=backend), vaults, pool
+    )
     expected = {
         "in_memory": InMemoryMaintenanceModeStore,
         # Network-backed stores sit behind the TTL cache by default.
@@ -136,24 +145,39 @@ def test_maintenance_store_covers_every_backend(
     [("vault", VaultMaintenanceModeStore), ("postgres", PostgresMaintenanceModeStore)],
 )
 def test_maintenance_store_is_unwrapped_when_the_cache_ttl_is_zero(
-    backend: str, inner: type, vaults: VaultConnections
+    backend: str, inner: type, vaults: VaultConnections, pool: asyncpg.Pool
 ) -> None:
     built = build_maintenance_store(
         _settings(
             maintenance_mode_backend=backend, maintenance_mode_cache_ttl_seconds=0
         ),
         vaults,
+        pool,
     )
     assert isinstance(built, inner)
 
 
+def test_the_postgres_maintenance_store_needs_the_platform_pool(
+    vaults: VaultConnections,
+) -> None:
+    with pytest.raises(RuntimeError, match="opens the platform pool"):
+        build_maintenance_store(
+            _settings(maintenance_mode_backend="postgres"), vaults, None
+        )
+
+
 @pytest.mark.parametrize("backend", _literal_values("usage_store_backend"))
-def test_usage_store_covers_every_backend(backend: str) -> None:
-    built = build_usage_store(_settings(usage_store_backend=backend))
+def test_usage_store_covers_every_backend(backend: str, pool: asyncpg.Pool) -> None:
+    built = build_usage_store(_settings(usage_store_backend=backend), pool)
     expected = {"in_memory": InMemoryUsageStore, "postgres": PostgresUsageStore}[
         backend
     ]
     assert isinstance(built, expected)
+
+
+def test_the_postgres_usage_store_needs_the_platform_pool() -> None:
+    with pytest.raises(RuntimeError, match="opens the platform pool"):
+        build_usage_store(_settings(usage_store_backend="postgres"), None)
 
 
 @pytest.mark.parametrize("backend", _literal_values("metering_backend"))

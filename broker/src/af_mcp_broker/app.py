@@ -71,6 +71,7 @@ from af_mcp_broker.logging import (
 from af_mcp_broker.maintenance import MaintenanceModeError
 from af_mcp_broker.mcp.aggregator import BackendProviders
 from af_mcp_broker.otel_metrics import init_otel_metrics, shutdown_otel_metrics
+from af_mcp_broker.postgres import open_pool
 from af_mcp_broker.retry_after import (
     RateLimiter,
     log_rate_limited,
@@ -271,13 +272,20 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
             http_client,
             dev_bypass_active=dev_principal is not None,
         )
-        maintenance_mode_store = await start_maintenance_store(settings, vaults, stack)
+        # The process's one pool to the platform database (postgres.py),
+        # opened before every store that uses it so it closes after all of
+        # them -- after the metering pipeline drains into the usage store and
+        # the outbox worker stops. None when no feature keeps state there.
+        postgres_pool = await open_pool(settings, stack)
+        maintenance_mode_store = await start_maintenance_store(
+            settings, vaults, postgres_pool, stack
+        )
 
         # Where the tool-listing lint's findings are recorded for the admin
         # tables (lint_observations.py): shared, so every replica reports the
         # same.
         lint_observations = LintObservationStore(shared_state)
-        usage_store = await start_usage_store(settings, stack)
+        usage_store = await start_usage_store(settings, postgres_pool, stack)
 
         # OTel aggregate metrics (otel_metrics.py): a no-op unless
         # OTEL_METRICS_ENABLED. Installed before the pipeline so the worker's
@@ -286,14 +294,16 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
         init_otel_metrics(settings)
         stack.callback(shutdown_otel_metrics)
         metering = await start_metering_pipeline(settings, usage_store, stack)
-        notifications = await start_notifications(settings, http_client, stack)
+        notifications = await start_notifications(
+            settings, postgres_pool, http_client, stack
+        )
         feedback = await start_feedback_service(
             settings,
             catalog.entitlement_policy,
             catalog.service_registry,
             shared_state,
             notifications,
-            stack,
+            postgres_pool,
         )
         # One profile cache serves the admin user search and the names on
         # the feedback triage views, on /v1 and /mcp alike.

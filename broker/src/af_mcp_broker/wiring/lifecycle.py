@@ -31,6 +31,7 @@ from af_mcp_broker.usage import build_usage_store
 if TYPE_CHECKING:
     from contextlib import AsyncExitStack
 
+    import asyncpg
     import httpx2
 
     from af_mcp_broker.authorization import EntitlementPolicy
@@ -64,16 +65,19 @@ def open_shared_state(settings: Settings, stack: AsyncExitStack) -> SharedState:
 
 
 async def start_maintenance_store(
-    settings: Settings, vaults: VaultConnections, stack: AsyncExitStack
+    settings: Settings,
+    vaults: VaultConnections,
+    pool: asyncpg.Pool | None,
+    stack: AsyncExitStack,
 ) -> MaintenanceModeStore:
-    """Build and start the process-wide maintenance-mode store (maintenance.py) and register its close on *stack*.
+    """Build and start the process-wide maintenance-mode store (maintenance.py), on the platform database's *pool* when it is the postgres backend, and register its close on *stack*.
 
     The store has no ordering dependency on the audit/metering/usage chain:
     it is never read or written from the tool-call path those drain, only
     from the /v1 and /mcp request-gate checks (both already stopped serving
     new requests by the time shutdown reaches it) and the admin API.
     """
-    store = build_maintenance_store(settings, vaults)
+    store = build_maintenance_store(settings, vaults, pool)
     await store.start()
     stack.push_async_callback(store.aclose)
     return store
@@ -81,28 +85,26 @@ async def start_maintenance_store(
 
 async def start_notifications(
     settings: Settings,
+    pool: asyncpg.Pool | None,
     http_client: httpx2.AsyncClient,
     stack: AsyncExitStack,
     *,
     poll_interval_seconds: float = 5.0,
 ) -> PostgresNotificationStore | None:
-    """Start the notification outbox's store (notifications/store.py) and this replica's delivery worker, and register their stops on *stack*; None when no NOTIFICATION_CHANNELS are defined.
+    """Start the notification outbox's store (notifications/store.py) on the platform database's *pool* and this replica's delivery worker, and register the worker's stop on *stack*; None when no NOTIFICATION_CHANNELS are defined.
 
     Started whatever FEEDBACK_ENABLED says: the feedback inbox and the daily
     report are two senders, and the report's job pod has no worker of its
     own. Started before the inbox, whose announcements go into the table it
-    creates. The worker stops before the store closes, and both before the
+    creates. The worker stops before the pool closes, and both before the
     HTTP client the worker posts with.
     """
     if not settings.notification_channels:
         return None
-    dsn = require(
-        settings.postgres_dsn,
-        "Settings' Postgres validator requires a DSN when channels are defined",
+    store = PostgresNotificationStore(
+        require(pool, "defined channels need Postgres, so the platform pool is open")
     )
-    store = PostgresNotificationStore(dsn.get_secret_value())
     await store.start()
-    stack.push_async_callback(store.aclose)
     worker = NotificationWorker(
         store.outbox(),
         {channel.name: channel for channel in settings.notification_channels},
@@ -120,24 +122,21 @@ async def start_feedback_service(
     service_registry: ServiceRegistry,
     shared_state: SharedState,
     notifications: PostgresNotificationStore | None,
-    stack: AsyncExitStack,
+    pool: asyncpg.Pool | None,
 ) -> FeedbackService | None:
-    """Start the feedback inbox's store (feedback/) and register its close on *stack*; None unless FEEDBACK_ENABLED.
+    """Start the feedback inbox's store (feedback/) on the platform database's *pool*; None unless FEEDBACK_ENABLED.
 
     Reached only from the tool-call path and the /v1 routes, both stopped
-    before shutdown closes it. A new report's announcements are written on
+    before shutdown closes the pool. A new report's announcements are written on
     the inbox's own connection, in the report's transaction, to the outbox
     *notifications* created in the same database (start_notifications).
     """
     if not settings.feedback_enabled:
         return None
-    dsn = require(
-        settings.postgres_dsn,
-        "Settings' Postgres validator requires a DSN when feedback is enabled",
+    store = PostgresFeedbackStore(
+        require(pool, "the feedback inbox needs Postgres, so the platform pool is open")
     )
-    store = PostgresFeedbackStore(dsn.get_secret_value())
     await store.start()
-    stack.push_async_callback(store.aclose)
     notify = None
     if settings.feedback_notify_channels:
         require(
@@ -165,14 +164,17 @@ async def start_feedback_service(
     )
 
 
-async def start_usage_store(settings: Settings, stack: AsyncExitStack) -> UsageStore:
-    """Start the per-user usage store (usage/) and register its close on *stack*.
+async def start_usage_store(
+    settings: Settings, pool: asyncpg.Pool | None, stack: AsyncExitStack
+) -> UsageStore:
+    """Start the per-user usage store (usage/), on the platform database's *pool* when it is the postgres backend, and register its close on *stack*.
 
     Started BEFORE the metering pipeline so no record the worker processes can
     miss the store, and closed only after the pipeline drains: drained records
-    are still being accounted right up to the last audit write.
+    are still being accounted right up to the last audit write. The pool,
+    opened before it, closes after it.
     """
-    usage_store = build_usage_store(settings)
+    usage_store = build_usage_store(settings, pool)
     await usage_store.start()
     stack.push_async_callback(usage_store.aclose)
     return usage_store
