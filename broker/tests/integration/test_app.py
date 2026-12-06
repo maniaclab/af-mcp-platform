@@ -210,7 +210,7 @@ def test_maintenance_mode_warning_does_not_fire_for_replica_visible_backend(
 ) -> None:
     """The postgres backend is visible to every replica, so it needs no warning even at replica_count > 1 -- unlike the in_memory default above."""
     monkeypatch.setenv("MAINTENANCE_MODE_BACKEND", "postgres")
-    monkeypatch.setenv("MAINTENANCE_MODE_POSTGRES_DSN", postgres_dsn)
+    monkeypatch.setenv("POSTGRES_DSN", postgres_dsn)
     monkeypatch.setenv("MCP_REPLICA_COUNT", "3")
     monkeypatch.setenv("ALLOW_PER_REPLICA_STATE", "true")
 

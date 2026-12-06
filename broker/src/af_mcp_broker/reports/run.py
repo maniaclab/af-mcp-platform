@@ -54,11 +54,9 @@ async def run_daily_report(
         include_users=settings.report_daily_include_users,
         credmon_enabled=settings.credmon_enabled,
     )
-    # Settings refuses REPORT_DAILY_CHANNELS without FEEDBACK_ENABLED, which
-    # in turn needs a DSN.
     dsn = require(
-        settings.feedback_effective_postgres_dsn,
-        "Settings requires the feedback inbox for the daily report",
+        settings.postgres_dsn,
+        "Settings' Postgres validator requires a DSN for REPORT_DAILY_CHANNELS",
     )
     channels = {channel.name: channel for channel in settings.notification_channels}
     try:

@@ -63,18 +63,22 @@ _CREDMON_MESSAGE = (
         ),
         pytest.param(
             {"usage_store_backend": "postgres"},
-            "Value error, usage_postgres_dsn (USAGE_POSTGRES_DSN) must be set "
-            "when usage_store_backend is 'postgres' -- typically the `uri` key "
-            "of a Crunchy PGO `<cluster>-pguser-<user>` secret.",
+            "Value error, postgres_dsn (POSTGRES_DSN) must be set when "
+            "usage_store_backend (USAGE_STORE_BACKEND) is 'postgres': the "
+            "platform keeps its state in one Postgres database, typically the "
+            "`uri` key of a Crunchy PGO `<cluster>-pguser-<user>` secret "
+            "(chart value broker.postgres.existingSecret).",
             id="usage-dsn",
         ),
         pytest.param(
-            {"maintenance_mode_backend": "postgres"},
-            "Value error, maintenance_mode_postgres_dsn "
-            "(MAINTENANCE_MODE_POSTGRES_DSN) or usage_postgres_dsn "
-            "(USAGE_POSTGRES_DSN) must be set when maintenance_mode_backend is "
-            "'postgres'.",
-            id="maintenance-dsn",
+            {"maintenance_mode_backend": "postgres", "feedback_enabled": True},
+            "Value error, postgres_dsn (POSTGRES_DSN) must be set when "
+            "maintenance_mode_backend (MAINTENANCE_MODE_BACKEND) is 'postgres' "
+            "and feedback_enabled (FEEDBACK_ENABLED) is true: the platform "
+            "keeps its state in one Postgres database, typically the `uri` key "
+            "of a Crunchy PGO `<cluster>-pguser-<user>` secret (chart value "
+            "broker.postgres.existingSecret).",
+            id="maintenance-and-feedback-dsn",
         ),
         pytest.param(
             {"credmon_enabled": True},

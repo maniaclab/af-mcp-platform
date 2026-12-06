@@ -52,7 +52,7 @@ def api(
 ) -> Iterator[tuple[TestClient, Callable[..., Any]]]:
     """Yield ``(client, act_as)``; ``act_as(groups)`` makes later requests come from *subject* (default: a fresh one) in *groups* and returns that principal."""
     monkeypatch.setenv("FEEDBACK_ENABLED", "true")
-    monkeypatch.setenv("FEEDBACK_POSTGRES_DSN", postgres_dsn)
+    monkeypatch.setenv("POSTGRES_DSN", postgres_dsn)
     monkeypatch.setenv("FEEDBACK_SUBMIT_INTERVAL_SECONDS", str(submit_interval_seconds))
     with app_client_factory() as (client, state):
 

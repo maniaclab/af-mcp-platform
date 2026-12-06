@@ -101,7 +101,7 @@ class TestUsageStoreConfig:
         settings = Settings(
             _env_file=None,
             usage_store_backend="postgres",
-            usage_postgres_dsn="postgresql://u:p@h/db",
+            postgres_dsn="postgresql://u:p@h/db",
         )
 
         store = settings.usage_store
@@ -152,23 +152,11 @@ class TestMaintenanceStoreConfig:
         assert isinstance(store, VaultMaintenanceStoreConfig)
         assert store.vault == settings.vault
 
-    def test_postgres_carries_its_own_dsn(self) -> None:
+    def test_postgres_carries_the_platform_dsn(self) -> None:
         settings = Settings(
             _env_file=None,
             maintenance_mode_backend="postgres",
-            maintenance_mode_postgres_dsn="postgresql://m/db",
-            usage_postgres_dsn="postgresql://u/db",
-        )
-
-        store = settings.maintenance_store
-        assert isinstance(store, PostgresMaintenanceStoreConfig)
-        assert store.dsn.get_secret_value() == "postgresql://m/db"
-
-    def test_postgres_falls_back_to_the_usage_dsn(self) -> None:
-        settings = Settings(
-            _env_file=None,
-            maintenance_mode_backend="postgres",
-            usage_postgres_dsn="postgresql://u/db",
+            postgres_dsn="postgresql://u/db",
         )
 
         store = settings.maintenance_store
@@ -181,6 +169,7 @@ class TestMaintenanceStoreConfig:
     [
         {"usage_store_backend": "postgres"},
         {"maintenance_mode_backend": "postgres"},
+        {"feedback_enabled": True},
         {"credmon_enabled": True},
     ],
 )

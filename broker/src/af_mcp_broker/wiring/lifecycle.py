@@ -98,8 +98,8 @@ async def start_feedback_service(
     if not settings.feedback_enabled:
         return None
     dsn = require(
-        settings.feedback_effective_postgres_dsn,
-        "Settings' feedback validator requires a DSN when feedback is enabled",
+        settings.postgres_dsn,
+        "Settings' Postgres validator requires a DSN when feedback is enabled",
     )
     store = PostgresFeedbackStore(dsn.get_secret_value())
     await store.start()

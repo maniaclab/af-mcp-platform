@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx2
 
+from af_mcp_broker.config import PostgresUsageStoreConfig
 from af_mcp_broker.credmon.vault import VaultCredmonSyncState
 from af_mcp_broker.maintenance import build_maintenance_store
 from af_mcp_broker.principal_directory import KeycloakPrincipalDirectory
@@ -134,9 +135,10 @@ async def open_daily_report_source(
     vaults = VaultConnections(http_client)
 
     usage = None
-    if settings.usage_store_backend == "postgres" and settings.usage_postgres_dsn:
+    usage_store = settings.usage_store
+    if isinstance(usage_store, PostgresUsageStoreConfig):
         # retention_days=0: the replicas run the rollup, not the report.
-        usage = PostgresUsageStore(settings.usage_postgres_dsn.get_secret_value())
+        usage = PostgresUsageStore(usage_store.dsn.get_secret_value())
         await usage.start()
         stack.push_async_callback(usage.aclose)
     else:

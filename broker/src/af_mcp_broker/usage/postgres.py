@@ -25,7 +25,7 @@ deletes them in one statement; their child rows are folded into
 Reads sum raw rows and rollup rows, so a window answers identically before and
 after a row moves.
 
-The DSN is ``settings.usage_postgres_dsn`` -- with Crunchy PGO, typically
+The DSN is ``settings.postgres_dsn`` -- with Crunchy PGO, typically
 the ``uri`` key of the operator-generated ``<cluster>-pguser-<user>``
 secret.
 """
