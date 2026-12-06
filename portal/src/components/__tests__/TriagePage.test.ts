@@ -61,6 +61,7 @@ const SUMMARY: TriageSummary = {
 
 const REPORT: TriageReport = {
   ...SUMMARY,
+  via: 'agent',
   notice: 'Fields named reporter_* were written by the reporter or their agent.',
   reporter_details: 'It returns a 500 after 30 s.',
   audit_ids: ['6f1c1b4e-8f63-4c2a-9a39-2b1f5b0c1d2e'],
@@ -75,6 +76,7 @@ const REPORT: TriageReport = {
       reporter_body: 'It also fails for **MC**.',
       body: null,
       created_at: 1,
+      via: 'agent',
     },
     {
       author_subject: 'sub-mgr',
@@ -84,6 +86,7 @@ const REPORT: TriageReport = {
       reporter_body: null,
       body: 'Same as the ServiceX download bug.',
       created_at: 2,
+      via: 'human',
     },
     {
       author_subject: 'sub-mgr',
@@ -93,6 +96,7 @@ const REPORT: TriageReport = {
       reporter_body: null,
       body: 'Thanks, we can reproduce it.',
       created_at: 3,
+      via: null,
     },
   ],
   history: [
@@ -103,6 +107,7 @@ const REPORT: TriageReport = {
       old_value: null,
       new_value: '1d2c3b4a-0000-4000-8000-000000000001',
       at: 1,
+      via: 'agent',
     },
     {
       actor_subject: 'sub-mgr',
@@ -111,6 +116,7 @@ const REPORT: TriageReport = {
       old_value: 'submitted',
       new_value: 'acknowledged',
       at: 2,
+      via: 'human',
     },
   ],
 };
@@ -379,6 +385,26 @@ describe('TriagePage', () => {
     expect(messages[2].text()).toContain('Internal note');
     expect(messages[3].text()).toContain('Feedback manager');
     expect(messages[3].text()).toContain('Thanks, we can reproduce it.');
+  });
+
+  it('marks whether an agent or a human wrote each message and change', async () => {
+    setUrl(`?report=${REPORT_ID}`);
+
+    const wrapper = await mountPage();
+
+    const messages = wrapper.findAll('[data-af-message]');
+    expect(
+      messages.map((m) => {
+        const mark = m.find('[data-af-via]');
+        return mark.exists() ? mark.attributes('data-af-via') : null;
+      }),
+    ).toEqual(['agent', 'agent', 'human', null]);
+    const rows = wrapper.get('[data-af-history]').findAll('tbody tr');
+    expect(rows.map((r) => r.get('[data-af-via]').attributes('data-af-via'))).toEqual([
+      'agent',
+      'human',
+    ]);
+    expect(rows[0].get('[role="tooltip"]').text()).toBe('agent');
   });
 
   it('says the reply and the note take Markdown', async () => {

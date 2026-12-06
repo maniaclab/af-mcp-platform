@@ -1349,11 +1349,19 @@ export async function runCredmonSync(): Promise<CredmonRun> {
 // /config.json says it is on (auth.ts isFeedbackEnabled()).
 // ---------------------------------------------------------------------------
 
+/**
+ * How a report, follow-up or history entry was written, set by the broker
+ * from the surface the request arrived on: `agent` through MCP, `human` in
+ * the portal. Null for an entry stored before the broker recorded it.
+ */
+export type Via = 'agent' | 'human';
+
 export interface FeedbackFollowup {
   author_role: 'reporter' | 'manager';
   body: string;
   /** Epoch seconds. */
   created_at: number;
+  via: Via | null;
 }
 
 export interface FeedbackReport {
@@ -1367,6 +1375,7 @@ export interface FeedbackReport {
   external_links: string[];
   created_at: number;
   updated_at: number;
+  via: Via | null;
   followups: FeedbackFollowup[];
 }
 
@@ -1411,6 +1420,7 @@ export interface FeedbackDraft {
 export interface TriageFollowup {
   author_subject: string;
   author_name: string;
+  via: Via | null;
   author_role: 'reporter' | 'manager';
   internal: boolean;
   /** Set on the reporter's follow-ups; null on a manager's. */
@@ -1423,6 +1433,7 @@ export interface TriageFollowup {
 export interface TriageHistoryEntry {
   actor_subject: string;
   actor_name: string;
+  via: Via | null;
   field: string;
   old_value: string | null;
   new_value: string | null;
@@ -1445,6 +1456,7 @@ export interface TriageReport {
   external_links: string[];
   created_at: number;
   updated_at: number;
+  via: Via | null;
   followups: TriageFollowup[];
   history: TriageHistoryEntry[];
 }

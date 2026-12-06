@@ -1,4 +1,6 @@
 <script lang="ts">
+import type { Via } from '../lib/api';
+
 /** One message in a report's conversation: the report itself, a follow-up, a reply or an internal note. */
 export interface ConversationEntry {
   key: string;
@@ -6,6 +8,8 @@ export interface ConversationEntry {
   author: string;
   /** Shown on hover over the name, such as the author's subject on the Triage page. */
   authorTitle?: string;
+  /** How it was written: an icon left of the name; none when null or absent. */
+  via?: Via | null;
   /** A neutral label beside the name, such as "Reporter". */
   role?: string;
   /** A feedback manager's internal note, never shown to the reporter. */
@@ -32,6 +36,7 @@ export interface ConversationEntry {
 import { Lock } from '@lucide/vue';
 import { formatEpochSeconds, formatRelative } from '../lib/relativeTime';
 import MarkdownText from './ui/MarkdownText.vue';
+import ViaMark from './ui/ViaMark.vue';
 
 defineProps<{
   entries: ConversationEntry[];
@@ -55,7 +60,10 @@ function isoTime(epochSeconds: number): string {
       :data-af-internal="e.internal || undefined"
     >
       <div class="fb-msg__head">
-        <b :title="e.authorTitle">{{ e.author }}</b>
+        <span class="fb-msg__author">
+          <ViaMark :via="e.via" :id="`fb-via-${e.key}`" />
+          <b :title="e.authorTitle">{{ e.author }}</b>
+        </span>
         <span v-if="e.role" class="badge" data-variant="outline">{{ e.role }}</span>
         <span v-if="e.internal" class="badge" data-variant="outline">
           <Lock class="af-icon" :size="12" aria-hidden="true" />
@@ -99,6 +107,12 @@ function isoTime(epochSeconds: number): string {
   padding: var(--space-8) var(--space-16);
   border-bottom: 1px solid var(--color-af-border);
   font-size: var(--text-13);
+}
+
+.fb-msg__author {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
 }
 
 .fb-msg__head b {
