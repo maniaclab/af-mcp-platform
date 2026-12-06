@@ -312,7 +312,13 @@ PAT, carried in the field OAuth clients expect.
    (`mcp_auth_code:<id>`).
 5. **`POST /v1/oauth/token`** checks the code, `client_id`, `redirect_uri`, and
    PKCE verifier, then mints a new PAT named after the client's `client_name`
-   (or the usual dated default).
+   (or the usual dated default). The mint counts toward the same hourly PAT
+   mint limit as `POST /v1/tokens` and writes the same `token.minted` audit
+   record, with `via=oauth_bootstrap` in `args_summary`. Past the limit the
+   answer is HTTP 429 with a `Retry-After` header and the body
+   `{"error": "temporarily_unavailable", "error_description": ..., "retry_after_seconds": ..., "retry_at": ...}`,
+   and no PAT is minted. The code was already used, so the client starts the
+   sign-in again once the wait is over.
 
 Operators register the login client as described in
 [Deployment Runbook](deployment-runbook.md#operator-setup-the-mcp-oauth-discovery-bootstrap-login-client).
