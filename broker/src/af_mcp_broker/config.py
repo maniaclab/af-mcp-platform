@@ -804,6 +804,16 @@ class Settings(BaseSettings):
     # NotificationChannelConfig).
     notification_channels: list[NotificationChannelConfig] = Field(default_factory=list)
 
+    # The daily status report (issue #662), run by `af-mcp-broker report
+    # daily` from a CronJob: the notification channels it is sent to (env
+    # form is a comma-separated list, like access_groups), whether it names
+    # the most active users (their display names: personal data, off by
+    # default), and the gateway host its subject names. The report is written
+    # to the feedback inbox's outbox, so a channel here needs feedback_enabled.
+    report_daily_channels: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    report_daily_include_users: bool = False
+    report_gateway_host: str = ""
+
     # How long each replica caches the maintenance flag in-process before
     # re-reading the backing store (maintenance.CachingMaintenanceModeStore).
     # The flag is read on every non-admin request, so for the vault/postgres
@@ -1482,6 +1492,7 @@ class Settings(BaseSettings):
         "display_name_attributes",
         "feedback_notify_channels",
         "feedback_notify_events",
+        "report_daily_channels",
         mode="before",
     )
     @classmethod
@@ -1778,6 +1789,7 @@ class Settings(BaseSettings):
         names = [channel.name for channel in self.notification_channels]
         duplicates = sorted({name for name in names if names.count(name) > 1})
         undefined = sorted(set(self.feedback_notify_channels) - set(names))
+        report_undefined = sorted(set(self.report_daily_channels) - set(names))
         unknown_events = sorted(
             set(self.feedback_notify_events) - FEEDBACK_NOTIFY_EVENTS
         )
@@ -1792,6 +1804,19 @@ class Settings(BaseSettings):
                 "FEEDBACK_NOTIFY_CHANNELS names "
                 f"{', '.join(map(repr, undefined))}, not defined in "
                 "NOTIFICATION_CHANNELS"
+            )
+        if report_undefined:
+            problems.append(
+                "REPORT_DAILY_CHANNELS names "
+                f"{', '.join(map(repr, report_undefined))}, not defined in "
+                "NOTIFICATION_CHANNELS"
+            )
+        if self.report_daily_channels and not self.feedback_enabled:
+            # The outbox, and the replicas' worker that delivers it, live
+            # with the feedback inbox (wiring/lifecycle.py).
+            problems.append(
+                "REPORT_DAILY_CHANNELS needs FEEDBACK_ENABLED: the report is "
+                "delivered through the feedback inbox's notification outbox"
             )
         if unknown_events:
             problems.append(

@@ -84,6 +84,17 @@ class UsageActivityCounts:
     calls_by_service: dict[str, int]
 
 
+@dataclass(frozen=True)
+class UsageCallCount:
+    """The calls one subject made to one method of one service with one outcome since a moment (``PostgresUsageStore.calls_since``)."""
+
+    subject: str
+    service: str
+    method: str
+    outcome: str  # "success" | "error"
+    calls: int
+
+
 class UsageStore(abc.ABC):
     """Where per-user usage aggregates live.
 

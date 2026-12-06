@@ -227,8 +227,10 @@ root_package = "af_mcp_broker"
 #   2. wiring        the builders the lifespan calls: glue that needs several
 #                    subsystems at once (a builder that needs one subsystem
 #                    lives beside it).
-#   3. edges         api (/v1 routers) and mcp (aggregator + ASGI/FastMCP
-#                    middleware). Independent: anything both need lives below.
+#   3. edges         api (/v1 routers), mcp (aggregator + ASGI/FastMCP
+#                    middleware) and reports (the scheduled reports __main__
+#                    runs as CronJob commands). Independent: anything two of
+#                    them need lives below.
 #      service_tools one service's tools as a caller sees them, shared by the
 #                    /v1 catalog and rate-limit routes. Below the edges, above
 #                    the broker_state it reads.
@@ -259,7 +261,7 @@ exhaustive = true
 layers = [
   "app | token_sweep | __main__",
   "wiring",
-  "api | mcp",
+  "api | mcp | reports",
   "service_tools",
   "pat_auth",
   "identity",

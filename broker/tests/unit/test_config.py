@@ -1173,6 +1173,50 @@ def test_an_unknown_feedback_notify_event_refuses_to_boot():
         Settings(feedback_notify_events=["status_changed"])
 
 
+# The daily status report (#662)
+
+
+def test_the_daily_report_sends_nowhere_and_names_no_one_by_default():
+    settings = Settings()
+    assert settings.report_daily_channels == []
+    assert settings.report_daily_include_users is False
+    assert settings.report_gateway_host == ""
+
+
+def test_the_daily_report_settings_parse_from_env(monkeypatch):
+    monkeypatch.setenv("NOTIFICATION_WEBHOOK_URL_OPS", _SLACK_WEBHOOK)
+    monkeypatch.setenv("NOTIFICATION_CHANNELS", '[{"name": "ops", "type": "slack"}]')
+    monkeypatch.setenv("FEEDBACK_ENABLED", "true")
+    monkeypatch.setenv("FEEDBACK_POSTGRES_DSN", "postgresql://u:p@db/feedback")
+    monkeypatch.setenv("REPORT_DAILY_CHANNELS", " ops ,")
+    monkeypatch.setenv("REPORT_DAILY_INCLUDE_USERS", "true")
+    monkeypatch.setenv("REPORT_GATEWAY_HOST", "mcp.example.org")
+
+    settings = Settings()
+
+    assert settings.report_daily_channels == ["ops"]
+    assert settings.report_daily_include_users is True
+    assert settings.report_gateway_host == "mcp.example.org"
+
+
+def test_the_daily_report_naming_an_undefined_channel_refuses_to_boot():
+    with pytest.raises(ValueError, match=r"REPORT_DAILY_CHANNELS.*'ops'"):
+        Settings(
+            report_daily_channels=["ops"],
+            feedback_enabled=True,
+            feedback_postgres_dsn="postgresql://u:p@db/feedback",
+        )
+
+
+def test_the_daily_report_without_the_feedback_outbox_refuses_to_boot(monkeypatch):
+    monkeypatch.setenv("NOTIFICATION_WEBHOOK_URL_OPS", _SLACK_WEBHOOK)
+    with pytest.raises(ValueError, match=r"REPORT_DAILY_CHANNELS.*FEEDBACK_ENABLED"):
+        Settings(
+            notification_channels=[{"name": "ops", "type": "slack"}],
+            report_daily_channels=["ops"],
+        )
+
+
 # Mailgun channels (#606)
 
 _MAILGUN = {

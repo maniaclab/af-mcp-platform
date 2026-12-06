@@ -20,6 +20,8 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from af_mcp_broker.errors import require
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -80,6 +82,15 @@ class PendingMessage:
     attempts: int
 
 
+@dataclass(frozen=True)
+class OutboxCounts:
+    """Messages delivered and abandoned since a moment, and those still waiting to be sent."""
+
+    delivered: int
+    abandoned: int
+    pending: int
+
+
 async def enqueue(
     conn: asyncpg.Connection | PoolConnectionProxy[asyncpg.Record],
     messages: Sequence[OutboxMessage],
@@ -111,6 +122,60 @@ class PostgresOutbox:
 
     def __init__(self, pool: asyncpg.Pool) -> None:
         self._pool = pool
+
+    async def enqueue(self, messages: Sequence[OutboxMessage]) -> None:
+        """Add *messages* in a transaction of their own, for a sender with no change of its own to commit them with."""
+        async with self._pool.acquire() as conn, conn.transaction():
+            await enqueue(conn, messages)
+
+    async def enqueue_once(
+        self, messages: Sequence[OutboxMessage]
+    ) -> list[OutboxMessage]:
+        """Add each of *messages* unless the outbox already holds a message with its ``source`` and ``channel``; return those added.
+
+        A scheduled sender names its run in ``source`` (the daily report's
+        is ``report.daily:<date>``), so running it again for the same run
+        adds nothing. The outbox keeps every row, delivered or abandoned, so
+        the check holds however long ago the first run was. A transaction
+        advisory lock per (source, channel), taken in the order of
+        *messages*, makes two concurrent runs check one after the other.
+        """
+        added: list[OutboxMessage] = []
+        async with self._pool.acquire() as conn, conn.transaction():
+            for message in messages:
+                await conn.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                    f"af_mcp_notification_outbox:{message.source}:{message.channel}",
+                )
+                if not await conn.fetchval(
+                    "SELECT EXISTS (SELECT 1 FROM af_mcp_notification_outbox "
+                    "WHERE source = $1 AND channel = $2)",
+                    message.source,
+                    message.channel,
+                ):
+                    added.append(message)
+            if added:
+                await enqueue(conn, added)
+        return added
+
+    async def counts_since(self, since: float) -> OutboxCounts:
+        """Return the messages delivered and abandoned at or after *since*, and those still waiting."""
+        row = require(
+            await self._pool.fetchrow(
+                "SELECT count(*) FILTER (WHERE delivered_at >= $1) AS delivered, "
+                "count(*) FILTER (WHERE abandoned_at >= $1) AS abandoned, "
+                "count(*) FILTER (WHERE delivered_at IS NULL "
+                "AND abandoned_at IS NULL) AS pending "
+                "FROM af_mcp_notification_outbox",
+                since,
+            ),
+            "an aggregate query returns one row",
+        )
+        return OutboxCounts(
+            delivered=row["delivered"],
+            abandoned=row["abandoned"],
+            pending=row["pending"],
+        )
 
     async def claim_due(self, limit: int, lease_seconds: float) -> list[PendingMessage]:
         """Return up to *limit* due messages, leased to this caller for *lease_seconds*."""

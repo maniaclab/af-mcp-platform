@@ -46,6 +46,7 @@ from af_mcp_broker.usage.store import (
     SubjectActivity,
     UsageActivityCounts,
     UsageAggregate,
+    UsageCallCount,
     UsageStore,
     window_start,
 )
@@ -341,6 +342,15 @@ GROUP BY service
 ORDER BY service
 """  # noqa: S608 -- interpolates only the module-level constant _RAW_SERVICE_CALLS_QUERY; request values are bound parameters ($1, $2)
 
+# The daily report's usage section (PostgresUsageStore.calls_since): every
+# call since a moment, per subject, service, method and outcome. A plain range
+# on ``ts`` keeps the ts index usable.
+_CALLS_SINCE_QUERY = """
+SELECT subject, service, method, outcome, count(*)::bigint AS calls
+FROM af_mcp_usage_events WHERE ts >= $1
+GROUP BY subject, service, method, outcome
+"""
+
 # Folds every raw row older than $1 into the daily rollup and deletes it in
 # ONE statement: the rows the DELETE returns are exactly the rows summed, so
 # nothing is counted twice or lost even if a row is inserted concurrently.
@@ -548,6 +558,26 @@ class PostgresUsageStore(UsageStore):
             active_subjects=active,
             calls_by_service={row["service"]: row["calls"] for row in rows},
         )
+
+    async def calls_since(self, since: datetime) -> list[UsageCallCount]:
+        """Return the calls recorded at or after *since*, per subject, service, method and outcome.
+
+        Reads raw rows only. Retention keeps every row of the last
+        ``retention_days`` (at least one) whole UTC days raw, so for a *since*
+        within the last 24 hours no row has been folded into the daily
+        rollup yet.
+        """
+        rows = await self._require_pool().fetch(_CALLS_SINCE_QUERY, since)
+        return [
+            UsageCallCount(
+                subject=row["subject"],
+                service=row["service"],
+                method=row["method"],
+                outcome=row["outcome"],
+                calls=row["calls"],
+            )
+            for row in rows
+        ]
 
     async def rollup_and_prune(self, retention_days: int) -> bool:
         """Fold raw rows older than *retention_days* UTC days into the daily rollup.
