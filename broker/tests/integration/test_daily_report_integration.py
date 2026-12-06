@@ -183,7 +183,7 @@ def settings(
         _env_file=None,
         services_file=str(services),
         usage_store_backend="postgres",
-        usage_postgres_dsn=postgres_dsn,
+        postgres_dsn=postgres_dsn,
         maintenance_mode_backend="postgres",
         feedback_enabled=True,
         notification_channels=[
@@ -318,7 +318,7 @@ async def test_no_channels_refuses_to_run(postgres_dsn: str) -> None:
 
 async def test_an_unreachable_outbox_fails_the_run(settings: Settings) -> None:
     broken = settings.model_copy(
-        update={"feedback_postgres_dsn": "postgresql://u@127.0.0.1:1/none"}
+        update={"postgres_dsn": "postgresql://u@127.0.0.1:1/none"}
     )
     with structlog.testing.capture_logs() as logs:
         assert await run_daily_report(broken, force=False, now=_NOW) == 1

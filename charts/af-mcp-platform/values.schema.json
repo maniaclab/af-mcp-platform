@@ -606,6 +606,41 @@
           },
           "additionalProperties": false
         },
+        "postgres": {
+          "type": "object",
+          "properties": {
+            "existingSecret": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "networkPolicy": {
+              "type": "object",
+              "properties": {
+                "namespace": {
+                  "type": "string"
+                },
+                "podSelector": {
+                  "type": "object"
+                },
+                "port": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
         "usage": {
           "type": "object",
           "properties": {
@@ -631,41 +666,6 @@
             "rollupIntervalSeconds": {
               "type": "integer",
               "minimum": 1
-            },
-            "postgres": {
-              "type": "object",
-              "properties": {
-                "existingSecret": {
-                  "type": "object",
-                  "properties": {
-                    "name": {
-                      "type": "string"
-                    },
-                    "key": {
-                      "type": "string"
-                    }
-                  },
-                  "additionalProperties": false
-                },
-                "networkPolicy": {
-                  "type": "object",
-                  "properties": {
-                    "namespace": {
-                      "type": "string"
-                    },
-                    "podSelector": {
-                      "type": "object"
-                    },
-                    "port": {
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 65535
-                    }
-                  },
-                  "additionalProperties": false
-                }
-              },
-              "additionalProperties": false
             }
           },
           "additionalProperties": false
@@ -731,24 +731,6 @@
             "cacheTtlSeconds": {
               "type": "number",
               "minimum": 0
-            },
-            "postgres": {
-              "type": "object",
-              "properties": {
-                "existingSecret": {
-                  "type": "object",
-                  "properties": {
-                    "name": {
-                      "type": "string"
-                    },
-                    "key": {
-                      "type": "string"
-                    }
-                  },
-                  "additionalProperties": false
-                }
-              },
-              "additionalProperties": false
             }
           },
           "additionalProperties": false
@@ -837,24 +819,6 @@
             "submitIntervalSeconds": {
               "type": "integer",
               "minimum": 0
-            },
-            "postgres": {
-              "type": "object",
-              "properties": {
-                "existingSecret": {
-                  "type": "object",
-                  "properties": {
-                    "name": {
-                      "type": "string"
-                    },
-                    "key": {
-                      "type": "string"
-                    }
-                  },
-                  "additionalProperties": false
-                }
-              },
-              "additionalProperties": false
             },
             "notify": {
               "type": "object",
@@ -1301,51 +1265,106 @@
         },
         {
           "if": {
-            "properties": {
-              "usage": {
+            "anyOf": [
+              {
                 "properties": {
-                  "backend": {
-                    "const": "postgres"
-                  }
-                },
-                "required": [
-                  "backend"
-                ]
-              }
-            },
-            "required": [
-              "usage"
-            ]
-          },
-          "then": {
-            "properties": {
-              "usage": {
-                "properties": {
-                  "postgres": {
+                  "usage": {
                     "properties": {
-                      "existingSecret": {
-                        "properties": {
-                          "name": {
-                            "minLength": 1
-                          }
-                        },
-                        "required": [
-                          "name"
-                        ]
+                      "backend": {
+                        "const": "postgres"
                       }
                     },
                     "required": [
-                      "existingSecret"
+                      "backend"
                     ]
                   }
                 },
                 "required": [
-                  "postgres"
+                  "usage"
+                ]
+              },
+              {
+                "properties": {
+                  "maintenanceMode": {
+                    "properties": {
+                      "backend": {
+                        "const": "postgres"
+                      }
+                    },
+                    "required": [
+                      "backend"
+                    ]
+                  }
+                },
+                "required": [
+                  "maintenanceMode"
+                ]
+              },
+              {
+                "properties": {
+                  "feedback": {
+                    "properties": {
+                      "enabled": {
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "enabled"
+                    ]
+                  }
+                },
+                "required": [
+                  "feedback"
+                ]
+              },
+              {
+                "properties": {
+                  "reports": {
+                    "properties": {
+                      "daily": {
+                        "properties": {
+                          "enabled": {
+                            "const": true
+                          }
+                        },
+                        "required": [
+                          "enabled"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "daily"
+                    ]
+                  }
+                },
+                "required": [
+                  "reports"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "postgres": {
+                "properties": {
+                  "existingSecret": {
+                    "properties": {
+                      "name": {
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ]
+                  }
+                },
+                "required": [
+                  "existingSecret"
                 ]
               }
             },
             "required": [
-              "usage"
+              "postgres"
             ]
           }
         },

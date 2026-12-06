@@ -9,7 +9,7 @@
 # Deny all egress from the broker except: DNS, networkPolicy.egress.extraEgress
 # and, unless networkPolicy.egress.generate is false, the public internet on
 # the ports of its external URLs, every in-cluster URL in the values (see
-# _networkpolicy.tpl), and the stores declared under broker.usage.postgres and
+# _networkpolicy.tpl), and the stores declared under broker.postgres and
 # broker.sharedState.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

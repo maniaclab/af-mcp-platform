@@ -736,25 +736,27 @@ def test_metering_backend_rejects_unknown_value():
 def test_usage_store_backend_defaults_to_in_memory():
     settings = Settings()
     assert settings.usage_store_backend == "in_memory"
-    assert settings.usage_postgres_dsn is None
+    assert settings.postgres_dsn is None
 
 
 def test_usage_store_postgres_ok_when_dsn_set():
     settings = Settings(
         usage_store_backend="postgres",
-        usage_postgres_dsn="postgresql://broker:pw@pg.example/usage",
+        postgres_dsn="postgresql://broker:pw@pg.example/af",
     )
 
     assert settings.usage_store_backend == "postgres"
-    assert settings.usage_postgres_dsn is not None
+    assert settings.postgres_dsn is not None
     assert (
-        settings.usage_postgres_dsn.get_secret_value()
-        == "postgresql://broker:pw@pg.example/usage"
+        settings.postgres_dsn.get_secret_value()
+        == "postgresql://broker:pw@pg.example/af"
     )
 
 
 def test_usage_store_postgres_raises_when_dsn_missing():
-    with pytest.raises(ValueError, match="usage_postgres_dsn"):
+    with pytest.raises(
+        ValueError, match=r"POSTGRES_DSN.*usage_store_backend \(USAGE_STORE_BACKEND\)"
+    ):
         Settings(usage_store_backend="postgres")
 
 
@@ -791,6 +793,48 @@ def test_a_leftover_admin_user_display_name_attributes_refuses_to_boot(monkeypat
     )
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["USAGE_POSTGRES_DSN", "MAINTENANCE_MODE_POSTGRES_DSN", "FEEDBACK_POSTGRES_DSN"],
+)
+def test_a_leftover_feature_postgres_dsn_refuses_to_boot(monkeypatch, name):
+    """One platform database: the per-feature DSNs were replaced by POSTGRES_DSN."""
+    monkeypatch.setenv(name, "postgresql://u:p@db/af")
+    with pytest.raises(ValueError, match=rf"{name} .* was replaced") as exc_info:
+        Settings()
+    assert "POSTGRES_DSN (chart value broker.postgres.existingSecret)" in str(
+        exc_info.value
+    )
+
+
+def test_postgres_dsn_parses_from_env(monkeypatch):
+    monkeypatch.setenv("POSTGRES_DSN", "postgresql://u:p@db/af")
+    settings = Settings()
+    assert settings.postgres_dsn is not None
+    assert settings.postgres_dsn.get_secret_value() == "postgresql://u:p@db/af"
+
+
+def test_every_feature_needing_postgres_is_named_in_one_error():
+    with pytest.raises(ValueError, match="POSTGRES_DSN") as exc_info:
+        Settings(
+            usage_store_backend="postgres",
+            maintenance_mode_backend="postgres",
+            feedback_enabled=True,
+        )
+    message = str(exc_info.value)
+    for setting in (
+        "USAGE_STORE_BACKEND",
+        "MAINTENANCE_MODE_BACKEND",
+        "FEEDBACK_ENABLED",
+    ):
+        assert setting in message
+
+
+def test_an_empty_postgres_dsn_counts_as_unset():
+    with pytest.raises(ValueError, match="POSTGRES_DSN"):
+        Settings(usage_store_backend="postgres", postgres_dsn="")
+
+
 # ---------------------------------------------------------------------------
 # Maintenance mode backend
 # ---------------------------------------------------------------------------
@@ -799,36 +843,22 @@ def test_a_leftover_admin_user_display_name_attributes_refuses_to_boot(monkeypat
 def test_maintenance_mode_backend_defaults_to_in_memory():
     settings = Settings()
     assert settings.maintenance_mode_backend == "in_memory"
-    assert settings.maintenance_mode_postgres_dsn is None
 
 
-def test_maintenance_mode_postgres_ok_when_own_dsn_set():
+def test_maintenance_mode_postgres_ok_when_dsn_set():
     settings = Settings(
         maintenance_mode_backend="postgres",
-        maintenance_mode_postgres_dsn="postgresql://broker:pw@pg.example/maint",
+        postgres_dsn="postgresql://broker:pw@pg.example/af",
     )
 
     assert settings.maintenance_mode_backend == "postgres"
-    assert settings.maintenance_mode_postgres_dsn is not None
-    assert (
-        settings.maintenance_mode_postgres_dsn.get_secret_value()
-        == "postgresql://broker:pw@pg.example/maint"
-    )
 
 
-def test_maintenance_mode_postgres_falls_back_to_usage_dsn():
-    settings = Settings(
-        maintenance_mode_backend="postgres",
-        usage_postgres_dsn="postgresql://broker:pw@pg.example/usage",
-    )  # must not raise -- reuses usage_postgres_dsn
-    assert (
-        settings.maintenance_mode_effective_postgres_dsn.get_secret_value()
-        == "postgresql://broker:pw@pg.example/usage"
-    )
-
-
-def test_maintenance_mode_postgres_raises_when_no_dsn_available():
-    with pytest.raises(ValueError, match="maintenance_mode_postgres_dsn"):
+def test_maintenance_mode_postgres_raises_when_dsn_missing():
+    with pytest.raises(
+        ValueError,
+        match=r"POSTGRES_DSN.*maintenance_mode_backend \(MAINTENANCE_MODE_BACKEND\)",
+    ):
         Settings(maintenance_mode_backend="postgres")
 
 
@@ -843,39 +873,21 @@ def test_maintenance_mode_rejects_unknown_backend():
 
 
 def test_feedback_is_off_by_default():
-    settings = Settings()
-    assert settings.feedback_enabled is False
-    assert settings.feedback_effective_postgres_dsn is None
+    assert Settings().feedback_enabled is False
 
 
-def test_feedback_uses_its_own_dsn_when_set():
+def test_feedback_enabled_with_the_platform_dsn_is_ok():
     settings = Settings(
-        feedback_enabled=True,
-        feedback_postgres_dsn="postgresql://broker:pw@pg.example/feedback",
-        usage_postgres_dsn="postgresql://broker:pw@pg.example/usage",
+        feedback_enabled=True, postgres_dsn="postgresql://broker:pw@pg.example/af"
     )
-    assert settings.feedback_effective_postgres_dsn is not None
-    assert (
-        settings.feedback_effective_postgres_dsn.get_secret_value()
-        == "postgresql://broker:pw@pg.example/feedback"
-    )
+    assert settings.feedback_enabled is True
 
 
-def test_feedback_falls_back_to_the_usage_dsn():
-    settings = Settings(
-        feedback_enabled=True,
-        usage_postgres_dsn="postgresql://broker:pw@pg.example/usage",
-    )
-    assert settings.feedback_effective_postgres_dsn is not None
-    assert (
-        settings.feedback_effective_postgres_dsn.get_secret_value()
-        == "postgresql://broker:pw@pg.example/usage"
-    )
-
-
-def test_feedback_enabled_without_any_dsn_refuses_to_boot():
+def test_feedback_enabled_without_the_platform_dsn_refuses_to_boot():
     """Reports must survive a restart, so there is no in-memory fallback."""
-    with pytest.raises(ValueError, match="FEEDBACK_POSTGRES_DSN"):
+    with pytest.raises(
+        ValueError, match=r"POSTGRES_DSN.*feedback_enabled \(FEEDBACK_ENABLED\)"
+    ):
         Settings(feedback_enabled=True)
 
 
@@ -1187,7 +1199,7 @@ def test_the_daily_report_settings_parse_from_env(monkeypatch):
     monkeypatch.setenv("NOTIFICATION_WEBHOOK_URL_OPS", _SLACK_WEBHOOK)
     monkeypatch.setenv("NOTIFICATION_CHANNELS", '[{"name": "ops", "type": "slack"}]')
     monkeypatch.setenv("FEEDBACK_ENABLED", "true")
-    monkeypatch.setenv("FEEDBACK_POSTGRES_DSN", "postgresql://u:p@db/feedback")
+    monkeypatch.setenv("POSTGRES_DSN", "postgresql://u:p@db/af")
     monkeypatch.setenv("REPORT_DAILY_CHANNELS", " ops ,")
     monkeypatch.setenv("REPORT_DAILY_INCLUDE_USERS", "true")
     monkeypatch.setenv("REPORT_GATEWAY_HOST", "mcp.example.org")
@@ -1204,7 +1216,20 @@ def test_the_daily_report_naming_an_undefined_channel_refuses_to_boot():
         Settings(
             report_daily_channels=["ops"],
             feedback_enabled=True,
-            feedback_postgres_dsn="postgresql://u:p@db/feedback",
+            postgres_dsn="postgresql://u:p@db/af",
+        )
+
+
+def test_the_daily_report_without_the_platform_dsn_refuses_to_boot(monkeypatch):
+    monkeypatch.setenv("NOTIFICATION_WEBHOOK_URL_OPS", _SLACK_WEBHOOK)
+    with pytest.raises(
+        ValueError,
+        match=r"POSTGRES_DSN.*report_daily_channels \(REPORT_DAILY_CHANNELS\)",
+    ):
+        Settings(
+            notification_channels=[{"name": "ops", "type": "slack"}],
+            report_daily_channels=["ops"],
+            feedback_enabled=True,
         )
 
 
@@ -1214,6 +1239,7 @@ def test_the_daily_report_without_the_feedback_outbox_refuses_to_boot(monkeypatc
         Settings(
             notification_channels=[{"name": "ops", "type": "slack"}],
             report_daily_channels=["ops"],
+            postgres_dsn="postgresql://u:p@db/af",
         )
 
 

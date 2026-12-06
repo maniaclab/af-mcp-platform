@@ -41,7 +41,7 @@ async def clean_outbox(postgres_dsn: str) -> None:
 @pytest.fixture
 def settings(monkeypatch: pytest.MonkeyPatch, postgres_dsn: str) -> Settings:
     monkeypatch.setenv("FEEDBACK_ENABLED", "true")
-    monkeypatch.setenv("FEEDBACK_POSTGRES_DSN", postgres_dsn)
+    monkeypatch.setenv("POSTGRES_DSN", postgres_dsn)
     monkeypatch.setenv("PORTAL_URL", "https://portal.example.org")
     monkeypatch.setenv(
         "NOTIFICATION_CHANNELS",
@@ -141,7 +141,7 @@ async def test_a_new_report_is_mailed_through_mailgun(
     make_principal: Callable[..., Principal],
 ) -> None:
     monkeypatch.setenv("FEEDBACK_ENABLED", "true")
-    monkeypatch.setenv("FEEDBACK_POSTGRES_DSN", postgres_dsn)
+    monkeypatch.setenv("POSTGRES_DSN", postgres_dsn)
     monkeypatch.setenv("PORTAL_URL", "https://portal.example.org")
     monkeypatch.setenv(
         "NOTIFICATION_CHANNELS",

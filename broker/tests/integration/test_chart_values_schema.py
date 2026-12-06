@@ -272,10 +272,9 @@ _VAULT_CONNECTION = (
 _SIGNING_KEY = ("broker.identityToken.existingSigningKeySecret=example-signing-key",)
 _STATE_KEY = ("broker.oauth21.existingStateKeySecret=example-state-key",)
 _PUBLIC_ORIGIN = ("broker.publicOrigin=https://mcp.example.com",)
-_USAGE_POSTGRES = (
-    "broker.usage.backend=postgres",
-    "broker.usage.postgres.existingSecret.name=example-usage-dsn",
-    "broker.usage.postgres.networkPolicy.podSelector.app=postgres",
+_POSTGRES = (
+    "broker.postgres.existingSecret.name=example-dsn",
+    "broker.postgres.networkPolicy.podSelector.app=postgres",
 )
 _X509_PROVIDER = (
     '[{"type": "x509", "alias": "x509-example", "serviceUrl": '
@@ -364,65 +363,88 @@ def test_vault_connection_reports_every_missing_key_in_one_error() -> None:
     assert "kvRoot" not in result.stderr
 
 
-def test_postgres_usage_without_secret_is_rejected() -> None:
-    result = _render_minimal(
-        "broker.usage.backend=postgres",
-        "broker.usage.postgres.networkPolicy.podSelector.app=postgres",
-    )
+_DAILY_REPORT = (
+    "broker.feedback.enabled=true",
+    "broker.reports.daily.enabled=true",
+    "broker.reports.daily.channels[0]=slack-ops",
+)
+_SLACK_CHANNEL = (
+    'broker.notifications.channels=[{"name": "slack-ops", "type": "slack", '
+    '"webhookSecret": {"name": "af-notify", "key": "slack-ops"}}]'
+)
 
-    _assert_rejected_naming(result, ["usage", "postgres", "existingSecret"])
+_NEEDS_POSTGRES = pytest.mark.parametrize(
+    "selector",
+    [
+        ("broker.usage.backend=postgres",),
+        ("broker.maintenanceMode.backend=postgres",),
+        ("broker.feedback.enabled=true",),
+        _DAILY_REPORT,
+    ],
+    ids=["usage", "maintenance-mode", "feedback", "daily-report"],
+)
 
 
-def test_postgres_usage_with_secret_renders() -> None:
-    result = _render_minimal(*_USAGE_POSTGRES)
+@_NEEDS_POSTGRES
+def test_a_feature_needing_postgres_without_the_platform_dsn_is_rejected(
+    selector: tuple[str, ...],
+) -> None:
+    result = _render_minimal(*selector, set_jsons=(_SLACK_CHANNEL,))
+
+    _assert_rejected_naming(result, ["postgres", "existingSecret", "name"])
+
+
+@_NEEDS_POSTGRES
+def test_a_feature_needing_postgres_with_the_platform_dsn_renders(
+    selector: tuple[str, ...],
+) -> None:
+    result = _render_minimal(*selector, *_POSTGRES, set_jsons=(_SLACK_CHANNEL,))
 
     assert result.returncode == 0, result.stderr
+    assert re.search(
+        r"- name: POSTGRES_DSN\n\s+valueFrom:\n\s+secretKeyRef:\n"
+        r'\s+name: "example-dsn"\n\s+key: "uri"\n',
+        result.stdout,
+    ), result.stdout
 
 
-def test_postgres_maintenance_mode_without_any_dsn_is_rejected() -> None:
-    result = _render_minimal("broker.maintenanceMode.backend=postgres")
+def test_the_platform_dsn_renders_whatever_the_backends() -> None:
+    """Every store in-memory: the DSN still reaches the broker when its Secret is named."""
+    result = _render_minimal(*_POSTGRES, "broker.postgres.existingSecret.key=dsn")
 
-    _assert_rejected_naming(result, ["broker.maintenanceMode.postgres.existingSecret"])
+    assert result.returncode == 0, result.stderr
+    assert re.search(
+        r"- name: POSTGRES_DSN\n\s+valueFrom:\n\s+secretKeyRef:\n"
+        r'\s+name: "example-dsn"\n\s+key: "dsn"\n',
+        result.stdout,
+    ), result.stdout
+
+
+def test_no_platform_dsn_renders_without_its_secret() -> None:
+    result = _render_minimal()
+
+    assert result.returncode == 0, result.stderr
+    assert "POSTGRES_DSN" not in result.stdout
 
 
 @pytest.mark.parametrize(
-    "sets",
+    "removed",
     [
-        ("broker.maintenanceMode.postgres.existingSecret.name=example-dsn",),
-        _USAGE_POSTGRES,
+        "broker.usage.postgres.existingSecret.name=example-dsn",
+        "broker.maintenanceMode.postgres.existingSecret.name=example-dsn",
+        "broker.feedback.postgres.existingSecret.name=example-dsn",
     ],
-    ids=["own-secret", "usage-secret-fallback"],
+    ids=["usage", "maintenance-mode", "feedback"],
 )
-def test_postgres_maintenance_mode_with_a_dsn_renders(sets: tuple[str, ...]) -> None:
-    result = _render_minimal("broker.maintenanceMode.backend=postgres", *sets)
-
-    assert result.returncode == 0, result.stderr
-
-
-def test_feedback_without_any_dsn_is_rejected() -> None:
-    result = _render_minimal("broker.feedback.enabled=true")
-
-    _assert_rejected_naming(result, ["broker.feedback.postgres.existingSecret"])
-
-
-@pytest.mark.parametrize(
-    "sets",
-    [
-        ("broker.feedback.postgres.existingSecret.name=example-dsn",),
-        _USAGE_POSTGRES,
-    ],
-    ids=["own-secret", "usage-secret-fallback"],
-)
-def test_feedback_with_a_dsn_renders(sets: tuple[str, ...]) -> None:
-    result = _render_minimal("broker.feedback.enabled=true", *sets)
-
-    assert result.returncode == 0, result.stderr
+def test_the_per_feature_postgres_blocks_are_rejected(removed: str) -> None:
+    """They moved to broker.postgres; a leftover must not be silently ignored."""
+    _assert_rejected_naming(_render_minimal(removed), ["postgres"])
 
 
 def test_feedback_renders_its_submit_interval() -> None:
     result = _render_minimal(
         "broker.feedback.enabled=true",
-        "broker.feedback.postgres.existingSecret.name=example-dsn",
+        *_POSTGRES,
         "broker.feedback.submitIntervalSeconds=0",
     )
 
@@ -449,7 +471,7 @@ _NOTIFICATION_CHANNEL = (
 def test_include_reporter_renders_as_its_env_var(value: str, rendered: str) -> None:
     result = _render_minimal(
         "broker.feedback.enabled=true",
-        "broker.feedback.postgres.existingSecret.name=example-dsn",
+        *_POSTGRES,
         f"broker.feedback.notify.includeReporter={value}",
     )
 
@@ -463,7 +485,7 @@ def test_include_reporter_renders_as_its_env_var(value: str, rendered: str) -> N
 def test_notification_channels_render_their_json_and_webhook_secrets() -> None:
     result = _render_minimal(
         "broker.feedback.enabled=true",
-        "broker.feedback.postgres.existingSecret.name=example-dsn",
+        *_POSTGRES,
         "broker.feedback.notify.channels[0]=slack-ops",
         set_jsons=(f"broker.notifications.channels={_NOTIFICATION_CHANNEL}",),
     )
@@ -762,7 +784,7 @@ def test_token_issuer_without_ingress_renders_when_set() -> None:
         (
             (
                 "broker.feedback.enabled=true",
-                "broker.feedback.postgres.existingSecret.name=example-dsn",
+                *_POSTGRES,
             ),
             "true",
         ),

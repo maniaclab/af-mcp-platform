@@ -499,16 +499,18 @@ startup refusal (Settings._validate_replica_state_config) for the chart path.
   value: {{ .Values.broker.usage.retentionDays | quote }}
 - name: USAGE_ROLLUP_INTERVAL_SECONDS
   value: {{ .Values.broker.usage.rollupIntervalSeconds | quote }}
-{{- if eq .Values.broker.usage.backend "postgres" }}
-{{- if .Values.broker.usage.postgres.existingSecret.name }}
-# asyncpg DSN for the postgres usage store -- with Crunchy PGO, typically
-# the `uri` key of the operator-generated `<cluster>-pguser-<user>` secret
-# (see broker.usage.postgres.existingSecret in values.yaml).
-- name: USAGE_POSTGRES_DSN
+{{- with .Values.broker.postgres.existingSecret }}
+{{- if .name }}
+# asyncpg DSN of the platform's one Postgres database, read by every feature
+# that keeps state there -- with Crunchy PGO, typically the `uri` key of the
+# operator-generated `<cluster>-pguser-<user>` secret (see
+# broker.postgres.existingSecret in values.yaml). values.schema.json refuses
+# a feature that needs it while it is unset.
+- name: POSTGRES_DSN
   valueFrom:
     secretKeyRef:
-      name: {{ .Values.broker.usage.postgres.existingSecret.name | quote }}
-      key: {{ .Values.broker.usage.postgres.existingSecret.key | quote }}
+      name: {{ .name | quote }}
+      key: {{ .key | quote }}
 {{- end }}
 {{- end }}
 # Maintenance-mode backend -- always set, same visibility rationale as
@@ -517,43 +519,9 @@ startup refusal (Settings._validate_replica_state_config) for the chart path.
   value: {{ .Values.broker.maintenanceMode.backend | replace "-" "_" | quote }}
 - name: MAINTENANCE_MODE_CACHE_TTL_SECONDS
   value: {{ .Values.broker.maintenanceMode.cacheTtlSeconds | quote }}
-{{- if eq .Values.broker.maintenanceMode.backend "postgres" }}
-{{- /*
-The DSN falls back to the usage store's, which is only rendered when the usage
-backend is postgres; a condition spanning two selectors, so the schema cannot
-express it.
-*/}}
-{{- if not (or .Values.broker.maintenanceMode.postgres.existingSecret.name (and (eq .Values.broker.usage.backend "postgres") .Values.broker.usage.postgres.existingSecret.name)) }}
-{{- fail "broker.maintenanceMode.postgres.existingSecret.name is required when broker.maintenanceMode.backend is postgres, unless broker.usage.backend is postgres with broker.usage.postgres.existingSecret.name set (its DSN is reused)" }}
-{{- end }}
-{{- if .Values.broker.maintenanceMode.postgres.existingSecret.name }}
-# asyncpg DSN for the postgres maintenance-mode store. Omit this secret
-# entirely to reuse broker.usage.postgres's DSN instead (Settings.
-# maintenance_mode_effective_postgres_dsn falls back to it).
-- name: MAINTENANCE_MODE_POSTGRES_DSN
-  valueFrom:
-    secretKeyRef:
-      name: {{ .Values.broker.maintenanceMode.postgres.existingSecret.name | quote }}
-      key: {{ .Values.broker.maintenanceMode.postgres.existingSecret.key | quote }}
-{{- end }}
-{{- end }}
 - name: FEEDBACK_ENABLED
   value: {{ .Values.broker.feedback.enabled | quote }}
 {{- if .Values.broker.feedback.enabled }}
-{{- /*
-Falls back to the usage store's DSN like maintenance mode's; a condition
-spanning two selectors, so the schema cannot express it.
-*/}}
-{{- if not (or .Values.broker.feedback.postgres.existingSecret.name (and (eq .Values.broker.usage.backend "postgres") .Values.broker.usage.postgres.existingSecret.name)) }}
-{{- fail "broker.feedback.postgres.existingSecret.name is required when broker.feedback.enabled is true, unless broker.usage.backend is postgres with broker.usage.postgres.existingSecret.name set (its DSN is reused)" }}
-{{- end }}
-{{- if .Values.broker.feedback.postgres.existingSecret.name }}
-- name: FEEDBACK_POSTGRES_DSN
-  valueFrom:
-    secretKeyRef:
-      name: {{ .Values.broker.feedback.postgres.existingSecret.name | quote }}
-      key: {{ .Values.broker.feedback.postgres.existingSecret.key | quote }}
-{{- end }}
 - name: FEEDBACK_SUBMIT_INTERVAL_SECONDS
   value: {{ .Values.broker.feedback.submitIntervalSeconds | quote }}
 - name: FEEDBACK_NOTIFY_CHANNELS

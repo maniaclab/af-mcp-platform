@@ -148,15 +148,15 @@ each entry must set the field.
 | `broker.tokenRegistry.backend` | `in_memory`, `in-memory`, `vault` | `"in-memory"` | no | Where the token registry is stored: "in-memory" or "vault". |
 | `broker.principalCache.backend` | `in_memory`, `in-memory`, `vault` | `"in-memory"` | no | Where the principal cache is stored: "in-memory" or "vault". |
 | `broker.metering.backend` | `in_process`, `in-process`, `inline` | `"in-process"` | no | Transport carrying success/error audit records from the tool-call hot path to the metering worker that measures and writes them (broker metering.py). |
+| `broker.postgres.existingSecret.name` | string | `""` | no | Secret carrying the asyncpg DSN, rendered as POSTGRES_DSN via secretKeyRef. |
+| `broker.postgres.existingSecret.key` | string | `"uri"` | no | Secret carrying the asyncpg DSN, rendered as POSTGRES_DSN via secretKeyRef. |
+| `broker.postgres.networkPolicy.namespace` | string | `""` | no | Namespace of the postgres pods; empty means the release namespace. |
+| `broker.postgres.networkPolicy.port` | integer | `5432` | no | Port of the postgres pods. |
 | `broker.usage.backend` | `in_memory`, `in-memory`, `postgres` | `"in-memory"` | no | Where usage records are stored: "in-memory" or "postgres". |
 | `broker.usage.batchMax` | integer | `100` | no | The metering worker buffers usage records and writes them to the store as one batch (one round trip, not one per tool call) once batchMax records are buffered or batchIntervalMs have passed since the first one, whichever comes first, and on graceful shutdown. |
 | `broker.usage.batchIntervalMs` | integer | `1000` | no | Longest time in milliseconds a usage record waits in the buffer before its batch is written. |
 | `broker.usage.retentionDays` | integer | `365` | no | Days of raw usage rows kept in the events table (Postgres backend only). |
 | `broker.usage.rollupIntervalSeconds` | integer | `3600` | no | Seconds between attempts of the retention rollup job. |
-| `broker.usage.postgres.existingSecret.name` | string | `""` | no | Secret carrying the asyncpg DSN, rendered as USAGE_POSTGRES_DSN via secretKeyRef only when backend="postgres". |
-| `broker.usage.postgres.existingSecret.key` | string | `"uri"` | no | Secret carrying the asyncpg DSN, rendered as USAGE_POSTGRES_DSN via secretKeyRef only when backend="postgres". |
-| `broker.usage.postgres.networkPolicy.namespace` | string | `""` | no | Namespace of the postgres pods; empty means the release namespace. |
-| `broker.usage.postgres.networkPolicy.port` | integer | `5432` | no | Port of the postgres pods. |
 | `broker.sharedState.url` | string | `""` | no | URL of the shared store (redis:// or rediss://), rendered as SHARED_STATE_URL. |
 | `broker.sharedState.existingSecret.name` | string | `""` | no | Secret carrying the URL, rendered as SHARED_STATE_URL via secretKeyRef. |
 | `broker.sharedState.existingSecret.key` | string | `"url"` | no | Secret carrying the URL, rendered as SHARED_STATE_URL via secretKeyRef. |
@@ -167,15 +167,11 @@ each entry must set the field.
 | `broker.sharedState.networkPolicy.port` | integer | `6379` | no | Port of the store. |
 | `broker.maintenanceMode.backend` | `in_memory`, `in-memory`, `vault`, `postgres` | `"in-memory"` | no | Where the maintenance flag is stored: "in-memory", "vault" or "postgres". |
 | `broker.maintenanceMode.cacheTtlSeconds` | number | `5` | no | Seconds each replica caches the flag in-process (rendered as MAINTENANCE_MODE_CACHE_TTL_SECONDS). |
-| `broker.maintenanceMode.postgres.existingSecret.name` | string | `""` | no | Secret carrying the asyncpg DSN, rendered as MAINTENANCE_MODE_POSTGRES_DSN via secretKeyRef only when backend="postgres" and this is set. |
-| `broker.maintenanceMode.postgres.existingSecret.key` | string | `"uri"` | no | Secret carrying the asyncpg DSN, rendered as MAINTENANCE_MODE_POSTGRES_DSN via secretKeyRef only when backend="postgres" and this is set. |
 | `broker.feedback.enabled` | boolean | `false` | no | The feedback inbox (docs/admin.md): the af_report_feedback, af_list_feedback, af_get_feedback and af_add_feedback_followup gateway tools for groups granted report_feedback in policy.yaml, and the af_triage_*_feedback tools for groups granted manage_feedback. |
 | `broker.feedback.submitIntervalSeconds` | integer | `600` | no | A user may send one report per this many seconds, through the portal and their agents together; 0 means no limit. |
 | `broker.feedback.notify.channels` | array | `[]` | no | Names of the broker.notifications.channels that announce inbox events; empty, the default, sends nothing. |
 | `broker.feedback.notify.events` | array | `[submitted]` | no | Which inbox events are announced (only "submitted", a new report, so far). |
 | `broker.feedback.notify.includeReporter` | boolean | `false` | no | Name the reporter (their display name, see broker.displayNameAttributes) in each announcement. |
-| `broker.feedback.postgres.existingSecret.name` | string | `""` | no | Secret carrying the asyncpg DSN, same convention as broker.maintenanceMode.postgres.existingSecret above. |
-| `broker.feedback.postgres.existingSecret.key` | string | `"uri"` | no | Secret carrying the asyncpg DSN, same convention as broker.maintenanceMode.postgres.existingSecret above. |
 | `broker.notifications.channels` | array | `[]` | no | Named notification channels (docs/admin.md), defined once for the platform and named by the features that notify (today broker.feedback.notify). |
 | `broker.notifications.channels[].name` | string |  | yes | The channel's id, which broker.feedback.notify.channels names; lowercase letters, digits and single hyphens. |
 | `broker.notifications.channels[].type` | `slack`, `mattermost`, `mailgun` |  | yes | Where messages go: a Slack or Mattermost incoming webhook (with `webhookSecret`), or email through Mailgun's HTTP API (with `mailgun` and `apiKeySecret`). It decides how messages are formatted and escaped. |
@@ -194,7 +190,7 @@ each entry must set the field.
 | `broker.tracing.sampleRatio` | string / number | `""` | no | Head sampling ratio in [0, 1]. When set, rendered as OTEL_TRACES_SAMPLER=parentbased_traceidratio with OTEL_TRACES_SAMPLER_ARG=<ratio>; empty means the SDK default (parentbased_always_on, i.e. every trace -- equivalent to 1.0), fine at tool-call volumes. |
 | `broker.metrics.otlp.enabled` | boolean | `false` | no | OpenTelemetry aggregate METRICS emission over OTLP (broker otel_metrics.py): calls, errors, duration and result-size sums by service, method, action_type and outcome -- never per-user. |
 | `broker.usageEvents.otlp.enabled` | boolean | `false` | no | Per-call usage records emitted as OpenTelemetry LOG records over OTLP (broker usage/otel_events.py), beside the usage store above, which stays authoritative. |
-| `broker.usage.postgres.networkPolicy.podSelector` | object |  | no | The postgres pods for the broker's NetworkPolicy egress rule (rendered only when backend="postgres" and networkPolicy.enabled). |
+| `broker.postgres.networkPolicy.podSelector` | object |  | no | The postgres pods for the broker's NetworkPolicy egress rule (rendered only when existingSecret.name is set and networkPolicy.enabled). |
 | `broker.sharedState.networkPolicy.podSelector` | object |  | no | The store for the broker's NetworkPolicy egress rule (rendered only when `url` or `existingSecret.name` is set and networkPolicy.enabled). |
 
 ## 📋 `tokenSweep`

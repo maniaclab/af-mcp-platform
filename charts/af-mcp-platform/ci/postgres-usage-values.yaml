@@ -1,6 +1,7 @@
-# Exercises the postgres usage-store template paths (USAGE_STORE_BACKEND,
-# the USAGE_POSTGRES_DSN secretKeyRef, and the NetworkPolicy egress rule to
-# the Crunchy PGO postgres pods) so a broken render is caught by CI's
+# Exercises the postgres template paths (USAGE_STORE_BACKEND and
+# MAINTENANCE_MODE_BACKEND set to postgres, the POSTGRES_DSN secretKeyRef, and
+# the NetworkPolicy egress rule to the Crunchy PGO postgres pods) so a broken
+# render is caught by CI's
 # `ct lint`, which lints the chart once per values file in this directory.
 # Placeholder example.com values, same caveats as test-values.yaml; the named
 # Secret only needs to exist for a real deployment, not for linting.
@@ -21,24 +22,20 @@ broker:
   # opt-in; this file is not about shared state, so it opts in.
   sharedState:
     allowPerReplicaState: true
+  # The platform's one database, shared by both postgres backends below.
+  postgres:
+    # With Crunchy PGO this is the operator-generated
+    # `<cluster>-pguser-<user>` secret; `uri` is its asyncpg DSN key.
+    existingSecret:
+      name: "example-pguser-broker"
+      key: "uri"
+    networkPolicy:
+      namespace: "database"
+      podSelector:
+        postgres-operator.crunchydata.com/cluster: "example"
+        postgres-operator.crunchydata.com/data: postgres
   usage:
     backend: "postgres"
-    postgres:
-      # With Crunchy PGO this is the operator-generated
-      # `<cluster>-pguser-<user>` secret; `uri` is its asyncpg DSN key.
-      existingSecret:
-        name: "example-usage-pguser-broker"
-        key: "uri"
-      networkPolicy:
-        namespace: "database"
-        podSelector:
-          postgres-operator.crunchydata.com/cluster: "example-usage"
-          postgres-operator.crunchydata.com/data: postgres
-  # Exercises the postgres maintenance-mode backend without its own
-  # existingSecret, so the render also covers the "no
-  # MAINTENANCE_MODE_POSTGRES_DSN env var" branch -- the broker falls back
-  # to usage_postgres_dsn above at runtime (Settings.
-  # maintenance_mode_effective_postgres_dsn), same database, no new secret.
   maintenanceMode:
     backend: "postgres"
 

@@ -1118,7 +1118,6 @@ class TestJwksIngress:
         assert _policies(tmp_path, self._overlay(enabled=False)) == {}
 
 
-_POSTGRES = {"backend": "postgres", "postgres": {"existingSecret": {"name": "dsn"}}}
 _PG_LABELS = {
     "postgres-operator.crunchydata.com/cluster": "usage",
     "postgres-operator.crunchydata.com/data": "postgres",
@@ -1126,9 +1125,15 @@ _PG_LABELS = {
 
 
 def _postgres_overlay(**network_policy: Any) -> dict[str, Any]:
-    usage = {**_POSTGRES, "postgres": {**_POSTGRES["postgres"]}}
-    usage["postgres"]["networkPolicy"] = network_policy
-    return {"broker": {"usage": usage}}
+    """The platform database with every store left in-memory: its rule depends only on the Secret being named."""
+    return {
+        "broker": {
+            "postgres": {
+                "existingSecret": {"name": "dsn"},
+                "networkPolicy": network_policy,
+            }
+        }
+    }
 
 
 class TestStorePeers:
@@ -1169,7 +1174,15 @@ class TestStorePeers:
         result = _helm_template(tmp_path, _postgres_overlay())
 
         assert result.returncode != 0
-        assert "broker.usage.postgres.networkPolicy.podSelector" in result.stderr
+        assert "broker.postgres.networkPolicy.podSelector" in result.stderr
+
+    def test_no_postgres_rule_without_the_platform_dsn(self, tmp_path: Path) -> None:
+        overlay = _postgres_overlay(namespace="database", podSelector=_PG_LABELS)
+        overlay["broker"]["postgres"]["existingSecret"] = {"name": ""}
+
+        rules = _namespace_rules(_broker_egress(tmp_path, overlay))
+
+        assert not any(key.startswith("database/") for key in rules)
 
     def test_empty_postgres_pod_selector_opts_into_the_whole_namespace(
         self, tmp_path: Path

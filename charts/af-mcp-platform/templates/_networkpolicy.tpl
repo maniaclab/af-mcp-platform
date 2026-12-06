@@ -226,7 +226,7 @@ endpoint: `{}` opts into the whole namespace explicitly.
 
 {{/*
 The egress rules of the broker's pods: DNS, the URLs the broker connects
-to, the stores declared under broker.usage.postgres and broker.sharedState,
+to, the stores declared under broker.postgres and broker.sharedState,
 and networkPolicy.egress.extraEgress. Shared by the broker's policy and its
 jobs' policy (networkpolicy.yaml), since a job runs the broker's code with
 the broker's settings. Renders a YAML list.
@@ -289,12 +289,13 @@ the broker's settings. Renders a YAML list.
     {{- end }}
 {{- end }}
 
-# Postgres usage store (broker.usage.backend="postgres") -- the URL is in a
-# Secret, so the pods are declared in broker.usage.postgres.networkPolicy.
-{{- if eq .Values.broker.usage.backend "postgres" }}
-{{- $postgres := .Values.broker.usage.postgres.networkPolicy }}
+# The platform's Postgres database (broker.postgres), whatever the backends
+# -- the URL is in a Secret, so the pods are declared in
+# broker.postgres.networkPolicy.
+{{- if .Values.broker.postgres.existingSecret.name }}
+{{- $postgres := .Values.broker.postgres.networkPolicy }}
 - to:
-    - {{ include "af-mcp-platform.netpol.storePeer" (dict "policy" $postgres "path" "broker.usage.postgres.networkPolicy" "root" .) | nindent 6 | trim }}
+    - {{ include "af-mcp-platform.netpol.storePeer" (dict "policy" $postgres "path" "broker.postgres.networkPolicy" "root" .) | nindent 6 | trim }}
   ports:
     - protocol: TCP
       port: {{ $postgres.port }}

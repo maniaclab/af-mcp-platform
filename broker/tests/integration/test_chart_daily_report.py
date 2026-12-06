@@ -25,9 +25,13 @@ _CHANNELS = [
         "apiKeySecret": {"name": "mailgun", "key": "api-key"},
     }
 ]
+_POSTGRES = (
+    "broker.postgres.existingSecret.name=example-dsn",
+    "broker.postgres.networkPolicy.podSelector.app=postgres",
+)
 _ENABLED = (
     "broker.feedback.enabled=true",
-    "broker.feedback.postgres.existingSecret.name=example-dsn",
+    *_POSTGRES,
     "broker.reports.daily.enabled=true",
     "broker.reports.daily.channels[0]=admins-mail",
 )
@@ -127,7 +131,7 @@ def test_the_job_pod_has_the_broker_s_image_env_secrets_and_files() -> None:
     assert job_env["REPORT_DAILY_CHANNELS"] == "admins-mail"
     assert job_env["REPORT_DAILY_INCLUDE_USERS"] == "true"
     assert job_env["REPORT_GATEWAY_HOST"] == "mcp.example.com"
-    assert job_env["FEEDBACK_POSTGRES_DSN"] == {
+    assert job_env["POSTGRES_DSN"] == {
         "secretKeyRef": {"name": "example-dsn", "key": "uri"}
     }
     assert job_env["NOTIFICATION_MAILGUN_API_KEY_ADMINS_MAIL"] == {
@@ -173,14 +177,8 @@ def test_job_pods_get_the_broker_s_egress_and_not_its_service() -> None:
     assert not service["spec"]["selector"].items() <= labels.items()
 
 
-def test_job_egress_reaches_the_postgres_usage_store() -> None:
-    docs = _render(
-        *_ENABLED,
-        "broker.usage.backend=postgres",
-        "broker.usage.postgres.existingSecret.name=usage-dsn",
-        "broker.usage.postgres.networkPolicy.namespace=db",
-        "broker.usage.postgres.networkPolicy.podSelector.app=postgres",
-    )
+def test_job_egress_reaches_the_platform_database() -> None:
+    docs = _render(*_ENABLED, "broker.postgres.networkPolicy.namespace=db")
     egress = docs[_JOB_POLICY]["spec"]["egress"]
     postgres = [
         rule
@@ -221,11 +219,23 @@ def test_wrong_report_settings_fail_the_render(
 def test_enabled_without_channels_is_rejected_by_the_schema() -> None:
     result = _helm_template(
         "broker.feedback.enabled=true",
-        "broker.feedback.postgres.existingSecret.name=example-dsn",
+        *_POSTGRES,
         "broker.reports.daily.enabled=true",
     )
     assert result.returncode != 0
     assert "channels" in result.stderr
+
+
+def test_enabled_without_the_platform_dsn_is_rejected_by_the_schema() -> None:
+    result = _helm_template(
+        "broker.feedback.enabled=true",
+        "broker.reports.daily.enabled=true",
+        "broker.reports.daily.channels[0]=admins-mail",
+        set_jsons=(f"broker.notifications.channels={json.dumps(_CHANNELS)}",),
+    )
+    assert result.returncode != 0
+    assert "postgres" in result.stderr
+    assert "existingSecret" in result.stderr
 
 
 def test_an_unknown_report_key_is_rejected_by_the_schema() -> None:

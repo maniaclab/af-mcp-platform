@@ -66,8 +66,7 @@ def _settings(**overrides: Any) -> Settings:
         vault_addr="https://vault.invalid",
         vault_kv_root="mcp",
         vault_auth_role="r",
-        maintenance_mode_postgres_dsn=_DSN,
-        usage_postgres_dsn=_DSN,
+        postgres_dsn=_DSN,
         **overrides,
     )
 

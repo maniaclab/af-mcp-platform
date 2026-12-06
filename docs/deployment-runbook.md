@@ -443,25 +443,28 @@ two stores need more than read and write on their own prefix:
 
 ### 🔧 4. Postgres (optional)
 
-Needed for a durable usage store (`broker.usage.backend: postgres`) and,
-optionally, for maintenance mode. With the default `in-memory` backend, usage
-data is lost on restart and not shared between replicas.
+The platform keeps its durable state in one Postgres database, declared in
+`broker.postgres`. It is needed for a durable usage store
+(`broker.usage.backend: postgres`), maintenance mode on `postgres`, the
+[feedback inbox](admin.md#feedback-inbox) and the
+[daily status report](admin.md#daily-status-report). With the default
+`in-memory` usage backend, usage data is lost on restart and not shared
+between replicas.
 
 1. Provide a database and a user that owns a schema in it where it can create
    tables. The broker creates its tables at startup.
 2. Put the connection string (DSN) in a Secret, and name the
-   Secret in `broker.usage.postgres.existingSecret.name` (key `uri` by default,
+   Secret in `broker.postgres.existingSecret.name` (key `uri` by default,
    `existingSecret.key` to change it). The chart passes it to the broker as
-   `USAGE_POSTGRES_DSN`.
+   `POSTGRES_DSN` whenever the name is set, whatever the backends.
 3. Declare the Postgres pods for the NetworkPolicy:
-   `broker.usage.postgres.networkPolicy.podSelector` (required), `namespace`
+   `broker.postgres.networkPolicy.podSelector` (required), `namespace`
    (empty means the release namespace) and `port` (default `5432`).
 
-Maintenance mode on `postgres` reuses the usage DSN unless
-`broker.maintenanceMode.postgres.existingSecret` names another one. The chart
-generates the Postgres egress rule from the usage settings only, so with
-`networkPolicy.enabled: true` a separate maintenance-mode database also needs a
-rule of your own in `networkPolicy.egress.extraEgress`.
+Every feature uses this one database; there is no per-feature connection
+string. The chart refuses to render a feature that needs Postgres while
+`broker.postgres.existingSecret.name` is empty, and the broker refuses to
+start without `POSTGRES_DSN` in the same case.
 
 #### Postgres via Crunchy PGO
 
@@ -500,17 +503,17 @@ which the reference deployment uses:
 
    ```yaml
    broker:
+     postgres:
+       existingSecret:
+         name: "af-mcp-usage-pguser-broker"
+         key: "uri"
+       networkPolicy:
+         namespace: ""       # empty = the release namespace
+         podSelector:
+           postgres-operator.crunchydata.com/cluster: "af-mcp-usage"
+           postgres-operator.crunchydata.com/data: postgres
      usage:
        backend: "postgres"
-       postgres:
-         existingSecret:
-           name: "af-mcp-usage-pguser-broker"
-           key: "uri"
-         networkPolicy:
-           namespace: ""       # empty = the release namespace
-           podSelector:
-             postgres-operator.crunchydata.com/cluster: "af-mcp-usage"
-             postgres-operator.crunchydata.com/data: postgres
    ```
 
 ### 🔧 5. Redis (needed for more than one replica)
@@ -532,7 +535,7 @@ Create each Secret in the release namespace before installing. The names are you
 | `broker.oauth21.existingStateKeySecret` | `broker-state-key` | an `oauth21-direct` identity provider or the bootstrap client |
 | `broker.identityToken.existingSigningKeySecret` | `signing-key.pem` | any `broker-issued`, `condor-token`, `krb5-token`, `servicex-token` or `x509` provider |
 | `broker.identityToken.existingAdditionalPublicKeysSecret` | any `*.pem` | key rotation overlap |
-| `broker.usage.postgres.existingSecret.name` | `uri` (configurable) | Postgres usage store |
+| `broker.postgres.existingSecret.name` | `uri` (configurable) | the Postgres usage store or maintenance mode, the feedback inbox, or the daily status report |
 | `broker.sharedState.existingSecret.name` | `url` (configurable) | shared state |
 | `broker.credmon.existingHtcondorApiTokenSecret` | `token` | credmon enabled |
 | `broker.identityProviders[].existingClientSecretSecret` | `client-secret` | a confidential `oauth21-direct` provider |
@@ -789,8 +792,8 @@ The "Caught by" column says where each combination is refused. A render failure 
 | --- | --- | --- |
 | `broker.replicaCount` above 1 | `broker.sharedState.url` or `existingSecret.name`, or `allowPerReplicaState: true` | chart render (`values.schema.json`, with a template check as backstop) and broker start |
 | any Vault-backed store, or an x509, krb5-token or servicex-token provider | `broker.vault.kvRoot`, `broker.oauth21.tokenStore.vault.addr` and `authRole` | chart render |
-| `broker.usage.backend: postgres` | `broker.usage.postgres.existingSecret.name` and `networkPolicy.podSelector` | chart render |
-| `broker.maintenanceMode.backend: postgres` | `broker.maintenanceMode.postgres.existingSecret.name`, or `broker.usage.backend: postgres` with its secret (the DSN is reused) | chart render (template, since it spans two selectors) |
+| `broker.usage.backend: postgres`, `broker.maintenanceMode.backend: postgres`, `broker.feedback.enabled` or `broker.reports.daily.enabled` | `broker.postgres.existingSecret.name` | chart render and broker start |
+| `broker.postgres.existingSecret.name` while `networkPolicy.enabled` | `broker.postgres.networkPolicy.podSelector` | chart render |
 | an `oauth21-direct` provider | `broker.publicOrigin` (no trailing slash) and `broker.oauth21.existingStateKeySecret` | chart render; the trailing slash at broker start |
 | `broker.tokenMint.clientId` | `broker.tokenMint.existingClientSecretSecret`, `broker.publicOrigin` and `broker.oauth21.existingStateKeySecret` | chart render |
 | an x509 provider | `serviceUrl`, `voms`, the signing key, the Vault settings | chart render |
@@ -1239,6 +1242,61 @@ before the upgrade are not moved: their review links answer `Feedback draft
 not found.` after the upgrade, and the shared-state entries expire on their
 own within seven days.
 
+#### One Postgres setting: `broker.postgres`
+
+The usage store, maintenance mode, the feedback inbox and the daily status
+report now read one connection string, `POSTGRES_DSN`, from the new
+`broker.postgres` block. The per-feature blocks and variables are removed,
+with no fallback:
+
+| Removed | Use instead |
+| --- | --- |
+| `broker.usage.postgres.existingSecret`, `broker.usage.postgres.networkPolicy` | `broker.postgres.existingSecret`, `broker.postgres.networkPolicy` (same keys) |
+| `broker.maintenanceMode.postgres.existingSecret` | `broker.postgres.existingSecret` |
+| `broker.feedback.postgres.existingSecret` | `broker.postgres.existingSecret` |
+| `USAGE_POSTGRES_DSN`, `MAINTENANCE_MODE_POSTGRES_DSN`, `FEEDBACK_POSTGRES_DSN` | `POSTGRES_DSN` |
+
+A deployment that set only `broker.usage.postgres` moves its two sub-blocks
+up one level. The Secret and the database stay the same, so no data moves:
+
+```yaml
+# Before
+broker:
+  usage:
+    backend: "postgres"
+    postgres:
+      existingSecret:
+        name: "example-pguser-broker"
+      networkPolicy:
+        podSelector:
+          postgres-operator.crunchydata.com/cluster: "example"
+          postgres-operator.crunchydata.com/data: postgres
+
+# After
+broker:
+  postgres:
+    existingSecret:
+      name: "example-pguser-broker"
+    networkPolicy:
+      podSelector:
+        postgres-operator.crunchydata.com/cluster: "example"
+        postgres-operator.crunchydata.com/data: postgres
+  usage:
+    backend: "postgres"
+```
+
+A deployment that pointed `broker.maintenanceMode.postgres` or
+`broker.feedback.postgres` at a different database than the usage store
+must first copy those tables into the one database: `af_mcp_maintenance_mode`
+for maintenance mode, and for the feedback inbox its `af_mcp_feedback_*`
+tables and the notification outbox, `af_mcp_notification_outbox`.
+
+The schema rejects the removed chart keys, and the broker refuses to start
+while one of the removed variables is set, naming `POSTGRES_DSN`. Outside the
+chart, set `POSTGRES_DSN` and unset the old variables. The boot error for a
+missing connection string is now one log event, `config.postgres_invalid`
+(see [Renamed log and audit fields](#renamed-log-and-audit-fields)).
+
 ### 📋 Removed values
 
 Values the schema now rejects, and what replaces them:
@@ -1246,7 +1304,7 @@ Values the schema now rejects, and what replaces them:
 | Removed | Use instead |
 | --- | --- |
 | every `kvPathPrefix` key (token store, token registry, principal cache, maintenance mode) and `x509KvPathPrefix`, `krb5KvPathPrefix`, `servicexKvPathPrefix`, `credmonKvPathPrefix` | one `broker.vault.kvRoot`. Records under the old prefixes are not moved; copy them in Vault if they must survive. |
-| `networkPolicy.broker.servicePorts`, and the `clusterName` and `namespaceSelector` keys of the Postgres and shared-state `networkPolicy` blocks | `networkPolicy.egress.endpoints` with `podSelector` and `targetPort`; `broker.usage.postgres.networkPolicy` and `broker.sharedState.networkPolicy` take the same peer shape |
+| `networkPolicy.broker.servicePorts`, and the `clusterName` and `namespaceSelector` keys of the Postgres and shared-state `networkPolicy` blocks | `networkPolicy.egress.endpoints` with `podSelector` and `targetPort`; `broker.postgres.networkPolicy` and `broker.sharedState.networkPolicy` take the same peer shape |
 | `broker.tracing.endpoint`, `broker.tracing.networkPolicy`, `broker.otlp.networkPolicy` | `broker.otlp.endpoint`, shared by every OTLP signal; the collector egress rule is generated from it, with the collector pods declared under `networkPolicy.egress.endpoints`. An enabled signal with an empty endpoint fails the render. Outside the chart, `TRACING_ENABLED=true` is needed in addition to `OTEL_EXPORTER_OTLP_ENDPOINT`. |
 | built-in facility defaults for hosts, TLS Secret names, cert-manager issuer, home-directory PVC and Grafana namespace | your own values (`ingress.*`, `grafanaDashboard.namespace`); TLS Secret names are derived from the release when left empty |
 | `broker.oidc.idpAlias` | the `alias` of a `keycloak-brokered` entry in `broker.identityProviders` |
@@ -1256,6 +1314,7 @@ Values the schema now rejects, and what replaces them:
 | `broker.adminGroup` | `admin` in that group's `entitlements.group_permissions` list; see [`broker.adminGroup` is replaced by the `admin` permission](#brokeradmingroup-is-replaced-by-the-admin-permission) |
 | `broker.admin.userDisplayName.attributes` | `broker.displayNameAttributes`, the same list; see [`broker.admin.userDisplayName.attributes` is `broker.displayNameAttributes`](#brokeradminuserdisplaynameattributes-is-brokerdisplaynameattributes) |
 | `broker.existingServiceTokenSecret` | nothing; the broker never read it. Delete the Secret it named. |
+| `broker.usage.postgres`, `broker.maintenanceMode.postgres`, `broker.feedback.postgres` | `broker.postgres`; see [One Postgres setting: `broker.postgres`](#one-postgres-setting-brokerpostgres) |
 
 ### 📋 Renamed log and audit fields
 
@@ -1271,6 +1330,13 @@ No usage table and no OpenTelemetry usage event carries either field, so no
 database change is needed. `/v1` response bodies and the portal never used the
 old names. [Observability](observability.md#why-subject-and-request_id) explains
 the field names.
+
+The broker's boot-time log events for a missing Postgres connection string
+are one event:
+
+| Old event | New event |
+| --- | --- |
+| `config.usage_store_invalid`, `config.maintenance_mode_invalid`, `config.feedback_invalid` | `config.postgres_invalid` |
 
 ### 🔧 Failure modes
 

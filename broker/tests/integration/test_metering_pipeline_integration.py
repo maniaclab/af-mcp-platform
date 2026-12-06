@@ -32,7 +32,7 @@ async def test_duplicate_audit_ids_through_the_pipeline_count_once_in_postgres(
     store = build_usage_store(
         Settings(
             usage_store_backend="postgres",
-            usage_postgres_dsn=postgres_dsn,
+            postgres_dsn=postgres_dsn,
             usage_batch_max=2,
             usage_batch_interval_ms=_NEVER_MS,
         )
@@ -69,7 +69,7 @@ async def test_image_result_is_measured_end_to_end_into_postgres_and_the_audit_l
     audit line must carry the breakdown, and the same breakdown must reach the
     usage store and be served back by the usage summary."""
     store = build_usage_store(
-        Settings(usage_store_backend="postgres", usage_postgres_dsn=postgres_dsn)
+        Settings(usage_store_backend="postgres", postgres_dsn=postgres_dsn)
     )
     await store.start()
     conn = await asyncpg.connect(postgres_dsn)

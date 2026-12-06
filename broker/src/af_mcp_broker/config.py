@@ -50,6 +50,24 @@ _REMOVED_ENV_VARS = {
         "DISPLAY_NAME_ATTRIBUTES (chart value broker.displayNameAttributes) "
         "instead, then unset ADMIN_USER_DISPLAY_NAME_ATTRIBUTES."
     ),
+    # One platform database: every feature that keeps state in Postgres
+    # reads POSTGRES_DSN.
+    **{
+        name: (
+            f"{name} (chart value {chart_value}) was replaced by the platform's "
+            "one database setting: set POSTGRES_DSN (chart value "
+            "broker.postgres.existingSecret) instead, then unset "
+            f"{name}."
+        )
+        for name, chart_value in (
+            ("USAGE_POSTGRES_DSN", "broker.usage.postgres.existingSecret"),
+            (
+                "MAINTENANCE_MODE_POSTGRES_DSN",
+                "broker.maintenanceMode.postgres.existingSecret",
+            ),
+            ("FEEDBACK_POSTGRES_DSN", "broker.feedback.postgres.existingSecret"),
+        )
+    },
 }
 
 # ---------------------------------------------------------------------------
@@ -729,13 +747,18 @@ class Settings(BaseSettings):
     # af_mcp_usage_events table via asyncpg -- see usage/postgres.py.
     usage_store_backend: Literal["in_memory", "postgres"] = "in_memory"
 
-    # asyncpg-compatible DSN (postgresql://user:pass@host/db) for the
-    # postgres usage store. Required when usage_store_backend="postgres" --
-    # fail-closed at Settings construction time, see
-    # _validate_usage_store_config. With Crunchy PGO this is typically the
-    # `uri` key of the operator-generated `<cluster>-pguser-<user>` secret,
-    # wired in the chart via broker.usage.postgres.existingSecret.
-    usage_postgres_dsn: SecretStr | None = None
+    # asyncpg-compatible DSN (postgresql://user:pass@host/db) of the
+    # platform's one Postgres database, shared by every feature that keeps
+    # state there: the postgres usage store, the postgres maintenance-mode
+    # store, the feedback inbox (with its notification outbox) and the daily
+    # report. Their tables belong together (a feedback report and its
+    # notification are written in one transaction), so they are never split
+    # across databases. Required when any of them is selected -- fail-closed
+    # at Settings construction time, see _validate_postgres_config. With
+    # Crunchy PGO this is typically the `uri` key of the operator-generated
+    # `<cluster>-pguser-<user>` secret, wired in the chart via
+    # broker.postgres.existingSecret.
+    postgres_dsn: SecretStr | None = None
 
     # The metering worker (metering.py) buffers usage records and hands
     # them to the usage store as one batch -- one round trip instead of one per
@@ -768,20 +791,10 @@ class Settings(BaseSettings):
     # one replica, since maintenance mode then won't propagate across pods.
     maintenance_mode_backend: Literal["in_memory", "vault", "postgres"] = "in_memory"
 
-    # asyncpg-compatible DSN for the postgres maintenance-mode store. Falls
-    # back to usage_postgres_dsn when unset (maintenance_mode_effective_
-    # postgres_dsn below) -- a facility already running Postgres for usage
-    # reuses it with no new secret, but isn't forced to couple the two.
-    maintenance_mode_postgres_dsn: SecretStr | None = None
-
     # The feedback inbox (issue #587): the af_*_feedback gateway tools and
     # their store. Off by default. Reports must survive a restart, so the
-    # feature has no in-memory store: when enabled it needs Postgres, from
-    # feedback_postgres_dsn or, when that is unset, usage_postgres_dsn
-    # (feedback_effective_postgres_dsn), the same reuse maintenance mode
-    # allows.
+    # feature has no in-memory store: when enabled it needs postgres_dsn.
     feedback_enabled: bool = False
-    feedback_postgres_dsn: SecretStr | None = None
     # A user may send one report per this many seconds, on /v1 and /mcp
     # together; 0 means no limit.
     feedback_submit_interval_seconds: int = Field(default=600, ge=0)
@@ -1295,22 +1308,6 @@ class Settings(BaseSettings):
         )
 
     @property
-    def maintenance_mode_effective_postgres_dsn(self) -> SecretStr | None:
-        """``maintenance_mode_postgres_dsn`` if set, else ``usage_postgres_dsn``.
-
-        Computed at read time (like ``broker_token_effective_issuer``) so it
-        always reflects the current value of either field.
-        """
-        return self.maintenance_mode_postgres_dsn or self.usage_postgres_dsn
-
-    @property
-    def feedback_effective_postgres_dsn(self) -> SecretStr | None:
-        """``feedback_postgres_dsn`` if set, else ``usage_postgres_dsn``, when feedback is enabled; ``None`` when it is not."""
-        if not self.feedback_enabled:
-            return None
-        return self.feedback_postgres_dsn or self.usage_postgres_dsn
-
-    @property
     def oidc_backchannel_url(self) -> str:
         """Realm URL for server-to-server Keycloak calls.
 
@@ -1383,10 +1380,10 @@ class Settings(BaseSettings):
             case "in_memory":
                 return InMemoryUsageStoreConfig()
             case "postgres":
-                # Parsed so ``_validate_usage_store_config``'s guarantee is
+                # Parsed so ``_validate_postgres_config``'s guarantee is
                 # re-proved by the model rather than assumed.
                 return PostgresUsageStoreConfig.model_validate(
-                    {"dsn": self.usage_postgres_dsn}
+                    {"dsn": self.postgres_dsn}
                 )
             case _:
                 assert_never(backend)
@@ -1429,8 +1426,10 @@ class Settings(BaseSettings):
             case "vault":
                 return VaultMaintenanceStoreConfig.model_validate({"vault": self.vault})
             case "postgres":
+                # Parsed so ``_validate_postgres_config``'s guarantee is
+                # re-proved by the model rather than assumed.
                 return PostgresMaintenanceStoreConfig.model_validate(
-                    {"dsn": self.maintenance_mode_effective_postgres_dsn}
+                    {"dsn": self.postgres_dsn}
                 )
             case _:
                 assert_never(backend)
@@ -1741,47 +1740,44 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
-    def _validate_usage_store_config(self) -> Settings:
-        """Fail startup loudly when the postgres usage store is selected without a DSN — a half-configured PostgresUsageStore would otherwise fail at first request instead of at boot, same rationale as ``_validate_vault_config``."""
-        if self.usage_store_backend != "postgres":
-            return self
-        if self.usage_postgres_dsn is None or not (
-            self.usage_postgres_dsn.get_secret_value()
+    def _validate_postgres_config(self) -> Settings:
+        """Fail startup loudly when a feature that keeps state in Postgres is selected without ``postgres_dsn`` -- a half-configured store would otherwise fail at first request instead of at boot, same rationale as ``_validate_vault_config``."""
+        features = [
+            description
+            for description, selected in (
+                (
+                    "usage_store_backend (USAGE_STORE_BACKEND) is 'postgres'",
+                    self.usage_store_backend == "postgres",
+                ),
+                (
+                    "maintenance_mode_backend (MAINTENANCE_MODE_BACKEND) is 'postgres'",
+                    self.maintenance_mode_backend == "postgres",
+                ),
+                (
+                    "feedback_enabled (FEEDBACK_ENABLED) is true",
+                    self.feedback_enabled,
+                ),
+                (
+                    "report_daily_channels (REPORT_DAILY_CHANNELS) is set",
+                    bool(self.report_daily_channels),
+                ),
+            )
+            if selected
+        ]
+        if not features or (
+            self.postgres_dsn is not None and self.postgres_dsn.get_secret_value()
         ):
-            log.error(
-                "config.usage_store_invalid",
-                reason=(
-                    "usage_postgres_dsn is empty but usage_store_backend is 'postgres'"
-                ),
-            )
-            raise ValueError(
-                "usage_postgres_dsn (USAGE_POSTGRES_DSN) must be set when "
-                "usage_store_backend is 'postgres' -- typically the `uri` key "
-                "of a Crunchy PGO `<cluster>-pguser-<user>` secret."
-            )
-        return self
-
-    @model_validator(mode="after")
-    def _validate_maintenance_mode_config(self) -> Settings:
-        """Fail startup loudly when the postgres maintenance-mode backend is selected without a DSN (its own, or usage_postgres_dsn as a fallback) -- same rationale as ``_validate_usage_store_config``."""
-        if self.maintenance_mode_backend != "postgres":
             return self
-        dsn = self.maintenance_mode_effective_postgres_dsn
-        if dsn is None or not dsn.get_secret_value():
-            log.error(
-                "config.maintenance_mode_invalid",
-                reason=(
-                    "maintenance_mode_postgres_dsn and usage_postgres_dsn "
-                    "are both empty but maintenance_mode_backend is "
-                    "'postgres'"
-                ),
-            )
-            raise ValueError(
-                "maintenance_mode_postgres_dsn (MAINTENANCE_MODE_POSTGRES_DSN) "
-                "or usage_postgres_dsn (USAGE_POSTGRES_DSN) must be set when "
-                "maintenance_mode_backend is 'postgres'."
-            )
-        return self
+        log.error(
+            "config.postgres_invalid",
+            reason=f"postgres_dsn is empty but {' and '.join(features)}",
+        )
+        raise ValueError(
+            f"postgres_dsn (POSTGRES_DSN) must be set when {' and '.join(features)}: "
+            "the platform keeps its state in one Postgres database, typically "
+            "the `uri` key of a Crunchy PGO `<cluster>-pguser-<user>` secret "
+            "(chart value broker.postgres.existingSecret)."
+        )
 
     @model_validator(mode="after")
     def _validate_notification_config(self) -> Settings:
@@ -1827,25 +1823,6 @@ class Settings(BaseSettings):
             return self
         log.error("config.notifications_invalid", reason="; ".join(problems))
         raise ValueError("; ".join(problems) + ".")
-
-    @model_validator(mode="after")
-    def _validate_feedback_config(self) -> Settings:
-        """Fail startup loudly when the feedback inbox is enabled without a Postgres DSN (its own, or usage_postgres_dsn as a fallback) -- same rationale as ``_validate_usage_store_config``."""
-        dsn = self.feedback_effective_postgres_dsn
-        if not self.feedback_enabled or (dsn is not None and dsn.get_secret_value()):
-            return self
-        log.error(
-            "config.feedback_invalid",
-            reason=(
-                "feedback_postgres_dsn and usage_postgres_dsn are both empty "
-                "but feedback_enabled is true"
-            ),
-        )
-        raise ValueError(
-            "feedback_postgres_dsn (FEEDBACK_POSTGRES_DSN) or usage_postgres_dsn "
-            "(USAGE_POSTGRES_DSN) must be set when feedback_enabled "
-            "(FEEDBACK_ENABLED) is true."
-        )
 
     @model_validator(mode="after")
     def _validate_replica_state_config(self) -> Settings:
