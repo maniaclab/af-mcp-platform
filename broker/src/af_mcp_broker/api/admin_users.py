@@ -70,12 +70,12 @@ class AdminUserSearchResponse(BaseModel):
 )
 async def search_users(
     request: Request,
-    _admin: Annotated[Principal, Depends(require_admin)],
+    admin: Annotated[Principal, Depends(require_admin)],
     search: Annotated[str, Query(max_length=200)] = "",
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
 ) -> AdminUserSearchResponse:
     state = get_broker_state(request)
-    activity = await state.usage_store.list_subject_activity(USER_SEARCH_WINDOW_DAYS)
+    activity = await state.usage.subject_activity(admin, USER_SEARCH_WINDOW_DAYS)
     result = await state.user_search.search(activity, search, limit=limit)
 
     # One registry read per returned row: at most ``limit`` rows.

@@ -22,6 +22,7 @@ from af_mcp_broker.metering import InlineMeteringBackend
 from af_mcp_broker.service_registry import ServiceRegistry
 from af_mcp_broker.shared_state import InMemorySharedState
 from af_mcp_broker.token_registry import InMemoryTokenRegistryBackend, TokenRegistry
+from af_mcp_broker.usage import UsageService
 from af_mcp_broker.usage.store import InMemoryUsageStore
 from af_mcp_broker.user_search import UserSearch
 
@@ -79,6 +80,11 @@ def make_broker_state(**overrides: Any) -> BrokerState:
         "metrics_port": None,
     }
     fields.update(overrides)
+    # Built over the effective store and policy, as build_broker_state does,
+    # so an override of either reaches the usage reads.
+    fields.setdefault(
+        "usage", UsageService(fields["usage_store"], fields["entitlement_policy"])
+    )
     return BrokerState(**fields)
 
 

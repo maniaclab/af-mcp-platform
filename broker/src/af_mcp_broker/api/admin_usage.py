@@ -68,12 +68,12 @@ def summary_windows(retention_days: int) -> list[int]:
 )
 async def get_usage_summary(
     request: Request,
-    _admin: Annotated[Principal, Depends(require_admin)],
+    admin: Annotated[Principal, Depends(require_admin)],
 ) -> UsageSummaryResponse:
     state = get_broker_state(request)
     windows = []
     for days in summary_windows(state.settings.usage_retention_days):
-        counts = await state.usage_store.count_activity(days)
+        counts = await state.usage.activity_counts(admin, days)
         windows.append(
             UsageWindowSummary(
                 days=days,

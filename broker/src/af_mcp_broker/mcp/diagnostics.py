@@ -34,10 +34,10 @@ from af_mcp_broker.service_status import (
     granting_groups_for,
     service_status,
 )
-from af_mcp_broker.usage.summary import (
-    TOKEN_ESTIMATE_CAVEAT,
-    UsageResponse,
-    build_usage_summary,
+from af_mcp_broker.usage import UsageService
+from af_mcp_broker.usage.summary import TOKEN_ESTIMATE_CAVEAT
+from af_mcp_broker.usage.views import (
+    UsageResponse,  # noqa: TC001 -- FastMCP resolves the tool return annotation at runtime
 )
 
 if TYPE_CHECKING:
@@ -380,6 +380,9 @@ def register_diagnostic_tools(
     of the same tool names is removed first so this is safe to call again on
     the same *mcp* without FastMCP logging a duplicate-tool warning.
     """
+    # The same rules GET /v1/usage applies, over the same store and policy.
+    usage = UsageService(usage_store, policy)
+
     for name in (
         WHOAMI_TOOL_NAME,
         LIST_IDENTITIES_TOOL_NAME,
@@ -534,7 +537,8 @@ def register_diagnostic_tools(
         days: Annotated[int, Field(ge=1, le=365)] = 30,
     ) -> UsageResponse:
         principal = await _require_principal()
-        return await build_usage_summary(usage_store, principal.subject, days)
+        # No subject: af_usage reads only the caller's own usage.
+        return await usage.summary(principal, None, days)
 
     @mcp.tool(
         name=LIST_MCP_SERVERS_TOOL_NAME,

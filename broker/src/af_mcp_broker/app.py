@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from af_mcp_broker._version import version as __version__
+from af_mcp_broker.api.auth import permission_required_detail
 from af_mcp_broker.api.errors import CorrelatedHTTPException, RateLimitedHTTPException
 from af_mcp_broker.api.router import router as v1_router
 from af_mcp_broker.api.wellknown import router as wellknown_router
@@ -70,6 +71,7 @@ from af_mcp_broker.retry_after import (
     retry_at_timestamp,
 )
 from af_mcp_broker.tracing import init_tracing, instrument_fastapi, shutdown_tracing
+from af_mcp_broker.usage import UsageForbiddenError
 from af_mcp_broker.wiring.aggregator import (
     build_job_credential_guide,
     build_mcp_aggregator,
@@ -679,6 +681,20 @@ async def _feedback_error_handler(request: Request, exc: FeedbackError) -> Respo
     return await _http_exception_handler(
         request,
         HTTPException(status_code=_FEEDBACK_ERROR_STATUS[type(exc)], detail=exc.detail),
+    )
+
+
+@app.exception_handler(UsageForbiddenError)
+async def _usage_forbidden_error_handler(
+    request: Request, exc: UsageForbiddenError
+) -> Response:
+    policy = broker_state_of(request.app).entitlement_policy
+    return await _http_exception_handler(
+        request,
+        HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=permission_required_detail(exc.permission, policy),
+        ),
     )
 
 
