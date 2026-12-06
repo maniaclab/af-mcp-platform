@@ -9,6 +9,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, TextIO
 
 import structlog
+from fastmcp.exceptions import FastMCPError
 
 if TYPE_CHECKING:
     from structlog.stdlib import BoundLogger
@@ -90,6 +91,42 @@ class AuditFileHandler(_RaiseOnErrorMixin, logging.FileHandler):
     """Audit handler appending to a file."""
 
 
+class _ExpectedFastMCPErrorFilter(logging.Filter):
+    """Drop fastmcp's per-call error line when the failure is a deliberately raised ``FastMCPError``.
+
+    fastmcp's server logs ``Error calling tool``, ``Error reading resource``
+    or ``Error rendering prompt`` at ``error`` (the exception's
+    ``log_level``) for every ``ToolError``, ``ResourceError`` or
+    ``PromptError`` a tool, resource or prompt raises -- and those are how
+    the broker reports expected outcomes (not found, not linked, refused).
+    The audit line already records every such failure with its
+    ``audit_id``, so this one adds nothing but an ``error`` with a prose
+    event name. Any other exception is a bug: fastmcp logs it from its
+    generic branch while that original exception is in flight, and it
+    passes through at ``error`` with its traceback.
+
+    The tool branch logs with ``exc_info=False``, so the record does not
+    carry the exception; the filter reads the one being handled instead.
+    fastmcp logs inside its ``except`` block and handlers run synchronously,
+    so ``sys.exc_info()`` is that exception here.
+    """
+
+    _LOGGER_NAME = "fastmcp.server.server"
+    _PREFIXES = (
+        "Error calling tool ",
+        "Error reading resource ",
+        "Error rendering prompt ",
+    )
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """Return False for fastmcp's per-call line about a ``FastMCPError``."""
+        if record.name != self._LOGGER_NAME:
+            return True
+        if not str(record.msg).startswith(self._PREFIXES):
+            return True
+        return not isinstance(sys.exc_info()[1], FastMCPError)
+
+
 def _shared_processors() -> list[Any]:
     """Return the processors every log line goes through, whether it comes from structlog or from a stdlib logger."""
     return [
@@ -146,6 +183,7 @@ def configure_logging(log_level: str = "INFO", audit_log_file: str = "-") -> Non
 
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(formatter)
+    handler.addFilter(_ExpectedFastMCPErrorFilter())
 
     root_logger = logging.getLogger()
     root_logger.handlers = [handler]
