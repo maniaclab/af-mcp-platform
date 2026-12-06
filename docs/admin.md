@@ -579,8 +579,9 @@ through an agent can be traced.
 ## Notification channels
 
 Operators who want the broker to post to a chat system or send email define
-named notification channels once; a feature that notifies, today the
-[feedback inbox](#feedback-inbox), names the channels it uses.
+named notification channels once; a feature that notifies, the
+[feedback inbox](#feedback-inbox) or the
+[daily status report](#daily-status-report), names the channels it uses.
 
 ### 📋 What a notification channel does
 
@@ -826,3 +827,128 @@ you can change.
    `notifications.delivered` with `channel` set to `triage-mail`. If the log
    has `notifications.delivery_abandoned` instead, its `upstream_status` and
    `detail` say what Mailgun refused.
+
+## Daily status report
+
+Operators who want one summary of the gateway each day turn on the daily
+status report; a CronJob sends it to [notification channels](#notification-channels).
+
+### 📋 What the daily status report contains
+
+- **Sections.** The report has these sections, each with uppercase headings
+  and `key: value` lines in the text version:
+  - **Gateway**: the broker version, the pod that sent the report, and
+    whether maintenance mode is on, with the reason an admin gave.
+  - **Services**: each service in `aggregator.services`, whether its URL
+    answered the CronJob pod within 5 seconds (`up`, `error (HTTP <status>)`
+    for a 5xx answer, or `down (<exception type>)`), and how many of its
+    tools `exclude_tools` hides. This is a reachability check from the
+    CronJob pod, not the status a user sees in the catalog.
+  - **Usage**: tool calls in the last 24 hours by outcome, active users in
+    the last 24 hours and the last 7 days, the 5 busiest services and tools,
+    and errors by service.
+  - **Top users**: the 5 users with the most calls, by display name (or
+    Keycloak `sub` when the directory has none). Only when
+    `broker.reports.daily.includeUsers` is `true`.
+  - **Feedback**: new reports in the last 24 hours, open reports, the age
+    of the oldest open report, and new reports by category.
+  - **Credmon**: the last sync, the last successful sync, and the credentials
+    by kind. Only when `broker.credmon.enabled` is `true`.
+  - **Notifications**: outbox messages delivered and abandoned in the last
+    24 hours, and messages still waiting.
+- **Unavailable sections.** A section whose data cannot be read shows
+  `unavailable`, and the rest of the report is still sent; the CronJob logs
+  `report.daily.section_failed` with `section`, `exc_type` and `error`. Data
+  that each broker replica holds in its own memory cannot be read from the
+  CronJob pod: with `broker.usage.backend: in_memory` the usage and top-user
+  sections are `unavailable`, and with an in-memory maintenance-mode backend
+  the maintenance line is.
+- **Format.** The subject is `Daily status report for <host> (<YYYY-MM-DD>)`,
+  where `<host>` is `ingress.mcpHost` and the date is the UTC date of the
+  run. A `mailgun` channel receives the subject, the plain text and a simple
+  HTML version: tables with inline styles, every value HTML-escaped, and no
+  images, charts or scripts. A `slack` or `mattermost` channel receives the
+  plain text in a code block.
+- **Delivery.** The CronJob runs `af-mcp-broker report daily` with the broker's
+  image, settings and Secrets. It writes one message per channel to the
+  notification outbox of the [feedback inbox](#feedback-inbox) and exits; the
+  broker replicas deliver the messages as they deliver feedback
+  notifications. The report therefore needs `broker.feedback.enabled: true`.
+- **Once a day.** Each message's `source` is `report.daily:<YYYY-MM-DD>`. The
+  command adds a message only when the outbox has none with the same source
+  and channel, so a retried job or a second run on the same UTC day adds
+  nothing and lists the channel under `skipped`. The `--force` option adds
+  the messages anyway.
+- **Log lines.** A run logs `report.daily.enqueued` with `day`, `channels`
+  (the channels it added a message for), `skipped`, `forced` and
+  `unavailable` (the sections that could not be read). It exits 1 and logs
+  `report.daily.failed` when it cannot write to the outbox, and exits 2 and
+  logs `report.daily.refused` when no channel is configured.
+- **Job pods.** The CronJob runs at most one job at a time
+  (`concurrencyPolicy: Forbid`), retries a failed job twice, and keeps the
+  last 3 successful and 3 failed jobs. Its schedule is in UTC. Its pods have
+  the label `app.kubernetes.io/component: broker-job`, so the broker Service
+  does not send them requests, and the NetworkPolicy
+  `<release>-af-mcp-platform-broker-job` gives them the broker's egress rules
+  and no ingress.
+
+### 🔧 Turn on the daily status report
+
+1. Turn on the [feedback inbox](#turn-on-the-feedback-inbox), and
+   [define a notification channel](#add-a-notification-channel) for the
+   report if none fits.
+2. Name the channels in the chart values, and optionally change the schedule
+   (a cron expression in UTC; the default is 15:00 UTC):
+
+   ```yaml
+   broker:
+     reports:
+       daily:
+         enabled: true
+         schedule: "0 15 * * *"
+         channels: [ops-mail]
+         includeUsers: false
+   ```
+
+   The chart refuses to render when `channels` is empty, when it names a
+   channel that `broker.notifications.channels` does not define, or when
+   `broker.feedback.enabled` is `false`.
+3. Decide on `includeUsers`. With `true`, the report names the 5 busiest
+   users by their display names. Display names are personal data, and the
+   report leaves the cluster to the chat system or mail provider of each
+   channel, so set it only when every channel's readers may see them. The
+   maintenance-mode reason also appears in the report as the admin wrote it.
+4. Deploy, then [test the report](#test-or-resend-the-daily-status-report)
+   instead of waiting for the schedule.
+
+### 🔧 Test or resend the daily status report
+
+These examples are for a release named `af-mcp` in the namespace `af-mcp`.
+
+1. Run the CronJob once now, as its own job:
+
+   ```bash
+   kubectl -n af-mcp create job daily-report-test \
+     --from=cronjob/af-mcp-af-mcp-platform-broker-daily-report
+   kubectl -n af-mcp logs -f job/daily-report-test
+   ```
+
+   The log ends with `report.daily.enqueued`. If the report was already sent
+   today, `channels` is empty and `skipped` lists the channels.
+2. Check the broker log for `notifications.delivered` with `source`
+   `report.daily:<YYYY-MM-DD>` for each channel.
+3. To send the report again on the same day, for example after you fix a
+   channel, run the command with `--force` in a broker pod, which has the
+   same settings and Secrets:
+
+   ```bash
+   kubectl -n af-mcp exec deploy/af-mcp-af-mcp-platform-broker -- \
+     af-mcp-broker report daily --force
+   ```
+
+   Each run with `--force` sends another copy to every channel.
+4. Delete the test job when you are done:
+
+   ```bash
+   kubectl -n af-mcp delete job daily-report-test
+   ```
