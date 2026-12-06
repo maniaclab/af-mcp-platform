@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from af_mcp_broker.shared_state import SharedState
 
 # How long a saved draft can be opened in the portal.
-DRAFT_TTL_SECONDS = 3600
+DRAFT_TTL_SECONDS = 7 * 24 * 3600
 
 
 def draft_key(draft_id: str) -> str:

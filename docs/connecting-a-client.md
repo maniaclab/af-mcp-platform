@@ -322,7 +322,7 @@ add later findings to your last report as a follow-up instead.
    until you do. If your client cannot show the confirmation, or no one
    answers it, the assistant gives you a link to the portal's **Feedback**
    page instead, where you review the report, change it if needed, and send
-   it. The link works for one hour and only for you.
+   it. The link works for seven days and only for you.
 3. Follow it with `af_list_feedback` and `af_get_feedback`, which show the
    status and the facility's replies, or on the portal's **Feedback** page.
    Add new findings with `af_add_feedback_followup` or on that page; a report
@@ -358,8 +358,8 @@ client asks with an MCP elicitation, a form the client shows you.
 2. Decide what a report from the run does. Without a hook, the confirmation
    is cancelled, and the outcome is the "cancel" row of the table below:
    where your facility runs the portal, the report is saved as a draft and
-   the run's result contains its `review_url`. Open that link within one
-   hour to review and send the report; after that the draft is gone.
+   the run's result contains its `review_url`. Open that link within seven
+   days to review and send the report; after that the draft is gone.
 3. To have the run send reports without asking, add an `Elicitation` hook,
    matched on the name you gave the server in Claude Code (`af-mcp` in
    [Claude Code](#claude-code)), to the project's `.claude/settings.json`:

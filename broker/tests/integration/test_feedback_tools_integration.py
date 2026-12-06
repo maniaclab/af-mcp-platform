@@ -378,6 +378,7 @@ async def test_a_client_that_cannot_confirm_gets_a_draft_to_send_from_the_portal
     assert saved["review_url"].startswith("https://portal.example.org/feedback/?draft=")
     assert saved["review_url"] in saved["detail"]
     assert "nothing was sent" in saved["detail"]
+    assert "The link works for seven days" in saved["detail"]
     assert listed.structured_content["reports"] == []
 
 

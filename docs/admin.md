@@ -425,7 +425,7 @@ on them through their own agents.
   user reviews the draft there, may edit it, and sends it with
   `POST /v1/feedback` and its `draft_id`; the report then records the
   agent's client name, and sending one draft twice stores one report. A
-  draft is kept in shared state for one hour, only its owner can read or
+  draft is kept in shared state for seven days, only its owner can read or
   send it, and it is deleted once sent. Without `PORTAL_URL`, and for
   `resolved` or `closed`, such a client is refused. An unanswered `resolved`
   or `closed` changes nothing, and without `PORTAL_URL` an unanswered report

@@ -241,7 +241,7 @@ def register_feedback_tools(
             detail=(
                 f"{why}, so nothing was sent. Give the user this link: {url} . "
                 "There they review the report, can edit it, and send it. The "
-                "link works for one hour and only for them."
+                "link works for seven days and only for them."
             ),
             review_url=url,
         )
