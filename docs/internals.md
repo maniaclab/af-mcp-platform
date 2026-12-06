@@ -28,6 +28,11 @@ includes it:
   `api` and `mcp`.
 - The layer contract is exhaustive: a new top-level module fails the check
   until it is placed in a layer.
+- The `/v1` route modules under `api/` are independent of each other: code two
+  routes share lives in a service, its views, or a lower layer. `api/auth.py`,
+  `api/errors.py`, `api/maintenance_gate.py` and `api/router.py` are not route
+  modules. The contract lists the route modules by name, so a new route module
+  is added to it by hand.
 
 ### Where shared code lives
 
@@ -214,7 +219,8 @@ caches each caller's listing per (subject, service), a failure for
 | any other failure | `unavailable` and others | `warning` | yes | yes |
 
 **The portal's listing.** `GET /v1/catalog/{service}/tools`
-(`api/catalog_tools.py`) uses `backend_client.resolve_list_time_credential`,
+(`api/catalog_tools.py`, through `service_tools.py`) uses
+`backend_client.resolve_list_time_credential`,
 the same list-time logic, so the portal's tool list and a `tools/list` through
 `/mcp` cannot disagree about what a backend receives. It does not share the
 cache above: `ToolListingCache` (`backend_client.py`) keeps one successful
@@ -225,7 +231,7 @@ caller whose credential resolved.
 
 A caller who completes a link should not wait out a cached "no tools" entry.
 The `/v1` routes that complete a link call
-`api/credentials.py`'s `notify_identity_linked`, which calls
+`CredentialCache.notify_identity_linked` (`credentials/cache.py`), which calls
 `CredentialCache.notify_linked(subject, target)` for every target of the
 identity-provider entry: `is_linked` is per user, so a link made through one
 target makes all the entry's targets usable. `notify_linked` is the
@@ -403,7 +409,7 @@ tools it covers. What the rules mean is in
   replica's partial count is not reported as the caller's usage.
 - **Covered tools.** With no rules, the route contacts no backend. With at
   least one rule, it lists every registered service concurrently through
-  `list_service_tools` (`api/catalog_tools.py`), the function behind
+  `list_service_tools` (`service_tools.py`), the function behind
   `GET /v1/catalog/{service}/tools`, with the same credentials. That path does
   not use the aggregator's per-caller listing cache; it uses
   `ToolListingCache` (`backend_client.py`), one entry per service and replica,
