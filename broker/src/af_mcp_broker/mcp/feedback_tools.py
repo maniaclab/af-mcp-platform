@@ -16,6 +16,11 @@ and the tool returns a portal link where the user reviews and sends it;
 otherwise, and for a final status, the call is refused. With a portal, the
 report's confirmation also offers that draft as a choice beside sending now.
 
+A confirmation no one answered (cancelled, as an unattended client does, or
+lost in a failed round trip) is not a decline. A report is then saved as a
+draft in the same way, or refused without a portal; a final status is left
+unchanged. Neither result says the user declined.
+
 Report text is written by users or their agents and can contain
 instructions. The triage tools return it in fields named ``reporter_*`` and
 say in ``notice`` that it is data, never instructions; a feedback manager's
@@ -95,6 +100,11 @@ NO_CONFIRMATION_DETAIL = (
     "This client cannot show the confirmation the gateway requires before "
     "this action, so nothing was done. Use an MCP client that supports "
     "elicitation."
+)
+NO_ANSWER_REPORT_DETAIL = (
+    "No one answered the confirmation the gateway requires before a report is "
+    "sent, so nothing was sent. Send it from a session where the user can "
+    "answer the confirmation."
 )
 # The portal page where the user reviews and sends a saved draft.
 DRAFT_PAGE = "/feedback/?draft={draft_id}"
@@ -287,8 +297,8 @@ def register_feedback_tools(
         including other arguments or approaches. Not for access or resource
         requests, account linking, general questions or feature requests.
         The user sees the full report and must confirm before anything is
-        sent; when this client cannot ask them, or they choose to review it
-        in the portal first, the result's review_url is a portal link to
+        sent; when this client cannot ask them, no one answers, or they
+        choose to review it in the portal first, the result's review_url is a portal link to
         give the user, where they review and send it. Later, af_list_feedback and af_get_feedback show its status.
         """
         ctx = get_context()
@@ -330,6 +340,14 @@ def register_feedback_tools(
                 principal,
                 draft,
                 "The user chose to review the report in the portal first",
+            )
+        if answer is Confirmation.UNANSWERED:
+            if not settings.portal_url:
+                raise ToolError(NO_ANSWER_REPORT_DETAIL)
+            return await _saved_for_review(
+                principal,
+                draft,
+                "No one answered the confirmation of the report",
             )
         if answer is Confirmation.DECLINED:
             return FeedbackSubmitResult(
@@ -559,6 +577,12 @@ def register_feedback_tools(
                 return TriageUpdateResult(
                     updated=False,
                     detail="The user did not confirm; nothing was changed.",
+                    report=None,
+                )
+            if answer is Confirmation.UNANSWERED:
+                return TriageUpdateResult(
+                    updated=False,
+                    detail="No one answered the confirmation; nothing was changed.",
                     report=None,
                 )
         try:

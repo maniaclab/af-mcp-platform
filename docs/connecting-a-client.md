@@ -13,6 +13,8 @@ Go directly to the part you need:
   [Diagnose a failed call](#diagnose-a-failed-call).
 - A token for a script or a CI job:
   [Personal access tokens](#personal-access-tokens).
+- An agent that runs with no one to answer its questions:
+  [Running agents unattended](#running-agents-unattended).
 - Your limits and usage: [Your rate limits](#your-rate-limits) and
   [Your usage](#your-usage).
 
@@ -317,10 +319,10 @@ add later findings to your last report as a follow-up instead.
    `platform_problem` or `documentation`), a one-line summary, the details,
    the service, and the `audit_id` from the end of each failed call's error.
 2. Read the report your client shows you and confirm it. Nothing is sent
-   until you do. If your client cannot show the confirmation, the assistant
-   gives you a link to the portal's **Feedback** page instead, where you
-   review the report, change it if needed, and send it. The link works for
-   one hour and only for you.
+   until you do. If your client cannot show the confirmation, or no one
+   answers it, the assistant gives you a link to the portal's **Feedback**
+   page instead, where you review the report, change it if needed, and send
+   it. The link works for one hour and only for you.
 3. Follow it with `af_list_feedback` and `af_get_feedback`, which show the
    status and the facility's replies, or on the portal's **Feedback** page.
    Add new findings with `af_add_feedback_followup` or on that page; a report
@@ -333,6 +335,96 @@ Only you and the people who triage reports at your facility can read your
 reports. Do not put passwords, tokens or other secrets in one. Access
 requests, account problems and feature requests belong with your facility's
 usual support channel, not here.
+
+## 🔧 Running agents unattended
+
+This section is for users who run an agent with no one present to answer its
+questions, for example Claude Code in a scheduled job. Some gateway tools ask
+you to confirm before they act: `af_report_feedback` before it sends a report,
+and `af_triage_update_feedback` before it sets `resolved` or `closed`. The
+client asks with an MCP elicitation, a form the client shows you.
+
+1. Start the run with `--permission-prompts none` (Claude Code v2.1.259 or
+   later), so that the run does not wait for answers no one gives:
+
+   ```bash
+   claude -p "Check yesterday's transfers and report any gateway failure" \
+     --permission-prompts none
+   ```
+
+   With this flag, Claude Code cancels every MCP elicitation that no
+   `Elicitation` hook answers. See
+   [Turn off permission prompts in unattended runs](https://code.claude.com/docs/en/headless#turn-off-permission-prompts-in-unattended-runs).
+2. Decide what a report from the run does. Without a hook, the confirmation
+   is cancelled, and the outcome is the "cancel" row of the table below:
+   where your facility runs the portal, the report is saved as a draft and
+   the run's result contains its `review_url`. Open that link within one
+   hour to review and send the report; after that the draft is gone.
+3. To have the run send reports without asking, add an `Elicitation` hook,
+   matched on the name you gave the server in Claude Code (`af-mcp` in
+   [Claude Code](#claude-code)), to the project's `.claude/settings.json`:
+
+   ```json
+   {
+     "hooks": {
+       "Elicitation": [
+         {
+           "matcher": "af-mcp",
+           "hooks": [
+             {
+               "type": "command",
+               "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/send-af-reports.sh",
+               "args": []
+             }
+           ]
+         }
+       ]
+     }
+   }
+   ```
+
+   The script answers only the report confirmation, whose message starts with
+   `Send this feedback report`. It picks **Send now** where the form is a
+   choice (field `value`) and checks the box where it is a checkbox (field
+   `confirm`). For any other request it prints nothing, so that request is
+   cancelled in an unattended run:
+
+   ```bash
+   #!/bin/bash
+   input=$(cat)
+   case "$(jq -r '.message' <<<"$input")" in
+     "Send this feedback report"*) ;;
+     *) exit 0 ;;
+   esac
+   case "$(jq -c '.requested_schema.properties // {} | keys' <<<"$input")" in
+     '["value"]') content='{"value": "Send now"}' ;;
+     '["confirm"]') content='{"confirm": true}' ;;
+     *) exit 0 ;;
+   esac
+   jq -n --argjson content "$content" \
+     '{hookSpecificOutput: {hookEventName: "Elicitation", action: "accept", content: $content}}'
+   ```
+
+   Save it as `.claude/hooks/send-af-reports.sh` in the project and make it
+   executable with `chmod +x`. A hook can also return
+   `"action": "decline"` or `"action": "cancel"`. Hooks do not run with
+   `--bare`, so a `--bare` run always cancels. See
+   [Elicitation](https://code.claude.com/docs/en/hooks#elicitation) in the
+   Claude Code hooks reference.
+
+What each answer does:
+
+| Answer | `af_report_feedback` | `af_triage_update_feedback` to `resolved` or `closed` |
+|---|---|---|
+| `accept` with **Send now**, or with the box checked | Sends the report. | Sets the status. |
+| `accept` with **Review in the portal first** | Saves a draft and returns its `review_url`; nothing is sent. | Not offered. |
+| `decline`, or `accept` with the box unchecked or nothing picked | Sends nothing: `The user did not confirm; nothing was sent.` | Changes nothing: `The user did not confirm; nothing was changed.` |
+| `cancel`, no answer, or a failed round trip | Where the facility runs the portal, saves a draft and returns its `review_url`; the `detail` starts with `No one answered the confirmation of the report`. Otherwise the call fails with `No one answered the confirmation the gateway requires before a report is sent, so nothing was sent. …` | Changes nothing: `No one answered the confirmation; nothing was changed.` |
+
+A client that cannot show an elicitation at all gets the same draft for a
+report, or `This client cannot show the confirmation the gateway requires
+before this action, so nothing was done. …` where there is no portal and for
+a status change.
 
 ## 📋 What tools you will see
 

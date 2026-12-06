@@ -415,9 +415,11 @@ on them through their own agents.
   confirm. With `PORTAL_URL` set, the form offers a choice, **Send now** or
   **Review in the portal first**; without it, a checkbox. Setting `resolved`
   or `closed` asks with a checkbox. Nothing is sent without a confirmation,
-  and a decline or cancel sends nothing. When the user picks **Review in the
-  portal first**, or a client cannot ask the user (no MCP elicitation),
-  `af_report_feedback` instead saves the report as a draft and returns a
+  and a decline or an unchecked box sends nothing. When the user picks
+  **Review in the portal first**, when no one answers (a cancelled form, as
+  an unattended client sends, or a failed round trip), or when a client
+  cannot ask the user (no MCP elicitation), `af_report_feedback` instead
+  saves the report as a draft and returns a
   `review_url` in the portal (`PORTAL_URL/feedback/?draft=<id>`) for the
   agent to give the user. The
   user reviews the draft there, may edit it, and sends it with
@@ -425,7 +427,12 @@ on them through their own agents.
   agent's client name, and sending one draft twice stores one report. A
   draft is kept in shared state for one hour, only its owner can read or
   send it, and it is deleted once sent. Without `PORTAL_URL`, and for
-  `resolved` or `closed`, such a client is refused. The `/v1` routes ask
+  `resolved` or `closed`, such a client is refused. An unanswered `resolved`
+  or `closed` changes nothing, and without `PORTAL_URL` an unanswered report
+  is refused; both results say that no one answered, not that the user
+  declined. See
+  [Running agents unattended](connecting-a-client.md#running-agents-unattended)
+  for the outcome of each answer. The `/v1` routes ask
   nothing: they accept only a user's own login, so a request there is the
   user's own action, never an agent's.
 - **What a report stores.** The reporter's subject, category, service,

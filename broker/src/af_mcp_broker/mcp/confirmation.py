@@ -16,6 +16,13 @@ branches on protocol era and capability):
 - Any other client: ``Confirmation.UNSUPPORTED``. The caller refuses the
   action; it never proceeds without a confirmation.
 
+On either route an explicit decline (a declined form, an unchecked box, no
+option picked) is ``DECLINED``, and no answer at all (a cancelled form, a
+missing response, a failed round trip) is ``UNANSWERED``. They differ because
+an unattended client, with no one to ask, cancels every prompt: a caller can
+then keep the work for the user to review instead of reporting that the user
+said no.
+
 The form is a checkbox or, when the caller passes a ``Choice``, one
 single-select between two ways to go ahead. The single-select is a plain
 string ``enum``: the one enum shape every elicitation schema revision
@@ -32,7 +39,7 @@ from typing import TYPE_CHECKING, Any
 
 import mcp_types
 import structlog
-from fastmcp.server.elicitation import AcceptedElicitation
+from fastmcp.server.elicitation import AcceptedElicitation, DeclinedElicitation
 from pydantic import BaseModel, Field
 
 from af_mcp_broker.mcp.input_required import PromptRoute, prompt_route
@@ -81,6 +88,9 @@ class Confirmation(enum.Enum):
     # The user picked the caller's ``Choice.alternative``.
     ALTERNATIVE = "alternative"
     DECLINED = "declined"
+    # No one answered: the form was cancelled, the response is missing, or
+    # the round trip failed.
+    UNANSWERED = "unanswered"
     UNSUPPORTED = "unsupported"
 
 
@@ -135,12 +145,10 @@ def _checkbox_answer(value: object) -> Confirmation:
 
 
 def _response_answer(response: object, choice: Choice | None) -> Confirmation:
-    """Answer a multi-round-trip *response*: only an accepted form can go ahead."""
-    if not (
-        isinstance(response, mcp_types.ElicitResult)
-        and response.action == "accept"
-        and isinstance(response.content, dict)
-    ):
+    """Answer a multi-round-trip *response*: only an accepted form can go ahead; a cancel or no response is ``UNANSWERED``."""
+    if not isinstance(response, mcp_types.ElicitResult) or response.action == "cancel":
+        return Confirmation.UNANSWERED
+    if not (response.action == "accept" and isinstance(response.content, dict)):
         return Confirmation.DECLINED
     if choice is None:
         return _checkbox_answer(response.content.get(_CONFIRM_FIELD))
@@ -150,12 +158,12 @@ def _response_answer(response: object, choice: Choice | None) -> Confirmation:
 async def _elicit_answer(
     ctx: Context, prompt: str, choice: Choice | None
 ) -> Confirmation:
-    """Ask a handshake-era client within the request; a decline or a cancel is ``DECLINED``."""
+    """Ask a handshake-era client within the request; a decline is ``DECLINED`` and a cancel ``UNANSWERED``."""
     if choice is None:
         result = await ctx.elicit(prompt, response_type=_ConfirmForm)
         if isinstance(result, AcceptedElicitation):
             return _checkbox_answer(result.data.confirm)
-        return Confirmation.DECLINED
+        return _not_accepted(result)
     chosen = await ctx.elicit(
         prompt,
         response_type=choice.options,
@@ -164,7 +172,14 @@ async def _elicit_answer(
     )
     if isinstance(chosen, AcceptedElicitation):
         return choice.answer(chosen.data)
-    return Confirmation.DECLINED
+    return _not_accepted(chosen)
+
+
+def _not_accepted(result: object) -> Confirmation:
+    """Answer an elicitation the user did not accept: declined, or cancelled (``UNANSWERED``)."""
+    if isinstance(result, DeclinedElicitation):
+        return Confirmation.DECLINED
+    return Confirmation.UNANSWERED
 
 
 async def confirm_action(
@@ -177,9 +192,10 @@ async def confirm_action(
 ) -> Confirmation | mcp_types.InputRequiredResult:
     """Ask *subject* to confirm *prompt* with a checkbox, or with *choice* when given; return their answer, or the input-required result a modern client must answer first.
 
-    A decline, a cancel, an unchecked box and a failed round trip all count
-    as ``DECLINED``. A failed round trip is logged at warning level: a client
-    or transport fault worth seeing.
+    A decline, an unchecked box and an unpicked choice count as
+    ``DECLINED``; a cancel, a missing response and a failed round trip count
+    as ``UNANSWERED``. A failed round trip is logged at warning level: a
+    client or transport fault worth seeing.
     """
     route = prompt_route(ctx, can_seal_state=can_seal_state)
     if route is PromptRoute.PLAIN:
@@ -187,13 +203,13 @@ async def confirm_action(
     if route is PromptRoute.ELICIT:
         try:
             return await _elicit_answer(ctx, prompt, choice)
-        except Exception as exc:  # noqa: BLE001 -- answered as a decline, logged
+        except Exception as exc:  # noqa: BLE001 -- answered as no answer, logged
             logger.warning(
                 "mcp.confirmation_elicit_failed",
                 exc_type=type(exc).__name__,
                 error=str(exc),
             )
-            return Confirmation.DECLINED
+            return Confirmation.UNANSWERED
     expected = _state(subject, prompt)
     responses = ctx.input_responses
     if ctx.request_state == expected and responses is not None:
