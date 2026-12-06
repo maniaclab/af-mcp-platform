@@ -1229,6 +1229,16 @@ exclude_tools:
   `outcome` `denied` and counted in `af_mcp_tool_invocations_denied_total`;
   before, it was an `error`.
 
+#### Feedback drafts move to the feedback database
+
+Only for a deployment that runs the feedback inbox. Saved feedback drafts
+are kept in a new `af_mcp_feedback_drafts` table in the database that holds
+the feedback tables, instead of in shared state. The broker creates the table
+at startup, so the upgrade needs no manual step. Drafts saved in shared state
+before the upgrade are not moved: their review links answer `Feedback draft
+not found.` after the upgrade, and the shared-state entries expire on their
+own within seven days.
+
 ### 📋 Removed values
 
 Values the schema now rejects, and what replaces them:

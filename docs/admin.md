@@ -376,7 +376,9 @@ on them through their own agents.
   | `POST /v1/feedback` | `report_feedback` | Sends a report |
   | `GET /v1/feedback`, `GET /v1/feedback/{report_id}` | `report_feedback` | Read the caller's own reports |
   | `POST /v1/feedback/{report_id}/followups` | `report_feedback` | Adds to one of the caller's own reports |
-  | `GET /v1/feedback/drafts/{draft_id}` | `report_feedback` | Reads a draft an agent saved for the caller (see Confirmation) |
+  | `GET /v1/feedback/drafts` | `report_feedback` | Lists the caller's own unexpired drafts, newest first (see Confirmation) |
+  | `GET /v1/feedback/drafts/{draft_id}` | `report_feedback` | Reads a draft an agent saved for the caller |
+  | `DELETE /v1/feedback/drafts/{draft_id}` | `report_feedback` | Discards one of the caller's drafts without sending it; answers 204 |
   | `GET /v1/triage/feedback`, `GET /v1/triage/feedback/{report_id}` | `manage_feedback` | Read every report, with internal notes and history |
   | `PATCH /v1/triage/feedback/{report_id}` | `manage_feedback` | Sets status, classification or service, links an external issue, adds an internal note or a reply |
 
@@ -386,8 +388,11 @@ on them through their own agents.
 - **Portal pages.** **Feedback** (`/feedback/`) is the reporter's page and
   **Triage** (`/triage/`) the feedback managers'. Each shows one view at a
   time: the list of reports, one report (`?report=<id>`), or, on Feedback
-  only, the form (`?new=1`, opened by **New report**). A draft link
-  (`/feedback/?draft=<id>`) opens the form prefilled. `/triage/?report=<id>`
+  only, the form (`?new=1`, opened by **New report**). Above the reporter's
+  list, Feedback shows the drafts agents saved for them, with each draft's
+  expiry time, when there are any. A draft link
+  (`/feedback/?draft=<id>`) opens the form prefilled, with a **Discard**
+  button beside **Review and send**. `/triage/?report=<id>`
   is where a notification's link lands. The list's state, page and filters
   stay in the URL beside the view, and the browser's Back and Forward move
   between views. A report shows its details and then every follow-up, reply
@@ -425,8 +430,13 @@ on them through their own agents.
   user reviews the draft there, may edit it, and sends it with
   `POST /v1/feedback` and its `draft_id`; the report then records the
   agent's client name, and sending one draft twice stores one report. A
-  draft is kept in shared state for seven days, only its owner can read or
-  send it, and it is deleted once sent. Without `PORTAL_URL`, and for
+  draft is kept for seven days in the `af_mcp_feedback_drafts` table of the
+  feedback database, which the broker creates at startup like the other
+  feedback tables. Only its owner can list, read, send or discard it; another
+  user's draft, an expired one and an unknown id all answer
+  `Feedback draft not found. Drafts last seven days, and a sent or discarded
+  draft is gone.` (404 on `/v1`). A draft is deleted once sent or discarded,
+  and saving a draft deletes the expired ones. Without `PORTAL_URL`, and for
   `resolved` or `closed`, such a client is refused. An unanswered `resolved`
   or `closed` changes nothing, and without `PORTAL_URL` an unanswered report
   is refused; both results say that no one answered, not that the user
