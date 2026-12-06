@@ -9,7 +9,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, SecretBytes, SecretStr
 
 from af_mcp_broker.api.auth import keycloak_dependency
-from af_mcp_broker.api.errors import CorrelatedHTTPException, RateLimitedHTTPException
+from af_mcp_broker.api.errors import (
+    CorrelatedHTTPException,
+    IdentityUnlinkedHTTPException,
+    RateLimitedHTTPException,
+)
 from af_mcp_broker.audit.logger import AuditRecord, write_audit
 from af_mcp_broker.broker_state import get_broker_state
 from af_mcp_broker.credentials import (
@@ -805,18 +809,24 @@ def _log_stored_credential_released(
     """Log that a redeem releases a stored credential close to expiry because no fresher one could be obtained.
 
     *refusal* is what the redeem would have answered with no valid credential
-    stored. A 404 (nothing to renew from: an x509 link without a stored
-    passphrase, no renewable ticket or keytab) is the expected end of such a
-    credential's life and logs at ``info``; any other refusal is a failed
-    renewal and logs at ``warning``.
+    stored. A renewal that unlinked the identity (``IdentityUnlinkedHTTPException``)
+    logs at ``warning`` with ``reason="unlinked"``: the user must re-link
+    before the released credential expires. Any other 404 (nothing to renew
+    from: an x509 link without a stored passphrase, no renewable ticket or
+    keytab) is the expected end of such a credential's life and logs at
+    ``info``; any other refusal is a failed renewal and logs at ``warning``.
     """
-    renewable = refusal.status_code != status.HTTP_404_NOT_FOUND
-    emit = log.warning if renewable else log.info
+    if isinstance(refusal, IdentityUnlinkedHTTPException):
+        emit, reason = log.warning, "unlinked"
+    elif refusal.status_code == status.HTTP_404_NOT_FOUND:
+        emit, reason = log.info, "not_renewable"
+    else:
+        emit, reason = log.warning, "renewal_failed"
     emit(
         "credential_redeem.stored_released",
         subject=subject,
         target=target,
-        reason="renewal_failed" if renewable else "not_renewable",
+        reason=reason,
         remaining_seconds=int(remaining_seconds),
         detail=str(refusal.detail),
     )
@@ -951,7 +961,7 @@ async def _renew_proxy_hands_free(
                 error="stored Globus passphrase rejected by voms-token-service",
             )
         )
-        raise HTTPException(
+        raise IdentityUnlinkedHTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=_REDEEM_RELINK_HINT
         ) from exc
     except VomsServiceRejectedError as exc:
@@ -1091,7 +1101,14 @@ async def _renew_ticket_hands_free(
             subject, target, min_remaining_seconds=REDEEM_MIN_REMAINING_SECONDS
         )
     except NeedsUnlockError as exc:
-        raise HTTPException(
+        # The stored keytab was rejected and the identity unlinked: the same
+        # 404, marked so the release of a still-valid ticket is logged as such.
+        error_cls = (
+            IdentityUnlinkedHTTPException
+            if exc.reason == "stored_keytab_rejected"
+            else HTTPException
+        )
+        raise error_cls(
             status_code=status.HTTP_404_NOT_FOUND, detail=_KRB5_REDEEM_MINT_HINT
         ) from exc
     except Krb5TokenMintError as exc:
@@ -1300,7 +1317,7 @@ async def _redeem_servicex_hands_free(
                 error="stored ServiceX refresh token rejected by servicex-token-service",
             )
         )
-        raise HTTPException(
+        raise IdentityUnlinkedHTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=_SERVICEX_REDEEM_RELINK_HINT,
         ) from exc

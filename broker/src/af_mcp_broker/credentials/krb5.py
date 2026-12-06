@@ -382,7 +382,10 @@ class KrbTokenProvider(CredentialProvider):
             NeedsUnlockError: neither a renewable ticket nor a stored keytab
                 produced anything -- the caller should fall through to a
                 fresh mint (``issue()``'s tier 5) or, with no live password
-                available (the redeem endpoint), give up and say so.
+                available (the redeem endpoint), give up and say so. Its
+                ``reason`` is ``stored_keytab_rejected`` when the stored
+                keytab was rejected and the identity UNLINKED here, so the
+                redeem endpoint can tell that from "nothing to renew from".
             Krb5TokenMintError: tier 3's renew() failed for a genuine infra
                 reason (not the expected window-closed signal) AND there was
                 no stored keytab to fall through to -- surfaces as itself
@@ -449,6 +452,7 @@ class KrbTokenProvider(CredentialProvider):
                 renew_infra_error = exc
 
         # Tier 4: remint from a stored, user-linked keytab.
+        keytab_rejected = False
         link = await self._vault_store.get_link(subject)
         if link is not None:
             link_username = link.username
@@ -486,6 +490,7 @@ class KrbTokenProvider(CredentialProvider):
                     "krb5_token.issue.stored_keytab_rejected",
                     subject=subject,
                 )
+                keytab_rejected = True
             # Any OTHER exception from client.mint() propagates uncaught here.
 
         # Nothing usable without a password. A hard renew() infra failure
@@ -496,7 +501,9 @@ class KrbTokenProvider(CredentialProvider):
             raise renew_infra_error
         raise NeedsUnlockError(
             target,
-            "Kerberos ticket not yet minted or expired",
+            "stored_keytab_rejected"
+            if keytab_rejected
+            else "Kerberos ticket not yet minted or expired",
             unlock_endpoint="/v1/krb5/ticket",
         )
 

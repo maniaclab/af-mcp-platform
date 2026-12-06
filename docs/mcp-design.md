@@ -791,9 +791,13 @@ with that token. The three routes share one contract
   passphrase, the Kerberos ticket is renewed or minted again from a linked
   keytab, and the ServiceX token is redeemed again from the stored refresh
   token. When that is not possible, the stored credential is released while it
-  is still valid, and the broker logs `credential_redeem.stored_released`. A
-  caller that keeps the credential, such as the AP credmon, therefore gets a
-  fresh one before the old one expires.
+  is still valid, and the broker logs `credential_redeem.stored_released` with a
+  `reason`: `not_renewable` at `info` when there is nothing to renew from,
+  `unlinked` at `warning` when the stored passphrase, refresh token or keytab
+  was rejected and the identity was unlinked (the user must link it again
+  before the released credential expires), and `renewal_failed` at `warning`
+  for any other failure. A caller that keeps the credential, such as the AP
+  credmon, therefore gets a fresh one before the old one expires.
 - A credential is released once per request, over in-cluster TLS, to an
   authenticated backend target only. It is the one deliberate exception to
   "credentials never leave the broker". The backend keeps it for one call (U4).

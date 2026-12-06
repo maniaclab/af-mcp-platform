@@ -24,6 +24,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 import pytest
+import structlog
 from pydantic import SecretStr
 from x509_fakes import FakeVomsClient, FakeX509Store
 from x509_redeem_support import _BACKENDS_YAML
@@ -476,19 +477,30 @@ class TestRedeemNearExpiry:
         assert voms_client.calls == []
 
     async def test_proxy_close_to_expiry_without_passphrase_is_served(
-        self, service_app
+        self, service_app, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """remember=false custody: nothing can renew it, so the still-valid proxy is released."""
         client, store, voms_client, _ = service_app
         await _seed_unremembered_link(store)
         await _seed_proxy(store, remaining=120)
 
-        resp = _redeem(client, _mint_token(client))
+        # A fresh logger: the booted app's cache_logger_on_first_use would
+        # otherwise pin the module logger and hide its events from capture_logs.
+        monkeypatch.setattr(
+            credentials_api, "log", structlog.get_logger(credentials_api.__name__)
+        )
+        with structlog.testing.capture_logs() as logs:
+            resp = _redeem(client, _mint_token(client))
 
         assert resp.status_code == 200, resp.text
         assert resp.json()["pem"] == _PEM
         assert 0 < resp.json()["remaining_seconds"] <= 120
         assert voms_client.calls == []
+        [released] = [
+            e for e in logs if e["event"] == "credential_redeem.stored_released"
+        ]
+        assert released["log_level"] == "info"
+        assert released["reason"] == "not_renewable"
 
     async def test_proxy_close_to_expiry_is_served_when_the_renewal_fails(
         self, service_app
@@ -505,6 +517,43 @@ class TestRedeemNearExpiry:
         assert resp.status_code == 200, resp.text
         assert resp.json()["pem"] == _PEM
         releases = _release_audit_records(state)
+        assert [rec["outcome"] for rec in releases] == ["error", "success"]
+
+    async def test_proxy_close_to_expiry_is_served_and_logged_unlinked_when_the_passphrase_is_rejected(
+        self, service_app, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The renewal unlinked the identity (issue #637): the still-valid proxy
+        is released, and the log says the user must re-link."""
+        client, store, _, _ = service_app
+        client.app.state.broker.x509_provider._voms_client = FakeVomsClient(
+            VomsServiceBadPassphraseError()
+        )
+        await _seed_link(store)
+        await _seed_proxy(store, remaining=120)
+
+        # A fresh logger: the booted app's cache_logger_on_first_use would
+        # otherwise pin the module logger and hide its events from capture_logs.
+        monkeypatch.setattr(
+            credentials_api, "log", structlog.get_logger(credentials_api.__name__)
+        )
+        with structlog.testing.capture_logs() as logs:
+            resp = _redeem(client, _mint_token(client))
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["pem"] == _PEM
+        assert await store.get_link("sub-abc") is None
+        [released] = [
+            e for e in logs if e["event"] == "credential_redeem.stored_released"
+        ]
+        assert released["log_level"] == "warning"
+        assert released["reason"] == "unlinked"
+        assert released["subject"] == "sub-abc"
+        # capture_logs also takes the audit lines that would reach the audit log.
+        releases = [
+            e
+            for e in logs
+            if e["event"] == "audit" and e.get("action") == "x509_proxy_release"
+        ]
         assert [rec["outcome"] for rec in releases] == ["error", "success"]
 
 

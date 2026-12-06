@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 import jwt
 import pytest
+import structlog
 from audit_lines import audit_lines
 from krb5_token_support import FakeKrb5VaultStore, _FakeClient
 from krb5_token_support import _ticket as _minted_ticket
@@ -38,6 +39,7 @@ from af_mcp_broker.credentials import (
     IssuedCredential,
 )
 from af_mcp_broker.credentials.errors import (
+    Krb5TokenBadCredentialError,
     Krb5TokenMintError,
     Krb5TokenRenewalWindowClosedError,
 )
@@ -850,6 +852,81 @@ class TestRedeemNearExpiry:
         assert resp.status_code == 200, resp.text
         assert resp.json()["ccache_b64"] == "c3RvcmVk"
         assert 0 < resp.json()["remaining_seconds"] <= 120
+
+    def test_ticket_close_to_expiry_without_renewal_source_is_served_and_logged_not_renewable(
+        self, krb5_redeem_env, app_client_factory, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        krb5_redeem_env()
+        with app_client_factory() as (client, _):
+            store = _fake_vault_store(client)
+            _store_unrenewable_ticket(store, remaining=120)
+            _fake_service_client(client)
+            token = _mint(client)
+            # A fresh logger: the booted app's cache_logger_on_first_use would
+            # otherwise pin the module logger and hide its events from capture_logs.
+            monkeypatch.setattr(
+                credentials_api, "log", structlog.get_logger(credentials_api.__name__)
+            )
+            with structlog.testing.capture_logs() as logs:
+                resp = client.post(
+                    _REDEEM, json={}, headers={"Authorization": f"Bearer {token}"}
+                )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["ccache_b64"] == "c3RvcmVk"
+        [released] = [
+            e for e in logs if e["event"] == "credential_redeem.stored_released"
+        ]
+        assert released["log_level"] == "info"
+        assert released["reason"] == "not_renewable"
+
+    def test_ticket_close_to_expiry_is_served_and_logged_unlinked_when_the_keytab_is_rejected(
+        self, krb5_redeem_env, app_client_factory, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The remint unlinked the identity (issue #637): the still-valid ticket
+        is released, and the log says the user must re-link."""
+        krb5_redeem_env()
+        with app_client_factory() as (client, _):
+            store = _fake_vault_store(client)
+            _store_unrenewable_ticket(store, remaining=120)
+            asyncio.run(
+                store.store_link(
+                    "sub-abc", username="tuser", keytab_b64=SecretStr("a2V5dGFi")
+                )
+            )
+            _fake_service_client(client, error=Krb5TokenBadCredentialError())
+            token = _mint(client)
+            # A fresh logger: the booted app's cache_logger_on_first_use would
+            # otherwise pin the module logger and hide its events from capture_logs.
+            monkeypatch.setattr(
+                credentials_api, "log", structlog.get_logger(credentials_api.__name__)
+            )
+            with structlog.testing.capture_logs() as logs:
+                resp = client.post(
+                    _REDEEM, json={}, headers={"Authorization": f"Bearer {token}"}
+                )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["ccache_b64"] == "c3RvcmVk"
+        assert store.deleted == ["sub-abc"]
+        [released] = [
+            e for e in logs if e["event"] == "credential_redeem.stored_released"
+        ]
+        assert released["log_level"] == "warning"
+        assert released["reason"] == "unlinked"
+        assert released["subject"] == "sub-abc"
+
+
+def _store_unrenewable_ticket(store: FakeKrb5VaultStore, *, remaining: float) -> None:
+    """Seed *store* with a valid ticket whose renewal window has closed, so only a linked keytab can replace it."""
+    asyncio.run(
+        store.store_ticket(
+            "sub-abc",
+            ccache_b64=SecretStr("c3RvcmVk"),
+            principal="tuser@CERN.CH",
+            realm="CERN.CH",
+            not_after=time.time() + remaining,
+            renew_until=time.time() - 60,
+        )
+    )
 
 
 def _enable_credmon(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

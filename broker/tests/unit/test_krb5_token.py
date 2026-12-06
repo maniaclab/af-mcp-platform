@@ -622,6 +622,24 @@ async def test_issue_tier4_bad_keytab_unlinks_and_raises_needs_unlock():
     assert await vault_store.get_link(principal.subject) is None
 
 
+async def test_renew_or_remint_bad_keytab_raises_needs_unlock_with_rejected_reason():
+    """The redeem route tells "the identity was unlinked" from "nothing to
+    renew from" by this reason (issue #637)."""
+    vault_store = FakeKrb5VaultStore()
+    principal = make_principal()
+    await vault_store.store_link(
+        principal.subject, username="alice", keytab_b64=SecretStr("a2V5dGFi")
+    )
+    client = _FakeClient(error=Krb5TokenBadCredentialError())
+    provider, _, vault_store = provider_factory(client, vault_store=vault_store)
+
+    with pytest.raises(NeedsUnlockError) as exc_info:
+        await provider.renew_or_remint(principal.subject, "krb5-target")
+
+    assert exc_info.value.reason == "stored_keytab_rejected"
+    assert vault_store.deleted == [principal.subject]
+
+
 # ------------------------------------------------------------------
 # Tier 5: fresh password mint
 # ------------------------------------------------------------------
