@@ -238,7 +238,7 @@ root_package = "af_mcp_broker"
 #                    subsystem it holds; construction stays in wiring.
 #   6. features      services built on the subsystems below that the edges share:
 #                    credential monitor, backend client, service status, lint
-#                    observations, maintenance gate store.
+#                    observations, maintenance gate store, the PAT service.
 #      notifications named notification channels: per-type formatting, the
 #                    outbox a feature writes in its own transaction, and the
 #                    worker that delivers it. Below the features that notify.
@@ -260,7 +260,7 @@ layers = [
   "pat_auth",
   "identity",
   "broker_state",
-  "credmon | backend_client | service_status | lint_observations | maintenance | user_search | feedback",
+  "credmon | backend_client | service_status | lint_observations | maintenance | user_search | feedback | tokens",
   "notifications",
   "credentials | service_registry",
   "metering",
