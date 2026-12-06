@@ -469,6 +469,16 @@ string. The chart refuses to render a feature that needs Postgres while
 `broker.postgres.existingSecret.name` is empty, and the broker refuses to
 start without `POSTGRES_DSN` in the same case.
 
+Each process that uses the database opens one connection pool for all of its
+features: every broker replica, and every job pod that reads the database (the
+daily report and the usage rollup). A pool opens one connection at start and
+grows to at most `broker.postgres.pool.maxSize` connections
+(`POSTGRES_POOL_MAX_SIZE`, default `10`) under load. A process opens no pool
+when no feature needs Postgres. Set the server's `max_connections` to at least
+`maxSize` times the number of replicas and job pods that run at the same time,
+plus the connections of anything else that shares the server. During a rolling
+update the old and the new replicas run at the same time, so count both.
+
 #### Postgres via Crunchy PGO
 
 With the [Crunchy Postgres Operator (PGO)](https://access.crunchydata.com/documentation/postgres-operator/latest),
@@ -1358,6 +1368,16 @@ at most one job at a time (`concurrencyPolicy: Forbid`), on a schedule in UTC:
   `af_mcp_credmon_sync_duration_seconds` on a replica now count only manual
   runs. The chart's Grafana dashboard shows the last cycle's outcomes instead
   of the per-user outcome rate.
+
+#### One Postgres connection pool per process
+
+The usage store, maintenance mode, the feedback inbox and the notification
+outbox share one connection pool per process instead of opening one pool each.
+A broker replica that used all four held up to 20 connections; it now holds at
+most `broker.postgres.pool.maxSize` (`POSTGRES_POOL_MAX_SIZE`, default `10`).
+The daily-report and usage-rollup job pods use the same setting. The upgrade
+needs no manual step; to size Postgres `max_connections`, see
+[4. Postgres](#4-postgres-optional).
 
 ### 📋 Removed values
 
