@@ -8,7 +8,7 @@
  * (/config.json `features.feedback`) and the caller's permissions
  * (GET /v1/permissions), never a broker probe.
  */
-import type { PermissionGrant } from './api';
+import type { CatalogResponse, PermissionGrant, TriageHistoryEntry } from './api';
 
 export const CATEGORY_OPTIONS = [
   { value: 'broken_tool', label: 'Broken tool' },
@@ -63,6 +63,83 @@ export function statusLabel(status: string): string {
 
 export function isFinalStatus(status: string): boolean {
   return FINAL_STATUSES.has(status);
+}
+
+/** A key or field name as words: `client_version` reads "Client version". */
+function asWords(name: string): string {
+  const words = name.replaceAll('_', ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+// The keys the broker attaches to a report's context at submission.
+const CONTEXT_LABELS: Readonly<Record<string, string>> = {
+  broker_version: 'Broker version',
+  client_name: 'Client',
+};
+
+/** The label for a context key; a key the portal does not know reads as words. */
+export function contextLabel(key: string): string {
+  return CONTEXT_LABELS[key] ?? asWords(key);
+}
+
+// ── Services ───────────────────────────────────────────────────────────────
+// A report names a service by its registry name; both pages show the
+// catalog's display name instead, and the raw name when the catalog does not
+// list it (it failed to load, or the service was removed since).
+
+export interface ServiceOption {
+  name: string;
+  label: string;
+}
+
+/** The catalog's services, each with its display name. */
+export function serviceOptions(catalog: CatalogResponse): ServiceOption[] {
+  return catalog.servers.map((s) => ({ name: s.name, label: s.display_name }));
+}
+
+/** How *name* reads: its catalog display name, the name itself, or "None" for no service. */
+export function serviceLabel(services: readonly ServiceOption[], name: string | null): string {
+  if (!name) return 'None';
+  return services.find((s) => s.name === name)?.label ?? name;
+}
+
+/** *services* plus *current* when the catalog does not list it, so a select never drops the value it holds. */
+export function selectableServices(
+  services: readonly ServiceOption[],
+  current: string,
+): ServiceOption[] {
+  const options = [...services];
+  if (current && !options.some((o) => o.name === current)) {
+    options.push({ name: current, label: current });
+  }
+  return options;
+}
+
+// ── History ────────────────────────────────────────────────────────────────
+
+/**
+ * One history entry as a sentence. A follow-up's or internal note's
+ * `new_value` is its id, which means nothing to a reader, so those say only
+ * what was added; an added link is returned apart from its text so the page
+ * can render it as a link.
+ */
+export function describeHistoryEntry(
+  entry: Pick<TriageHistoryEntry, 'field' | 'old_value' | 'new_value'>,
+  labelService: (name: string | null) => string,
+): { text: string; link: string | null } {
+  const { field, old_value: from, new_value: to } = entry;
+  if (field === 'followup') return { text: 'Follow-up added', link: null };
+  if (field === 'internal_note') return { text: 'Internal note added', link: null };
+  if (field === 'external_link') return { text: 'Link added:', link: to };
+  let label: (value: string | null) => string = (value) => value ?? 'None';
+  if (field === 'status') label = (value) => (value ? statusLabel(value) : 'None');
+  if (field === 'service') label = labelService;
+  const name = asWords(field);
+  const text =
+    from === null
+      ? `${name} set to ${label(to)}`
+      : `${name} changed from ${label(from)} to ${label(to)}`;
+  return { text, link: null };
 }
 
 /**

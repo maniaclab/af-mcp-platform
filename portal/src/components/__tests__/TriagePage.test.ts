@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PermissionGrant, TriageReport, TriageSummary } from '../../lib/api';
 
 vi.mock('../../lib/api', () => ({
+  fetchCatalog: vi.fn(),
   fetchPermissions: vi.fn(),
   listTriageFeedback: vi.fn(),
   fetchTriageReport: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock('../../lib/auth', () => ({ isFeedbackEnabled: vi.fn() }));
 
 import {
   APIError,
+  fetchCatalog,
   fetchPermissions,
   fetchTriageReport,
   listTriageFeedback,
@@ -95,6 +97,14 @@ const REPORT: TriageReport = {
   ],
   history: [
     {
+      actor_subject: 'sub-ada',
+      actor_name: 'Ada Lovelace',
+      field: 'followup',
+      old_value: null,
+      new_value: '1d2c3b4a-0000-4000-8000-000000000001',
+      at: 1,
+    },
+    {
       actor_subject: 'sub-mgr',
       actor_name: 'Grace Hopper',
       field: 'status',
@@ -137,6 +147,12 @@ async function mountPage(): Promise<VueWrapper> {
 beforeEach(() => {
   vi.mocked(isFeedbackEnabled).mockResolvedValue(true);
   vi.mocked(fetchPermissions).mockResolvedValue({ subject: 's', groups: [], grants: [MANAGER] });
+  vi.mocked(fetchCatalog).mockResolvedValue({
+    servers: [
+      { name: 'servicex_service', display_name: 'ServiceX' },
+      { name: 'credmon_service', display_name: 'Credential monitor' },
+    ],
+  } as never);
   vi.mocked(listTriageFeedback).mockResolvedValue(PAGE);
   vi.mocked(fetchTriageReport).mockResolvedValue(REPORT);
   vi.mocked(updateTriageFeedback).mockResolvedValue({ ...REPORT, status: 'acknowledged' });
@@ -274,8 +290,67 @@ describe('TriagePage', () => {
     expect(detail.text()).toContain('claude-code');
     expect(detail.get('[data-af-reporter]').text()).toContain('Ada Lovelace');
     expect(detail.get('[data-af-internal]').text()).toContain('Same as the ServiceX download bug.');
-    expect(detail.get('[data-af-history]').text()).toContain('acknowledged');
+    expect(detail.get('[data-af-history]').text()).toContain('Acknowledged');
     expect(detail.get('[data-af-history]').text()).toContain('Grace Hopper');
+  });
+
+  it('names services by their catalog display name, with the raw name as the fallback', async () => {
+    vi.mocked(listTriageFeedback).mockResolvedValue({
+      ...PAGE,
+      reports: [SUMMARY, { ...SUMMARY, report_id: 'r2', service: 'gone_service' }],
+    });
+    const wrapper = await mountPage();
+
+    const cells = wrapper.findAll('[data-af-triage-list] [data-af-service]').map((c) => c.text());
+    expect(cells).toEqual(['ServiceX', 'gone_service']);
+  });
+
+  it('labels the context the broker attached and says what each history entry changed', async () => {
+    setUrl(`?report=${REPORT_ID}`);
+
+    const wrapper = await mountPage();
+
+    const detail = wrapper.get('[data-af-triage-detail]');
+    const terms = detail.findAll('dt').map((d) => d.text());
+    expect(terms).toContain('Broker version');
+    expect(terms).toContain('Client');
+    expect(terms).not.toContain('broker_version');
+    expect(detail.get('[data-af-report-service]').text()).toBe('ServiceX');
+    const history = detail.get('[data-af-history]').text();
+    expect(history).toContain('Follow-up added');
+    expect(history).toContain('Status changed from Submitted to Acknowledged');
+    expect(history).not.toContain('1d2c3b4a');
+  });
+
+  it('corrects the service from the catalog, or to none, and sends it only when changed', async () => {
+    setUrl(`?report=${REPORT_ID}`);
+    const wrapper = await mountPage();
+
+    const select = wrapper.get('#tr-service');
+    expect((select.element as HTMLSelectElement).value).toBe('servicex_service');
+    expect(select.findAll('option').map((o) => o.text())).toEqual([
+      'None',
+      'ServiceX',
+      'Credential monitor',
+    ]);
+
+    await select.setValue('credmon_service');
+    await wrapper.get('[data-af-triage-form]').trigger('submit');
+    await flushPromises();
+
+    expect(updateTriageFeedback).toHaveBeenLastCalledWith(REPORT_ID, {
+      service: 'credmon_service',
+      expected_updated_at: REPORT.updated_at,
+    });
+
+    await wrapper.get('#tr-service').setValue('');
+    await wrapper.get('[data-af-triage-form]').trigger('submit');
+    await flushPromises();
+
+    expect(updateTriageFeedback).toHaveBeenLastCalledWith(REPORT_ID, {
+      service: '',
+      expected_updated_at: REPORT.updated_at,
+    });
   });
 
   it('shows the conversation with who wrote each message, and notes apart from replies', async () => {

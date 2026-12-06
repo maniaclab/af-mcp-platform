@@ -644,6 +644,31 @@ async def test_the_triage_tools_name_people_and_keep_manager_text_out_of_reporte
     ]
 
 
+async def test_a_manager_corrects_a_reports_service_through_the_tool(
+    server, sign_in
+) -> None:
+    async with _client(server, sign_in(), handler=_Answer(confirm=True)) as c:
+        report_id = (
+            await c.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        ).structured_content["report_id"]
+
+    async with _client(server, sign_in(["triage"])) as manager:
+        updated = await manager.call_tool(
+            "af_triage_update_feedback", {"report_id": report_id, "service": ""}
+        )
+        with pytest.raises(ToolError, match="Unknown service 'af-credmon'"):
+            await manager.call_tool(
+                "af_triage_update_feedback",
+                {"report_id": report_id, "service": "af-credmon"},
+            )
+
+    report = updated.structured_content["report"]
+    assert report["service"] is None
+    assert [
+        (h["field"], h["old_value"], h["new_value"]) for h in report["history"]
+    ] == [("service", "gateway_service", None)]
+
+
 async def test_an_agent_with_a_triage_pat_triages(
     server, sign_in, mint_pat_for
 ) -> None:

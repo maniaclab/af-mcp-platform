@@ -162,6 +162,9 @@ class TriageChange(BaseModel):
     add_external_link: str | None = None
     internal_note: str | None = None
     followup: str | None = None
+    # Corrects the service the report names: a registered service name, or
+    # "" for no particular service.
+    service: str | None = None
     # The report's updated_at as the manager read it; 409 if it changed since.
     expected_updated_at: float | None = None
 
@@ -341,6 +344,7 @@ async def triage_update_feedback(
             add_external_link=change.add_external_link,
             internal_note=change.internal_note,
             followup=change.followup,
+            service=change.service,
             expected_updated_at=change.expected_updated_at,
         ),
     )

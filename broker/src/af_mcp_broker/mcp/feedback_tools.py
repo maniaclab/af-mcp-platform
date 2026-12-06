@@ -504,6 +504,14 @@ def register_feedback_tools(
             str | None,
             Field(description="A reply the reporter will see."),
         ] = None,
+        service: Annotated[
+            str | None,
+            Field(
+                description="Corrects the service the report names: a service "
+                "name from af_list_mcp_servers, or an empty string for no "
+                "particular service. The history keeps the reporter's original."
+            ),
+        ] = None,
         expected_updated_at: Annotated[
             float | None,
             Field(
@@ -512,7 +520,7 @@ def register_feedback_tools(
             ),
         ] = None,
     ) -> TriageUpdateResult | mcp_types.InputRequiredResult:
-        """For feedback managers: change a report's status or classification, link an external issue, or add an internal note or a reply. Setting resolved or closed asks the user to confirm first. This covers only the inbox: filing an issue elsewhere is a separate action."""
+        """For feedback managers: change a report's status, classification or service, link an external issue, or add an internal note or a reply. Setting resolved or closed asks the user to confirm first. This covers only the inbox: filing an issue elsewhere is a separate action."""
         ctx = get_context()
         principal = await _principal(ctx)
         update = TriageUpdate(
@@ -521,6 +529,7 @@ def register_feedback_tools(
             add_external_link=add_external_link,
             internal_note=internal_note,
             followup=followup,
+            service=service,
             expected_updated_at=expected_updated_at,
         )
         try:

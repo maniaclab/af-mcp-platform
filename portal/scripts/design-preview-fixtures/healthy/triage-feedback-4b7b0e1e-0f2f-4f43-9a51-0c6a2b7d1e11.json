@@ -10,7 +10,10 @@
   "reporter_summary": "servicex_get_structure fails on a complete PHYSLITE dataset",
   "reporter_details": "Called `servicex_get_structure` on a complete PHYSLITE dataset. It returns a **500** after about 30 s, every time.\n\nWhat I tried:\n\n- two other datasets: both work\n- a smaller file list: same error\n\n```text\nservicex_get_structure(dataset=\"mc23_13p6TeV:...PHYSLITE...\")\nError: 500 Internal Server Error\n```",
   "audit_ids": ["6f1c1b4e-8f63-4c2a-9a39-2b1f5b0c1d2e"],
-  "context": { "broker_version": "0.13.0", "client_name": "claude-code" },
+  "context": {
+    "broker_version": "0.13.0",
+    "client_name": "claude-code"
+  },
   "external_links": ["https://issues.example-facility.org/servicex/123"],
   "created_at": "@unix-2d",
   "updated_at": "@unix-3h",
@@ -66,6 +69,30 @@
       "field": "classification",
       "old_value": null,
       "new_value": "servicex-client",
+      "at": "@unix-3h"
+    },
+    {
+      "actor_subject": "example-subject-0001",
+      "actor_name": "Grace Example",
+      "field": "service",
+      "old_value": "rucio",
+      "new_value": "servicex",
+      "at": "@unix-3h"
+    },
+    {
+      "actor_subject": "example-subject-0001",
+      "actor_name": "Grace Example",
+      "field": "internal_note",
+      "old_value": null,
+      "new_value": "1d2c3b4a-0000-4000-8000-000000000002",
+      "at": "@unix-3h"
+    },
+    {
+      "actor_subject": "example-subject-0001",
+      "actor_name": "Grace Example",
+      "field": "external_link",
+      "old_value": null,
+      "new_value": "https://issues.example-facility.org/servicex/123",
       "at": "@unix-3h"
     }
   ]

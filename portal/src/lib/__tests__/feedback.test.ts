@@ -9,6 +9,8 @@ import {
   PAGE_SIZE,
   STATUS_OPTIONS,
   categoryLabel,
+  contextLabel,
+  describeHistoryEntry,
   feedbackAccess,
   isFinalStatus,
   listSearch,
@@ -17,6 +19,9 @@ import {
   readListPosition,
   readView,
   revealFeedbackNav,
+  selectableServices,
+  serviceLabel,
+  serviceOptions,
   stateOptions,
   statusLabel,
 } from '../feedback';
@@ -179,5 +184,97 @@ describe('readView()', () => {
     for (const view of views) {
       expect(readView(listSearch(DEFAULT_POSITION, view))).toEqual(view);
     }
+  });
+});
+
+describe('services', () => {
+  const SERVICES = serviceOptions({
+    servers: [
+      { name: 'servicex', display_name: 'ServiceX' },
+      { name: 'rucio', display_name: 'Rucio' },
+    ],
+  } as never);
+
+  it('names each catalog service by its display name', () => {
+    expect(SERVICES).toEqual([
+      { name: 'servicex', label: 'ServiceX' },
+      { name: 'rucio', label: 'Rucio' },
+    ]);
+    expect(serviceLabel(SERVICES, 'servicex')).toBe('ServiceX');
+  });
+
+  it('falls back to the raw name, and reads no service as None', () => {
+    expect(serviceLabel(SERVICES, 'servicex_service')).toBe('servicex_service');
+    expect(serviceLabel([], 'servicex')).toBe('servicex');
+    expect(serviceLabel(SERVICES, null)).toBe('None');
+  });
+
+  it('keeps a service the catalog does not list selectable', () => {
+    expect(selectableServices(SERVICES, 'servicex')).toEqual(SERVICES);
+    expect(selectableServices(SERVICES, 'af-credmon')).toEqual([
+      ...SERVICES,
+      { name: 'af-credmon', label: 'af-credmon' },
+    ]);
+    expect(selectableServices(SERVICES, '')).toEqual(SERVICES);
+  });
+});
+
+describe('contextLabel()', () => {
+  it('names the keys the broker attaches', () => {
+    expect(contextLabel('broker_version')).toBe('Broker version');
+    expect(contextLabel('client_name')).toBe('Client');
+  });
+
+  it('reads an unknown key as words', () => {
+    expect(contextLabel('client_version')).toBe('Client version');
+    expect(contextLabel('region')).toBe('Region');
+  });
+});
+
+describe('describeHistoryEntry()', () => {
+  const label = (name: string | null) => (name === 'servicex' ? 'ServiceX' : (name ?? 'None'));
+  const entry = (field: string, old_value: string | null, new_value: string | null) => ({
+    field,
+    old_value,
+    new_value,
+  });
+
+  it('says what a follow-up or note added, never its id', () => {
+    const id = '1d2c3b4a-0000-4000-8000-000000000001';
+    expect(describeHistoryEntry(entry('followup', null, id), label)).toEqual({
+      text: 'Follow-up added',
+      link: null,
+    });
+    expect(describeHistoryEntry(entry('internal_note', null, id), label)).toEqual({
+      text: 'Internal note added',
+      link: null,
+    });
+  });
+
+  it('gives an added link as a link', () => {
+    expect(
+      describeHistoryEntry(entry('external_link', null, 'https://example.org/i/1'), label),
+    ).toEqual({ text: 'Link added:', link: 'https://example.org/i/1' });
+  });
+
+  it('labels status and service values, and says when a value was first set', () => {
+    expect(describeHistoryEntry(entry('status', 'submitted', 'in_progress'), label).text).toBe(
+      'Status changed from Submitted to In progress',
+    );
+    expect(describeHistoryEntry(entry('service', 'servicex', null), label).text).toBe(
+      'Service changed from ServiceX to None',
+    );
+    expect(describeHistoryEntry(entry('classification', null, 'servicex-client'), label).text).toBe(
+      'Classification set to servicex-client',
+    );
+    expect(describeHistoryEntry(entry('classification', 'a', 'b'), label).text).toBe(
+      'Classification changed from a to b',
+    );
+  });
+
+  it('reads an unknown field as words', () => {
+    expect(describeHistoryEntry(entry('priority', 'low', 'high'), label).text).toBe(
+      'Priority changed from low to high',
+    );
   });
 });

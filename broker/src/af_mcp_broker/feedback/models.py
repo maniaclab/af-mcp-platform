@@ -1,9 +1,11 @@
 """The feedback inbox's records and input rules (issue #587).
 
-A report has three parts: the submission (written once, never changed),
-follow-ups (append-only), and triage (status, classification, external
-links; written only by feedback managers). Every triage change and every
-follow-up also writes a history entry.
+A report has three parts: the submission (written once, never changed,
+except that a feedback manager may correct the service it names), follow-ups
+(append-only), and triage (status, classification, external links; written
+only by feedback managers). Every triage change and every follow-up also
+writes a history entry, so a corrected service keeps the reporter's original
+as the first correction's old value.
 """
 
 from __future__ import annotations
@@ -134,6 +136,10 @@ class TriageUpdate:
     internal_note: str | None = None
     # Visible to the reporter too.
     followup: str | None = None
+    # A correction of the service the report names: a registered service name,
+    # or "" for no particular service (None already means "no change"). The
+    # service layer checks the name against the registry.
+    service: str | None = None
     # The report's updated_at when the manager read it; the change is refused
     # if the report changed since, so one manager never silently overwrites
     # another's. Not a change itself.
@@ -149,6 +155,7 @@ class TriageUpdate:
                 self.add_external_link,
                 self.internal_note,
                 self.followup,
+                self.service,
             )
         ):
             raise FeedbackValidationError("There is nothing to update.")
@@ -191,8 +198,9 @@ class Followup:
 @dataclass(frozen=True)
 class HistoryEntry:
     actor_subject: str
-    # "status", "classification", "external_link", "followup" or
-    # "internal_note".
+    # "status", "classification", "service", "external_link", "followup" or
+    # "internal_note". A follow-up's or internal note's new_value is its
+    # followup_id, never its text.
     field: str
     old_value: str | None
     new_value: str | None

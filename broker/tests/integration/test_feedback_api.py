@@ -347,6 +347,29 @@ def test_a_triage_change_to_a_report_changed_since_it_was_read_is_409(api) -> No
     )
 
 
+def test_a_manager_corrects_a_reports_service(api) -> None:
+    client, act_as = api
+    act_as()
+    report_id = _submit(client, service="rucio")["report_id"]
+    act_as(["af-admins"])
+
+    updated = client.patch(f"/v1/triage/feedback/{report_id}", json={"service": "docs"})
+    unknown = client.patch(
+        f"/v1/triage/feedback/{report_id}", json={"service": "af-credmon"}
+    )
+
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["service"] == "docs"
+    assert [
+        (h["field"], h["old_value"], h["new_value"]) for h in updated.json()["history"]
+    ] == [("service", "rucio", "docs")]
+    assert unknown.status_code == 422
+    assert unknown.json()["detail"] == (
+        "Unknown service 'af-credmon'; use a service name from "
+        "af_list_mcp_servers, or an empty string for no particular service."
+    )
+
+
 def test_triage_of_a_missing_report_is_404(api) -> None:
     client, act_as = api
     act_as(["af-admins"])

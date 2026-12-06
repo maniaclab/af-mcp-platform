@@ -359,7 +359,7 @@ on them through their own agents.
   | `af_list_feedback`, `af_get_feedback` | `report_feedback` | Read the caller's own reports |
   | `af_add_feedback_followup` | `report_feedback` | Adds to one of the caller's own reports |
   | `af_triage_list_feedback`, `af_triage_get_feedback` | `manage_feedback` | Read every report, with internal notes and history |
-  | `af_triage_update_feedback` | `manage_feedback` | Sets status or classification, links an external issue, adds an internal note or a reply |
+  | `af_triage_update_feedback` | `manage_feedback` | Sets status, classification or service, links an external issue, adds an internal note or a reply |
 
   Both permissions are built in and are granted to groups in
   `group_permissions` of `policy.yaml`, like any other. The `af_triage_*`
@@ -378,7 +378,7 @@ on them through their own agents.
   | `POST /v1/feedback/{report_id}/followups` | `report_feedback` | Adds to one of the caller's own reports |
   | `GET /v1/feedback/drafts/{draft_id}` | `report_feedback` | Reads a draft an agent saved for the caller (see Confirmation) |
   | `GET /v1/triage/feedback`, `GET /v1/triage/feedback/{report_id}` | `manage_feedback` | Read every report, with internal notes and history |
-  | `PATCH /v1/triage/feedback/{report_id}` | `manage_feedback` | Sets status or classification, links an external issue, adds an internal note or a reply |
+  | `PATCH /v1/triage/feedback/{report_id}` | `manage_feedback` | Sets status, classification or service, links an external issue, adds an internal note or a reply |
 
   While the inbox is off, every route answers 404 with `The feedback inbox is
   not enabled on this deployment.`
@@ -431,13 +431,26 @@ on them through their own agents.
 - **What a report stores.** The reporter's subject, category, service,
   summary, details and the `audit_id`s the user cited, the broker version,
   and the client's name when it sent one. Never tool arguments, results,
-  transcripts or tokens. The submission is never edited; a correction is a
-  follow-up.
+  transcripts or tokens. The submission is never edited, except its service
+  (see Service correction below); any other correction is a follow-up.
 - **Triage.** Statuses are `submitted`, `acknowledged`, `in_progress`,
   `forwarded`, `resolved` and `closed`. The reporter sees the status, external
   links and replies, never the classification or internal notes. Every change
   is recorded with who made it and when, and is also an audit record of the
   tool call.
+- **Service correction.** A reporter or their agent may name the wrong
+  service. A feedback manager corrects it with `service` in
+  `af_triage_update_feedback` or `PATCH /v1/triage/feedback/{report_id}`, or
+  with the **Service** select in the Triage page's Update form: a service
+  name from the registry (as `af_list_mcp_servers` lists it), or an empty
+  string for no particular service. An unknown name is refused with
+  `Unknown service '<name>'; use a service name from af_list_mcp_servers, or
+  an empty string for no particular service.` (422 on `/v1`), and nothing is
+  changed. The correction is a history entry like a status change, so the
+  first correction's old value is the service the reporter named. The
+  reporter's own views show the corrected service. Like every triage change,
+  it is refused when `expected_updated_at` no longer matches (see Concurrent
+  changes below).
 - **Names.** The triage views name each person beside their subject:
   `reporter_name`, each follow-up's `author_name` and each history entry's
   `actor_name`. The broker resolves them when it answers, from the same
