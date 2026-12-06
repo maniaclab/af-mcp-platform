@@ -1490,7 +1490,8 @@ describe('runCredmonSync()', () => {
     [404, 'Not Found'],
     [409, 'Conflict'],
   ])('raises APIError carrying the body on a %i', async (status, statusText) => {
-    const detail = '{"detail":"A credmon sync cycle is already running on another replica"}';
+    const detail =
+      '{"detail":"A credmon sync cycle is already running (the scheduled job or another replica) -- retry shortly."}';
     globalThis.fetch = vi.fn().mockResolvedValue(new Response(detail, { status, statusText }));
     await expect(runCredmonSync()).rejects.toMatchObject({
       name: 'APIError',

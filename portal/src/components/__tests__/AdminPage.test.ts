@@ -916,7 +916,8 @@ describe('AdminPage credmon', () => {
           409,
           'Conflict',
           JSON.stringify({
-            detail: 'A credmon sync cycle is already running on another replica -- retry shortly.',
+            detail:
+              'A credmon sync cycle is already running (the scheduled job or another replica) -- retry shortly.',
           }),
         ),
       );
@@ -929,7 +930,9 @@ describe('AdminPage credmon', () => {
       const section = wrapper.get('[aria-labelledby="ap-credmon-title"]');
       const alerts = section.findAll('[role="alert"]').map((a) => a.text());
       expect(alerts.some((t) => t.includes('Could not run sync'))).toBe(true);
-      expect(alerts.some((t) => t.includes('already running on another replica'))).toBe(true);
+      expect(
+        alerts.some((t) => t.includes('already running (the scheduled job or another replica)')),
+      ).toBe(true);
       expect(alerts.some((t) => t.includes('Could not load credmon status'))).toBe(true);
       expect(fetchCredmonStatus).toHaveBeenCalledTimes(1);
     });
