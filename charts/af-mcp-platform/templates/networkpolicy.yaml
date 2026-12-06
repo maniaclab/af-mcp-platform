@@ -26,7 +26,9 @@ spec:
     - Egress
 
   ingress:
-    {{- include "af-mcp-platform.netpol.sources" $ingress.broker.sources | nindent 4 }}
+    {{- with include "af-mcp-platform.netpol.sources" $ingress.broker.sources | trim }}
+    {{- . | nindent 4 }}
+    {{- end }}
     # Allow the chart's own helm-test pod (same namespace) to hit the broker.
     - from:
         - podSelector:
@@ -100,7 +102,9 @@ spec:
     - Ingress
   {{- if or $ingress.portal.sources $ingress.portal.extraIngress }}
   ingress:
-    {{- include "af-mcp-platform.netpol.sources" $ingress.portal.sources | nindent 4 }}
+    {{- with include "af-mcp-platform.netpol.sources" $ingress.portal.sources | trim }}
+    {{- . | nindent 4 }}
+    {{- end }}
     {{- with $ingress.portal.extraIngress }}
     {{- toYaml . | nindent 4 }}
     {{- end }}

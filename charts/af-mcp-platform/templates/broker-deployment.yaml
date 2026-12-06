@@ -78,11 +78,15 @@ spec:
             # credmon-sync job (_broker-pod.tpl). Not part of the shared
             # af-mcp-platform.broker.env template: the other jobs never mint
             # identity tokens.
-            {{- include "af-mcp-platform.broker.identityTokenEnv" . | nindent 12 }}
+            {{- with include "af-mcp-platform.broker.identityTokenEnv" . | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
             # HTCondor credmon storer (docs/credmon.md), shared with the
             # broker's jobs (_broker-pod.tpl); the token Secret is mounted
             # here, for a manual sync, and on the credmon-sync job.
-            {{- include "af-mcp-platform.broker.credmonEnv" . | nindent 12 }}
+            {{- with include "af-mcp-platform.broker.credmonEnv" . | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
           livenessProbe:
             httpGet:
               path: /v1/healthz
@@ -103,9 +107,17 @@ spec:
             {{- toYaml .Values.broker.resources | nindent 12 }}
           volumeMounts:
             {{- include "af-mcp-platform.broker.configVolumeMounts" . | nindent 12 }}
-            {{- include "af-mcp-platform.broker.identityTokenVolumeMounts" . | nindent 12 }}
-            {{- include "af-mcp-platform.broker.credmonVolumeMounts" . | nindent 12 }}
+            {{- with include "af-mcp-platform.broker.identityTokenVolumeMounts" . | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- with include "af-mcp-platform.broker.credmonVolumeMounts" . | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
       volumes:
         {{- include "af-mcp-platform.broker.configVolumes" . | nindent 8 }}
-        {{- include "af-mcp-platform.broker.identityTokenVolumes" . | nindent 8 }}
-        {{- include "af-mcp-platform.broker.credmonVolumes" . | nindent 8 }}
+        {{- with include "af-mcp-platform.broker.identityTokenVolumes" . | trim }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- with include "af-mcp-platform.broker.credmonVolumes" . | trim }}
+        {{- . | nindent 8 }}
+        {{- end }}

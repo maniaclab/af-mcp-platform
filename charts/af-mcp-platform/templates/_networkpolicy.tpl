@@ -234,7 +234,7 @@ the broker's settings. Renders a YAML list.
 {{- define "af-mcp-platform.netpol.brokerEgress" -}}
 {{- $egress := .Values.networkPolicy.egress }}
 {{- $ipv4 := has "IPv4" .Values.networkPolicy.ipFamilies }}
-{{- $ipv6 := has "IPv6" .Values.networkPolicy.ipFamilies }}
+{{- $ipv6 := has "IPv6" .Values.networkPolicy.ipFamilies -}}
 # DNS — required for all outbound name resolution.
 - ports:
     - protocol: UDP
@@ -273,7 +273,6 @@ the broker's settings. Renders a YAML list.
     - protocol: TCP
       port: {{ . }}
     {{- end }}
-
 # In-cluster URLs (aggregator services, Vault, in-cluster Keycloak, token
 # services, the OTLP collector, ...): one rule per host, pairing the
 # host's namespace with the pods behind it (networkPolicy.egress.endpoints) on the
@@ -288,7 +287,6 @@ the broker's settings. Renders a YAML list.
       port: {{ $port }}
     {{- end }}
 {{- end }}
-
 # The platform's Postgres database (broker.postgres), whatever the backends
 # -- the URL is in a Secret, so the pods are declared in
 # broker.postgres.networkPolicy.
@@ -300,7 +298,6 @@ the broker's settings. Renders a YAML list.
     - protocol: TCP
       port: {{ $postgres.port }}
 {{- end }}
-
 # Shared cross-replica state store (broker.sharedState) -- the URL is in a
 # Secret, so the store is declared in broker.sharedState.networkPolicy: an
 # ipBlock when `cidr` is set (managed instance outside the cluster),
@@ -322,7 +319,6 @@ the broker's settings. Renders a YAML list.
       port: {{ $store.port }}
 {{- end }}
 {{- end }}
-
 # Anything else the broker must reach (networkPolicy.egress.extraEgress).
 {{- with $egress.extraEgress }}
 {{- toYaml . | nindent 0 }}
