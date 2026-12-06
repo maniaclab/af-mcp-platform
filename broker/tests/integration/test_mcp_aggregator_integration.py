@@ -124,12 +124,12 @@ def _services_yaml(
     selfpfx_url: str,
     dead_url: str,
     *,
-    toy_exclude_tools: list[str] | None = None,
-    selfpfx_exclude_tools: list[str] | None = None,
+    toy_exclude_tools: dict[str, str] | None = None,
+    selfpfx_exclude_tools: dict[str, str] | None = None,
 ) -> str:
     """Render the services.yaml body shared by running_broker and
     running_broker_with_excluded_tools -- the only difference between the
-    two fixtures is an optional exclude_tools list on the namespaced (toy)
+    two fixtures is an optional exclude_tools map on the namespaced (toy)
     and un-namespaced (selfpfx) entries, so the mount/permission/auth_type
     wiring itself lives in exactly one place.
 
@@ -238,6 +238,11 @@ def running_broker(
     )
 
 
+# The reasons running_broker_with_excluded_tools gives its exclusions.
+_TOY_EXCLUDE_REASON = "Infrastructure only: jobs advertise themselves."
+_SELFPFX_EXCLUDE_REASON = "Infrastructure only: use selfpfx_ping."
+
+
 @pytest.fixture
 def running_broker_with_excluded_tools(
     monkeypatch: pytest.MonkeyPatch,
@@ -259,8 +264,10 @@ def running_broker_with_excluded_tools(
             toy_backend_url,
             selfpfx_backend_url,
             dead_backend_url,
-            toy_exclude_tools=["advertise_to_collector"],
-            selfpfx_exclude_tools=["selfpfx_advertise_to_collector"],
+            toy_exclude_tools={"advertise_to_collector": _TOY_EXCLUDE_REASON},
+            selfpfx_exclude_tools={
+                "selfpfx_advertise_to_collector": _SELFPFX_EXCLUDE_REASON
+            },
         ),
         sig_key,
         prime_jwks,
@@ -509,16 +516,50 @@ async def test_exclude_tools_omits_the_tool_from_tools_list(
     assert "selfpfx_ping" in names
 
 
-async def test_call_of_excluded_tool_fails_exactly_like_an_unknown_tool(
-    running_broker_with_excluded_tools, sig_key
+@pytest.mark.parametrize(
+    ("tool_name", "reason"),
+    [
+        pytest.param(
+            "toy_advertise_to_collector", _TOY_EXCLUDE_REASON, id="namespaced"
+        ),
+        pytest.param(
+            "selfpfx_advertise_to_collector",
+            _SELFPFX_EXCLUDE_REASON,
+            id="apply_namespace_false",
+        ),
+    ],
+)
+async def test_call_of_excluded_tool_is_a_tool_error_carrying_the_reason(
+    running_broker_with_excluded_tools, sig_key, tool_name: str, reason: str
 ):
-    """The whole point of exclusion (issue #173): a direct tools/call for the
-    excluded name must be indistinguishable from one for a name that was
-    never advertised at all -- same exception type, same message -- so a
-    caller can never tell the backend has more surface than tools/list
-    showed."""
+    """issue #575: an entitled caller who calls an excluded name is told it is
+    turned off and why -- an isError result, not "unknown tool" -- and the
+    backend tool never runs."""
     token = sig_key.sign(make_claims())
     _TEST_PRINCIPAL_GROUPS["user-123"] = ["atlas"]
+
+    async with (
+        run_broker_in_process(running_broker_with_excluded_tools) as server,
+        _bearer_client(server, token) as client,
+    ):
+        result = await client.call_tool(tool_name, {}, raise_on_error=False)
+
+    assert result.is_error
+    text = result.content[0].text
+    assert f"'{tool_name}' is excluded on this gateway" in text
+    assert reason in text
+    assert "Unknown tool" not in text
+    assert "advertised" not in text
+
+
+async def test_unentitled_call_of_excluded_tool_gets_the_same_denial_as_today(
+    running_broker_with_excluded_tools, sig_key
+):
+    """issue #575: a caller not entitled to the service learns nothing from an
+    exclusion -- the excluded name is denied exactly like any other name of
+    the service, and the reason never appears."""
+    token = sig_key.sign(make_claims())
+    _TEST_PRINCIPAL_GROUPS["user-123"] = []
 
     async with (
         run_broker_in_process(running_broker_with_excluded_tools) as server,
@@ -529,33 +570,15 @@ async def test_call_of_excluded_tool_fails_exactly_like_an_unknown_tool(
         with pytest.raises(ToolError) as unknown_exc_info:
             await client.call_tool("toy_this_tool_was_never_advertised", {})
 
-    assert type(excluded_exc_info.value) is type(unknown_exc_info.value)
-    assert str(excluded_exc_info.value) == str(unknown_exc_info.value).replace(
-        "toy_this_tool_was_never_advertised", "toy_advertise_to_collector"
-    )
-
-
-async def test_call_of_excluded_unnamespaced_tool_fails_exactly_like_an_unknown_tool(
-    running_broker_with_excluded_tools, sig_key
-):
-    """Same as above, for the apply_namespace: false (selfpfx) service --
-    exclude_tools must behave identically regardless of namespacing."""
-    token = sig_key.sign(make_claims())
-    _TEST_PRINCIPAL_GROUPS["user-123"] = ["atlas"]
-
-    async with (
-        run_broker_in_process(running_broker_with_excluded_tools) as server,
-        _bearer_client(server, token) as client,
-    ):
-        with pytest.raises(ToolError) as excluded_exc_info:
-            await client.call_tool("selfpfx_advertise_to_collector", {})
-        with pytest.raises(ToolError) as unknown_exc_info:
-            await client.call_tool("selfpfx_this_tool_was_never_advertised", {})
+    def _without_audit_id(exc: ToolError) -> str:
+        return str(exc).split("(audit_id")[0]
 
     assert type(excluded_exc_info.value) is type(unknown_exc_info.value)
-    assert str(excluded_exc_info.value) == str(unknown_exc_info.value).replace(
-        "selfpfx_this_tool_was_never_advertised", "selfpfx_advertise_to_collector"
+    assert _without_audit_id(excluded_exc_info.value) == _without_audit_id(
+        unknown_exc_info.value
     )
+    assert "Authorization denied" in str(excluded_exc_info.value)
+    assert _TOY_EXCLUDE_REASON not in str(excluded_exc_info.value)
 
 
 async def test_argument_bearing_call_burst_does_not_fan_out_to_every_backend(

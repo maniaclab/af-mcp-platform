@@ -29,10 +29,12 @@ from af_mcp_broker.service_registry import (
 )
 from af_mcp_broker.service_status import (
     SESSION_REQUIRED_LINK_DETAIL,
+    ExcludedTool,
     LinkState,
     ServiceStatus,
     granting_groups_for,
     service_status,
+    visible_excluded_tools,
 )
 from af_mcp_broker.usage import MAX_USAGE_WINDOW_DAYS, UsageService
 from af_mcp_broker.usage.summary import TOKEN_ESTIMATE_CAVEAT
@@ -193,6 +195,10 @@ class DiagnosticMcpServer(BaseModel):
     # api/permissions.py). Relay them to the user instead of only saying
     # "contact an administrator".
     granting_groups: list[str]
+    # Tools the gateway deliberately turns off for this service, each with
+    # the operator's reason and what to use instead. Empty for a service the
+    # caller holds no permission of (see visible_excluded_tools).
+    excluded_tools: list[ExcludedTool]
 
 
 class ListMcpServersResult(BaseModel):
@@ -217,12 +223,16 @@ class ToolSearchHit(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     name: str
-    # First line of the tool's description.
+    # First line of the tool's description; empty for an excluded tool.
     summary: str
     # The registry service the tool belongs to (as af_list_mcp_servers names it).
     service: str
     # The tool's MCP annotations as declared (readOnlyHint, ...), or None.
     annotations: dict[str, Any] | None
+    # True when the gateway deliberately turns this tool off: it cannot be
+    # called, and excluded_reason says why and what to use instead.
+    excluded: bool = False
+    excluded_reason: str | None = None
 
 
 class SearchToolsResult(BaseModel):
@@ -285,21 +295,19 @@ def _summary(tool: Tool) -> str:
     return first[:_SUMMARY_MAX_CHARS]
 
 
-def _match_rank(tool: Tool, query: str, tokens: list[str]) -> int | None:
+def _match_rank(name: str, other: str, query: str, tokens: list[str]) -> int | None:
     """Rank one tool against a query, 0 (best) to 2, or ``None`` when it does not match.
 
     A tool matches when every query token is a prefix of some word of its
-    name, description, title or tags. Rank 0 is an exact name match (the
-    whole query equals the tool name); rank 1 means every query token matched
-    a word of the name; rank 2 means at least one token needed the
-    description, title or tags.
+    *name* or of *other* (a callable tool's description, title and tags; an
+    excluded tool's reason). Rank 0 is an exact name match (the whole query
+    equals the tool name); rank 1 means every query token matched a word of
+    the name; rank 2 means at least one token needed *other*.
     """
-    if tool.name.lower() == query:
+    if name.lower() == query:
         return 0
-    name_words = _words(tool.name)
-    other_words = _words(
-        " ".join([tool.description or "", tool.title or "", *sorted(tool.tags)])
-    )
+    name_words = _words(name)
+    other_words = _words(other)
     in_name = [any(w.startswith(t) for w in name_words) for t in tokens]
     in_other = [any(w.startswith(t) for w in other_words) for t in tokens]
     if not all(n or o for n, o in zip(in_name, in_other, strict=True)):
@@ -308,33 +316,49 @@ def _match_rank(tool: Tool, query: str, tokens: list[str]) -> int | None:
 
 
 def _search_entitled_tools(
-    tools: Sequence[Tool], registry: ServiceRegistry, query: str
+    tools: Sequence[Tool],
+    excluded: Sequence[tuple[str, ExcludedTool]],
+    registry: ServiceRegistry,
+    query: str,
 ) -> list[ToolSearchHit]:
-    """Rank *tools* (already limited to the caller's entitlements) against *query*, best first, ties broken by name."""
+    """Rank *tools* and the *excluded* (service name, tool) pairs, both already limited to the caller's entitlements, against *query*, best first, ties broken by name."""
     query = query.strip().lower()
     tokens = _words(query)
-    ranked: list[tuple[int, str, Tool]] = []
+    ranked: list[tuple[int, str, ToolSearchHit]] = []
     for tool in tools:
-        rank = _match_rank(tool, query, tokens)
-        if rank is not None:
-            ranked.append((rank, tool.name, tool))
-    ranked.sort(key=lambda item: item[:2])
-    hits: list[ToolSearchHit] = []
-    for _, _, tool in ranked:
-        service = registry.get_by_tool_prefix(tool.name)
-        hits.append(
-            ToolSearchHit(
-                name=tool.name,
-                summary=_summary(tool),
-                service=service.name if service is not None else "",
-                annotations=tool.annotations.model_dump(
-                    by_alias=True, exclude_none=True
-                )
-                if tool.annotations is not None
-                else None,
-            )
+        rank = _match_rank(
+            tool.name,
+            " ".join([tool.description or "", tool.title or "", *sorted(tool.tags)]),
+            query,
+            tokens,
         )
-    return hits
+        if rank is None:
+            continue
+        service = registry.get_by_tool_prefix(tool.name)
+        hit = ToolSearchHit(
+            name=tool.name,
+            summary=_summary(tool),
+            service=service.name if service is not None else "",
+            annotations=tool.annotations.model_dump(by_alias=True, exclude_none=True)
+            if tool.annotations is not None
+            else None,
+        )
+        ranked.append((rank, tool.name, hit))
+    for service_name, excluded_tool in excluded:
+        rank = _match_rank(excluded_tool.name, excluded_tool.reason, query, tokens)
+        if rank is None:
+            continue
+        hit = ToolSearchHit(
+            name=excluded_tool.name,
+            summary="",
+            service=service_name,
+            annotations=None,
+            excluded=True,
+            excluded_reason=excluded_tool.reason,
+        )
+        ranked.append((rank, excluded_tool.name, hit))
+    ranked.sort(key=lambda item: item[:2])
+    return [hit for _, _, hit in ranked]
 
 
 async def _require_principal() -> Principal:
@@ -562,7 +586,9 @@ def register_diagnostic_tools(
         credential, so re-link it). A "permission_required" service also carries
         granting_groups (the groups whose membership grants it): pass them on
         to the user. docs_url, when set, links to where the service is
-        described.
+        described. excluded_tools lists the tools the gateway deliberately
+        turns off for the service, each with the reason and what to use
+        instead; they cannot be called.
         Needs no permission of its own and never contacts a
         service -- the status reported is the broker's own last-known state,
         the same data the portal's Catalog page shows.
@@ -586,6 +612,7 @@ def register_diagnostic_tools(
                     link_state=link_state,
                     docs_url=spec.docs_url,
                     granting_groups=granting_groups,
+                    excluded_tools=visible_excluded_tools(spec, caps),
                 )
             )
         return ListMcpServersResult(servers=servers)
@@ -614,8 +641,12 @@ def register_diagnostic_tools(
         `total` says how many matched. Only tools you are entitled to appear;
         a tool you lack permission for is never listed, even by exact name --
         use `af_list_mcp_servers` to see which services are unavailable and
-        why. Read-only: it never calls a tool and reuses the tool listing
-        already cached for you instead of contacting the services again.
+        why. A tool the gateway deliberately turns off appears with
+        `excluded` true and `excluded_reason` saying why and what to use
+        instead (its reason is searched in place of a description); it
+        cannot be called. Read-only: it never calls a tool and reuses the
+        tool listing already cached for you instead of contacting the
+        services again.
         """
         if not query.strip():
             raise ToolError(
@@ -623,11 +654,18 @@ def register_diagnostic_tools(
                 "'replica' or 'job status') or a tool name; call "
                 f"`{LIST_MCP_SERVERS_TOOL_NAME}` to browse services by prefix."
             )
+        principal = await _require_principal()
+        caps = get_principal_permissions(principal, policy)
         # Through the middleware chain, so EntitlementMiddleware filters to
         # this caller's tools and the per-(subject, service) listing cache
         # serves the backends' halves.
         entitled = await mcp.list_tools()
-        hits = _search_entitled_tools(entitled, registry, query)
+        excluded = [
+            (spec.name, excluded_tool)
+            for spec in registry.all_services()
+            for excluded_tool in visible_excluded_tools(spec, caps)
+        ]
+        hits = _search_entitled_tools(entitled, excluded, registry, query)
         note: str | None = None
         if not hits:
             note = (

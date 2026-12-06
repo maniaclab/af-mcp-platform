@@ -425,7 +425,7 @@ async def test_exclude_tools_omits_the_configured_tool(
     /mcp, so the portal's catalog can never show a tool /mcp itself hides."""
     registry = ServiceRegistry()
     registry.register(
-        _spec("open", open_backend_url, exclude_tools=frozenset({"submit"}))
+        _spec("open", open_backend_url, exclude_tools={"submit": "Use ping."})
     )
     app, state = _make_app(registry, policy)
     state["principal"] = make_principal(groups=[])
@@ -435,6 +435,54 @@ async def test_exclude_tools_omits_the_configured_tool(
     names = {t["name"] for t in resp.json()["tools"]}
     assert "open_ping" in names
     assert "open_submit" not in names
+
+
+async def test_excluded_tools_are_listed_with_their_reasons(
+    policy: EntitlementPolicy,
+    make_principal: Callable[..., Any],
+    open_backend_url: str,
+) -> None:
+    """issue #575: the portal says which tools are turned off and why, by wire name."""
+    registry = ServiceRegistry()
+    registry.register(
+        _spec(
+            "open",
+            open_backend_url,
+            exclude_tools={"submit": "Submits to the shared pool; use ping."},
+        )
+    )
+    app, state = _make_app(registry, policy)
+    state["principal"] = make_principal(groups=[])
+
+    resp = await _get_tools(app, "open")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["excluded_tools"] == [
+        {"name": "open_submit", "reason": "Submits to the shared pool; use ping."}
+    ]
+
+
+async def test_excluded_tools_are_hidden_from_a_caller_without_access(
+    policy: EntitlementPolicy,
+    make_principal: Callable[..., Any],
+    open_backend_url: str,
+) -> None:
+    """issue #575: a caller who holds none of the service's permissions learns no tool name from its exclusions."""
+    registry = ServiceRegistry()
+    registry.register(
+        _spec(
+            "gated",
+            open_backend_url,
+            required_permission="read_data",
+            exclude_tools={"submit": "Use ping."},
+        )
+    )
+    app, state = _make_app(registry, policy)
+    state["principal"] = make_principal(groups=[])
+
+    resp = await _get_tools(app, "gated")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "permission_required"
+    assert resp.json()["excluded_tools"] == []
 
 
 async def test_action_type_reflects_policy_tool_overrides(

@@ -11,8 +11,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 
 from af_mcp_broker.api.auth import keycloak_dependency
+from af_mcp_broker.authorization import get_principal_permissions
 from af_mcp_broker.broker_state import get_broker_state
 from af_mcp_broker.principal import Principal
+from af_mcp_broker.service_status import ExcludedTool, visible_excluded_tools
 from af_mcp_broker.service_tools import (
     ServiceTool,
     ToolListingStatus,
@@ -66,6 +68,10 @@ class ServiceToolsResponse(BaseModel):
     status: ToolListingStatus
     status_detail: str
     tools: list[ServiceTool]
+    # Tools the gateway deliberately turns off for this service, with the
+    # operator's reason (issue #575). Config, so listed whatever ``status``
+    # says; empty when the caller holds none of the service's permissions.
+    excluded_tools: list[ExcludedTool]
 
 
 @router.get(
@@ -99,4 +105,8 @@ async def get_service_tools(
         status=listing.status,
         status_detail=_STATUS_DETAILS[listing.status],
         tools=listing.tools,
+        excluded_tools=visible_excluded_tools(
+            spec,
+            get_principal_permissions(principal, state.entitlement_policy),
+        ),
     )

@@ -588,6 +588,44 @@ def test_tool_mapping_drift_comes_from_the_shared_observation(
     assert _service_status(body, "rucio")["last_observed"] is not None
 
 
+def test_tool_mapping_drift_lists_every_exclusion_with_its_reason(
+    maintenance_client, make_principal
+):
+    """issue #575: exclusions are config, so they are listed without any observation."""
+    client, state = maintenance_client
+    state["principal"] = make_principal(groups=["af-admins"])
+    client.app.state.broker.service_registry.register(
+        ServiceSpec(
+            name="excluding",
+            prefix="excl",
+            url="http://excluding.invalid/mcp",
+            transport="http",
+            required_permission="__none__",
+            auth_type="none",
+            exclude_tools={
+                "zap": "Deletes <everything>; use excl_list.",
+                "advertise": "Infrastructure only.",
+            },
+        )
+    )
+
+    body = client.get("/v1/admin/tool-mapping-drift").json()
+
+    assert [e for e in body["excluded_tools"] if e["service"] == "excluding"] == [
+        {
+            "service": "excluding",
+            "tool": "excl_advertise",
+            "reason": "Infrastructure only.",
+        },
+        {
+            "service": "excluding",
+            "tool": "excl_zap",
+            "reason": "Deletes <everything>; use excl_list.",
+        },
+    ]
+    assert body["drift"] == []
+
+
 # ---------------------------------------------------------------------------
 # A backend renamed its tools away from an apply_namespace: false service's
 # prefix (atlas-search-mcp-bridge's atlas_opensearch_* -> aos_*, twice in

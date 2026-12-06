@@ -45,7 +45,7 @@ def test_backend_spec_apply_namespace_defaults_true() -> None:
         pytest.param(
             {"audience": None, "effective_audience": "example"}, id="audience_none"
         ),
-        pytest.param({"exclude_tools": frozenset()}, id="exclude_tools_empty"),
+        pytest.param({"exclude_tools": {}}, id="exclude_tools_empty"),
     ],
 )
 def test_load_defaults_when_absent(tmp_path: Path, defaults: dict[str, object]) -> None:
@@ -882,14 +882,15 @@ def test_required_permission_for_dict_keys_are_native_names_regardless_of_apply_
 
 
 # ---------------------------------------------------------------------------
-# exclude_tools (issue #173): native (pre-namespace) tool names a service's
-# ProxyProvider omits from tools/list and refuses on tools/call, as if the
-# backend never advertised them -- e.g. condor-mcp's infrastructure-facing
+# exclude_tools (issues #173, #575): a map from native (pre-namespace) tool
+# name to the reason it is excluded. The service's ProxyProvider omits the
+# tool from tools/list, and callers entitled to the service are told the
+# reason instead -- e.g. condor-mcp's infrastructure-facing
 # advertise_to_collector, which has no user story behind the broker.
 # ---------------------------------------------------------------------------
 
 
-def test_exclude_tools_defaults_to_empty_frozenset() -> None:
+def test_exclude_tools_defaults_to_empty_map() -> None:
     spec = ServiceSpec(
         name="example",
         prefix="example",
@@ -897,62 +898,66 @@ def test_exclude_tools_defaults_to_empty_frozenset() -> None:
         transport="http",
         required_permission="__none__",
     )
-    assert spec.exclude_tools == frozenset()
+    assert spec.exclude_tools == {}
 
 
-def test_load_parses_exclude_tools(tmp_path: Path) -> None:
+def _load_condor_exclude_tools(
+    tmp_path: Path, exclude_tools_yaml: str
+) -> ServiceRegistry:
     services_file = tmp_path / "services.yaml"
     services_file.write_text(
-        """
+        f"""
 services:
   - name: condor_service
     prefix: condor
     url: "http://condor.invalid/mcp"
     required_permission: __none__
-    exclude_tools: ["advertise_to_collector"]
+    exclude_tools: {exclude_tools_yaml}
 """
     )
     registry = ServiceRegistry()
     registry.load(str(services_file))
+    return registry
+
+
+def test_load_parses_exclude_tools_map_of_reasons(tmp_path: Path) -> None:
+    registry = _load_condor_exclude_tools(
+        tmp_path,
+        "\n      advertise_to_collector: Infrastructure only; jobs advertise themselves.",
+    )
     spec = registry.get("condor_service")
     assert spec is not None
-    assert spec.exclude_tools == frozenset({"advertise_to_collector"})
+    assert spec.exclude_tools == {
+        "advertise_to_collector": "Infrastructure only; jobs advertise themselves."
+    }
 
 
-def test_load_rejects_non_list_exclude_tools(tmp_path: Path) -> None:
-    """A bare string is iterable -- without this check it would silently
-    become a frozenset of individual characters instead of failing loudly."""
-    services_file = tmp_path / "services.yaml"
-    services_file.write_text(
-        """
-services:
-  - name: condor_service
-    prefix: condor
-    url: "http://condor.invalid/mcp"
-    required_permission: __none__
-    exclude_tools: "advertise_to_collector"
-"""
-    )
-    registry = ServiceRegistry()
+def test_load_rejects_exclude_tools_list_naming_the_map_form(tmp_path: Path) -> None:
+    """The list form has no reason to show callers; it is a boot error that says what to write instead."""
+    with pytest.raises(ValueError, match="exclude_tools") as exc_info:
+        _load_condor_exclude_tools(tmp_path, '["advertise_to_collector"]')
+    message = str(exc_info.value)
+    assert "service 'condor_service' exclude_tools" in message
+    assert "map from native tool name to the reason" in message
+    assert "advertise_to_collector: <reason>" in message
+
+
+@pytest.mark.parametrize(
+    "exclude_tools_yaml",
+    [
+        pytest.param('"advertise_to_collector"', id="bare_string"),
+        pytest.param("{123: a reason}", id="non_string_name"),
+        pytest.param("{advertise_to_collector: 123}", id="non_string_reason"),
+        pytest.param("{advertise_to_collector: null}", id="missing_reason"),
+        pytest.param('{advertise_to_collector: ""}', id="empty_reason"),
+        pytest.param('{advertise_to_collector: "   "}', id="blank_reason"),
+    ],
+)
+def test_load_rejects_exclude_tools_without_a_reason_per_name(
+    tmp_path: Path, exclude_tools_yaml: str
+) -> None:
     with pytest.raises(ValueError, match="exclude_tools"):
-        registry.load(str(services_file))
-
-
-def test_load_rejects_exclude_tools_with_non_string_items(tmp_path: Path) -> None:
-    services_file = tmp_path / "services.yaml"
-    services_file.write_text(
-        """
-services:
-  - name: condor_service
-    prefix: condor
-    url: "http://condor.invalid/mcp"
-    required_permission: __none__
-    exclude_tools: [123]
-"""
-    )
-    registry = ServiceRegistry()
-    with pytest.raises(ValueError, match="exclude_tools"):
-        registry.load(str(services_file))
+        _load_condor_exclude_tools(tmp_path, exclude_tools_yaml)
 
 
 def test_register_rejects_colliding_tool_permission_keys_across_services() -> None:

@@ -84,6 +84,12 @@ def _secret_backend() -> FastMCP:
     return backend
 
 
+# Shared by both services' exclusions, so a search for one of its words
+# shows only what the caller is entitled to see. Its words match no other
+# test's query.
+_PURGE_REASON = "Too slow on the shared archive; ask the operators for a bulk export."
+
+
 @pytest.fixture
 def data_counter() -> _ListCounter:
     return _ListCounter()
@@ -105,9 +111,9 @@ async def search_client(
         run_inprocess_server(_data_backend(data_counter)) as data_url,
         run_inprocess_server(_secret_backend()) as secret_url,
     ):
-        for name, url, permission in (
-            ("data", data_url, "read_data"),
-            ("secret", secret_url, "admin_data"),
+        for name, url, permission, exclude_tools in (
+            ("data", data_url, "read_data", {"purge": _PURGE_REASON}),
+            ("secret", secret_url, "admin_data", {"wipe": _PURGE_REASON}),
         ):
             registry.register(
                 ServiceSpec(
@@ -117,6 +123,7 @@ async def search_client(
                     transport="http",
                     required_permission=permission,
                     auth_type="none",
+                    exclude_tools=exclude_tools,
                 )
             )
         mcp = build_aggregator(
@@ -264,3 +271,43 @@ async def test_search_reuses_the_listing_cache(
     await _search(search_client, "locality")
 
     assert data_counter.count == warm
+
+
+# ---------------------------------------------------------------------------
+# Excluded tools (issue #575): a search shows that a tool exists but is
+# turned off, and why -- only to a caller entitled to the service.
+# ---------------------------------------------------------------------------
+
+
+async def test_excluded_tool_appears_marked_with_its_reason(
+    search_client: Client,
+) -> None:
+    payload = await _search(search_client, "data_purge")
+
+    (hit,) = payload["tools"]
+    assert hit["name"] == "data_purge"
+    assert hit["service"] == "data_service"
+    assert hit["excluded"] is True
+    assert hit["excluded_reason"] == _PURGE_REASON
+    assert hit["annotations"] is None
+
+
+async def test_callable_tool_hit_is_not_marked_excluded(search_client: Client) -> None:
+    (hit,) = (await _search(search_client, "data_find"))["tools"]
+
+    assert hit["excluded"] is False
+    assert hit["excluded_reason"] is None
+
+
+async def test_excluded_tool_matches_on_its_reason(search_client: Client) -> None:
+    payload = await _search(search_client, "archive")
+
+    assert _names(payload) == ["data_purge"]
+
+
+async def test_excluded_tool_of_an_unentitled_service_never_appears(
+    search_client: Client,
+) -> None:
+    assert (await _search(search_client, "secret_wipe"))["tools"] == []
+    assert (await _search(search_client, "wipe"))["tools"] == []
+    assert "secret_wipe" not in _names(await _search(search_client, "archive"))

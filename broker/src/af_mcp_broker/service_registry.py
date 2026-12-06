@@ -272,11 +272,14 @@ class ServiceSpec:
     # whether that resolved identity is forwarded to this backend. Only the
     # bearer/broker-issued mint path honors it; x509 mints identity-only tokens.
     requires_posix: bool = False
-    # Native tool names this service's ProxyProvider omits from tools/list
-    # AND refuses on tools/call, as if the backend never advertised them at
-    # all (issue #173). Concrete use case: hiding condor-mcp's
-    # infrastructure-facing advertise_to_collector, which has no user story
-    # behind the broker.
+    # Native tool name -> why it is excluded: the tools this service's
+    # ProxyProvider omits from tools/list (issue #173). Concrete use case:
+    # hiding condor-mcp's infrastructure-facing advertise_to_collector, which
+    # has no user story behind the broker. The reason is operator-written
+    # plain text shown to callers entitled to the service (issue #575):
+    # af_list_mcp_servers and af_search_tools list it, and a tools/call of
+    # the name is answered with it instead of "unknown tool"; see
+    # service_status.visible_excluded_tools.
     #
     # "Native" here means the exact name the provider itself sees, which
     # depends on apply_namespace exactly the way required_permission's dict
@@ -287,7 +290,7 @@ class ServiceSpec:
     # service, the native name already carries whatever prefix the backend
     # self-declares (e.g. rucio-mcp's "rucio_list_dids"), so an entry here
     # must include that prefix too.
-    exclude_tools: frozenset[str] = frozenset()
+    exclude_tools: dict[str, str] = field(default_factory=dict)
     # A link to where the service is described, shown on its portal card for
     # every status ("About this service") and as the call to action when the
     # caller lacks access. None means the card shows no link.
@@ -579,13 +582,23 @@ class ServiceRegistry:
         with Path(path).open() as fh:
             raw = yaml.safe_load(fh) or {}
         for entry in raw.get("services", []):
-            exclude_tools = entry.get("exclude_tools", [])
-            if not isinstance(exclude_tools, list) or not all(
-                isinstance(tool, str) for tool in exclude_tools
+            exclude_tools = entry.get("exclude_tools", {})
+            if not isinstance(exclude_tools, dict) or not all(
+                isinstance(tool, str) and isinstance(reason, str) and reason.strip()
+                for tool, reason in exclude_tools.items()
             ):
+                example = (
+                    exclude_tools[0]
+                    if isinstance(exclude_tools, list)
+                    and exclude_tools
+                    and isinstance(exclude_tools[0], str)
+                    else "tool_name"
+                )
                 msg = (
-                    f"service '{entry['name']}' exclude_tools must be a list "
-                    "of native tool name strings"
+                    f"service '{entry['name']}' exclude_tools must be a map "
+                    "from native tool name to the reason it is excluded, a "
+                    "non-empty string callers are shown (for example "
+                    f"'{example}: <reason>'); a list of names is not accepted"
                 )
                 raise ValueError(msg)
             spec = ServiceSpec(
@@ -604,7 +617,7 @@ class ServiceRegistry:
                 trust_tier=entry.get("trust_tier"),
                 agent_policy=entry.get("agent_policy"),
                 requires_posix=entry.get("requires_posix", False),
-                exclude_tools=frozenset(exclude_tools),
+                exclude_tools=exclude_tools,
                 docs_url=entry.get("docs_url"),
             )
             self.register(spec)

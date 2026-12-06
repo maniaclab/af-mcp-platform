@@ -947,9 +947,11 @@ class _ObservableProxyProvider(ProxyProvider):
         ):
             return None
         # Configured off (issue #173): return None BEFORE delegating, so a
-        # direct tools/call resolves this name exactly like one that was
-        # never advertised at all -- see this class's docstring on why
-        # filtering _list_tools()'s return value alone isn't enough.
+        # direct tools/call can never reach the backend tool -- see this
+        # class's docstring on why filtering _list_tools()'s return value
+        # alone isn't enough. AuthorizationMiddleware answers a caller
+        # entitled to the service with the exclusion's reason (issue #575)
+        # before resolution gets here.
         if name in self._exclude_tools:
             return None
         try:
@@ -1649,7 +1651,7 @@ def _register_services(
             policy=policy,
             cache_ttl=spec.tools_cache_ttl,
             route_prefix=None if spec.apply_namespace else spec.prefix,
-            exclude_tools=spec.exclude_tools,
+            exclude_tools=frozenset(spec.exclude_tools),
             list_timeout_seconds=settings.mcp_list_timeout_seconds,
         )
         namespace = spec.prefix if spec.apply_namespace else ""
