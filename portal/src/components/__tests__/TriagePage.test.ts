@@ -190,6 +190,8 @@ describe('TriagePage', () => {
     const list = wrapper.get('[data-af-triage-list]');
     expect(list.text()).toContain('Ada Lovelace');
     expect(list.get('[title="sub-ada"]').text()).toBe('Ada Lovelace');
+    // The summary wraps so the table fits its box instead of pushing Updated off the edge.
+    expect(list.get('tbody td').classes()).toContain('af-wrap');
     expect(wrapper.find('[data-af-triage-detail]').exists()).toBe(false);
 
     await wrapper.get('#tr-filter-status').setValue('submitted');

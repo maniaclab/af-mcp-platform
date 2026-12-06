@@ -186,7 +186,8 @@
   /* Table extensions. Comfortable rows are 44px; `af-compact` makes them 32px
    * (Entitlements, Admin). Header cells and secondary facts use the secondary
    * text colour. Cell classes: `af-num` right-aligns numbers with tabular
-   * figures, `af-act` right-aligns row actions, `af-sub` is a secondary fact. */
+   * figures, `af-act` right-aligns row actions, `af-sub` is a secondary fact,
+   * `af-wrap` is free text that wraps. */
   .af-box .table th {
     font-size: var(--text-13);
     color: var(--color-af-text-secondary);
@@ -217,6 +218,16 @@
   }
   .af-box .table .af-sub {
     color: var(--color-af-text-secondary);
+  }
+  /* Free text (a report summary) wraps: Basecoat's cells do not, so one long
+   * line widened the table past its box and pushed the last column out of
+   * sight. The floor keeps it readable when a narrow window scrolls the table
+   * sideways instead. */
+  .af-box .table .af-wrap {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-width: 240px;
+    padding-block: var(--space-8);
   }
   /* A row action that stays visible when a narrow window makes the table scroll
    * sideways; its fill hides the cells that slide beneath it. */
