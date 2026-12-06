@@ -14,7 +14,6 @@ from af_mcp_broker.service_registry import ServiceRegistry, ServiceSpec
 from af_mcp_broker.service_status import (
     SESSION_REQUIRED_LINK_DETAIL,
     STATUS_DETAILS,
-    holds_any_required_permission,
     service_status,
 )
 
@@ -90,7 +89,7 @@ def test_open_tool_makes_service_reachable_without_the_gated_permission(
 ) -> None:
     """A caller who holds none of a service's real permissions can still
     call its "__none__" tools, so the service is reachable for them."""
-    assert holds_any_required_permission(_mixed_spec(required_permission), set())
+    assert _mixed_spec(required_permission).holds_any_required_permission(set())
 
 
 @pytest.mark.parametrize("required_permission", MIXED_PERMISSION_MAPS)
@@ -172,5 +171,5 @@ def test_fully_gated_map_still_needs_one_of_its_permissions() -> None:
     permissions cannot reach the service; holding one is enough."""
     spec = _mixed_spec({"read_tool": "read_monitoring", "admin_tool": "manage_jobs"})
 
-    assert not holds_any_required_permission(spec, set())
-    assert holds_any_required_permission(spec, {"read_monitoring"})
+    assert not spec.holds_any_required_permission(set())
+    assert spec.holds_any_required_permission({"read_monitoring"})

@@ -32,7 +32,6 @@ from af_mcp_broker.backend_client import (
     resolve_list_time_credential,
 )
 from af_mcp_broker.backend_errors import NotLinkedForListingError
-from af_mcp_broker.service_status import holds_any_required_permission
 
 if TYPE_CHECKING:
     from af_mcp_broker.authorization import EntitlementPolicy
@@ -156,7 +155,7 @@ async def list_service_tools(
     # service could possibly require, no tool of it could be visible either
     # -- skip the fetch entirely rather than probing the service (or the
     # cache) just to filter everything back out.
-    if not holds_any_required_permission(spec, caps):
+    if not spec.holds_any_required_permission(caps):
         return _listing(spec, "permission_required", [], policy, registry, caps)
 
     if spec.builtin:
