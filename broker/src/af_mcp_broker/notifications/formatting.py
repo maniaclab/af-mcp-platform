@@ -248,6 +248,32 @@ def render_mail(channel_type: ChannelType, notice: Notice) -> Mail | None:
     assert_never(channel_type)
 
 
+def header_line(value: str) -> str:
+    """Return *value* as one mail header line, as a ``Notice``'s subject is built: line breaks become spaces and control characters are dropped."""
+    return _header_text(value)
+
+
+def render_preformatted(channel_type: ChannelType, text: str) -> str:
+    """Return the broker's preformatted *text*, which can carry untrusted values, as the message text for a channel of *channel_type*.
+
+    A chat type gets one code block, which keeps the text's layout and is not
+    read as markup; backticks become quotes so that no value can close the
+    block. Slack still reads its control characters inside a code block, so
+    they are escaped, and a Mattermost mention gets a zero-width space. A
+    mail's plain text body is *text* unchanged.
+    """
+    if channel_type == "mailgun":
+        return text
+    fenced = text.replace("`", "'")
+    if channel_type == "slack":
+        body = "".join(_SLACK_ENTITIES.get(char, char) for char in fenced)
+    elif channel_type == "mattermost":
+        body = fenced.replace("@", "@" + _ZERO_WIDTH_SPACE)
+    else:
+        assert_never(channel_type)
+    return f"```\n{body}\n```"
+
+
 def render(channel_type: ChannelType, notice: Notice) -> str:
     """Return *notice* as the message text for a channel of *channel_type*: a chat message, or a mail's plain text body."""
     if channel_type == "slack":

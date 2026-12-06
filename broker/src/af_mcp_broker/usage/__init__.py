@@ -29,6 +29,7 @@ from af_mcp_broker.usage.store import (
     SubjectActivity,
     UsageActivityCounts,
     UsageAggregate,
+    UsageCallCount,
     UsageStore,
 )
 
@@ -46,6 +47,7 @@ __all__ = [
     "UsageActivityCounts",
     "UsageAggregate",
     "UsageBatcher",
+    "UsageCallCount",
     "UsageError",
     "UsageForbiddenError",
     "UsageService",

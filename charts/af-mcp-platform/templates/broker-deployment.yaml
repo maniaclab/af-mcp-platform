@@ -28,23 +28,13 @@ spec:
       {{- end }}
       serviceAccountName: {{ include "af-mcp-platform.serviceAccountName" . }}
       securityContext:
-        runAsNonRoot: true
-        # Matches the numeric uid/gid the af-mcp user is created with in
-        # Containerfile.broker (kubelet requires numeric ids, not names).
-        runAsUser: 1000
-        runAsGroup: 1000
-        seccompProfile:
-          type: RuntimeDefault
+        {{- include "af-mcp-platform.broker.podSecurityContext" . | nindent 8 }}
       containers:
         - name: broker
           image: {{ include "af-mcp-platform.broker.image" . | quote }}
           imagePullPolicy: {{ .Values.image.broker.pullPolicy }}
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop:
-                - ALL
+            {{- include "af-mcp-platform.broker.containerSecurityContext" . | nindent 12 }}
           ports:
             - name: http
               containerPort: 8080
@@ -120,35 +110,10 @@ spec:
             - name: BROKER_TOKEN_TTL_SECONDS
               value: {{ .Values.broker.identityToken.ttlSeconds | quote }}
             {{- end }}
-            # HTCondor credmon storer (docs/credmon.md). Deployment-only like
-            # the identity-token settings above: the token-sweep CronJob never
-            # stores to credd, and the token Secret is only mounted here.
-            {{- if .Values.broker.credmon.enabled }}
-            - name: CREDMON_ENABLED
-              value: "true"
-            - name: CREDMON_HTCONDOR_API_URL
-              value: {{ required "broker.credmon.htcondorApiUrl is required when broker.credmon.enabled" .Values.broker.credmon.htcondorApiUrl | quote }}
-            - name: CREDMON_USER_DOMAIN
-              value: {{ required "broker.credmon.userDomain is required when broker.credmon.enabled" .Values.broker.credmon.userDomain | quote }}
-            - name: CREDMON_HTCONDOR_API_TOKEN_FILE
-              value: "/etc/af-mcp/credmon/token"
-            {{- with .Values.broker.credmon.servicePrefix }}
-            - name: CREDMON_SERVICE_PREFIX
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with .Values.broker.credmon.kinds }}
-            - name: CREDMON_KINDS
-              value: {{ toJson . | quote }}
-            {{- end }}
-            {{- with .Values.broker.credmon.topTokenTtlSeconds }}
-            - name: CREDMON_TOP_TOKEN_TTL_SECONDS
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with .Values.broker.credmon.syncIntervalSeconds }}
-            - name: CREDMON_SYNC_INTERVAL_SECONDS
-              value: {{ . | quote }}
-            {{- end }}
-            {{- end }}
+            # HTCondor credmon storer (docs/credmon.md), shared with the
+            # broker's jobs (_broker-pod.tpl); the token Secret is only
+            # mounted here.
+            {{- include "af-mcp-platform.broker.credmonEnv" . | nindent 12 }}
           livenessProbe:
             httpGet:
               path: /v1/healthz
@@ -168,14 +133,7 @@ spec:
           resources:
             {{- toYaml .Values.broker.resources | nindent 12 }}
           volumeMounts:
-            - name: policy
-              mountPath: /etc/af-mcp/policy.yaml
-              subPath: policy.yaml
-              readOnly: true
-            - name: services
-              mountPath: /etc/af-mcp/services.yaml
-              subPath: services.yaml
-              readOnly: true
+            {{- include "af-mcp-platform.broker.configVolumeMounts" . | nindent 12 }}
             {{- if .Values.broker.identityToken.existingSigningKeySecret }}
             - name: identity-token-signing-key
               mountPath: /etc/af-mcp/identity-token
@@ -192,12 +150,7 @@ spec:
               readOnly: true
             {{- end }}
       volumes:
-        - name: policy
-          configMap:
-            name: {{ include "af-mcp-platform.fullname" . }}-policy
-        - name: services
-          configMap:
-            name: {{ include "af-mcp-platform.fullname" . }}-services
+        {{- include "af-mcp-platform.broker.configVolumes" . | nindent 8 }}
         {{- if .Values.broker.identityToken.existingSigningKeySecret }}
         - name: identity-token-signing-key
           secret:

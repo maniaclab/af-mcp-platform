@@ -182,6 +182,10 @@ each entry must set the field.
 | `broker.notifications.channels[].webhookSecret` | object |  | no | Slack and Mattermost channels only: Secret (`name`) and key (`key`) holding the channel's incoming-webhook URL, which must be https and is treated as a credential. |
 | `broker.notifications.channels[].mailgun` | object |  | no | Mailgun channels only: where the mail is sent. These are not secrets; the API key is in `apiKeySecret`. |
 | `broker.notifications.channels[].apiKeySecret` | object |  | no | Mailgun channels only: Secret (`name`) and key (`key`) holding the Mailgun API key, which is treated as a credential. |
+| `broker.reports.daily.enabled` | boolean | `false` | no | Renders the CronJob `<release>-broker-daily-report`. |
+| `broker.reports.daily.schedule` | string | `"0 15 * * *"` | no | Cron schedule of the report, evaluated in UTC. |
+| `broker.reports.daily.channels` | array | `[]` | no | Names of the broker.notifications.channels the report is sent to; at least one when enabled, and naming an undefined channel fails the render. |
+| `broker.reports.daily.includeUsers` | boolean | `false` | no | Name the five most active users (their display names, see broker.displayNameAttributes). |
 | `broker.otlp.endpoint` | string | `""` | no | OTLP/HTTP collector base URL (the SDK appends each signal's /v1/<signal> path itself), e.g. `http://otel-collector.observability.svc:4318`. |
 | `broker.otlp.headers.value` | string | `""` | no | Request headers for the collector, rendered as OTEL_EXPORTER_OTLP_HEADERS ("k1=v1,k2=v2") for every signal. |
 | `broker.otlp.headers.existingSecret.name` | string | `""` | no | Secret whose `key` holds the whole header string, rendered through secretKeyRef. |

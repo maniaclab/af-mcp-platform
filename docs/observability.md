@@ -445,6 +445,7 @@ error bodies.
 | `lookup_id` | A personal access token's lookup id on token lines such as `token_registry.minted`, `token_registry.deleted` and `mcp_oauth.pat_minted`. Audit records and usage rows carry the same value as `token_id`. |
 | `uid`, `unixname` | POSIX identity. |
 | `channel`, `source`, `attempts` | On `notifications.*` lines: the notification channel's name, the event that caused the message (`feedback.submitted`), and how many sends it has taken. A `notifications.delivery_abandoned` line for a Mailgun answer that a retry cannot fix (such as 401) also has a `detail` naming what to check. A Mailgun channel's API key and email addresses are never logged. See [Notification channels](admin.md#notification-channels). |
+| `day`, `channels`, `skipped`, `forced`, `unavailable`, `section` | On `report.daily.*` lines: the report's UTC date, the channels a message was added for, the channels that already had today's report, whether `--force` was given, the report sections that could not be read, and the section a `report.daily.section_failed` or `report.daily.section_unavailable` line is about (`detail` on the latter is the sentence the report shows). See [Daily status report](admin.md#daily-status-report). |
 | `draft_id` | On `feedback.draft_discarded`: the id of the feedback draft the user discarded. The draft's text is never logged. |
 | `claimed_subject` | A `sub` read from a token whose signature was not verified (`jwt.expired`, `jwt.audience_mismatch`). The caller controls it, so it is never in `subject`. |
 

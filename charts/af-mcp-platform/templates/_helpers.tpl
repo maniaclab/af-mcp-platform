@@ -611,6 +611,37 @@ MAILGUN_US_API_BASE_URL is (broker config.py); the egress rule
 {{- end }}
 {{- end }}
 {{- end }}
+{{- with .Values.broker.reports.daily }}
+{{- if .enabled }}
+{{- /*
+The broker refuses these at boot too (Settings._validate_notification_config);
+failing the render says so before anything is deployed.
+*/}}
+{{- if not $.Values.broker.feedback.enabled }}
+{{- fail "broker.reports.daily.enabled needs broker.feedback.enabled: the report is delivered through the feedback inbox's notification outbox" }}
+{{- end }}
+{{- if not .channels }}
+{{- fail "broker.reports.daily.channels must name at least one of broker.notifications.channels when broker.reports.daily.enabled is true" }}
+{{- end }}
+{{- $defined := list }}
+{{- range $.Values.broker.notifications.channels }}
+{{- $defined = append $defined .name }}
+{{- end }}
+{{- range .channels }}
+{{- if not (has . $defined) }}
+{{- fail (printf "broker.reports.daily.channels names %q, which is not defined in broker.notifications.channels" .) }}
+{{- end }}
+{{- end }}
+# The daily status report (broker.reports.daily): its channels, whether it
+# names the most active users, and the gateway host its subject names.
+- name: REPORT_DAILY_CHANNELS
+  value: {{ join "," .channels | quote }}
+- name: REPORT_DAILY_INCLUDE_USERS
+  value: {{ .includeUsers | quote }}
+- name: REPORT_GATEWAY_HOST
+  value: {{ $.Values.ingress.mcpHost | default "" | quote }}
+{{- end }}
+{{- end }}
 {{- if .Values.broker.accessGroups }}
 # Platform access groups -- a principal holding any of them is a member; the
 # rest get a 403 on /v1 and /mcp. Only rendered when non-empty; unset admits

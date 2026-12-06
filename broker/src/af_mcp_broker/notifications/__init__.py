@@ -3,9 +3,19 @@
 from af_mcp_broker.notifications.formatting import (
     Mail,
     Notice,
+    header_line,
     render,
     render_blocks,
     render_mail,
+    render_preformatted,
 )
 
-__all__ = ["Mail", "Notice", "render", "render_blocks", "render_mail"]
+__all__ = [
+    "Mail",
+    "Notice",
+    "header_line",
+    "render",
+    "render_blocks",
+    "render_mail",
+    "render_preformatted",
+]

@@ -9,7 +9,15 @@ from typing import Any
 
 import pytest
 
-from af_mcp_broker.notifications import Mail, Notice, render, render_blocks, render_mail
+from af_mcp_broker.notifications import (
+    Mail,
+    Notice,
+    header_line,
+    render,
+    render_blocks,
+    render_mail,
+    render_preformatted,
+)
 
 _NOTICE = Notice(
     title="New feedback report",
@@ -442,3 +450,32 @@ def test_mailgun_has_no_blocks_and_chat_types_have_no_mail() -> None:
     assert render_blocks("mailgun", _NOTICE) is None
     assert render_mail("slack", _NOTICE) is None
     assert render_mail("mattermost", _NOTICE) is None
+
+
+# A preformatted message (the daily report) as each chat type posts it: one
+# code block, so its layout survives and its values cannot format, link or
+# mention; a backtick run could close the block early, so backticks become
+# quotes.
+_PREFORMATTED = "GATEWAY\nversion: 1.2.3\nuser: <!channel> & @here ```x```"
+
+
+def test_slack_preformatted_text_is_one_escaped_code_block() -> None:
+    assert render_preformatted("slack", _PREFORMATTED) == (
+        "```\nGATEWAY\nversion: 1.2.3\nuser: &lt;!channel&gt; &amp; @here '''x'''\n```"
+    )
+
+
+def test_mattermost_preformatted_text_is_one_code_block_without_mentions() -> None:
+    assert render_preformatted("mattermost", _PREFORMATTED) == (
+        "```\nGATEWAY\nversion: 1.2.3\nuser: <!channel> & @\u200bhere '''x'''\n```"
+    )
+
+
+def test_mailgun_preformatted_text_is_the_plain_text() -> None:
+    assert render_preformatted("mailgun", _PREFORMATTED) == _PREFORMATTED
+
+
+def test_header_line_removes_line_breaks_and_control_characters() -> None:
+    assert header_line("Daily\r\nBcc: x@example.org\x00 (2026-12-06)") == (
+        "Daily Bcc: x@example.org (2026-12-06)"
+    )

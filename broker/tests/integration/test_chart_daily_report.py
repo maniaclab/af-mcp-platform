@@ -1,0 +1,234 @@
+"""The daily status report's CronJob (issue #662), rendered live with ``helm``: present only when enabled, run with the broker's image, settings, Secrets and configuration files, given the broker's egress, and refused when its channels are wrong."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_CHART = _REPO_ROOT / "charts" / "af-mcp-platform"
+_BASE_VALUES = _CHART / "ci" / "test-values.yaml"
+_CHANNELS = [
+    {
+        "name": "admins-mail",
+        "type": "mailgun",
+        "mailgun": {
+            "domain": "mg.example.org",
+            "from": "AF <noreply@mg.example.org>",
+            "to": ["admins@example.org"],
+        },
+        "apiKeySecret": {"name": "mailgun", "key": "api-key"},
+    }
+]
+_ENABLED = (
+    "broker.feedback.enabled=true",
+    "broker.feedback.postgres.existingSecret.name=example-dsn",
+    "broker.reports.daily.enabled=true",
+    "broker.reports.daily.channels[0]=admins-mail",
+)
+
+
+def _helm_template(
+    *sets: str, set_jsons: tuple[str, ...] = ()
+) -> subprocess.CompletedProcess[str]:
+    command = [
+        "helm",
+        "template",
+        "af-mcp-platform",
+        str(_CHART),
+        "--set",
+        "image.broker.tag=sha-test",
+        "--set",
+        "image.portal.tag=sha-test",
+        "-f",
+        str(_BASE_VALUES),
+    ]
+    for assignment in sets:
+        command += ["--set", assignment]
+    for assignment in set_jsons:
+        command += ["--set-json", assignment]
+    return subprocess.run(command, check=False, capture_output=True, text=True)
+
+
+def _render(*sets: str) -> dict[tuple[str, str], dict[str, Any]]:
+    result = _helm_template(
+        *sets, set_jsons=(f"broker.notifications.channels={json.dumps(_CHANNELS)}",)
+    )
+    assert result.returncode == 0, result.stderr
+    return {
+        (doc["kind"], doc["metadata"]["name"]): doc
+        for doc in yaml.safe_load_all(result.stdout)
+        if doc
+    }
+
+
+_CRONJOB = ("CronJob", "af-mcp-platform-broker-daily-report")
+_JOB_POLICY = ("NetworkPolicy", "af-mcp-platform-broker-job")
+
+
+def test_no_cronjob_or_job_policy_by_default() -> None:
+    docs = _render()
+    assert _CRONJOB not in docs
+    assert _JOB_POLICY not in docs
+
+
+def test_the_cronjob_runs_the_report_command_once_at_a_time() -> None:
+    cronjob = _render(*_ENABLED)[_CRONJOB]
+
+    spec = cronjob["spec"]
+    assert spec["schedule"] == "0 15 * * *"
+    assert spec["timeZone"] == "Etc/UTC"
+    assert spec["concurrencyPolicy"] == "Forbid"
+    assert spec["successfulJobsHistoryLimit"] == 3
+    assert spec["failedJobsHistoryLimit"] == 3
+    assert spec["jobTemplate"]["spec"]["backoffLimit"] == 2
+    pod = spec["jobTemplate"]["spec"]["template"]["spec"]
+    [container] = pod["containers"]
+    assert "command" not in container
+    assert container["args"] == ["af-mcp-broker", "report", "daily"]
+    assert pod["restartPolicy"] == "Never"
+
+
+def test_the_schedule_is_configurable() -> None:
+    cronjob = _render(*_ENABLED, "broker.reports.daily.schedule=30 6 * * *")[_CRONJOB]
+    assert cronjob["spec"]["schedule"] == "30 6 * * *"
+
+
+def _env(container: dict[str, Any]) -> dict[str, Any]:
+    return {
+        var["name"]: var.get("value", var.get("valueFrom")) for var in container["env"]
+    }
+
+
+def test_the_job_pod_has_the_broker_s_image_env_secrets_and_files() -> None:
+    docs = _render(*_ENABLED, "broker.reports.daily.includeUsers=true")
+    deployment = docs[("Deployment", "af-mcp-platform-broker")]
+    broker_pod = deployment["spec"]["template"]["spec"]
+    [broker] = broker_pod["containers"]
+    job_pod = docs[_CRONJOB]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    [job] = job_pod["containers"]
+
+    assert job["image"] == broker["image"]
+    assert job["securityContext"] == broker["securityContext"]
+    assert job_pod["securityContext"] == broker_pod["securityContext"]
+    assert job_pod["serviceAccountName"] == broker_pod["serviceAccountName"]
+    job_env, broker_env = _env(job), _env(broker)
+    # Every setting and Secret the shared env renders reaches the job; the
+    # Deployment adds only what serving needs (the signing key, the login
+    # client).
+    assert {
+        name: value for name, value in broker_env.items() if name in job_env
+    } == job_env
+    assert job_env["REPORT_DAILY_CHANNELS"] == "admins-mail"
+    assert job_env["REPORT_DAILY_INCLUDE_USERS"] == "true"
+    assert job_env["REPORT_GATEWAY_HOST"] == "mcp.example.com"
+    assert job_env["FEEDBACK_POSTGRES_DSN"] == {
+        "secretKeyRef": {"name": "example-dsn", "key": "uri"}
+    }
+    assert job_env["NOTIFICATION_MAILGUN_API_KEY_ADMINS_MAIL"] == {
+        "secretKeyRef": {"name": "mailgun", "key": "api-key"}
+    }
+    assert "KEYCLOAK_ADMIN_CLIENT_SECRET" in job_env
+    assert job["volumeMounts"] == broker["volumeMounts"][:2]
+    assert job_pod["volumes"] == broker_pod["volumes"][:2]
+
+
+def test_credmon_settings_reach_the_job() -> None:
+    docs = _render(
+        *_ENABLED,
+        "broker.credmon.enabled=true",
+        "broker.credmon.htcondorApiUrl=http://htcondor-api.example.svc:8080",
+        "broker.credmon.userDomain=example.org",
+        "broker.credmon.existingHtcondorApiTokenSecret=credmon-token",
+        "networkPolicy.egress.endpoints.htcondor-api\\.example\\.svc.podSelector.app=htcondor-api",
+    )
+    pod = docs[_CRONJOB]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    [job] = pod["containers"]
+    assert _env(job)["CREDMON_ENABLED"] == "true"
+    assert (
+        _env(job)["CREDMON_HTCONDOR_API_URL"] == "http://htcondor-api.example.svc:8080"
+    )
+
+
+def test_job_pods_get_the_broker_s_egress_and_not_its_service() -> None:
+    docs = _render(*_ENABLED)
+    broker_policy = docs[("NetworkPolicy", "af-mcp-platform-broker")]
+    job_policy = docs[_JOB_POLICY]
+    template = docs[_CRONJOB]["spec"]["jobTemplate"]["spec"]["template"]
+    service = docs[("Service", "af-mcp-platform-broker")]
+
+    assert job_policy["spec"]["egress"] == broker_policy["spec"]["egress"]
+    assert job_policy["spec"]["policyTypes"] == ["Ingress", "Egress"]
+    assert "ingress" not in job_policy["spec"]
+    labels = template["metadata"]["labels"]
+    assert job_policy["spec"]["podSelector"]["matchLabels"].items() <= labels.items()
+    assert not broker_policy["spec"]["podSelector"]["matchLabels"].items() <= (
+        labels.items()
+    )
+    assert not service["spec"]["selector"].items() <= labels.items()
+
+
+def test_job_egress_reaches_the_postgres_usage_store() -> None:
+    docs = _render(
+        *_ENABLED,
+        "broker.usage.backend=postgres",
+        "broker.usage.postgres.existingSecret.name=usage-dsn",
+        "broker.usage.postgres.networkPolicy.namespace=db",
+        "broker.usage.postgres.networkPolicy.podSelector.app=postgres",
+    )
+    egress = docs[_JOB_POLICY]["spec"]["egress"]
+    postgres = [
+        rule
+        for rule in egress
+        if any(
+            peer.get("podSelector", {}).get("matchLabels") == {"app": "postgres"}
+            for peer in rule.get("to", [])
+        )
+    ]
+    assert [rule["ports"] for rule in postgres] == [[{"protocol": "TCP", "port": 5432}]]
+
+
+@pytest.mark.parametrize(
+    ("sets", "fragment"),
+    [
+        (
+            ("broker.reports.daily.channels[0]=nowhere",),
+            'broker.reports.daily.channels names "nowhere"',
+        ),
+        (
+            ("broker.feedback.enabled=false",),
+            "broker.reports.daily.enabled needs broker.feedback.enabled",
+        ),
+    ],
+)
+def test_wrong_report_settings_fail_the_render(
+    sets: tuple[str, ...], fragment: str
+) -> None:
+    result = _helm_template(
+        *_ENABLED,
+        *sets,
+        set_jsons=(f"broker.notifications.channels={json.dumps(_CHANNELS)}",),
+    )
+    assert result.returncode != 0
+    assert fragment in result.stderr
+
+
+def test_enabled_without_channels_is_rejected_by_the_schema() -> None:
+    result = _helm_template(
+        "broker.feedback.enabled=true",
+        "broker.feedback.postgres.existingSecret.name=example-dsn",
+        "broker.reports.daily.enabled=true",
+    )
+    assert result.returncode != 0
+    assert "channels" in result.stderr
+
+
+def test_an_unknown_report_key_is_rejected_by_the_schema() -> None:
+    result = _helm_template("broker.reports.daily.includeUser=true")
+    assert result.returncode != 0
+    assert "includeUser" in result.stderr

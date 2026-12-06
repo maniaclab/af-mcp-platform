@@ -249,6 +249,16 @@ class FeedbackReport:
 
 
 @dataclass(frozen=True)
+class FeedbackSummary:
+    """Counts over the whole inbox for the daily report: reports created since a moment (in all and per category), reports not in a final status, and when the oldest of those was created (None when there is none)."""
+
+    new: int
+    open: int
+    oldest_open_at: float | None
+    new_by_category: dict[str, int]
+
+
+@dataclass(frozen=True)
 class FeedbackPage:
     """One page of a report list, newest first.
 

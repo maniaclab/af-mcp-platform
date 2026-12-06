@@ -1,0 +1,325 @@
+"""The daily status report (issue #662) against a real ephemeral Postgres: the store reads it is built from, and ``run_daily_report`` enqueuing one message per channel exactly once per UTC day unless forced.
+
+The outbox, feedback and usage tables are shared by every test in this
+session's database, so each test here empties them first.
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any
+
+import asyncpg
+import pytest
+import structlog.testing
+from usage_postgres_support import _record
+
+from af_mcp_broker.config import Settings
+from af_mcp_broker.feedback import PostgresFeedbackStore
+from af_mcp_broker.notifications.outbox import OutboxMessage
+from af_mcp_broker.reports.run import run_daily_report
+from af_mcp_broker.usage import PostgresUsageStore, UsageCallCount
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+    from pathlib import Path
+
+_NOW = datetime(2026, 12, 6, 15, 0, tzinfo=UTC)
+_TABLES = (
+    "af_mcp_notification_outbox, af_mcp_feedback_reports, "
+    "af_mcp_usage_events, af_mcp_usage_daily, af_mcp_usage_daily_content"
+)
+
+
+@pytest.fixture
+async def feedback(postgres_dsn: str) -> AsyncIterator[PostgresFeedbackStore]:
+    """A started feedback store (and with it the outbox) over empty tables."""
+    usage = PostgresUsageStore(postgres_dsn)
+    await usage.start()
+    await usage.aclose()
+    store = PostgresFeedbackStore(postgres_dsn)
+    await store.start()
+    conn = await asyncpg.connect(postgres_dsn)
+    try:
+        await conn.execute(f"TRUNCATE {_TABLES} CASCADE")
+    finally:
+        await conn.close()
+    yield store
+    await store.aclose()
+
+
+async def _report(
+    store: PostgresFeedbackStore, *, category: str, created_at: float, status: str
+) -> None:
+    report_id = await store.insert_report(
+        reporter_subject="sub-reporter",
+        category=category,
+        service=None,
+        summary="s",
+        details="d",
+        audit_ids=(),
+        context={},
+        idempotency_key=None,
+        via="human",
+    )
+    pool = await asyncpg.connect(store._dsn)
+    try:
+        await pool.execute(
+            "UPDATE af_mcp_feedback_reports SET created_at = $2, status = $3 "
+            "WHERE report_id = $1::uuid",
+            report_id,
+            created_at,
+            status,
+        )
+    finally:
+        await pool.close()
+
+
+async def test_the_feedback_summary_counts_new_open_and_oldest(
+    feedback: PostgresFeedbackStore,
+) -> None:
+    now = time.time()
+    await _report(
+        feedback, category="broken_tool", created_at=now - 60, status="submitted"
+    )
+    await _report(feedback, category="other", created_at=now - 120, status="resolved")
+    await _report(
+        feedback, category="other", created_at=now - 5 * 86400, status="triaged"
+    )
+
+    summary = await feedback.summary(since=now - 86400)
+
+    assert summary.new == 2
+    assert summary.open == 2
+    assert summary.oldest_open_at == pytest.approx(now - 5 * 86400)
+    assert summary.new_by_category == {"broken_tool": 1, "other": 1}
+
+
+async def test_an_empty_inbox_has_no_oldest_open_report(
+    feedback: PostgresFeedbackStore,
+) -> None:
+    summary = await feedback.summary(since=0.0)
+    assert (summary.new, summary.open, summary.oldest_open_at) == (0, 0, None)
+    assert summary.new_by_category == {}
+
+
+async def test_usage_calls_since_groups_raw_rows_after_the_moment(
+    postgres_dsn: str, feedback: PostgresFeedbackStore
+) -> None:
+    store = PostgresUsageStore(postgres_dsn)
+    await store.start()
+    now = datetime.now(tz=UTC)
+    try:
+        await store.record_many(
+            [
+                _record(audit_id="a1", subject="alice"),
+                _record(audit_id="a2", subject="alice"),
+                _record(audit_id="a3", subject="alice", outcome="error"),
+                _record(
+                    audit_id="old",
+                    subject="bob",
+                    timestamp=(now - timedelta(hours=25)).timestamp(),
+                ),
+            ]
+        )
+        calls = await store.calls_since(now - timedelta(hours=24))
+    finally:
+        await store.aclose()
+
+    assert sorted(calls, key=lambda c: c.outcome) == [
+        UsageCallCount("alice", "rucio", "rucio_list_dids", "error", 1),
+        UsageCallCount("alice", "rucio", "rucio_list_dids", "success", 2),
+    ]
+
+
+async def test_outbox_counts_delivered_abandoned_and_waiting(
+    feedback: PostgresFeedbackStore,
+) -> None:
+    outbox = feedback.outbox()
+    await outbox.enqueue(
+        [OutboxMessage(channel=c, source="test", text="t") for c in "abc"]
+    )
+    [first, second, _] = await outbox.claim_due(10, 60.0)
+    await outbox.mark_delivered(first.message_id)
+    await outbox.mark_failed(second.message_id, error="x", retry_at=None)
+
+    counts = await outbox.counts_since(time.time() - 60)
+
+    assert (counts.delivered, counts.abandoned, counts.pending) == (1, 1, 1)
+    assert (await outbox.counts_since(time.time() + 60)).delivered == 0
+
+
+async def test_enqueue_once_skips_a_message_already_in_the_outbox(
+    feedback: PostgresFeedbackStore,
+) -> None:
+    outbox = feedback.outbox()
+    first = OutboxMessage(channel="ops", source="report.daily:2026-12-06", text="1")
+    other_day = OutboxMessage(channel="ops", source="report.daily:2026-12-07", text="2")
+
+    assert await outbox.enqueue_once([first]) == [first]
+    assert await outbox.enqueue_once([first, other_day]) == [other_day]
+
+
+# run_daily_report: the whole command against the session database.
+
+
+@pytest.fixture
+def settings(
+    postgres_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Settings:
+    monkeypatch.setenv("NOTIFICATION_WEBHOOK_URL_OPS", "https://hooks.example/ops")
+    monkeypatch.setenv("NOTIFICATION_MAILGUN_API_KEY_ADMINS_MAIL", "key-x")
+    services = tmp_path / "services.yaml"
+    # Nothing listens on port 1, so the probe reports the service down.
+    services.write_text(
+        "services:\n"
+        "  - name: rucio\n"
+        "    url: http://127.0.0.1:1/mcp\n"
+        "    exclude_tools:\n"
+        "      delete_rule: Deletes replicas.\n"
+    )
+    return Settings(
+        _env_file=None,
+        services_file=str(services),
+        usage_store_backend="postgres",
+        usage_postgres_dsn=postgres_dsn,
+        maintenance_mode_backend="postgres",
+        feedback_enabled=True,
+        notification_channels=[
+            {"name": "ops", "type": "slack"},
+            {
+                "name": "admins-mail",
+                "type": "mailgun",
+                "mailgun": {
+                    "domain": "mg.example.org",
+                    "from": "AF <noreply@mg.example.org>",
+                    "to": ["admins@example.org"],
+                },
+            },
+        ],
+        report_daily_channels=["ops", "admins-mail"],
+        report_gateway_host="mcp.example.org",
+    )
+
+
+async def _outbox_rows(dsn: str) -> list[dict[str, Any]]:
+    conn = await asyncpg.connect(dsn)
+    try:
+        rows = await conn.fetch(
+            "SELECT channel, source, text, subject, html "
+            "FROM af_mcp_notification_outbox ORDER BY id"
+        )
+    finally:
+        await conn.close()
+    return [dict(row) for row in rows]
+
+
+async def test_the_report_is_enqueued_once_per_channel(
+    settings: Settings, postgres_dsn: str, feedback: PostgresFeedbackStore
+) -> None:
+    with structlog.testing.capture_logs() as logs:
+        assert await run_daily_report(settings, force=False, now=_NOW) == 0
+
+    ops, mail = await _outbox_rows(postgres_dsn)
+    assert (ops["channel"], mail["channel"]) == ("ops", "admins-mail")
+    assert {ops["source"], mail["source"]} == {"report.daily:2026-12-06"}
+    assert ops["text"].startswith("```\nDaily status report for mcp.example.org")
+    assert ops["subject"] is None
+    assert mail["subject"] == "Daily status report for mcp.example.org (2026-12-06)"
+    assert "SERVICES\nrucio: down (ConnectError), excluded tools 1\n" in mail["text"]
+    assert "maintenance mode: off\n" in mail["text"]
+    assert "<h2" in mail["html"]
+    [enqueued] = [e for e in logs if e["event"] == "report.daily.enqueued"]
+    assert enqueued == {
+        "event": "report.daily.enqueued",
+        "log_level": "info",
+        "day": "2026-12-06",
+        "channels": ["ops", "admins-mail"],
+        "skipped": [],
+        "forced": False,
+        "unavailable": [],
+    }
+
+
+async def test_in_memory_stores_make_sections_say_what_to_change(
+    settings: Settings, postgres_dsn: str, feedback: PostgresFeedbackStore
+) -> None:
+    in_memory = settings.model_copy(
+        update={
+            "usage_store_backend": "in_memory",
+            "maintenance_mode_backend": "in_memory",
+        }
+    )
+    with structlog.testing.capture_logs() as logs:
+        assert await run_daily_report(in_memory, force=False, now=_NOW) == 0
+
+    _, mail = await _outbox_rows(postgres_dsn)
+    assert (
+        "USAGE\nNot available with the in-memory usage store: set "
+        "USAGE_STORE_BACKEND (chart value broker.usage.backend) to postgres.\n"
+    ) in mail["text"]
+    assert (
+        "maintenance mode: Not available with the in-memory maintenance-mode "
+        "store: set MAINTENANCE_MODE_BACKEND (chart value "
+        "broker.maintenanceMode.backend) to postgres or vault.\n"
+    ) in mail["text"]
+    [enqueued] = [e for e in logs if e["event"] == "report.daily.enqueued"]
+    assert enqueued["unavailable"] == ["usage"]
+    assert not [e for e in logs if e["event"] == "report.daily.section_failed"]
+
+
+async def test_a_second_run_on_the_same_day_enqueues_nothing(
+    settings: Settings, postgres_dsn: str, feedback: PostgresFeedbackStore
+) -> None:
+    assert await run_daily_report(settings, force=False, now=_NOW) == 0
+    with structlog.testing.capture_logs() as logs:
+        assert (
+            await run_daily_report(settings, force=False, now=_NOW + timedelta(hours=8))
+            == 0
+        )
+
+    assert len(await _outbox_rows(postgres_dsn)) == 2
+    [enqueued] = [e for e in logs if e["event"] == "report.daily.enqueued"]
+    assert enqueued["channels"] == []
+    assert enqueued["skipped"] == ["ops", "admins-mail"]
+
+
+async def test_the_next_day_enqueues_a_new_report(
+    settings: Settings, postgres_dsn: str, feedback: PostgresFeedbackStore
+) -> None:
+    assert await run_daily_report(settings, force=False, now=_NOW) == 0
+    assert (
+        await run_daily_report(settings, force=False, now=_NOW + timedelta(days=1)) == 0
+    )
+
+    sources = [row["source"] for row in await _outbox_rows(postgres_dsn)]
+    assert sources.count("report.daily:2026-12-07") == 2
+
+
+async def test_force_resends_on_the_same_day(
+    settings: Settings, postgres_dsn: str, feedback: PostgresFeedbackStore
+) -> None:
+    assert await run_daily_report(settings, force=False, now=_NOW) == 0
+    with structlog.testing.capture_logs() as logs:
+        assert await run_daily_report(settings, force=True, now=_NOW) == 0
+
+    assert len(await _outbox_rows(postgres_dsn)) == 4
+    [enqueued] = [e for e in logs if e["event"] == "report.daily.enqueued"]
+    assert enqueued["forced"] is True
+    assert enqueued["channels"] == ["ops", "admins-mail"]
+
+
+async def test_no_channels_refuses_to_run(postgres_dsn: str) -> None:
+    with structlog.testing.capture_logs() as logs:
+        assert await run_daily_report(Settings(_env_file=None), force=False) == 2
+    assert [e["event"] for e in logs] == ["report.daily.refused"]
+
+
+async def test_an_unreachable_outbox_fails_the_run(settings: Settings) -> None:
+    broken = settings.model_copy(
+        update={"feedback_postgres_dsn": "postgresql://u@127.0.0.1:1/none"}
+    )
+    with structlog.testing.capture_logs() as logs:
+        assert await run_daily_report(broken, force=False, now=_NOW) == 1
+    assert "report.daily.failed" in [e["event"] for e in logs]

@@ -36,6 +36,7 @@ from af_mcp_broker.feedback.models import (
     FINAL_STATUSES,
     FeedbackPage,
     FeedbackReport,
+    FeedbackSummary,
     Followup,
     HistoryEntry,
 )
@@ -282,6 +283,32 @@ class PostgresFeedbackStore:
             idempotency_key,
         )
         return None if report_id is None else str(report_id)
+
+    async def summary(self, *, since: float) -> FeedbackSummary:
+        """Return the counts over every user's reports the daily report shows: reports created at or after *since*, in all and per category, and the reports not in a final status with the oldest one's creation time."""
+        pool = self._require_pool()
+        row = require(
+            await pool.fetchrow(
+                "SELECT count(*) FILTER (WHERE created_at >= $1) AS new, "
+                "count(*) FILTER (WHERE NOT status = ANY($2::text[])) AS open, "
+                "min(created_at) FILTER (WHERE NOT status = ANY($2::text[])) "
+                "AS oldest_open_at FROM af_mcp_feedback_reports",
+                since,
+                _FINAL_STATUSES,
+            ),
+            "an aggregate query returns one row",
+        )
+        categories = await pool.fetch(
+            "SELECT category, count(*) AS reports FROM af_mcp_feedback_reports "
+            "WHERE created_at >= $1 GROUP BY category",
+            since,
+        )
+        return FeedbackSummary(
+            new=row["new"],
+            open=row["open"],
+            oldest_open_at=row["oldest_open_at"],
+            new_by_category={r["category"]: r["reports"] for r in categories},
+        )
 
     async def fetch_own_report(
         self, report_id: uuid.UUID, reporter_subject: str
