@@ -229,6 +229,9 @@ root_package = "af_mcp_broker"
 #                    lives beside it).
 #   3. edges         api (/v1 routers) and mcp (aggregator + ASGI/FastMCP
 #                    middleware). Independent: anything both need lives below.
+#      service_tools one service's tools as a caller sees them, shared by the
+#                    /v1 catalog and rate-limit routes. Below the edges, above
+#                    the broker_state it reads.
 #   4. credentials   pat_auth resolves a broker PAT to a Principal; identity
 #                    validates a Keycloak JWT (the /v1 auth dependencies live in
 #                    api/auth.py).
@@ -257,6 +260,7 @@ layers = [
   "app | token_sweep | __main__",
   "wiring",
   "api | mcp",
+  "service_tools",
   "pat_auth",
   "identity",
   "broker_state",

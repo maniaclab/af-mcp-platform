@@ -35,6 +35,7 @@ from mcp.types import ToolAnnotations
 from starlette.middleware import Middleware
 from starlette.responses import JSONResponse
 
+from af_mcp_broker import service_tools
 from af_mcp_broker.api import catalog_tools
 from af_mcp_broker.api.auth import keycloak_dependency
 from af_mcp_broker.authorization import EntitlementPolicy
@@ -662,7 +663,7 @@ async def test_unlinked_caller_logs_skipped_at_info(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A caller who has not linked is an expected outcome: ``skipped`` at info, not a ``failed`` line."""
-    monkeypatch.setattr(catalog_tools, "logger", structlog.get_logger("test"))
+    monkeypatch.setattr(service_tools, "logger", structlog.get_logger("test"))
     registry = ServiceRegistry()
     registry.register(
         _spec(
@@ -697,7 +698,7 @@ async def test_unavailable_backend_logs_failed_at_warning(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A backend that cannot be listed is a failure: ``failed`` at warning."""
-    monkeypatch.setattr(catalog_tools, "logger", structlog.get_logger("test"))
+    monkeypatch.setattr(service_tools, "logger", structlog.get_logger("test"))
     registry = ServiceRegistry()
     registry.register(
         _spec(
