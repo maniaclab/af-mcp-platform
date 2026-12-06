@@ -364,7 +364,6 @@ def test_vault_connection_reports_every_missing_key_in_one_error() -> None:
 
 
 _DAILY_REPORT = (
-    "broker.feedback.enabled=true",
     "broker.reports.daily.enabled=true",
     "broker.reports.daily.channels[0]=slack-ops",
 )
@@ -373,32 +372,40 @@ _SLACK_CHANNEL = (
     '"webhookSecret": {"name": "af-notify", "key": "slack-ops"}}]'
 )
 
+# Each feature alone: (--set assignments, --set-json assignments).
 _NEEDS_POSTGRES = pytest.mark.parametrize(
-    "selector",
+    ("selector", "set_jsons"),
     [
-        ("broker.usage.backend=postgres",),
-        ("broker.maintenanceMode.backend=postgres",),
-        ("broker.feedback.enabled=true",),
-        _DAILY_REPORT,
+        (("broker.usage.backend=postgres",), ()),
+        (("broker.maintenanceMode.backend=postgres",), ()),
+        (("broker.feedback.enabled=true",), ()),
+        ((), (_SLACK_CHANNEL,)),
+        (_DAILY_REPORT, (_SLACK_CHANNEL,)),
     ],
-    ids=["usage", "maintenance-mode", "feedback", "daily-report"],
+    ids=[
+        "usage",
+        "maintenance-mode",
+        "feedback",
+        "notification-channels",
+        "daily-report",
+    ],
 )
 
 
 @_NEEDS_POSTGRES
 def test_a_feature_needing_postgres_without_the_platform_dsn_is_rejected(
-    selector: tuple[str, ...],
+    selector: tuple[str, ...], set_jsons: tuple[str, ...]
 ) -> None:
-    result = _render_minimal(*selector, set_jsons=(_SLACK_CHANNEL,))
+    result = _render_minimal(*selector, set_jsons=set_jsons)
 
     _assert_rejected_naming(result, ["postgres", "existingSecret", "name"])
 
 
 @_NEEDS_POSTGRES
 def test_a_feature_needing_postgres_with_the_platform_dsn_renders(
-    selector: tuple[str, ...],
+    selector: tuple[str, ...], set_jsons: tuple[str, ...]
 ) -> None:
-    result = _render_minimal(*selector, *_POSTGRES, set_jsons=(_SLACK_CHANNEL,))
+    result = _render_minimal(*selector, *_POSTGRES, set_jsons=set_jsons)
 
     assert result.returncode == 0, result.stderr
     assert re.search(
@@ -548,7 +555,9 @@ def test_notification_channels_render_their_json_and_webhook_secrets() -> None:
     ],
 )
 def test_a_malformed_notification_channel_is_rejected(channel: str) -> None:
-    result = _render_minimal(set_jsons=(f"broker.notifications.channels={channel}",))
+    result = _render_minimal(
+        *_POSTGRES, set_jsons=(f"broker.notifications.channels={channel}",)
+    )
 
     assert result.returncode != 0
     assert "notifications" in result.stderr
@@ -597,7 +606,8 @@ def test_a_mailgun_channel_renders_its_settings_and_api_key_secret(
     }
 
     result = _render_minimal(
-        set_jsons=(f"broker.notifications.channels={json.dumps([channel])}",)
+        *_POSTGRES,
+        set_jsons=(f"broker.notifications.channels={json.dumps([channel])}",),
     )
 
     assert result.returncode == 0, result.stderr

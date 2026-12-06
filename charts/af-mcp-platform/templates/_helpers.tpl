@@ -585,9 +585,6 @@ MAILGUN_US_API_BASE_URL is (broker config.py); the egress rule
 The broker refuses these at boot too (Settings._validate_notification_config);
 failing the render says so before anything is deployed.
 */}}
-{{- if not $.Values.broker.feedback.enabled }}
-{{- fail "broker.reports.daily.enabled needs broker.feedback.enabled: the report is delivered through the feedback inbox's notification outbox" }}
-{{- end }}
 {{- if not .channels }}
 {{- fail "broker.reports.daily.channels must name at least one of broker.notifications.channels when broker.reports.daily.enabled is true" }}
 {{- end }}

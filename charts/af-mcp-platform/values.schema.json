@@ -1319,6 +1319,23 @@
               },
               {
                 "properties": {
+                  "notifications": {
+                    "properties": {
+                      "channels": {
+                        "minItems": 1
+                      }
+                    },
+                    "required": [
+                      "channels"
+                    ]
+                  }
+                },
+                "required": [
+                  "notifications"
+                ]
+              },
+              {
+                "properties": {
                   "reports": {
                     "properties": {
                       "daily": {

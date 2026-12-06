@@ -542,8 +542,8 @@ broker:
 
   # The platform's one Postgres database, shared by every feature that keeps
   # state there: the usage store and the maintenance flag (when their
-  # backend is "postgres"), the feedback inbox with its notification outbox,
-  # and the daily report. Their tables belong together, so they are never
+  # backend is "postgres"), the feedback inbox, the notification outbox
+  # (broker.notifications.channels), and the daily report. Their tables belong together, so they are never
   # split across databases. Postgres itself is BYO -- this chart only
   # consumes an existing instance, it does not deploy one. The chart renders
   # POSTGRES_DSN and the NetworkPolicy egress rule whenever
@@ -697,8 +697,11 @@ broker:
       includeReporter: false
 
   # Named notification channels (docs/admin.md), defined once for the
-  # platform and named by the features that notify (today
-  # broker.feedback.notify). Each entry has a lowercase `name` and a `type`.
+  # platform and named by the features that notify (broker.feedback.notify,
+  # broker.reports.daily). Their messages wait in the notification outbox in
+  # the broker.postgres database, so a channel needs it; every broker
+  # replica runs a worker that delivers them, with or without the feedback
+  # inbox. Each entry has a lowercase `name` and a `type`.
   # A slack or mattermost channel has `webhookSecret`, the Secret key holding
   # its incoming-webhook URL; the URL is a credential and must be https. A
   # mailgun channel emails through Mailgun's HTTP API: `mailgun` holds the
@@ -731,8 +734,9 @@ broker:
   reports:
     # The daily status report: the gateway's version and maintenance mode,
     # its services, the last 24 hours of usage, feedback, credmon and
-    # notifications. Written to the feedback inbox's notification outbox, so
-    # it needs broker.feedback.enabled and the broker.postgres database.
+    # notifications. Written to the notification outbox in the
+    # broker.postgres database; the feedback figures are there only with
+    # broker.feedback.enabled.
     daily:
       # Renders the CronJob `<release>-broker-daily-report`.
       enabled: false

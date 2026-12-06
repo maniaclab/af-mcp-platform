@@ -1,8 +1,8 @@
 # Exercises the daily status report (broker.reports.daily): the CronJob, the
-# job NetworkPolicy and the REPORT_DAILY_* env vars, with the feedback inbox
-# whose notification outbox carries the report, so a broken render is caught
-# by CI's `ct lint`, which lints the chart once per values file in this
-# directory. Placeholder example.com values, same caveats as test-values.yaml;
+# job NetworkPolicy and the REPORT_DAILY_* env vars, with the notification
+# outbox that carries the report and without the feedback inbox, which the
+# report does not need, so a broken render is caught by CI's `ct lint`,
+# which lints the chart once per values file in this directory. Placeholder example.com values, same caveats as test-values.yaml;
 # the named Secrets only need to exist for a real deployment, not for linting.
 oidc:
   issuer: "https://keycloak.example.com/realms/example"
@@ -21,7 +21,7 @@ broker:
   # opt-in; this file is not about shared state, so it opts in.
   sharedState:
     allowPerReplicaState: true
-  # The report, the feedback inbox and the usage store share the
+  # The report, the notification outbox and the usage store share the
   # platform's one database; the report reads usage from it.
   postgres:
     existingSecret:
@@ -34,8 +34,12 @@ broker:
         postgres-operator.crunchydata.com/data: postgres
   usage:
     backend: "postgres"
-  feedback:
-    enabled: true
+  # Exercises the notification channel render path for a mailgun channel:
+  # its settings in NOTIFICATION_CHANNELS, its API key from a Secret, and the
+  # egress rule to the (default US) Mailgun API. A webhook channel cannot be
+  # parsed from a rendered env here, since its URL must be https and the
+  # snapshot holds a Secret placeholder. Channels need the postgres database
+  # above, so they live in this file rather than in test-values.yaml.
   notifications:
     channels:
       - name: admins-mail
