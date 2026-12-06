@@ -214,6 +214,29 @@ async def test_per_kind_outcomes_are_counted() -> None:
     assert _sample("af_mcp_credmon_sync_credentials_total", labels) == before + 4
 
 
+async def test_removed_credentials_are_counted_and_recorded() -> None:
+    labels = {"kind": "krb5", "outcome": "removed"}
+    before = _sample("af_mcp_credmon_sync_credentials_total", labels)
+    state = InMemoryCredmonSyncState()
+    service = _service(_FakeStorer(_report(removed={"krb5": 2})), state, _Clock(1000.0))
+
+    status = await service.tick()
+
+    assert status is not None
+    assert status["removed"] == {"krb5": 2}
+    assert _sample("af_mcp_credmon_sync_credentials_total", labels) == before + 2
+
+
+async def test_failed_cycle_status_has_an_empty_removed_count() -> None:
+    state = InMemoryCredmonSyncState()
+    failing = _FakeStorer(error=RuntimeError("vault list failed"))
+
+    status = await _service(failing, state, _Clock(1000.0)).tick()
+
+    assert status is not None
+    assert status["removed"] == {}
+
+
 @pytest.mark.parametrize("trigger", ["timer", "manual"])
 async def test_duration_is_observed(trigger: str) -> None:
     before = _sample("af_mcp_credmon_sync_duration_seconds_count")

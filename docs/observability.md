@@ -213,7 +213,7 @@ defines these in `broker/src/af_mcp_broker/metrics.py`:
 | `af_mcp_service_tools_unmapped` | gauge | `service` | Routable tools disabled by a dict-form `required_permission` with no key and no `__default__`, as of the last listing. |
 | `af_mcp_credmon_sync_runs_total` | counter | `outcome`, `trigger` | Credmon sync cycles this replica attempted. `outcome` is `success`, `partial`, `failed` or `skipped_lease`; `trigger` is `timer` or `manual`. See [Credmon](credmon.md). |
 | `af_mcp_credmon_sync_last_success_timestamp_seconds` | gauge | none | Unix time this replica last finished a `success` or `partial` cycle. Alert on the maximum across replicas; the chart's `broker.credmon.prometheusRule.enabled` adds such an alert. |
-| `af_mcp_credmon_sync_credentials_total` | counter | `kind`, `outcome` | Per-user sync outcomes by credential kind (`x509`, `krb5`, `servicex`) and `outcome` (`stored`, `failed`, `not_linked`, `no_posix`). |
+| `af_mcp_credmon_sync_credentials_total` | counter | `kind`, `outcome` | Per-user sync outcomes by credential kind (`x509`, `krb5`, `servicex`) and `outcome` (`stored`, `failed`, `not_linked`, `no_posix`, `removed`). `removed` counts credentials removed from credd because their user stopped qualifying. |
 | `af_mcp_credmon_sync_duration_seconds` | histogram | none | Duration of the credmon sync cycles this replica ran. |
 
 Error rate per service:

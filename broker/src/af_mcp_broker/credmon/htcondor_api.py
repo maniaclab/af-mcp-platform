@@ -2,9 +2,11 @@
 
 Contract (webapi/httpserver/handlers_credd.go): ``POST {api_url}/api/v1/
 creds/service/{service}`` with JSON ``{"cred_type", "credential",
-"service", "user", "refresh"}``. htcondor-api forwards it to credd's
-STORE_CRED; storing for a ``user`` other than the caller requires the
-caller's identity to be listed in credd's ``CRED_SUPER_USERS``.
+"service", "user", "refresh"}`` stores, and ``DELETE`` on the same path
+with ``?user=`` removes. htcondor-api forwards both to credd's STORE_CRED
+(a delete is its GENERIC_DELETE mode); acting for a ``user`` other than
+the caller requires the caller's identity to be listed in credd's
+``CRED_SUPER_USERS``.
 """
 
 from __future__ import annotations
@@ -27,9 +29,9 @@ _MAX_ERROR_DETAIL_CHARS = 300
 
 
 class HTCondorApiCredentialStore(CredentialStoreClient):
-    """Stores OAuth service credentials in credd through htcondor-api, authenticated with the bearer token in *token_file*.
+    """Stores and removes OAuth service credentials in credd through htcondor-api, authenticated with the bearer token in *token_file*.
 
-    The file is read on every store rather than once at startup, so a
+    The file is read on every call rather than once at startup, so a
     rotated token (a re-sealed Secret, which the kubelet rewrites in the
     mounted volume) takes effect without restarting the broker.
     """
@@ -55,12 +57,7 @@ class HTCondorApiCredentialStore(CredentialStoreClient):
         # falls back to the raw string otherwise, so sending raw JSON would
         # depend on it never happening to parse as base64.
         encoded = base64.b64encode(json.dumps(credential).encode()).decode()
-        try:
-            token = self._token_file.read_text().strip()
-        except OSError as exc:
-            raise CredentialStoreError(
-                f"htcondor-api token file {self._token_file} could not be read."
-            ) from exc
+        token = self._read_token()
         try:
             resp = await self._http_client.post(
                 f"{self._base_url}/api/v1/creds/service/{service}",
@@ -99,3 +96,46 @@ class HTCondorApiCredentialStore(CredentialStoreClient):
             raise CredentialStoreError(
                 f"htcondor-api store failed (status {resp.status_code}): {detail}"
             )
+
+    async def remove_service_credential(self, *, user: str, service: str) -> None:
+        token = self._read_token()
+        try:
+            # credd deletes <service>.top and <service>.use. The service in
+            # the path is never empty (the route 404s without one), which
+            # matters: a delete naming no service removes the user's whole
+            # credential directory.
+            resp = await self._http_client.delete(
+                f"{self._base_url}/api/v1/creds/service/{service}",
+                params={"user": user},
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=30.0,
+            )
+        except httpx2.HTTPError as exc:
+            self._log.warning(
+                "htcondor_api.remove.unreachable",
+                service=service,
+                credd_user=user,
+                error=str(exc),
+            )
+            raise CredentialStoreError("htcondor-api could not be reached.") from exc
+
+        # 404: credd holds no such credential, which is the outcome wanted.
+        if resp.status_code not in (httpx2.codes.OK, httpx2.codes.NOT_FOUND):
+            detail = resp.text[:_MAX_ERROR_DETAIL_CHARS]
+            self._log.warning(
+                "htcondor_api.remove.failed",
+                service=service,
+                credd_user=user,
+                upstream_status=resp.status_code,
+            )
+            raise CredentialStoreError(
+                f"htcondor-api remove failed (status {resp.status_code}): {detail}"
+            )
+
+    def _read_token(self) -> str:
+        try:
+            return self._token_file.read_text().strip()
+        except OSError as exc:
+            raise CredentialStoreError(
+                f"htcondor-api token file {self._token_file} could not be read."
+            ) from exc

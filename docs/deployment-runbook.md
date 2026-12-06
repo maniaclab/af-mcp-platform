@@ -422,8 +422,10 @@ two stores need more than read and write on their own prefix:
   (check-and-set writes) and `delete` on `metadata/<kvRoot>/x509/*` (unlinking
   destroys every version). It is the most sensitive store; grant exactly this
   prefix.
-- **`credmon`** keeps its cross-replica lease and last-run status at
-  `<kvMount>/data/<kvRoot>/credmon/lease` and `.../credmon/status`, and finds
+- **`credmon`** keeps its cross-replica lease, last-run status and the list
+  of credentials it stored in credd at
+  `<kvMount>/data/<kvRoot>/credmon/lease`, `.../credmon/status` and
+  `.../credmon/stored`, and finds
   users by listing each identity store's prefix as a bare path:
 
   ```hcl

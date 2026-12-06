@@ -137,6 +137,7 @@ class CredmonSyncService:
                 "not_linked": {},
                 "skipped_no_posix": {},
                 "failed": {},
+                "removed": {},
                 "errors": [f"cycle failed: {exc}"],
                 "errors_truncated": 0,
                 "last_success_at": last_success_at,
@@ -161,6 +162,7 @@ class CredmonSyncService:
             ("failed", report.failed),
             ("not_linked", report.not_linked),
             ("no_posix", report.skipped_no_posix),
+            ("removed", report.removed),
         ):
             for kind, count in counts.items():
                 if count:

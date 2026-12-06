@@ -1,11 +1,11 @@
-"""Vault-backed credmon pieces: subject enumeration over the per-user credential stores, and the cross-replica sync lease/status."""
+"""Vault-backed credmon pieces: subject enumeration over the per-user credential stores, the cross-replica sync lease/status, and the ledger of stored credentials."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
 from af_mcp_broker.credmon.state import CredmonSyncState
-from af_mcp_broker.credmon.storer import SubjectSource
+from af_mcp_broker.credmon.storer import StoredCredentialLedger, SubjectSource
 from af_mcp_broker.vault_kv import CasConflictError
 
 if TYPE_CHECKING:
@@ -95,23 +95,43 @@ class VaultCredmonSyncState(CredmonSyncState):
             return
 
     async def write_status(self, status: dict[str, Any]) -> None:
-        # Only the lease holder writes, so a conflict here means a stale
-        # read raced our own previous write -- re-read once and retry.
-        for _ in range(2):
-            current = await self._vault_kv.get(self._status_path)
-            try:
-                await self._vault_kv.write_cas(
-                    self._status_path,
-                    status,
-                    expected_version=current[1] if current is not None else None,
-                )
-            except CasConflictError:
-                continue
-            return
-        raise CasConflictError(
-            f"credmon status write kept conflicting at {self._status_path!r}"
-        )
+        await _replace(self._vault_kv, self._status_path, status)
 
     async def read_status(self) -> dict[str, Any] | None:
         current = await self._vault_kv.get(self._status_path)
         return current[0] if current is not None else None
+
+
+class VaultStoredCredentialLedger(StoredCredentialLedger):
+    """``StoredCredentialLedger`` in Vault KV-v2 at ``{prefix}/stored``, beside the sync lease and status (the same grant covers it)."""
+
+    def __init__(self, vault_kv: VaultKV, *, kv_path_prefix: str) -> None:
+        self._vault_kv = vault_kv
+        self._path = f"{kv_path_prefix.strip('/')}/stored"
+
+    async def read(self) -> dict[str, dict[str, str]]:
+        current = await self._vault_kv.get(self._path)
+        if current is None:
+            return {}
+        return {kind: dict(users) for kind, users in current[0].items()}
+
+    async def write(self, stored: dict[str, dict[str, str]]) -> None:
+        await _replace(self._vault_kv, self._path, stored)
+
+
+async def _replace(vault_kv: VaultKV, path: str, data: dict[str, Any]) -> None:
+    """Replace the record at *path* with a check-and-set write."""
+    # Only the lease holder writes, so a conflict here means a stale
+    # read raced our own previous write -- re-read once and retry.
+    for _ in range(2):
+        current = await vault_kv.get(path)
+        try:
+            await vault_kv.write_cas(
+                path,
+                data,
+                expected_version=current[1] if current is not None else None,
+            )
+        except CasConflictError:
+            continue
+        return
+    raise CasConflictError(f"credmon record write kept conflicting at {path!r}")

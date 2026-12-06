@@ -12,7 +12,11 @@ from typing import TYPE_CHECKING
 import pytest
 from vault_fakes import FakeVault, make_vault_kv
 
-from af_mcp_broker.credmon.vault import VaultCredmonSyncState, VaultSubjectSource
+from af_mcp_broker.credmon.vault import (
+    VaultCredmonSyncState,
+    VaultStoredCredentialLedger,
+    VaultSubjectSource,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -180,3 +184,35 @@ async def test_release_without_a_lease_is_a_noop(
     await _state(fake_vault, sa_token_path).release_lease("pod-a", now=1000.0)
 
     assert "mcp/credmon/lease" not in fake_vault.entries
+
+
+# ---------------------------------------------------------------------------
+# VaultStoredCredentialLedger: which credd credentials the storer holds
+# ---------------------------------------------------------------------------
+
+
+def _ledger(fake_vault: FakeVault, sa_token_path: Path) -> VaultStoredCredentialLedger:
+    return VaultStoredCredentialLedger(
+        make_vault_kv(fake_vault, sa_token_path), kv_path_prefix="mcp/credmon"
+    )
+
+
+async def test_ledger_is_empty_before_the_first_write(
+    fake_vault: FakeVault, sa_token_path: Path
+) -> None:
+    assert await _ledger(fake_vault, sa_token_path).read() == {}
+
+
+async def test_ledger_round_trips_at_the_stored_path(
+    fake_vault: FakeVault, sa_token_path: Path
+) -> None:
+    ledger = _ledger(fake_vault, sa_token_path)
+
+    await ledger.write({"krb5": {"alice": "sub-a"}})
+    await ledger.write({"krb5": {"alice": "sub-a", "bob": "sub-b"}, "x509": {}})
+
+    assert await _ledger(fake_vault, sa_token_path).read() == {
+        "krb5": {"alice": "sub-a", "bob": "sub-b"},
+        "x509": {},
+    }
+    assert fake_vault.entries["mcp/credmon/stored"]["version"] == 2

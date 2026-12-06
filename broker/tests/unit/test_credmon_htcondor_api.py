@@ -155,3 +155,71 @@ async def test_unreadable_token_file_raises_credential_store_error(
             credential={"access_token": "t"},
         )
     assert requests == []
+
+
+# ---------------------------------------------------------------------------
+# Removal: DELETE {url}/api/v1/creds/service/{service}?user=<user>
+# ---------------------------------------------------------------------------
+
+
+async def test_remove_deletes_the_service_credential_of_the_user(make_store) -> None:
+    store, requests = make_store(httpx2.Response(200, json={"deleted": True}))
+
+    await store.remove_service_credential(
+        user="alice@af.example.org", service="af_krb5"
+    )
+
+    assert len(requests) == 1
+    request = requests[0]
+    assert request.method == "DELETE"
+    assert request.url.path == "/api/v1/creds/service/af_krb5"
+    assert dict(request.url.params) == {"user": "alice@af.example.org"}
+    assert request.headers["Authorization"] == "Bearer storer-idtoken"
+
+
+async def test_remove_of_a_credential_already_gone_succeeds(make_store) -> None:
+    store, _ = make_store(httpx2.Response(404, json={"error": "Credential not found"}))
+
+    await store.remove_service_credential(
+        user="alice@af.example.org", service="af_krb5"
+    )
+
+
+async def test_remove_error_status_raises_with_status_and_detail(make_store) -> None:
+    store, _ = make_store(
+        httpx2.Response(
+            500, json={"error": "Failed to delete service credential: denied"}
+        )
+    )
+
+    with pytest.raises(CredentialStoreError) as exc_info:
+        await store.remove_service_credential(
+            user="alice@af.example.org", service="af_krb5"
+        )
+
+    assert "500" in str(exc_info.value)
+    assert "denied" in str(exc_info.value)
+
+
+async def test_remove_transport_error_raises_credential_store_error(
+    make_store,
+) -> None:
+    store, _ = make_store(httpx2.ConnectError("connection refused"))
+
+    with pytest.raises(CredentialStoreError, match="could not be reached"):
+        await store.remove_service_credential(
+            user="alice@af.example.org", service="af_krb5"
+        )
+
+
+async def test_remove_with_unreadable_token_file_raises(
+    make_store, token_file: Path
+) -> None:
+    store, requests = make_store()
+    await anyio.Path(token_file).unlink()
+
+    with pytest.raises(CredentialStoreError, match="token file"):
+        await store.remove_service_credential(
+            user="alice@af.example.org", service="af_krb5"
+        )
+    assert requests == []

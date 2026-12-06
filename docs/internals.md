@@ -274,7 +274,7 @@ VaultKV (Kubernetes auth; get, write_cas, list, delete_metadata)
   ├── VaultTokenRegistryBackend   token_registry.py           PAT records
   ├── VaultPrincipalCacheBackend  principal_cache.py          resolved principals
   ├── VaultMaintenanceModeStore   maintenance.py              maintenance flag
-  ├── VaultSubjectSource, VaultCredmonSyncState  credmon/vault.py  credential monitor
+  ├── VaultSubjectSource, VaultCredmonSyncState, VaultStoredCredentialLedger  credmon/vault.py  credential monitor
   └── token_sweep.py (its own VaultKV)                            PAT sweep job
 ```
 
