@@ -449,7 +449,7 @@ class TestExternalUrls:
                             "apiKeySecret": {"name": "mailgun", "key": "api-key"},
                         }
                     ]
-                }
+                },
             }
         }
 
@@ -478,7 +478,7 @@ class TestExternalUrls:
                             "apiKeySecret": {"name": "mailgun", "key": "api-key"},
                         }
                     ]
-                }
+                },
             },
             "networkPolicy": _endpoints("mailgun.relay.svc"),
         }
