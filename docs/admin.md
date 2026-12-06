@@ -459,6 +459,18 @@ on them through their own agents.
   inbox stores no names. A subject Keycloak does not know, or one whose lookup
   failed, is shown as the subject itself. The reporter's own views carry no
   names.
+- **Agent or human.** The broker records how the report, each follow-up,
+  reply and internal note, and each history entry was written, from the
+  surface the request arrived on, never from what the client sends: `agent`
+  through the MCP tools (an agent drafted it, with a JWT or a PAT), `human`
+  through `/v1` (a person in the portal; a draft an agent saved and the user
+  sent from the portal is `human`). The views return it as `via` on the
+  report, on each follow-up beside `author_role` (and `author_name` in the
+  triage views) and on each history entry beside `actor_name`. The portal
+  shows it as a small icon left of the name in the conversation and the
+  history, a robot for `agent` and a person for `human`, with the word on
+  hover, on both pages. Entries stored before the broker recorded it
+  have `via` null and no icon.
 - **Lists.** Every list is newest first and pages with `limit` (1 to 100,
   default 20) and `offset`; `has_more` says whether a later page exists.
   `state=active` keeps the reports not yet `resolved` or `closed`,
@@ -487,8 +499,8 @@ on them through their own agents.
 - **Notifications.** When `broker.feedback.notify.channels`
   (`FEEDBACK_NOTIFY_CHANNELS`) names one or more
   [notification channels](#notification-channels), each new report is
-  announced there. The message holds the category, the service, the report
-  id, its status, the summary and, when `PORTAL_URL` is set, a link to the
+  announced there. The message holds the category, the service, how the
+  report was written (`Via`: `agent` or `human`), the report id, its status, the summary and, when `PORTAL_URL` is set, a link to the
   report's Triage page in the portal (`/triage/?report=<id>`). It never holds the details, follow-ups or cited
   `audit_id`s; the inbox shows those only to someone with
   `manage_feedback`. It names the reporter, by display name (see
