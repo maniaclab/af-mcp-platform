@@ -770,8 +770,9 @@ backend rejects it. The caller's catalog entry then reads `link_required` with
 
 A backend with `auth_type` `x509`, `krb5` or `servicex` receives a broker
 identity token, not the credential. It pulls the credential from the broker
-with that token. The three routes share one contract
-(`broker/src/af_mcp_broker/api/credentials.py`):
+with that token. The three routes share one contract (the routes are in
+`broker/src/af_mcp_broker/api/credentials.py`, the redeem flows in
+`broker/src/af_mcp_broker/credentials/redeem.py`):
 
 - They are on the backend-facing router, not the Keycloak-gated one. The
   bearer is the broker identity token the backend received or, when credmon is
@@ -955,7 +956,8 @@ authorization decisions stay with the backend is in
 - **Spec.** Platform-specific.
 - **In this repo.** [Authentication](auth.md) (the x509 redeem flow),
   [Redeeming credentials](#redeeming-credentials),
-  `broker/src/af_mcp_broker/api/credentials.py`. ami-mcp is the
+  `broker/src/af_mcp_broker/api/credentials.py` and
+  `broker/src/af_mcp_broker/credentials/redeem.py`. ami-mcp is the
   example: its `BrokerProxyClientFactory` (`src/ami_mcp/auth/broker.py`)
   redeems per call.
 
