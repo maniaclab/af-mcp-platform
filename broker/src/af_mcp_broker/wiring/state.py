@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from af_mcp_broker.backend_client import ToolListingCache
 from af_mcp_broker.broker_state import BrokerState
+from af_mcp_broker.credentials.redeem import CredentialRedeemService
 from af_mcp_broker.tokens import TokenService
 from af_mcp_broker.usage import UsageService
 
@@ -62,7 +63,7 @@ def build_broker_state(
     dev_bypass_principal: Principal | None,
     metrics_port: int | None,
 ) -> BrokerState:
-    """Flatten the lifespan's built subsystems (and the groups they come in) into one ``BrokerState``, with a cold tool-listing cache, the usage service over *usage_store* and the PAT service over *token_registry*."""
+    """Flatten the lifespan's built subsystems (and the groups they come in) into one ``BrokerState``, with a cold tool-listing cache, the usage service over *usage_store*, the PAT service over *token_registry* and the credential service over the credential registry and the identity targets."""
     return BrokerState(
         settings=settings,
         http_client=http_client,
@@ -71,6 +72,15 @@ def build_broker_state(
         services=catalog.services,
         credential_cache=credential_cache,
         credential_registry=providers.registry,
+        credential_redeem=CredentialRedeemService(
+            providers.registry,
+            x509_targets=targets.x509_targets,
+            krb5_targets=targets.krb5_targets,
+            servicex_targets=targets.servicex_targets,
+            x509_audiences=targets.x509_audiences,
+            krb5_audiences=targets.krb5_audiences,
+            servicex_audiences=targets.servicex_audiences,
+        ),
         x509_provider=x509_provider,
         x509_targets=targets.x509_targets,
         krb5_targets=targets.krb5_targets,

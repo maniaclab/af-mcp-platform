@@ -79,8 +79,9 @@ class ServiceXProvider(CredentialProvider):
     def vault_store(self) -> VaultServiceXStore:
         """The Vault-backed link/token store.
 
-        Exposed so ``api/credentials.py``'s redeem endpoint can serve/renew
-        the Vault-stored access token the same way the mint path does.
+        Exposed so the redeem flow in ``credentials/redeem.py`` can
+        serve/renew the Vault-stored access token the same way the mint path
+        does.
         """
         return self._vault_store
 

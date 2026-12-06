@@ -9,18 +9,20 @@ import pkgutil
 import af_mcp_broker
 from af_mcp_broker.api.errors import (
     CorrelatedHTTPException,
-    IdentityUnlinkedHTTPException,
     RateLimitedHTTPException,
 )
-from af_mcp_broker.app import _CREDENTIAL_ERROR_STATUS, _IDENTITY_ERROR_RESPONSES
-from af_mcp_broker.credentials.errors import CredentialError
+from af_mcp_broker.app import (
+    _CREDENTIAL_ERROR_STATUS,
+    _CREDENTIAL_REQUEST_ERROR_STATUS,
+    _IDENTITY_ERROR_RESPONSES,
+)
+from af_mcp_broker.credentials.errors import CredentialError, CredentialRequestError
 from af_mcp_broker.errors import BrokerError
 from af_mcp_broker.identity import IdentityError
 
 # A transport type, not a domain error: it only carries an HTTP response.
 _EXEMPT = (
     CorrelatedHTTPException,
-    IdentityUnlinkedHTTPException,
     RateLimitedHTTPException,
 )
 
@@ -71,3 +73,17 @@ def test_every_credential_error_has_an_http_status() -> None:
         and obj is not CredentialError
     }
     assert subclasses - set(_CREDENTIAL_ERROR_STATUS) == set()
+
+
+def test_every_credential_request_error_has_an_http_status() -> None:
+    # app._credential_request_error_handler looks the exception's exact type
+    # up in this table; a missing entry would turn into an unhandled 500.
+    subclasses = {
+        obj
+        for module in _broker_modules()
+        for _name, obj in inspect.getmembers(module, inspect.isclass)
+        if obj.__module__ == module.__name__
+        and issubclass(obj, CredentialRequestError)
+        and obj is not CredentialRequestError
+    }
+    assert subclasses - set(_CREDENTIAL_REQUEST_ERROR_STATUS) == set()

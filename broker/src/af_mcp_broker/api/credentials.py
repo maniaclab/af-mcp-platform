@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import time
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Annotated, Any
 
 import structlog
@@ -11,16 +10,9 @@ from pydantic import BaseModel, ConfigDict, SecretBytes, SecretStr
 from af_mcp_broker.api.auth import keycloak_dependency
 from af_mcp_broker.api.errors import (
     CorrelatedHTTPException,
-    IdentityUnlinkedHTTPException,
     RateLimitedHTTPException,
 )
-from af_mcp_broker.audit.logger import AuditRecord, write_audit
 from af_mcp_broker.broker_state import get_broker_state
-from af_mcp_broker.credentials import (
-    KrbTokenProvider,
-    ServiceXProvider,
-    X509Provider,
-)
 from af_mcp_broker.credentials.errors import (
     Krb5TokenAccountError,
     Krb5TokenBadCredentialError,
@@ -36,21 +28,22 @@ from af_mcp_broker.credentials.errors import (
     VomsServicePreflightError,
     VomsServiceRejectedError,
 )
-from af_mcp_broker.errors import require
+from af_mcp_broker.credentials.views import (
+    KrbTicketRedeemResponse,
+    ProxyRedeemResponse,
+    ServiceXRedeemResponse,
+    iso,
+    krb5_expires_at,
+)
 from af_mcp_broker.logging import (
     bind_parent_request_id,
     bind_subject,
-    current_request_id,
 )
 from af_mcp_broker.principal import Principal
 from af_mcp_broker.retry_after import RateLimiter, retry_after_seconds
 
 if TYPE_CHECKING:
-    from af_mcp_broker.credentials import X509Proxy
-    from af_mcp_broker.credentials.base import IssuedCredential as _IssuedCredential
-    from af_mcp_broker.credentials.servicex_vault import ServiceXToken
-
-log = structlog.get_logger(__name__)
+    from af_mcp_broker.credentials.redeem import CredentialRedeemService
 
 router = APIRouter(tags=["credentials"])
 
@@ -149,30 +142,6 @@ class KrbTicketMetadata(BaseModel):
     source: str | None = None
 
 
-class KrbTicketRedeemResponse(BaseModel):
-    """The one response that carries ccache material out of the broker.
-
-    Served only by ``POST /credentials/krb5/redeem`` to callers presenting a
-    valid AF Broker Identity Token whose ``aud`` is a configured krb5
-    target -- the krb5 analogue of ``ProxyRedeemResponse`` (issue #112's
-    "backend calls back" wire format, mirrored here for
-    ``af_credentials.krb5``). It carries whatever
-    ``KrbTokenProvider.peek_ticket`` finds already cached or Vault-stored, or,
-    when that finds nothing, what the route's credential-free
-    ``renew_or_remint()`` fallback produces; the route never prompts for a
-    password.
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    ccache_b64: str
-    principal: str
-    realm: str
-    expires_at: str  # ISO-8601
-    remaining_seconds: int
-    renew_until: str | None = None  # ISO-8601, null if not renewable
-
-
 class ProxyCacheStatus(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -184,31 +153,6 @@ class ProxyCacheStatus(BaseModel):
     # VOMS nickname attribute (issue #191) — same field as
     # ProxyRedeemResponse.nickname. Lets the portal show the resolved
     # CERN/Rucio account for the user to visually confirm.
-    nickname: str | None = None
-
-
-class ProxyRedeemResponse(BaseModel):
-    """The one response that carries proxy PEM material out of the broker.
-
-    Served only by ``POST /credentials/x509/redeem`` to callers presenting a
-    valid AF Broker Identity Token whose ``aud`` is a configured x509 target
-    — the deliberate, audited exception to the portal-facing rule that the
-    PEM never leaves the broker (issue #112's "backend calls back" wire
-    format; consumed by ``af_credentials.proxy.ProxyClient``).
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    pem: str
-    dn: str
-    voms_attributes: list[str]
-    expires_at: str  # ISO-8601
-    remaining_seconds: int
-    # VOMS nickname attribute (issue #191) — the subject's CERN/Rucio
-    # account, which AF unixnames do not match; consumed by
-    # af_credentials.proxy.ProxyClient so backends (e.g. rucio-mcp) have a
-    # source of truth other than account=None. None when the VOMS attribute
-    # extraction found no nickname.
     nickname: str | None = None
 
 
@@ -231,36 +175,14 @@ class ServiceXTokenMetadata(BaseModel):
     # access_token is intentionally absent — the token is stored server-side.
 
 
-class ServiceXRedeemResponse(BaseModel):
-    """The one response that carries a ServiceX access token out of the broker.
-
-    Served only by ``POST /credentials/servicex/redeem`` to callers
-    presenting a valid AF Broker Identity Token whose ``aud`` is a
-    configured servicex target — the ServiceX analogue of
-    ``ProxyRedeemResponse``/``KrbTicketRedeemResponse`` (issue #112's
-    "backend calls back" wire format, mirrored here for a future
-    ``af_credentials`` ServiceX client — see af-mcp-platform#295).
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    access_token: str
-    expires_at: str  # ISO-8601
-    remaining_seconds: int
-
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
 
-def _krb5_expires_at(cred: _IssuedCredential) -> float:
-    """Return the end time of a krb5 *cred*, which always has one."""
-    return require(cred.expires_at, "a krb5 ticket always has an end time")
-
-
-def _iso(epoch: float) -> str:
-    return datetime.fromtimestamp(epoch, tz=UTC).isoformat()
+def _credentials(request: Request) -> CredentialRedeemService:
+    """Return the credential service: per-target provider lookup and the redeem flows."""
+    return get_broker_state(request).credential_redeem
 
 
 def _bind_parent_request_id(claims: dict[str, Any]) -> None:
@@ -288,115 +210,6 @@ def _notify_identity_linked(request: Request, subject: str, target: str) -> None
     state.credential_cache.notify_identity_linked(
         subject, _alias_for_target(request, target), state.identity_provider_configs
     )
-
-
-async def _x509_provider(request: Request, target: str) -> X509Provider:
-    """Resolve the ``X509Provider`` registered for *target*.
-
-    Per-target resolution (not a single app-wide default) because each
-    x509 ``identity_providers`` entry constructs its own provider — with
-    its own voms-token-service URL/VO in service mode — and the /v1 x509
-    surfaces must mint/serve via the entry that actually services the
-    requested target.
-    """
-    registry = get_broker_state(request).credential_registry
-    try:
-        provider = await registry.resolve(target)
-    except KeyError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No x509 credential provider is configured for '{target}'",
-        ) from exc
-    if not isinstance(provider, X509Provider):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Target '{target}' is not an x509 target",
-        )
-    return provider
-
-
-def _resolve_x509_target(request: Request, target: str | None) -> str:
-    if target is not None:
-        return target
-    targets: list[str] = get_broker_state(request).x509_targets
-    if not targets:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No x509 target is configured",
-        )
-    return targets[0]
-
-
-async def _krb5_provider(request: Request, target: str) -> KrbTokenProvider:
-    """Resolve the ``KrbTokenProvider`` registered for *target*.
-
-    Mirrors ``_x509_provider``: each krb5-token ``identity_providers`` entry
-    constructs its own provider with its own krb5-token-service client, so
-    the /v1/krb5 surfaces must mint via the entry that actually services the
-    requested target.
-    """
-    registry = get_broker_state(request).credential_registry
-    try:
-        provider = await registry.resolve(target)
-    except KeyError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No krb5-token credential provider is configured for '{target}'",
-        ) from exc
-    if not isinstance(provider, KrbTokenProvider):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Target '{target}' is not a krb5-token target",
-        )
-    return provider
-
-
-def _resolve_krb5_target(request: Request, target: str | None) -> str:
-    if target is not None:
-        return target
-    targets: list[str] = get_broker_state(request).krb5_targets
-    if not targets:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No krb5-token target is configured",
-        )
-    return targets[0]
-
-
-async def _servicex_provider(request: Request, target: str) -> ServiceXProvider:
-    """Resolve the ``ServiceXProvider`` registered for *target*.
-
-    Mirrors ``_x509_provider``/``_krb5_provider``: each servicex-token
-    ``identity_providers`` entry constructs its own provider with its own
-    servicex-token-service client, so the /v1/servicex surfaces must
-    redeem via the entry that actually services the requested target.
-    """
-    registry = get_broker_state(request).credential_registry
-    try:
-        provider = await registry.resolve(target)
-    except KeyError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No servicex-token credential provider is configured for '{target}'",
-        ) from exc
-    if not isinstance(provider, ServiceXProvider):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Target '{target}' is not a servicex-token target",
-        )
-    return provider
-
-
-def _resolve_servicex_target(request: Request, target: str | None) -> str:
-    if target is not None:
-        return target
-    targets: list[str] = get_broker_state(request).servicex_targets
-    if not targets:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No servicex-token target is configured",
-        )
-    return targets[0]
 
 
 # ---------------------------------------------------------------------------
@@ -427,8 +240,8 @@ async def create_proxy(
     request: Request,
     principal: Annotated[Principal, Depends(keycloak_dependency)],
 ) -> ProxyMetadata:
-    target = _resolve_x509_target(request, body.target)
-    provider = await _x509_provider(request, target)
+    target = _credentials(request).resolve_x509_target(body.target)
+    provider = await _credentials(request).x509_provider(target)
     passphrase = SecretBytes(body.passphrase.get_secret_value().encode())
     try:
         await provider.issue(
@@ -475,7 +288,7 @@ async def create_proxy(
         target=target,
         dn=meta.dn,
         voms_attributes=meta.voms_attributes,
-        expires_at=_iso(meta.not_after),
+        expires_at=iso(meta.not_after),
         remaining_seconds=max(0, int(meta.not_after - time.time())),
     )
 
@@ -497,8 +310,8 @@ async def link_servicex(
     once before writing anything to Vault, so a rejected token surfaces as a
     400 here rather than a silently-stored, never-usable link.
     """
-    target = _resolve_servicex_target(request, body.target)
-    provider = await _servicex_provider(request, target)
+    target = _credentials(request).resolve_servicex_target(body.target)
+    provider = await _credentials(request).servicex_provider(target)
     try:
         await provider.link(principal.subject, body.refresh_token)
     # The broker cannot know why ServiceX rejected the token, so the
@@ -526,7 +339,7 @@ async def link_servicex(
         )
     return ServiceXTokenMetadata(
         target=target,
-        expires_at=_iso(record.expires_at),
+        expires_at=iso(record.expires_at),
         remaining_seconds=max(0, int(record.expires_at - time.time())),
     )
 
@@ -542,8 +355,8 @@ async def create_krb5_ticket(
     request: Request,
     principal: Annotated[Principal, Depends(keycloak_dependency)],
 ) -> KrbTicketMetadata:
-    target = _resolve_krb5_target(request, body.target)
-    provider = await _krb5_provider(request, target)
+    target = _credentials(request).resolve_krb5_target(body.target)
+    provider = await _credentials(request).krb5_provider(target)
     passphrase = (
         SecretBytes(body.password.get_secret_value().encode())
         if body.password is not None
@@ -599,14 +412,14 @@ async def create_krb5_ticket(
     _notify_identity_linked(request, principal.subject, target)
     payload = cred.payload
     renew_until = payload.get("renew_until")
-    expires_at = _krb5_expires_at(cred)
+    expires_at = krb5_expires_at(cred)
     return KrbTicketMetadata(
         target=target,
         principal=payload["principal"],
         realm=payload["realm"],
-        expires_at=_iso(expires_at),
+        expires_at=iso(expires_at),
         remaining_seconds=max(0, int(expires_at - time.time())),
-        renew_until=_iso(renew_until) if renew_until is not None else None,
+        renew_until=iso(renew_until) if renew_until is not None else None,
         source=payload.get("tier"),
     )
 
@@ -622,8 +435,8 @@ async def link_krb5_keytab(
     request: Request,
     principal: Annotated[Principal, Depends(keycloak_dependency)],
 ) -> KrbTicketMetadata:
-    target = _resolve_krb5_target(request, body.target)
-    provider = await _krb5_provider(request, target)
+    target = _credentials(request).resolve_krb5_target(body.target)
+    provider = await _credentials(request).krb5_provider(target)
     try:
         cred = await provider.link_keytab(
             principal,
@@ -660,14 +473,14 @@ async def link_krb5_keytab(
     _notify_identity_linked(request, principal.subject, target)
     payload = cred.payload
     renew_until = payload.get("renew_until")
-    expires_at = _krb5_expires_at(cred)
+    expires_at = krb5_expires_at(cred)
     return KrbTicketMetadata(
         target=target,
         principal=payload["principal"],
         realm=payload["realm"],
-        expires_at=_iso(expires_at),
+        expires_at=iso(expires_at),
         remaining_seconds=max(0, int(expires_at - time.time())),
-        renew_until=_iso(renew_until) if renew_until is not None else None,
+        renew_until=iso(renew_until) if renew_until is not None else None,
         source=payload.get("tier"),
     )
 
@@ -693,8 +506,8 @@ async def x509_preflight(
     ``identity_providers`` entry may point at its own service. An
     unreachable or erroring service is a 502.
     """
-    resolved = _resolve_x509_target(request, target)
-    provider = await _x509_provider(request, resolved)
+    resolved = _credentials(request).resolve_x509_target(target)
+    provider = await _credentials(request).x509_provider(resolved)
     if principal.unixname is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -735,8 +548,8 @@ async def proxy_status(
     active/no-proxy ping-pong). An expired Vault proxy reads as absent
     (``get_proxy`` is expiry-aware).
     """
-    resolved = _resolve_x509_target(request, target)
-    provider = await _x509_provider(request, resolved)
+    resolved = _credentials(request).resolve_x509_target(target)
+    provider = await _credentials(request).x509_provider(resolved)
     record = await provider.vault_store.get_proxy(principal.subject)
     if record is None:
         return ProxyCacheStatus(cached=False)
@@ -744,7 +557,7 @@ async def proxy_status(
         cached=True,
         dn=record.dn,
         voms_attributes=list(record.voms_attributes),
-        expires_at=_iso(record.not_after),
+        expires_at=iso(record.not_after),
         remaining_seconds=max(0, int(record.not_after - time.time())),
         nickname=record.nickname,
     )
@@ -762,244 +575,8 @@ async def delete_proxy(
 ) -> None:
     targets = [target] if target is not None else get_broker_state(request).x509_targets
     for tgt in targets:
-        provider = await _x509_provider(request, tgt)
+        provider = await _credentials(request).x509_provider(tgt)
         await provider.revoke(principal, tgt)
-
-
-_REDEEM_MINT_HINT = (
-    "No valid x509/VOMS proxy is cached for this account — "
-    "mint one at the AF portal and retry."
-)
-
-_REDEEM_RELINK_HINT = (
-    "The stored Globus passphrase was rejected (changed password?) — the "
-    "x509 identity has been unlinked. Re-link it at the AF portal and retry."
-)
-
-_KRB5_REDEEM_MINT_HINT = (
-    "No Kerberos ticket is cached for this account — "
-    "mint one via POST /v1/krb5/ticket and retry."
-)
-
-_SERVICEX_REDEEM_MINT_HINT = (
-    "No ServiceX refresh token is linked for this account — "
-    "link one via POST /v1/servicex/link and retry."
-)
-
-_SERVICEX_REDEEM_RELINK_HINT = (
-    "The stored ServiceX refresh token was rejected (revoked/expired?) — "
-    "the ServiceX identity has been unlinked. Re-link it via "
-    "POST /v1/servicex/link and retry."
-)
-
-# A redeem route renews a stored credential that has less than this many
-# seconds left instead of releasing it (issue #631). A redeemer that keeps
-# the credential, such as the AP credmon (it hands its .use file to HTCondor
-# and refuses a credential with less than its --min-remaining, 600 s by
-# default), would otherwise get the same nearly expired credential back on
-# every renewal until it expired. 900 s stays above af-credmon's default plus
-# one of its 60 s scans, and far below every kind's lifetime (hours to days),
-# so it costs at most one extra mint per lifetime.
-REDEEM_MIN_REMAINING_SECONDS = 900
-
-
-def _log_stored_credential_released(
-    *, subject: str, target: str, remaining_seconds: float, refusal: HTTPException
-) -> None:
-    """Log that a redeem releases a stored credential close to expiry because no fresher one could be obtained.
-
-    *refusal* is what the redeem would have answered with no valid credential
-    stored. A renewal that unlinked the identity (``IdentityUnlinkedHTTPException``)
-    logs at ``warning`` with ``reason="unlinked"``: the user must re-link
-    before the released credential expires. Any other 404 (nothing to renew
-    from: an x509 link without a stored passphrase, no renewable ticket or
-    keytab) is the expected end of such a credential's life and logs at
-    ``info``; any other refusal is a failed renewal and logs at ``warning``.
-    """
-    if isinstance(refusal, IdentityUnlinkedHTTPException):
-        emit, reason = log.warning, "unlinked"
-    elif refusal.status_code == status.HTTP_404_NOT_FOUND:
-        emit, reason = log.info, "not_renewable"
-    else:
-        emit, reason = log.warning, "renewal_failed"
-    emit(
-        "credential_redeem.stored_released",
-        subject=subject,
-        target=target,
-        reason=reason,
-        remaining_seconds=int(remaining_seconds),
-        detail=str(refusal.detail),
-    )
-
-
-def _release_audit(
-    *,
-    subject: str,
-    uid: Any,
-    audience: str,
-    jti: str,
-    outcome: str,
-    args_summary: str,
-    error: str | None = None,
-    nickname: str | None = None,
-) -> AuditRecord:
-    """One ``x509_proxy_release`` audit record — shared by every release and every failed renewal so they are shaped identically.
-
-    ``nickname`` is the resolved VOMS nickname of the released proxy (issue
-    #199) — supplied only on the success path, where the store record
-    carries it; every failure path (no proxy resolved) leaves it null.
-    """
-    return AuditRecord(
-        subject=subject,
-        uid=uid,
-        permission=None,
-        target=audience,
-        action="x509_proxy_release",
-        action_type="read",
-        args_summary=args_summary,
-        timestamp=time.time(),
-        request_id=current_request_id(),
-        jti=jti,
-        outcome=outcome,
-        error=error,
-        nickname=nickname,
-    )
-
-
-async def _redeem_from_vault(
-    provider: X509Provider,
-    *,
-    subject: str,
-    audience: str,
-    uid: Any,
-    jti: str,
-) -> ProxyRedeemResponse:
-    """Serve the Vault-stored proxy, renewing hands-free when it has expired or is close to expiry.
-
-    The body of ``redeem_x509_proxy``: Vault is authoritative. A proxy that
-    has expired, or has less than ``REDEEM_MIN_REMAINING_SECONDS`` left, is
-    re-minted with the stored passphrase (``_renew_proxy_hands_free``). When
-    that renewal is not possible, a proxy that is still valid is served as
-    is; only a caller with no valid proxy gets the renewal's error.
-    """
-    record = await provider.vault_store.get_proxy(subject)
-    renewed = False
-    if record is None or record.not_after - time.time() < REDEEM_MIN_REMAINING_SECONDS:
-        try:
-            record = await _renew_proxy_hands_free(
-                provider, subject=subject, audience=audience, uid=uid, jti=jti
-            )
-            renewed = True
-        except HTTPException as exc:
-            if record is None:
-                raise
-            _log_stored_credential_released(
-                subject=subject,
-                target=audience,
-                remaining_seconds=record.not_after - time.time(),
-                refusal=exc,
-            )
-
-    await write_audit(
-        _release_audit(
-            subject=subject,
-            uid=uid,
-            audience=audience,
-            jti=jti,
-            outcome="success",
-            args_summary=(
-                f"proxy renewed hands-free and released to backend {audience!r}"
-                if renewed
-                else f"proxy released to backend {audience!r}"
-            ),
-            nickname=record.nickname,
-        )
-    )
-    now = time.time()
-    return ProxyRedeemResponse(
-        pem=record.proxy_pem.get_secret_value(),
-        dn=record.dn or "",
-        voms_attributes=list(record.voms_attributes),
-        expires_at=_iso(record.not_after),
-        remaining_seconds=max(0, int(record.not_after - now)),
-        nickname=record.nickname,
-    )
-
-
-async def _renew_proxy_hands_free(
-    provider: X509Provider,
-    *,
-    subject: str,
-    audience: str,
-    uid: Any,
-    jti: str,
-) -> X509Proxy:
-    """Re-mint *subject*'s proxy with the stored passphrase, raising the redeem route's ``HTTPException`` when that fails.
-
-    Re-minted via ``X509Provider.renew_from_stored_link``; a bad-passphrase
-    failure there has already UNLINKED the identity, so the 404 tells the
-    user to re-link rather than merely re-mint. Failed renewals write
-    ``outcome="error"`` audit records; infra failures keep the link and
-    surface as 502.
-    """
-    try:
-        record = await provider.renew_from_stored_link(subject, audience)
-    except NeedsUnlockError as exc:
-        if exc.reason == "not_linked":
-            # Same actionable 404 as "nothing cached".
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail=_REDEEM_MINT_HINT
-            ) from exc
-        await write_audit(
-            _release_audit(
-                subject=subject,
-                uid=uid,
-                audience=audience,
-                jti=jti,
-                outcome="error",
-                args_summary="hands-free renewal failed: stored passphrase rejected; identity unlinked",
-                error="stored Globus passphrase rejected by voms-token-service",
-            )
-        )
-        raise IdentityUnlinkedHTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=_REDEEM_RELINK_HINT
-        ) from exc
-    except VomsServiceRejectedError as exc:
-        # af-mcp-platform#288: safe to relay verbatim (see
-        # VomsServiceRejectedError's docstring) -- the link itself is
-        # untouched (a stored Globus passphrase isn't what's wrong
-        # here), only the proxy mint was rejected, so no unlink.
-        await write_audit(
-            _release_audit(
-                subject=subject,
-                uid=uid,
-                audience=audience,
-                jti=jti,
-                outcome="error",
-                args_summary="hands-free renewal failed: request rejected by voms-token-service",
-                error=exc.detail,
-            )
-        )
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=exc.detail
-        ) from exc
-    except VomsServiceMintError as exc:
-        await write_audit(
-            _release_audit(
-                subject=subject,
-                uid=uid,
-                audience=audience,
-                jti=jti,
-                outcome="error",
-                args_summary="hands-free renewal failed: voms-token-service unavailable",
-                error=str(exc),
-            )
-        )
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Proxy renewal is temporarily unavailable — retry later.",
-        ) from exc
-    return record
 
 
 @backend_router.post(
@@ -1047,92 +624,9 @@ async def redeem_x509_proxy(request: Request) -> ProxyRedeemResponse:
     token_aud: str = claims["aud"]
     jti = claims.get("jti", "")
 
-    # The token's aud is the service's effective_audience (what the broker
-    # mints, issue #257), which can differ from the x509 *target* name the
-    # proxy/provider are keyed under. Map it back rather than assuming
-    # aud == target name -- that assumption 403'd every renamed x509 backend
-    # on 2026-08-27. An aud that maps to no x509 target is genuinely not ours.
-    x509_audiences: dict[str, str] = get_broker_state(request).x509_audiences
-    audience = x509_audiences.get(token_aud)
-    if audience is None:
-        await write_audit(
-            AuditRecord(
-                subject=subject,
-                uid=claims.get("uid"),
-                permission=None,
-                target=token_aud,
-                action="x509_proxy_release",
-                action_type="read",
-                args_summary="redeem denied: audience is not an x509 target",
-                timestamp=time.time(),
-                request_id=current_request_id(),
-                jti=jti,
-                outcome="denied",
-                error=f"audience {token_aud!r} is not a configured x509 target",
-            )
-        )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Audience {token_aud!r} is not a configured x509 target",
-        )
-
-    # Vault is authoritative — serve the stored proxy, renewing hands-free
-    # with the stored passphrase when it has expired or is close to expiry
-    # (issue #112's Vault-backed linking, issue #631). Resolved per
-    # audience: each x509 identity_providers entry has its own provider (and
-    # possibly its own voms-token-service), so the redeeming backend's target
-    # picks the mint path.
-    provider = await _x509_provider(request, audience)
-    return await _redeem_from_vault(
-        provider,
-        subject=subject,
-        audience=audience,
-        uid=claims.get("uid"),
-        jti=jti,
+    return await _credentials(request).redeem_x509_proxy(
+        subject=subject, token_aud=token_aud, uid=claims.get("uid"), jti=jti
     )
-
-
-async def _renew_ticket_hands_free(
-    provider: KrbTokenProvider, *, subject: str, target: str, uid: Any, jti: str
-) -> _IssuedCredential:
-    """Renew or remint *subject*'s ticket with no password (``renew_or_remint``), raising the redeem route's ``HTTPException`` when that fails."""
-    try:
-        cred = await provider.renew_or_remint(
-            subject, target, min_remaining_seconds=REDEEM_MIN_REMAINING_SECONDS
-        )
-    except NeedsUnlockError as exc:
-        # The stored keytab was rejected and the identity unlinked: the same
-        # 404, marked so the release of a still-valid ticket is logged as such.
-        error_cls = (
-            IdentityUnlinkedHTTPException
-            if exc.reason == "stored_keytab_rejected"
-            else HTTPException
-        )
-        raise error_cls(
-            status_code=status.HTTP_404_NOT_FOUND, detail=_KRB5_REDEEM_MINT_HINT
-        ) from exc
-    except Krb5TokenMintError as exc:
-        await write_audit(
-            AuditRecord(
-                subject=subject,
-                uid=uid,
-                permission=None,
-                target=target,
-                action="krb5_ticket_release",
-                action_type="read",
-                args_summary="hands-free renewal/remint failed: krb5-token-service unavailable",
-                timestamp=time.time(),
-                request_id=current_request_id(),
-                jti=jti,
-                outcome="error",
-                error=str(exc),
-            )
-        )
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Kerberos ticket renewal is temporarily unavailable — retry later.",
-        ) from exc
-    return cred
 
 
 @backend_router.post(
@@ -1186,163 +680,9 @@ async def redeem_krb5_ticket(request: Request) -> KrbTicketRedeemResponse:
     token_aud: str = claims["aud"]
     jti = claims.get("jti", "")
 
-    # Same effective_audience -> target reverse map as x509_audiences above
-    # (issue #257) -- the aud a krb5 backend presents may differ from the
-    # krb5 target name the ticket/provider are keyed under.
-    krb5_audiences: dict[str, str] = get_broker_state(request).krb5_audiences
-    target = krb5_audiences.get(token_aud)
-    if target is None:
-        # Mirrors redeem_x509_proxy's audience-not-mapped audit exactly
-        # (same inline AuditRecord shape, action renamed for krb5) -- this is
-        # security-relevant on its own: krb5_audiences is empty until a real
-        # services.yaml consumer is configured, so this 403 is the ONLY
-        # outcome this route reaches in any deployment without one.
-        await write_audit(
-            AuditRecord(
-                subject=subject,
-                uid=claims.get("uid"),
-                permission=None,
-                target=token_aud,
-                action="krb5_ticket_release",
-                action_type="read",
-                args_summary="redeem denied: audience is not a krb5 target",
-                timestamp=time.time(),
-                request_id=current_request_id(),
-                jti=jti,
-                outcome="denied",
-                error=f"audience {token_aud!r} is not a configured krb5 target",
-            )
-        )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Audience {token_aud!r} is not a configured krb5 target",
-        )
-
-    provider = await _krb5_provider(request, target)
-    # 0, not peek_ticket's own 300s default -- issue()'s "plenty of runway"
-    # buffer is wrong here: this route serves whatever is currently valid,
-    # right now, not what has 5 minutes of margin left.
-    cred = await provider.peek_ticket(subject, target, min_remaining_seconds=0)
-    renewed = False
-    if (
-        cred is None
-        or _krb5_expires_at(cred) - time.time() < REDEEM_MIN_REMAINING_SECONDS
-    ):
-        # af-mcp-platform#286: nothing cached/Vault-fresh doesn't mean
-        # nothing is available -- a still-renewable ticket or a linked
-        # keytab can produce one hands-free, with no password, exactly like
-        # redeem_x509_proxy's own renew_from_stored_link fallback above.
-        # Only genuinely nothing (NeedsUnlockError) still 404s with the mint
-        # hint. A ticket close to expiry is renewed the same way (issue
-        # #631), and served as is when that is not possible.
-        try:
-            cred = await _renew_ticket_hands_free(
-                provider, subject=subject, target=target, uid=claims.get("uid"), jti=jti
-            )
-            renewed = True
-        except HTTPException as exc:
-            if cred is None:
-                raise
-            _log_stored_credential_released(
-                subject=subject,
-                target=target,
-                remaining_seconds=_krb5_expires_at(cred) - time.time(),
-                refusal=exc,
-            )
-
-    payload = cred.payload
-    renew_until = payload.get("renew_until")
-    now = time.time()
-
-    # Mirrors redeem_x509_proxy's success-path audit (_release_audit's
-    # outcome="success" record) -- subject/target/outcome plus resolved
-    # principal metadata only, never the ccache material itself.
-    await write_audit(
-        AuditRecord(
-            subject=subject,
-            uid=claims.get("uid"),
-            permission=None,
-            target=target,
-            action="krb5_ticket_release",
-            action_type="read",
-            args_summary=(
-                f"ticket for {payload['principal']!r} renewed hands-free "
-                f"({payload.get('tier')}) and released to backend {target!r}"
-                if renewed
-                else f"ticket for {payload['principal']!r} released to backend {target!r}"
-            ),
-            timestamp=time.time(),
-            request_id=current_request_id(),
-            jti=jti,
-            outcome="success",
-        )
+    return await _credentials(request).redeem_krb5_ticket(
+        subject=subject, token_aud=token_aud, uid=claims.get("uid"), jti=jti
     )
-
-    expires_at = _krb5_expires_at(cred)
-    return KrbTicketRedeemResponse(
-        ccache_b64=payload["ccache_b64"],
-        principal=payload["principal"],
-        realm=payload["realm"],
-        expires_at=_iso(expires_at),
-        remaining_seconds=max(0, int(expires_at - now)),
-        renew_until=_iso(renew_until) if renew_until is not None else None,
-    )
-
-
-async def _redeem_servicex_hands_free(
-    provider: ServiceXProvider, *, subject: str, target: str, uid: Any, jti: str
-) -> ServiceXToken:
-    """Redeem a fresh access token from *subject*'s stored refresh token (``redeem_from_link``), raising the redeem route's ``HTTPException`` when that fails."""
-    try:
-        record = await provider.redeem_from_link(subject, target)
-    except NeedsUnlockError as exc:
-        if exc.reason == "not_linked":
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=_SERVICEX_REDEEM_MINT_HINT,
-            ) from exc
-        await write_audit(
-            AuditRecord(
-                subject=subject,
-                uid=uid,
-                permission=None,
-                target=target,
-                action="servicex_token_release",
-                action_type="read",
-                args_summary="hands-free redeem failed: stored refresh token rejected; identity unlinked",
-                timestamp=time.time(),
-                request_id=current_request_id(),
-                jti=jti,
-                outcome="error",
-                error="stored ServiceX refresh token rejected by servicex-token-service",
-            )
-        )
-        raise IdentityUnlinkedHTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=_SERVICEX_REDEEM_RELINK_HINT,
-        ) from exc
-    except ServiceXServiceMintError as exc:
-        await write_audit(
-            AuditRecord(
-                subject=subject,
-                uid=uid,
-                permission=None,
-                target=target,
-                action="servicex_token_release",
-                action_type="read",
-                args_summary="hands-free redeem failed: servicex-token-service unavailable",
-                timestamp=time.time(),
-                request_id=current_request_id(),
-                jti=jti,
-                outcome="error",
-                error=str(exc),
-            )
-        )
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="ServiceX token redemption is temporarily unavailable — retry later.",
-        ) from exc
-    return record
 
 
 @backend_router.post(
@@ -1395,83 +735,6 @@ async def redeem_servicex_token(request: Request) -> ServiceXRedeemResponse:
     token_aud: str = claims["aud"]
     jti = claims.get("jti", "")
 
-    # Same effective_audience -> target reverse map as x509_audiences/
-    # krb5_audiences above (issue #257) -- the aud a servicex backend
-    # presents may differ from the servicex target name the token/provider
-    # are keyed under.
-    servicex_audiences: dict[str, str] = get_broker_state(request).servicex_audiences
-    target = servicex_audiences.get(token_aud)
-    if target is None:
-        # Mirrors redeem_x509_proxy's/redeem_krb5_ticket's audience-not-
-        # mapped audit exactly (same inline AuditRecord shape, action
-        # renamed for servicex) -- this is security-relevant on its own:
-        # servicex_audiences is empty until a real services.yaml consumer
-        # is configured, so this 403 is the ONLY outcome this route reaches
-        # in any deployment without one.
-        await write_audit(
-            AuditRecord(
-                subject=subject,
-                uid=claims.get("uid"),
-                permission=None,
-                target=token_aud,
-                action="servicex_token_release",
-                action_type="read",
-                args_summary="redeem denied: audience is not a servicex target",
-                timestamp=time.time(),
-                request_id=current_request_id(),
-                jti=jti,
-                outcome="denied",
-                error=f"audience {token_aud!r} is not a configured servicex target",
-            )
-        )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Audience {token_aud!r} is not a configured servicex target",
-        )
-
-    provider = await _servicex_provider(request, target)
-    record = await provider.vault_store.get_token(subject)
-    renewed = False
-    if record is None or record.expires_at - time.time() < REDEEM_MIN_REMAINING_SECONDS:
-        try:
-            record = await _redeem_servicex_hands_free(
-                provider, subject=subject, target=target, uid=claims.get("uid"), jti=jti
-            )
-            renewed = True
-        except HTTPException as exc:
-            if record is None:
-                raise
-            _log_stored_credential_released(
-                subject=subject,
-                target=target,
-                remaining_seconds=record.expires_at - time.time(),
-                refusal=exc,
-            )
-
-    now = time.time()
-
-    await write_audit(
-        AuditRecord(
-            subject=subject,
-            uid=claims.get("uid"),
-            permission=None,
-            target=target,
-            action="servicex_token_release",
-            action_type="read",
-            args_summary=(
-                f"access token redeemed hands-free and released to backend {target!r}"
-                if renewed
-                else f"access token released to backend {target!r}"
-            ),
-            timestamp=time.time(),
-            request_id=current_request_id(),
-            jti=jti,
-            outcome="success",
-        )
-    )
-
-    return ServiceXRedeemResponse(
-        access_token=record.access_token.get_secret_value(),
-        expires_at=_iso(record.expires_at),
-        remaining_seconds=max(0, int(record.expires_at - now)),
+    return await _credentials(request).redeem_servicex_token(
+        subject=subject, token_aud=token_aud, uid=claims.get("uid"), jti=jti
     )

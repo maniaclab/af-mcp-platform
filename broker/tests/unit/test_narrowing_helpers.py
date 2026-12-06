@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 from broker_state_helpers import make_broker_state
 
-from af_mcp_broker.api.credentials import _krb5_expires_at
 from af_mcp_broker.api.identities import _typed_provider
 from af_mcp_broker.credentials import (
     CredentialKind,
@@ -19,6 +18,7 @@ from af_mcp_broker.credentials import (
     OIDCProvider,
     ServiceXProvider,
 )
+from af_mcp_broker.credentials.views import krb5_expires_at
 from af_mcp_broker.mcp.aggregator import _CachedFailure, _CachedItems
 
 
@@ -66,11 +66,11 @@ class TestKrb5ExpiresAt:
         )
 
     def test_returns_the_end_time(self) -> None:
-        assert _krb5_expires_at(self._cred(123.0)) == pytest.approx(123.0)
+        assert krb5_expires_at(self._cred(123.0)) == pytest.approx(123.0)
 
     def test_a_credential_without_an_end_time_is_an_invariant_error(self) -> None:
         with pytest.raises(RuntimeError, match="always has an end time"):
-            _krb5_expires_at(self._cred(None))
+            krb5_expires_at(self._cred(None))
 
 
 class TestCachedListingServe:

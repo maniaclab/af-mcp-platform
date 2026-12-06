@@ -39,6 +39,7 @@ if TYPE_CHECKING:
         X509Provider,
     )
     from af_mcp_broker.credentials.krb5_vault import Krb5VaultStore
+    from af_mcp_broker.credentials.redeem import CredentialRedeemService
     from af_mcp_broker.credmon.sync import CredmonSyncService
     from af_mcp_broker.feedback import FeedbackService
     from af_mcp_broker.lint_observations import LintObservationStore
@@ -68,7 +69,10 @@ class BrokerState:
     (which the metering pipeline writes); the request path reads usage
     through it. *tokens* is the PAT service over *token_registry* (which
     PAT validation on ``/mcp`` reads directly); ``/v1`` mints, lists,
-    revokes and deletes PATs through it.
+    revokes and deletes PATs through it. *credential_redeem* is the
+    credential service over *credential_registry* and the configured
+    targets and audiences: the ``/v1`` credential routes resolve providers
+    and redeem credentials through it.
     """
 
     settings: Settings
@@ -78,6 +82,7 @@ class BrokerState:
     services: list[ServiceSpec]
     credential_cache: CredentialCache
     credential_registry: CredentialRegistry
+    credential_redeem: CredentialRedeemService
     x509_provider: X509Provider | None
     x509_targets: list[str]
     krb5_targets: list[str]

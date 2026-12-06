@@ -373,7 +373,7 @@ class KrbTokenProvider(CredentialProvider):
 
         Public, mirroring ``X509Provider.renew_from_stored_link``'s role:
         called by ``issue()`` itself (tiers 1-2 above already missed) AND by
-        ``redeem_krb5_ticket`` (api/credentials.py) as its hands-free
+        ``redeem_krb5_ticket`` (credentials/redeem.py) as its hands-free
         fallback when ``peek_ticket()`` finds nothing -- af-mcp-platform#286,
         which is what makes a linked keytab actually redeem hands-free
         instead of always 404ing at that route.

@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from starlette.requests import Request
 
 from af_mcp_broker.broker_state import BrokerState, broker_state_of, get_broker_state
+from af_mcp_broker.credentials.redeem import CredentialRedeemService
 from af_mcp_broker.tokens import TokenService
 from af_mcp_broker.usage import UsageService
 from af_mcp_broker.wiring.state import build_broker_state
@@ -26,6 +27,7 @@ _FIELDS = {
     "services",
     "credential_cache",
     "credential_registry",
+    "credential_redeem",
     "x509_provider",
     "x509_targets",
     "krb5_targets",
@@ -83,6 +85,7 @@ _FROM_GROUPS_OR_CREATED = {
     "tool_listing_cache",
     "usage",
     "tokens",
+    "credential_redeem",
 }
 
 
@@ -149,8 +152,14 @@ def test_build_flattens_the_groups_the_lifespan_builds() -> None:
         **passed_through,
     )
 
-    for name in _FIELDS - {"tool_listing_cache", "usage", "tokens"}:
+    for name in _FIELDS - {
+        "tool_listing_cache",
+        "usage",
+        "tokens",
+        "credential_redeem",
+    }:
         assert getattr(state, name) is marks[name], name
     assert state.tool_listing_cache.get("any", 60) is None
     assert isinstance(state.usage, UsageService)
     assert isinstance(state.tokens, TokenService)
+    assert isinstance(state.credential_redeem, CredentialRedeemService)
