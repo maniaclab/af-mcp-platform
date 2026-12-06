@@ -469,8 +469,7 @@ on them through their own agents.
   triage views) and on each history entry beside `actor_name`. The portal
   shows it as a small icon left of the name in the conversation and the
   history, a robot for `agent` and a person for `human`, with the word on
-  hover, on both pages. Entries stored before the broker recorded it
-  have `via` null and no icon.
+  hover, on both pages.
 - **Lists.** Every list is newest first and pages with `limit` (1 to 100,
   default 20) and `offset`; `has_more` says whether a later page exists.
   `state=active` keeps the reports not yet `resolved` or `closed`,

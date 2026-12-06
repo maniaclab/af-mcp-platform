@@ -13,8 +13,7 @@ user directory's profile cache); a subject it has no name for is shown as
 itself. The reporter's own view carries no names or subjects.
 
 Both views say how the report, each follow-up and each history entry was
-written: ``via`` is ``agent`` (through MCP) or ``human`` (in the portal), and
-null for an entry stored before the broker recorded it.
+written: ``via`` is ``agent`` (through MCP) or ``human`` (in the portal).
 """
 
 from __future__ import annotations
@@ -51,7 +50,7 @@ class FeedbackFollowupView(BaseModel):
     author_role: str
     body: str
     created_at: float
-    via: Via | None
+    via: Via
 
 
 class FeedbackReportView(BaseModel):
@@ -69,7 +68,7 @@ class FeedbackReportView(BaseModel):
     external_links: list[str]
     created_at: float
     updated_at: float
-    via: Via | None
+    via: Via
     followups: list[FeedbackFollowupView]
 
 
@@ -99,7 +98,7 @@ class TriageFollowupView(BaseModel):
 
     author_subject: str
     author_name: str
-    via: Via | None
+    via: Via
     author_role: str
     internal: bool
     reporter_body: str | None
@@ -114,7 +113,7 @@ class TriageHistoryView(BaseModel):
 
     actor_subject: str
     actor_name: str
-    via: Via | None
+    via: Via
     field: str
     old_value: str | None
     new_value: str | None
@@ -141,7 +140,7 @@ class TriageReportView(BaseModel):
     external_links: list[str]
     created_at: float
     updated_at: float
-    via: Via | None
+    via: Via
     followups: list[TriageFollowupView]
     history: list[TriageHistoryView]
 
