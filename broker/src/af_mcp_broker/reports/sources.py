@@ -34,7 +34,6 @@ from af_mcp_broker.vault_kv import VaultConnections
 
 if TYPE_CHECKING:
     from collections.abc import Collection
-    from contextlib import AsyncExitStack
     from datetime import datetime
 
     import asyncpg
@@ -130,9 +129,8 @@ async def open_daily_report_source(
     pool: asyncpg.Pool,
     outbox: PostgresOutbox,
     http_client: httpx2.AsyncClient,
-    stack: AsyncExitStack,
 ) -> BrokerDailyReportSource:
-    """Open the stores the report reads, on the platform database's *pool* beside the started notification *outbox*, and register their closes on *stack*."""
+    """Open the stores the report reads, on the platform database's *pool* beside the started notification *outbox*."""
     unavailable: dict[str, str] = {}
     registry = ServiceRegistry(settings.builtin_service_name)
     registry.load(settings.services_file)
@@ -168,7 +166,6 @@ async def open_daily_report_source(
     else:
         maintenance = build_maintenance_store(settings, vaults, pool)
         await maintenance.start()
-        stack.push_async_callback(maintenance.aclose)
 
     user_search = None
     secret = settings.keycloak_admin_client_secret.get_secret_value()

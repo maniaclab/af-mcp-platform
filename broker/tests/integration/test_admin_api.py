@@ -364,9 +364,6 @@ class _ConflictingStore(MaintenanceModeStore):
     async def start(self) -> None:
         pass
 
-    async def aclose(self) -> None:
-        pass
-
     async def get(self) -> MaintenanceState:
         return MaintenanceState(
             enabled=False, reason=None, enabled_by=None, enabled_at=None
@@ -390,9 +387,6 @@ class _BrokenGetStore(MaintenanceModeStore):
     """Stub store whose get() always raises, simulating a Vault/Postgres outage -- verifies GET fails open (200, disabled) rather than 500ing."""
 
     async def start(self) -> None:
-        pass
-
-    async def aclose(self) -> None:
         pass
 
     async def get(self) -> MaintenanceState:

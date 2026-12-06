@@ -200,9 +200,6 @@ class _ExplodingMaintenanceModeStore(MaintenanceModeStore):
     async def start(self) -> None:
         raise NotImplementedError
 
-    async def aclose(self) -> None:
-        raise NotImplementedError
-
     async def get(self) -> MaintenanceState:
         raise RuntimeError("store should never be read for an admin")
 

@@ -51,9 +51,6 @@ class _RecordingMaintenanceStore(InMemoryMaintenanceModeStore):
     async def start(self) -> None:
         self._events.append("maintenance.start")
 
-    async def aclose(self) -> None:
-        self._events.append("maintenance.aclose")
-
 
 class _RecordingSharedState(InMemorySharedState):
     def __init__(self, events: list[str]) -> None:
@@ -84,9 +81,7 @@ class TestOpenSharedState:
 
 
 class TestStartMaintenanceStore:
-    async def test_starts_the_store_and_closes_it_with_the_stack(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    async def test_starts_the_store(self, monkeypatch: pytest.MonkeyPatch) -> None:
         events: list[str] = []
         monkeypatch.setattr(
             lifecycle,
@@ -94,13 +89,11 @@ class TestStartMaintenanceStore:
             lambda settings, vaults, pool: _RecordingMaintenanceStore(events),
         )
 
-        async with AsyncExitStack() as stack:
-            await start_maintenance_store(
-                _settings(), VaultConnections(httpx2.AsyncClient()), None, stack
-            )
-            assert events == ["maintenance.start"]
+        await start_maintenance_store(
+            _settings(), VaultConnections(httpx2.AsyncClient()), None
+        )
 
-        assert events == ["maintenance.start", "maintenance.aclose"]
+        assert events == ["maintenance.start"]
 
 
 class _RecordingUsageStore(InMemoryUsageStore):

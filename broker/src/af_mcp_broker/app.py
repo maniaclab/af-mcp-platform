@@ -278,7 +278,7 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
         # the outbox worker stops. None when no feature keeps state there.
         postgres_pool = await open_pool(settings, stack)
         maintenance_mode_store = await start_maintenance_store(
-            settings, vaults, postgres_pool, stack
+            settings, vaults, postgres_pool
         )
 
         # Where the tool-listing lint's findings are recorded for the admin
