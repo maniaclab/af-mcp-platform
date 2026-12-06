@@ -7,6 +7,7 @@ import { fetchOAuth21AuthorizeUrl, unlinkIdentity, type ProviderType } from '../
 import { startIdpLink } from '../lib/auth';
 import IdentityCardShell from './IdentityCardShell.vue';
 import ConfirmDialog from './ui/ConfirmDialog.vue';
+import SupportContact from './ui/SupportContact.vue';
 
 const props = defineProps<{
   id: string;
@@ -130,7 +131,7 @@ async function handleLink() {
       it.
     </p>
     <p v-if="!linked && link_permission_denied" class="alert af-note warn il__notice" role="status">
-      Your account isn't authorized to use this identity yet. Contact the platform team to request
+      Your account isn't authorized to use this identity yet. Contact <SupportContact /> to request
       access.
     </p>
     <p v-if="error" class="alert af-note bad il__error" role="alert">{{ error }}</p>

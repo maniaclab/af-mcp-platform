@@ -5,6 +5,10 @@
     "scope": "openid profile email"
   },
   "brokerOrigin": "",
+  "support": {
+    "name": "",
+    "url": ""
+  },
   "features": {
     "feedback": false
   }

@@ -21,7 +21,13 @@ vi.mock('../../lib/api', () => ({
   AccessDeniedError: class AccessDeniedError extends Error {},
 }));
 
+vi.mock('../../lib/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/auth')>()),
+  getSupportContact: vi.fn().mockResolvedValue({ text: "your facility's administrators" }),
+}));
+
 import { fetchCatalog, fetchIdentities } from '../../lib/api';
+import { getSupportContact } from '../../lib/auth';
 import IdentitiesPage from '../IdentitiesPage.vue';
 
 const IDENTITIES: IdentitiesResponse = {
@@ -81,6 +87,28 @@ beforeEach(() => {
   window.sessionStorage.clear();
   vi.mocked(fetchIdentities).mockResolvedValue(IDENTITIES);
   vi.mocked(fetchCatalog).mockResolvedValue({ servers: [] });
+});
+
+describe('IdentitiesPage with no identity providers', () => {
+  it.each([
+    [{ text: "your facility's administrators" }, undefined],
+    [
+      { text: 'AF support', href: 'https://support.example.org/help' },
+      'https://support.example.org/help',
+    ],
+  ])('names the support contact (%o)', async (contact, href) => {
+    vi.mocked(getSupportContact).mockResolvedValueOnce(contact);
+    vi.mocked(fetchIdentities).mockResolvedValue({ ...IDENTITIES, providers: [] });
+    const wrapper = mount(IdentitiesPage);
+    await flushPromises();
+
+    const empty = wrapper
+      .findAll('p')
+      .find((p) => p.text().includes('external identity providers'));
+    expect(empty?.text()).toBe(`Contact ${contact.text} to enable external identity providers.`);
+    expect(empty?.find('a').exists()).toBe(href !== undefined);
+    if (href) expect(empty?.find('a').attributes('href')).toBe(href);
+  });
 });
 
 describe('IdentitiesPage provider card anchors', () => {
