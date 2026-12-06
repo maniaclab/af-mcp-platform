@@ -27,6 +27,7 @@ from af_mcp_broker.credentials.oauth21 import (
 )
 from af_mcp_broker.credmon.guidance import JobCredentialGuide
 from af_mcp_broker.mcp.aggregator import build_aggregator
+from af_mcp_broker.mcp.diagnostics import DiagnosticIdentityProvider
 from af_mcp_broker.service_registry import (
     LINK_IDENTITY_TOOL_NAME,
     LIST_IDENTITIES_TOOL_NAME,
@@ -319,6 +320,39 @@ async def test_af_list_identities_describes_job_credentials_when_credmon_is_wire
         "env": "KRB5CCNAME=FILE:$_CONDOR_CREDS/af_krb5.use",
     }
     assert rows["atlas-oidc"]["job_credential"] is None
+
+
+async def test_af_list_identities_description_points_batch_jobs_at_job_credential(
+    settings: Any, sig_key: Any, prime_jwks: Any, static_principal_cache: Any
+) -> None:
+    """A batch job with no credential fails at its worker, not with "not
+    linked", so the description itself must send the agent to job_credential
+    (issue #526) -- under the field name the tool actually returns."""
+    principal_cache, directory = static_principal_cache
+    directory.groups_by_subject["user-123"] = []
+    prime_jwks([sig_key.jwk])
+    token = sig_key.sign(make_claims())
+
+    mcp = build_aggregator(
+        ServiceRegistry(),
+        settings,
+        EntitlementPolicy(),
+        CredentialRegistry(),
+        **aggregator_inputs(),
+    )
+    async with (
+        run_aggregator_async(
+            mcp, path="/mcp", settings=settings, principal_cache=principal_cache
+        ) as server,
+        server.client(headers={"Authorization": f"Bearer {token}"}) as client,
+    ):
+        tools = await client.list_tools()
+
+    description = {t.name: t for t in tools}[LIST_IDENTITIES_TOOL_NAME].description
+    assert description is not None
+    assert "batch job" in description
+    assert "job_credential" in DiagnosticIdentityProvider.model_fields
+    assert "job_credential" in description
 
 
 async def test_af_link_identity_returns_portal_url_and_linked_status(
