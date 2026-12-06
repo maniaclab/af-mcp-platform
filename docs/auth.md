@@ -503,8 +503,10 @@ one place a proxy leaves the broker: only to an authenticated backend, once per
 request, over in-cluster TLS, audited as `x509_proxy_release`. The backend must not store it: the broker keeps custody
 so that revoking, renewing, and auditing the proxy stay in one place (see
 [U4: Redeem credentials through the broker](mcp-design.md#u4-redeem-credentials-through-the-broker)).
-If the stored passphrase is rejected during x509 redemption, the backend
-receives a 404 telling the user to re-link at the portal. Kerberos and ServiceX
+If the stored passphrase is rejected during x509 redemption, the identity is
+unlinked and the backend receives a 404 telling the user to re-link at the
+portal; a stored proxy that is still valid is released instead, and the broker
+logs `credential_redeem.stored_released` with `reason=unlinked`. Kerberos and ServiceX
 backends redeem their credentials the same way, through
 `POST /v1/credentials/krb5/redeem` and `POST /v1/credentials/servicex/redeem`;
 see [Redeeming credentials](mcp-design.md#redeeming-credentials). The x509
