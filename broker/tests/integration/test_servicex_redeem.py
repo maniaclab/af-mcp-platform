@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import jwt
 import pytest
+import structlog
 from audit_lines import audit_lines
 from pydantic import SecretStr
 from request_logging_support import _capturing_info
@@ -404,6 +405,34 @@ class TestRedeemNearExpiry:
         assert resp.status_code == 200, resp.text
         assert resp.json()["access_token"] == "cached-access-token"
         assert 0 < resp.json()["remaining_seconds"] <= 120
+
+    def test_token_close_to_expiry_is_served_and_logged_unlinked_when_the_refresh_token_is_rejected(
+        self, servicex_redeem_env, app_client_factory, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The refresh unlinked the identity (issue #637): the still-valid token
+        is released, and the log says the user must re-link."""
+        servicex_redeem_env()
+        with app_client_factory() as (client, _):
+            self._store_linked_token(client, remaining=120)
+            _fake_service_client(client, outcome=ServiceXBadRefreshTokenError())
+            token = _mint(client)
+            # A fresh logger: the booted app's cache_logger_on_first_use would
+            # otherwise pin the module logger and hide its events from capture_logs.
+            monkeypatch.setattr(
+                credentials_api, "log", structlog.get_logger(credentials_api.__name__)
+            )
+            with structlog.testing.capture_logs() as logs:
+                resp = client.post(
+                    _REDEEM, json={}, headers={"Authorization": f"Bearer {token}"}
+                )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["access_token"] == "cached-access-token"
+        [released] = [
+            e for e in logs if e["event"] == "credential_redeem.stored_released"
+        ]
+        assert released["log_level"] == "warning"
+        assert released["reason"] == "unlinked"
+        assert released["target"] == _TARGET
 
 
 def _enable_credmon(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
