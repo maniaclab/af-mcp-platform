@@ -27,7 +27,7 @@ class FeedbackDraftNotFoundError(FeedbackError):
 
     def __init__(self) -> None:
         super().__init__(
-            "Feedback draft not found. Drafts last one hour and can be sent once."
+            "Feedback draft not found. Drafts last seven days and can be sent once."
         )
 
 

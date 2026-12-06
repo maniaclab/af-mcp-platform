@@ -470,7 +470,7 @@ def test_another_users_draft_is_404(api) -> None:
 
     assert resp.status_code == 404
     assert resp.json()["detail"] == (
-        "Feedback draft not found. Drafts last one hour and can be sent once."
+        "Feedback draft not found. Drafts last seven days and can be sent once."
     )
 
 
