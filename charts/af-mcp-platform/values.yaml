@@ -847,12 +847,15 @@ aggregator:
   #     tools_cache_ttl: 300  # optional; 0 disables the by-name lookup cache
   #                           # for a service whose tool list personalizes
   #                           # per caller -- see docs/adding-a-service.md
-  #     exclude_tools: ["advertise_to_collector"]  # optional; native (pre-
-  #                           # namespace) tool names hidden from tools/list
-  #                           # AND refused on tools/call, as if the backend
-  #                           # never advertised them -- for infrastructure-
-  #                           # facing tools with no user story behind the
-  #                           # broker. See docs/adding-a-service.md.
+  #     exclude_tools:        # optional; map from native (pre-namespace)
+  #                           # tool name to the reason it is excluded. The
+  #                           # tool is hidden from tools/list, and callers
+  #                           # entitled to the service are shown the reason
+  #                           # (af_list_mcp_servers, af_search_tools, and a
+  #                           # tools/call of it) -- for tools with no user
+  #                           # story behind the broker. See
+  #                           # docs/adding-a-service.md.
+  #       advertise_to_collector: Infrastructure only; jobs advertise themselves.
   # One optional link field, an absolute https URL (http is accepted for
   # localhost in dev):
   #     docs_url: https://docs.example.org/my-tool  # where the service is

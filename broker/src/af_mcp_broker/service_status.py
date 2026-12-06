@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Literal
 
 import structlog
+from pydantic import BaseModel, ConfigDict
 
 from af_mcp_broker.authorization import groups_granting_any
 from af_mcp_broker.constants import BUILTIN_SERVICE_NAME
@@ -11,6 +12,7 @@ from af_mcp_broker.service_registry import (
     LIST_IDENTITIES_TOOL_NAME,
     SERVICE_WIDE_LIST_FAILURES,
     WHOAMI_TOOL_NAME,
+    namespaced_tool_name,
 )
 
 if TYPE_CHECKING:
@@ -109,6 +111,37 @@ def holds_any_required_permission(spec: ServiceSpec, caps: set[str]) -> bool:
         return True
     required = spec.all_required_permissions()
     return not required or bool(required & caps)
+
+
+class ExcludedTool(BaseModel):
+    """One tool a service's ``exclude_tools`` turns off on this gateway, and why (issue #575)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    # The wire (namespaced) name a caller would call it by.
+    name: str
+    # Operator-written plain text: why it is off, and what to use instead.
+    reason: str
+
+
+def visible_excluded_tools(spec: ServiceSpec, caps: set[str]) -> list[ExcludedTool]:
+    """Return *spec*'s excluded tools, by wire name, to a caller holding *caps* who could see any of its tools; empty otherwise.
+
+    The gate is holds_any_required_permission, the same "is at least one
+    tool possibly reachable" check the catalog applies, so an exclusion never
+    names a tool of a service the caller cannot use. af_list_mcp_servers,
+    af_search_tools, a tools/call of an excluded name, and
+    GET /v1/catalog/{service}/tools all read this.
+    """
+    if not holds_any_required_permission(spec, caps):
+        return []
+    return sorted(
+        (
+            ExcludedTool(name=namespaced_tool_name(spec, native), reason=reason)
+            for native, reason in spec.exclude_tools.items()
+        ),
+        key=lambda tool: tool.name,
+    )
 
 
 def granting_groups_for(

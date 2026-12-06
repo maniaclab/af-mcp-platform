@@ -497,6 +497,14 @@ export async function fetchCatalog(): Promise<CatalogResponse> {
 export type ToolListingStatus =
   'ok' | 'not_linked' | 'unauthorized' | 'unavailable' | 'timeout' | 'permission_required';
 
+/** A tool the gateway deliberately turns off for a service (services.yaml
+ * exclude_tools), by its wire name, with the operator's reason: plain text
+ * saying why and what to use instead. */
+export interface ExcludedTool {
+  name: string;
+  reason: string;
+}
+
 export interface ServerToolsResponse {
   name: string;
   display_name: string;
@@ -507,6 +515,9 @@ export interface ServerToolsResponse {
   status_detail: string;
   /** Empty whenever status is not "ok". */
   tools: CatalogTool[];
+  /** Config, so set whatever `status` says; empty when the caller holds none
+   * of the service's permissions. Never callable, never in `tools`. */
+  excluded_tools: ExcludedTool[];
 }
 
 export async function fetchServerTools(name: string): Promise<ServerToolsResponse> {
@@ -1278,11 +1289,21 @@ export interface ComponentConflict {
   observed_at: number;
 }
 
+/** One tool a service's exclude_tools turns off (wire name), with the
+ * reason callers entitled to the service are shown. Read from services.yaml,
+ * not observed. */
+export interface ToolExclusion {
+  service: string;
+  tool: string;
+  reason: string;
+}
+
 export interface ToolMappingDriftReport {
   retention_seconds: number;
   services: LintServiceStatus[];
   drift: ToolMappingDrift[];
   component_conflicts: ComponentConflict[];
+  excluded_tools: ToolExclusion[];
 }
 
 /** Admin-only (require_admin, 403 otherwise); observed as callers list tools, like fetchAnnotationMismatches. */

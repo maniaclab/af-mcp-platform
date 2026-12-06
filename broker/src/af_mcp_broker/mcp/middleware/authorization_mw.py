@@ -22,6 +22,7 @@ from af_mcp_broker.authorization import (
     EntitlementPolicy,
     check_entitlement,
     get_action_type,
+    get_principal_permissions,
     groups_granting_any,
 )
 from af_mcp_broker.authorization.errors import ToolRateLimitError
@@ -46,6 +47,7 @@ from af_mcp_broker.retry_after import (
     retry_after_sentence,
 )
 from af_mcp_broker.service_registry import RATE_LIMITS_TOOL_NAME
+from af_mcp_broker.service_status import visible_excluded_tools
 from af_mcp_broker.shared_state import FallbackSharedState
 from af_mcp_broker.tracing import (
     current_trace_id,
@@ -606,7 +608,9 @@ class AuthorizationMiddleware(Middleware):
                     # None means the credential layer is the sole gate
                     # (issue #60) -- there is no permission name to record.
                     span.set_attribute("af.permission", permission)
-            if not allow:
+
+            async def _audit_denial(error: str) -> AuditRecord:
+                """Count, trace and audit a call refused before it runs; return the record whose audit_id the error cites."""
                 # A denial is still an attempted invocation for the coarse
                 # counters, plus its own isolated denied counter -- see
                 # metrics.py's cardinality policy for why outcome isn't a label
@@ -625,9 +629,40 @@ class AuthorizationMiddleware(Middleware):
                     args_summary=args_summary,
                     mcp_service=service.name,
                     outcome="denied",
-                    error=reason,
+                    error=error,
                 )
                 await write_audit(record)
+                return record
+
+            # An excluded tool (issue #575) is answered with its reason, as a
+            # tool error, to a caller who could see the service's tools --
+            # before the per-tool denial, which a dict-form service's unmapped
+            # exclusion would get for everyone. Any other caller falls
+            # through to the denial below, so an exclusion never names a
+            # tool of a service the caller cannot use.
+            excluded_reason = next(
+                (
+                    excluded.reason
+                    for excluded in visible_excluded_tools(
+                        service, get_principal_permissions(principal, self.policy)
+                    )
+                    if excluded.name == tool_name
+                ),
+                None,
+            )
+            if excluded_reason is not None:
+                record = await _audit_denial(
+                    "tool is excluded by the service's exclude_tools"
+                )
+                raise ToolError(
+                    _with_audit_id(
+                        f"'{tool_name}' is excluded on this gateway and cannot "
+                        f"be called: {excluded_reason}",
+                        record.audit_id,
+                    )
+                )
+            if not allow:
+                record = await _audit_denial(reason)
                 raise AuthorizationError(
                     _with_audit_id(
                         self._denial_message(permission, reason),

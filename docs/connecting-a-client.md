@@ -239,6 +239,7 @@ maintenance messages, which come before the call is recorded.
 | `Unable to determine your current group membership and POSIX identity right now -- the authorization directory is temporarily unavailable. …` | Wait | Try again shortly; your credential is fine. |
 | `Authorization denied: <reason>. Granted by membership in: <groups>. (audit_id: <id>)` | Facility | Ask to join a group named. Without the second sentence, no group grants the permission; ask your facility. |
 | `No service registered for tool '<name>' (audit_id: <id>)` | You | Check the tool name with `af_search_tools`. |
+| `'<name>' is excluded on this gateway and cannot be called: <reason> (audit_id: <id>)` | You | The facility turned this tool off on purpose. Do what the reason says, usually another tool; do not retry. |
 | ``<Provider> not linked. Visit <url> to connect it, or call `af_link_identity` (provider="<alias>") to get this link. …`` | You | `<Provider>` is an internal name such as `X509Provider`; the URL, or `af_list_identities`, shows which identity to link. Link it and call again. |
 | ``Your linked credential was rejected. Re-link your identity. …`` followed by the portal link | You | Re-link the identity at the link given. |
 | `This service's credential comes from your Keycloak sign-in session, which the broker can use only when you sign in interactively (as in the portal). A personal access token cannot obtain it, so calls made with a personal access token cannot use this service.` | You | Your client authenticates with a PAT (OAuth discovery also gives it one). Linking does not help; see [A PAT cannot use a Keycloak-session credential](#a-pat-cannot-use-a-keycloak-session-credential). |
@@ -294,9 +295,9 @@ permission and no linked identity, so they work when other tools do not.
 |---|---|
 | `af_whoami` | A call is denied: shows your subject (your account's identifier at the facility's login), the name the facility shows for you, your unix username with its uid and gid (the account the facility's services act as, or null if your account has none), your groups, and effective permissions. |
 | `af_list_identities` | A call says "not linked", or a service's tools fail: shows which identity providers exist and whether you have linked each (`linked`; `rejected: true` when a service refused the stored credential). |
-| `af_list_mcp_servers` | A tool you expect is missing, or a call fails for no clear reason: lists every service with its tool prefix, the identity provider it needs, and its status (see [Service status in the catalog](#service-status-in-the-catalog)). |
+| `af_list_mcp_servers` | A tool you expect is missing, or a call fails for no clear reason: lists every service with its tool prefix, the identity provider it needs, its status (see [Service status in the catalog](#service-status-in-the-catalog)), and the tools the facility turned off, with the reason (`excluded_tools`). |
 | `af_link_identity` | You must link or re-link an identity: returns the portal address that does it. |
-| `af_search_tools` | You need a tool but do not know its name: `query` (keywords) and `limit` (1 to 50, default 10) return the best matches among the tools you may use. |
+| `af_search_tools` | You need a tool but do not know its name: `query` (keywords) and `limit` (1 to 50, default 10) return the best matches among the tools you may use. A tool the facility turned off appears with `excluded` true and the reason in `excluded_reason`. |
 | `af_rate_limits` | Before many state-changing calls, or after a rate-limit error: see [Your rate limits](#your-rate-limits). |
 | `af_usage` | You want your own usage: see [Your usage](#your-usage). |
 

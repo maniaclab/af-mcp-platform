@@ -1062,6 +1062,80 @@ async def test_af_list_mcp_servers_reports_docs_url_and_granting_groups(
     assert rows["open"]["docs_url"] == "https://docs.example.org/open"
 
 
+async def test_af_list_mcp_servers_lists_excluded_tools_with_reasons(
+    settings: Any, sig_key: Any, prime_jwks: Any, static_principal_cache: Any
+) -> None:
+    """issue #575: each service lists its exclusions (wire name and reason),
+    but only to a caller who could see that service's tools."""
+    principal_cache, directory = static_principal_cache
+    directory.groups_by_subject["user-123"] = []
+    prime_jwks([sig_key.jwk])
+    token = sig_key.sign(make_claims())
+
+    registry = ServiceRegistry()
+    registry.register(
+        ServiceSpec(
+            name="open",
+            prefix="open",
+            url="http://open.invalid/mcp",
+            transport="http",
+            required_permission="__none__",
+            auth_type="none",
+            exclude_tools={"list_all": "Unpaginated; use open_get instead."},
+        )
+    )
+    registry.register(
+        ServiceSpec(
+            name="self-prefixed",
+            prefix="selfpfx",
+            url="http://selfpfx.invalid/mcp",
+            transport="http",
+            required_permission="__none__",
+            auth_type="none",
+            apply_namespace=False,
+            exclude_tools={"selfpfx_advertise": "Infrastructure only."},
+        )
+    )
+    registry.register(
+        ServiceSpec(
+            name="gated",
+            prefix="gated",
+            url="http://gated.invalid/mcp",
+            transport="http",
+            required_permission="read_data",
+            auth_type="none",
+            exclude_tools={"secret_tool": "Not for you."},
+        )
+    )
+
+    mcp = build_aggregator(
+        registry,
+        settings,
+        EntitlementPolicy(group_permissions={"/connect/atlas-af": ["read_data"]}),
+        CredentialRegistry(),
+        **aggregator_inputs(),
+    )
+
+    async with (
+        run_aggregator_async(
+            mcp, path="/mcp", settings=settings, principal_cache=principal_cache
+        ) as server,
+        server.client(headers={"Authorization": f"Bearer {token}"}) as client,
+    ):
+        result = await client.call_tool(LIST_MCP_SERVERS_TOOL_NAME, {})
+
+    rows = {row["name"]: row for row in result.structured_content["servers"]}
+    assert rows["open"]["excluded_tools"] == [
+        {"name": "open_list_all", "reason": "Unpaginated; use open_get instead."}
+    ]
+    assert rows["self-prefixed"]["excluded_tools"] == [
+        {"name": "selfpfx_advertise", "reason": "Infrastructure only."}
+    ]
+    assert rows["gated"]["status"] == "permission_required"
+    assert rows["gated"]["excluded_tools"] == []
+    assert "secret_tool" not in json.dumps(result.structured_content)
+
+
 async def test_af_usage_tool_description_carries_the_token_estimate_caveat(
     settings: Any, sig_key: Any, prime_jwks: Any, static_principal_cache: Any
 ) -> None:

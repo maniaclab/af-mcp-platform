@@ -43,6 +43,7 @@ from af_mcp_broker.maintenance import (
 )
 from af_mcp_broker.principal import Principal
 from af_mcp_broker.principal_cache import PrincipalUnavailableError
+from af_mcp_broker.service_registry import namespaced_tool_name
 
 if TYPE_CHECKING:
     from af_mcp_broker.credmon.sync import CredmonSyncService
@@ -400,8 +401,19 @@ class ComponentConflictResponse(BaseModel):
     observed_at: float
 
 
+class ToolExclusionResponse(BaseModel):
+    """One tool a service's ``exclude_tools`` turns off, and the reason callers are shown (issue #575)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    service: str
+    # Wire (namespaced) tool name, like the drift lists.
+    tool: str
+    reason: str
+
+
 class ToolMappingDriftReport(BaseModel):
-    """The tool-mapping drift on record, which services that record covers, and the components more than one service serves."""
+    """The tool-mapping drift on record, which services that record covers, the components more than one service serves, and every configured tool exclusion."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -409,6 +421,7 @@ class ToolMappingDriftReport(BaseModel):
     services: list[LintServiceStatus]
     drift: list[ToolMappingDriftResponse]
     component_conflicts: list[ComponentConflictResponse]
+    excluded_tools: list[ToolExclusionResponse]
 
 
 @router.get(
@@ -435,7 +448,10 @@ class ToolMappingDriftReport(BaseModel):
         "(by its URI template) or prompt name that more than one service "
         "served when a caller tried to read it: the broker refuses that "
         "read. Recorded at the refused read on any replica, and dropped "
-        "when none has been refused for 'retention_seconds'. Visibility only."
+        "when none has been refused for 'retention_seconds'. "
+        "'excluded_tools' lists every tool a service's exclude_tools turns "
+        "off, by wire name, with the reason callers entitled to the service "
+        "are shown; read from services.yaml, not observed. Visibility only."
     ),
 )
 async def get_tool_mapping_drift(
@@ -469,6 +485,18 @@ async def get_tool_mapping_drift(
             )
             for c in await store.component_conflicts()
         ],
+        excluded_tools=sorted(
+            (
+                ToolExclusionResponse(
+                    service=spec.name,
+                    tool=namespaced_tool_name(spec, native),
+                    reason=reason,
+                )
+                for spec in get_broker_state(request).service_registry.all_services()
+                for native, reason in spec.exclude_tools.items()
+            ),
+            key=lambda e: (e.service, e.tool),
+        ),
     )
 
 

@@ -2,13 +2,19 @@
 /**
  * AdminDriftSection.vue -- the admin page's "Tool mapping drift" panel
  * (issue #330), which also lists the resources and prompts more than one
- * service serves (issue #600). Emits `count` with the number of drifting
+ * service serves (issue #600) and every tool a service's exclude_tools turns
+ * off, with its reason (issue #575). Emits `count` with the number of drifting
  * services and `conflicts` with the number of those components once loaded,
  * for the page's banner.
  */
 import { onMounted, ref } from 'vue';
 import { fetchToolMappingDrift } from '../lib/api';
-import type { ComponentConflict, LintServiceStatus, ToolMappingDrift } from '../lib/api';
+import type {
+  ComponentConflict,
+  LintServiceStatus,
+  ToolExclusion,
+  ToolMappingDrift,
+} from '../lib/api';
 import { useLoadState } from '../lib/useLoadState';
 import AsyncState from './ui/AsyncState.vue';
 import LintObservations from './ui/LintObservations.vue';
@@ -25,6 +31,7 @@ const drifts = ref<ToolMappingDrift[]>([]);
 const driftServices = ref<LintServiceStatus[]>([]);
 const driftRetention = ref(0);
 const conflicts = ref<ComponentConflict[]>([]);
+const exclusions = ref<ToolExclusion[]>([]);
 
 onMounted(() => {
   void driftState.run(async () => {
@@ -33,6 +40,7 @@ onMounted(() => {
     driftServices.value = report.services;
     driftRetention.value = report.retention_seconds;
     conflicts.value = report.component_conflicts;
+    exclusions.value = report.excluded_tools;
     emit('count', report.drift.length);
     emit('conflicts', report.component_conflicts.length);
   }, 'Failed to load tool mapping drift.');
@@ -131,6 +139,33 @@ onMounted(() => {
                 <td>
                   <ToolNameList :names="c.services" />
                 </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+      <template v-if="exclusions.length > 0">
+        <h3 class="ap__sub">Excluded tools</h3>
+        <p class="af-help">
+          Turned off on purpose by the service's <code>exclude_tools</code>. Callers entitled to the
+          service see the reason when they list services, search tools or call one of these.
+        </p>
+        <div class="table-container af-box">
+          <table class="af-compact table">
+            <thead>
+              <tr>
+                <th scope="col">Service</th>
+                <th scope="col">Tool</th>
+                <th scope="col">Reason</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="e in exclusions" :key="`${e.service} ${e.tool}`" data-af-excluded-tool>
+                <td>{{ e.service }}</td>
+                <td>
+                  <code>{{ e.tool }}</code>
+                </td>
+                <td>{{ e.reason }}</td>
               </tr>
             </tbody>
           </table>

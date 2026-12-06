@@ -1195,6 +1195,40 @@ broker:
   `enabled_by_display_name` for an admin caller
   ([Display names](auth.md#display-names-a-label-not-an-identity)).
 
+#### `exclude_tools` is a map from tool name to reason
+
+A service's `exclude_tools` in `aggregator.services` (or `services.yaml`) no
+longer accepts a list of names. Each excluded tool now carries the reason
+callers are shown, and what to use instead. Before:
+
+```yaml
+exclude_tools: ["advertise_to_collector"]
+```
+
+After:
+
+```yaml
+exclude_tools:
+  advertise_to_collector: >-
+    Infrastructure only: jobs advertise themselves to the collector. Use
+    condor_query_pool to see the pool.
+```
+
+- The chart schema rejects the list form and an empty reason, so
+  `helm template` reports it before the upgrade. Outside the chart, the broker
+  refuses to start and names the service:
+  `service '<name>' exclude_tools must be a map from native tool name to the
+  reason it is excluded, ...`.
+- Callers who could see any of the service's tools see the reason in
+  `af_list_mcp_servers`, `af_search_tools` and the portal catalog, and a
+  `tools/call` of an excluded tool returns a tool error with the reason instead
+  of an unknown-tool error. Write the reason as plain text, for an agent and a
+  person to read
+  ([`exclude_tools`](adding-a-service.md#exclude_tools-hiding-backend-tools-entirely)).
+- A `tools/call` of an excluded tool by such a caller is audited with
+  `outcome` `denied` and counted in `af_mcp_tool_invocations_denied_total`;
+  before, it was an `error`.
+
 ### 📋 Removed values
 
 Values the schema now rejects, and what replaces them:

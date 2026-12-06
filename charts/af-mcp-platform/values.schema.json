@@ -1684,11 +1684,12 @@
                 "description": "Whether the broker puts the caller's uid, gid and unixname in the backend's identity token, and refuses a caller without them."
               },
               "exclude_tools": {
-                "type": "array",
-                "items": {
-                  "type": "string"
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1
                 },
-                "description": "Native tool names the broker hides from `tools/list` and refuses on `tools/call`."
+                "description": "Map from native tool name to the reason it is excluded. The broker hides the tool from `tools/list` and answers a `tools/call` of it, from a caller entitled to the service, with the reason."
               },
               "docs_url": {
                 "type": "string",

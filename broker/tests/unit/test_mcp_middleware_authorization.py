@@ -1510,3 +1510,65 @@ async def test_successful_result_is_not_given_an_audit_id(
     result = await mw.on_call_tool(context, _CallNextRecorder(result=tool_result))
 
     assert [c.text for c in result.content] == ["ok"]
+
+
+# ---------------------------------------------------------------------------
+# Excluded tools (issue #575): a tools/call of an excluded name is answered
+# with its reason, as a tool error, to a caller who could see the service's
+# tools -- even under a dict-form required_permission that does not map it,
+# which would otherwise deny it to everyone.
+# ---------------------------------------------------------------------------
+
+
+def _dict_form_registry_with_exclusion() -> ServiceRegistry:
+    registry = ServiceRegistry()
+    registry.register(
+        ServiceSpec(
+            name="condor",
+            prefix="condor",
+            url="http://condor.invalid/mcp",
+            transport="http",
+            required_permission={"query_jobs": "read_data"},
+            exclude_tools={"advertise": "Infrastructure only; use condor_query_jobs."},
+        )
+    )
+    return registry
+
+
+async def test_excluded_unmapped_tool_call_returns_its_reason_to_an_entitled_caller(
+    policy, make_principal, captured_audits
+) -> None:
+    mw = authorization_middleware(_dict_form_registry_with_exclusion(), policy)
+    context = _call_tool_context(
+        "condor_advertise", {}, make_principal(groups=["atlas"])
+    )
+    call_next = _CallNextRecorder()
+
+    with pytest.raises(ToolError) as exc_info:
+        await mw.on_call_tool(context, call_next)
+
+    assert not isinstance(exc_info.value, AuthorizationError)
+    assert str(exc_info.value).startswith(
+        "'condor_advertise' is excluded on this gateway and cannot be called: "
+        "Infrastructure only; use condor_query_jobs. (audit_id: "
+    )
+    assert call_next.called is False
+    (record,) = captured_audits
+    assert record.outcome == "denied"
+    assert record.error == "tool is excluded by the service's exclude_tools"
+    assert record.target == "condor"
+
+
+async def test_excluded_tool_call_from_an_unentitled_caller_is_a_plain_denial(
+    policy, make_principal, captured_audits
+) -> None:
+    mw = authorization_middleware(_dict_form_registry_with_exclusion(), policy)
+    context = _call_tool_context("condor_advertise", {}, make_principal(groups=[]))
+
+    with pytest.raises(AuthorizationError) as exc_info:
+        await mw.on_call_tool(context, _CallNextRecorder())
+
+    assert "Infrastructure only" not in str(exc_info.value)
+    assert "excluded" not in str(exc_info.value)
+    (record,) = captured_audits
+    assert record.outcome == "denied"

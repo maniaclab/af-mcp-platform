@@ -436,7 +436,7 @@ async def test_excluded_tool_key_is_not_stale(make_principal, policy):
             url="http://condor.invalid/mcp",
             transport="http",
             required_permission={"query_jobs": "read_monitoring", "hidden": "admin"},
-            exclude_tools=frozenset({"hidden"}),
+            exclude_tools={"hidden": "Admin only."},
         )
     )
     mw = entitlement_middleware(reg, policy)

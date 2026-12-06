@@ -161,7 +161,13 @@ function driftReport(
   services: LintServiceStatus[] = lintServices(),
   component_conflicts: ComponentConflict[] = [],
 ): ToolMappingDriftReport {
-  return { retention_seconds: RETENTION_SECONDS, services, drift, component_conflicts };
+  return {
+    retention_seconds: RETENTION_SECONDS,
+    services,
+    drift,
+    component_conflicts,
+    excluded_tools: [],
+  };
 }
 
 beforeEach(() => {

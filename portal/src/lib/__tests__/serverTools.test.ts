@@ -16,6 +16,7 @@ function listing(overrides: Partial<ServerToolsResponse>): ServerToolsResponse {
     status: 'ok',
     status_detail: 'Methods listed.',
     tools: [],
+    excluded_tools: [],
     ...overrides,
   };
 }
