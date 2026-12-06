@@ -2,9 +2,14 @@ from __future__ import annotations
 
 from typing import Any
 
+from af_mcp_broker.constants import BUILTIN_SERVICE_NAME
 from af_mcp_broker.credmon.guidance import JobCredentialGuide
 from af_mcp_broker.mcp.instructions import compose_agent_instructions
-from af_mcp_broker.service_registry import ServiceRegistry, ServiceSpec
+from af_mcp_broker.service_registry import (
+    LIST_MCP_SERVERS_TOOL_NAME,
+    ServiceRegistry,
+    ServiceSpec,
+)
 
 
 def _spec(**overrides: Any) -> ServiceSpec:
@@ -31,14 +36,39 @@ def test_compose_includes_platform_preamble() -> None:
     assert "af_link_identity" in text
 
 
-def test_compose_includes_a_services_agent_policy() -> None:
+def test_compose_names_a_service_with_an_agent_policy_but_not_its_text() -> None:
+    """issue #651: a service's policy is served by af_list_mcp_servers; the
+    instructions only name the service, so they fit the client's limit."""
     registry = ServiceRegistry()
     registry.register(
         _spec(name="widgets", prefix="widgets", agent_policy="Widgets are read-only.")
     )
     text = compose_agent_instructions(registry)
-    assert "widgets" in text
-    assert "Widgets are read-only." in text
+    assert "widgets" in text.split("Services with an agent_policy:")[1]
+    assert "Widgets are read-only." not in text
+
+
+def test_compose_tells_the_agent_to_read_policies_from_af_list_mcp_servers() -> None:
+    registry = ServiceRegistry()
+    registry.register(_spec(name="widgets", prefix="widgets", agent_policy="Hi."))
+    text = compose_agent_instructions(registry)
+    pointer = text.split("Services with an agent_policy:")[0].rstrip().split("\n\n")[-1]
+    assert LIST_MCP_SERVERS_TOOL_NAME in pointer
+    assert "agent_policy" in pointer
+    assert "first call" in pointer
+
+
+def test_compose_includes_the_gateway_services_own_policy() -> None:
+    """The gateway's policy applies on every deployment, so it stays in the
+    instructions verbatim."""
+    registry = ServiceRegistry()
+    gateway = registry.get(BUILTIN_SERVICE_NAME)
+    assert gateway is not None
+    assert gateway.agent_policy is not None
+
+    text = compose_agent_instructions(registry)
+
+    assert f"{BUILTIN_SERVICE_NAME}: {gateway.agent_policy}" in text
 
 
 def test_compose_omits_services_without_agent_policy() -> None:
@@ -46,9 +76,16 @@ def test_compose_omits_services_without_agent_policy() -> None:
     registry.register(_spec(name="withpolicy", prefix="wp", agent_policy="Say hi."))
     registry.register(_spec(name="nopolicy", prefix="np", agent_policy=None))
     text = compose_agent_instructions(registry)
-    assert "Say hi." in text
-    # A service with no agent_policy contributes no per-service policy line.
+    assert "withpolicy" in text
+    # A service with no agent_policy is not named.
     assert "nopolicy" not in text
+
+
+def test_compose_has_no_policy_pointer_when_only_the_gateway_has_a_policy() -> None:
+    registry = ServiceRegistry()
+    registry.register(_spec(name="nopolicy", prefix="np", agent_policy=None))
+    text = compose_agent_instructions(registry)
+    assert "Services with an agent_policy:" not in text
 
 
 def test_compose_is_deterministic() -> None:
@@ -94,15 +131,19 @@ def test_preamble_tells_the_agent_to_relay_the_granting_groups_on_a_denial() -> 
 # (CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH overrides it; read from Claude Code
 # 2.1.337's bundled source), so whatever must reach the agent comes first.
 _CLAUDE_CODE_INSTRUCTIONS_LIMIT = 4096
-# Headroom for the platform-wide sections to grow before they reach the limit.
-_PLATFORM_WIDE_MARGIN = 1024
 
 
 def _registry_with_long_policies() -> ServiceRegistry:
+    # 30 services with registry-style names, each with a ~500-character
+    # policy: more services, and longer policies, than any deployment has.
     registry = ServiceRegistry()
-    for i in range(20):
+    for i in range(30):
         registry.register(
-            _spec(name=f"svc{i}", prefix=f"svc{i}", agent_policy="Be careful. " * 40)
+            _spec(
+                name=f"example{i:02d}_service",
+                prefix=f"svc{i}",
+                agent_policy="Be careful. " * 40,
+            )
         )
     return registry
 
@@ -113,24 +154,26 @@ def _all_kinds_guide() -> JobCredentialGuide:
     )
 
 
-def test_job_credential_section_precedes_per_service_policies() -> None:
+def test_job_credential_section_precedes_the_service_policy_pointer() -> None:
     """Clients truncate long instructions from the end (issue #526), so the
-    platform-wide job-credential section comes before the per-service
-    policies, which are the longest and least critical part."""
+    platform-wide job-credential section comes before the list of services
+    with a policy, the only part that grows with the registry."""
     guide = _all_kinds_guide()
 
     text = compose_agent_instructions(_registry_with_long_policies(), guide)
 
-    assert text.index(guide.instructions()) < text.index("Per-service policies:")
+    assert text.index(guide.instructions()) < text.index(
+        "Services with an agent_policy:"
+    )
 
 
-def test_platform_wide_sections_fit_claude_codes_instruction_limit() -> None:
-    """Everything before the per-service policies survives Claude Code's
-    truncation, with room to grow, however many services a site registers."""
+def test_instructions_fit_claude_codes_instruction_limit() -> None:
+    """issue #651: the whole text survives Claude Code's truncation however
+    long each service's policy is, with every job-credential kind wired."""
     guide = _all_kinds_guide()
+
     text = compose_agent_instructions(_registry_with_long_policies(), guide)
 
-    platform_wide = text[: text.index("Per-service policies:")]
-
-    assert guide.instructions() in platform_wide
-    assert len(platform_wide) <= _CLAUDE_CODE_INSTRUCTIONS_LIMIT - _PLATFORM_WIDE_MARGIN
+    assert guide.instructions() in text
+    assert "example29_service" in text
+    assert len(text) <= _CLAUDE_CODE_INSTRUCTIONS_LIMIT

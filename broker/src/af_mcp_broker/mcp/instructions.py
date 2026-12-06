@@ -4,8 +4,9 @@ Enforcement on this platform is dual: a *technical* gate (the group-derived
 permission check in the authorization middleware, which denies unauthorized
 calls outright and remains authoritative) AND a *model-facing* policy layer --
 guidance the LLM agent itself reads and reasons over. This module builds that
-second layer: a platform preamble plus one policy line per service that
-declares an ``agent_policy`` (service_registry.py's ``ServiceSpec.agent_policy``).
+second layer: a platform preamble, the gateway's own ``agent_policy``
+(service_registry.py's ``ServiceSpec.agent_policy``), and a pointer to
+af_list_mcp_servers, which serves every other service's policy (issue #651).
 The result is passed as FastMCP's ``instructions`` on the aggregator (see
 mcp/aggregator.py's ``build_aggregator``), which surface
 it to clients in the MCP ``initialize`` response.
@@ -23,6 +24,8 @@ whole server.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+
+from af_mcp_broker.service_registry import LIST_MCP_SERVERS_TOOL_NAME
 
 if TYPE_CHECKING:
     from af_mcp_broker.credmon.guidance import JobCredentialGuide
@@ -53,11 +56,18 @@ retry the call.
 
 Services also declare a trust tier: user-tier services act only with the \
 caller's own per-user credentials, while service-tier and infrastructure-tier \
-services touch shared facility infrastructure and warrant more caution. The \
-per-service policies below are guidance you must respect when deciding whether \
-and how to call each service's tools -- in particular, which operations are \
-safe reads and which change real facility state and should be confirmed with \
-the user first."""
+services touch shared facility infrastructure and warrant more caution."""
+
+# Clients truncate long instructions (Claude Code keeps the first 4096
+# characters by default, issues #526 and #651), and the services' policies
+# together exceed that, so the instructions only point at them.
+_SERVICE_POLICY_POINTER = f"""\
+A service may declare an agent_policy: guidance you must respect when deciding \
+whether and how to call its tools -- in particular, which operations are safe \
+reads and which change real facility state and should be confirmed with the \
+user first. Before your first call to a service's tools, call \
+{LIST_MCP_SERVERS_TOOL_NAME} and follow the agent_policy in that service's \
+entry."""
 
 
 def compose_agent_instructions(
@@ -65,28 +75,40 @@ def compose_agent_instructions(
 ) -> str:
     """Compose the aggregator's model-facing instructions from *registry*.
 
-    Returns the platform preamble followed by one policy line per service that
-    declares an ``agent_policy``; services with ``agent_policy=None`` are
-    omitted. Pure function of the registry.
+    Returns the platform preamble, the gateway service's own
+    ``agent_policy``, and -- when any other service declares one -- a
+    paragraph telling the agent to read that service's policy from
+    af_list_mcp_servers before its first call, followed by the names of the
+    services that declare one. Pure function of the registry.
 
     *job_credentials*, given only when the HTCondor credmon integration is
     enabled, adds its kind-agnostic section on using linked credentials in
-    jobs (credmon/guidance.py) between the preamble and the per-service
-    policies -- omitted when no kind is wired, so sites without HTCondor never
-    see it.
+    jobs (credmon/guidance.py) right after the preamble -- omitted when no
+    kind is wired, so sites without HTCondor never see it.
     """
     sections = [_PLATFORM_PREAMBLE]
     # Clients truncate long instructions from the end (Claude Code keeps the
     # first 4096 characters by default, issue #526), so the platform-wide
-    # sections come first and the per-service policies, the longest and least
-    # critical part, come last.
+    # sections come first and the list of service names, the only part that
+    # grows with the registry, comes last.
     if job_credentials is not None and job_credentials.kinds:
         sections.append(job_credentials.instructions())
-    policy_lines = [
-        f"- {spec.name}: {spec.agent_policy}"
-        for spec in registry.all_services()
-        if spec.agent_policy is not None
+    services = registry.all_services()
+    sections.extend(
+        f"{spec.name}: {spec.agent_policy}"
+        for spec in services
+        if spec.builtin and spec.agent_policy is not None
+    )
+    with_policy = [
+        spec.name
+        for spec in services
+        if not spec.builtin and spec.agent_policy is not None
     ]
-    if policy_lines:
-        sections.append("Per-service policies:\n" + "\n".join(policy_lines))
+    if with_policy:
+        sections.append(
+            _SERVICE_POLICY_POINTER
+            + "\n\nServices with an agent_policy: "
+            + ", ".join(with_policy)
+            + "."
+        )
     return "\n\n".join(sections)

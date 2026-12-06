@@ -160,7 +160,7 @@ def test_build_aggregator_wires_identity_before_entitlement_before_authorization
 def test_build_aggregator_composes_model_facing_instructions(settings: Any) -> None:
     """Dual enforcement (re-review finding 6): the built FastMCP instance
     carries non-empty model-facing instructions -- the platform preamble plus
-    each service's agent_policy."""
+    the names of the services with an agent_policy (issue #651)."""
     registry = ServiceRegistry()
     registry.register(
         _spec(name="widgets", prefix="widgets", agent_policy="Widgets are read-only.")
@@ -175,8 +175,9 @@ def test_build_aggregator_composes_model_facing_instructions(settings: Any) -> N
     assert mcp.instructions
     # deny-is-policy guidance from the preamble
     assert "retry" in mcp.instructions.lower()
-    # the service's own model-facing policy
-    assert "Widgets are read-only." in mcp.instructions
+    # the service is named; its policy is served by af_list_mcp_servers
+    assert "Services with an agent_policy: widgets." in mcp.instructions
+    assert "Widgets are read-only." not in mcp.instructions
 
 
 # _register_services() re-adds mcp.local_provider (which the af_* diagnostic

@@ -1513,8 +1513,9 @@ def build_aggregator(
     the af_triage_* feedback tools show; omitted, they show subjects only.
     """
     # instructions is the model-facing "dual enforcement" layer (re-review finding 6):
-    # a platform preamble plus each service's agent_policy, surfaced to clients
-    # in the MCP initialize response.
+    # a platform preamble, the gateway's own agent_policy and a pointer to the
+    # other services' policies in af_list_mcp_servers, surfaced to clients in
+    # the MCP initialize response.
     mcp = Aggregator(
         name="af-mcp-aggregator",
         instructions=compose_agent_instructions(registry, job_credentials),
