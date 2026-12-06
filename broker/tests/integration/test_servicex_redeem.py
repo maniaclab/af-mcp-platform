@@ -342,6 +342,70 @@ class TestRedeem:
         assert "temporarily unavailable" in resp.json()["detail"]
 
 
+class TestRedeemNearExpiry:
+    """A stored token too close to expiry is refreshed, not released (issue #631)."""
+
+    def _store_linked_token(self, client: TestClient, *, remaining: float) -> None:
+        store = _fake_vault_store(client)
+        asyncio.run(store.store_link("sub-abc", refresh_token=SecretStr("rt")))
+        asyncio.run(
+            store.store_token(
+                "sub-abc",
+                access_token="cached-access-token",
+                expires_at=time.time() + remaining,
+            )
+        )
+
+    def test_token_close_to_expiry_is_refreshed(
+        self, servicex_redeem_env, app_client_factory
+    ) -> None:
+        servicex_redeem_env()
+        with app_client_factory() as (client, _):
+            self._store_linked_token(
+                client, remaining=credentials_api.REDEEM_MIN_REMAINING_SECONDS - 300
+            )
+            fake_client = _fake_service_client(client, outcome=_redeemed())
+            token = _mint(client)
+            resp = client.post(
+                _REDEEM, json={}, headers={"Authorization": f"Bearer {token}"}
+            )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["access_token"] == "fresh-access-token"
+        assert len(fake_client.calls) == 1
+
+    def test_token_with_the_margin_left_is_served_as_is(
+        self, servicex_redeem_env, app_client_factory
+    ) -> None:
+        servicex_redeem_env()
+        with app_client_factory() as (client, _):
+            self._store_linked_token(
+                client, remaining=credentials_api.REDEEM_MIN_REMAINING_SECONDS + 300
+            )
+            fake_client = _fake_service_client(client, outcome=_redeemed())
+            token = _mint(client)
+            resp = client.post(
+                _REDEEM, json={}, headers={"Authorization": f"Bearer {token}"}
+            )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["access_token"] == "cached-access-token"
+        assert fake_client.calls == []
+
+    def test_token_close_to_expiry_is_served_when_the_refresh_fails(
+        self, servicex_redeem_env, app_client_factory
+    ) -> None:
+        servicex_redeem_env()
+        with app_client_factory() as (client, _):
+            self._store_linked_token(client, remaining=120)
+            _fake_service_client(client, outcome=ServiceXServiceMintError("down"))
+            token = _mint(client)
+            resp = client.post(
+                _REDEEM, json={}, headers={"Authorization": f"Bearer {token}"}
+            )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["access_token"] == "cached-access-token"
+        assert 0 < resp.json()["remaining_seconds"] <= 120
+
+
 def _enable_credmon(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Turn on the credmon integration with a valid htcondor-api config. The sync loop sleeps one poll interval (60s) before its first tick, so booting the app in a test starts no background sync against the network."""
     token_file = tmp_path / "credmon-htcondor-api-token"

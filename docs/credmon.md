@@ -239,7 +239,10 @@ broker and in the AP credmon.
 What the redeem route returns is the credential the broker already holds
 for the user: the VOMS proxy stored in Vault (minted by voms-token-service),
 the Kerberos ticket, or the ServiceX token. The credmon path adds a way to
-deliver it, not a new way to obtain it.
+deliver it, not a new way to obtain it. When the stored credential has less
+than 900 seconds left, the route renews it first if it can, so a credmon
+that asks for a new credential shortly before the old one expires gets a
+fresh one, not the same credential again.
 
 Revocation works through expiry and through the redeem route's own checks.
 A user who unlinks an identity gets no new top token, and the existing one
