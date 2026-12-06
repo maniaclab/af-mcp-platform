@@ -13,6 +13,7 @@ from af_mcp_broker.backend_client import ToolListingCache
 from af_mcp_broker.broker_state import BrokerState
 from af_mcp_broker.config import Settings
 from af_mcp_broker.credentials import CredentialCache, CredentialRegistry
+from af_mcp_broker.credentials.redeem import CredentialRedeemService
 from af_mcp_broker.lint_observations import LintObservationStore
 from af_mcp_broker.maintenance import InMemoryMaintenanceModeStore
 from af_mcp_broker.mcp.middleware.authorization_mw import AuthorizationMiddleware
@@ -93,6 +94,19 @@ def make_broker_state(**overrides: Any) -> BrokerState:
             fields["token_registry"],
             fields["entitlement_policy"],
             fields["settings"].pat_default_expiry_days,
+        ),
+    )
+    # Likewise over the effective registry, targets and audiences.
+    fields.setdefault(
+        "credential_redeem",
+        CredentialRedeemService(
+            fields["credential_registry"],
+            x509_targets=fields["x509_targets"],
+            krb5_targets=fields["krb5_targets"],
+            servicex_targets=fields["servicex_targets"],
+            x509_audiences=fields["x509_audiences"],
+            krb5_audiences=fields["krb5_audiences"],
+            servicex_audiences=fields["servicex_audiences"],
         ),
     )
     return BrokerState(**fields)

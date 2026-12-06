@@ -288,3 +288,47 @@ class CredentialRateLimitedError(CredentialError):
     def __init__(self, detail: str, *, retry_after: str | None) -> None:
         super().__init__(detail)
         self.retry_after = retry_after
+
+
+class CredentialRequestError(BrokerError):
+    """Base of the refusals ``credentials/redeem.py``'s service raises; *detail* is exactly what the caller sees.
+
+    ``app.py`` maps each subclass onto the ``/v1`` status the credential
+    routes answer with, so the service stays free of HTTP types.
+    """
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
+
+
+class CredentialTargetNotFoundError(CredentialRequestError):
+    """No target of the requested kind is configured, or the named target has no provider of that kind."""
+
+
+class RedeemAudienceNotAllowedError(CredentialRequestError):
+    """A redeem's broker identity token names an audience that maps to no configured target of the kind."""
+
+
+class RedeemNothingToReleaseError(CredentialRequestError):
+    """A redeem found no valid stored credential and could not obtain one hands-free: nothing is linked, or nothing is left to renew from."""
+
+
+class RedeemIdentityUnlinkedError(RedeemNothingToReleaseError):
+    """A redeem's hands-free renewal unlinked the identity (issue #637).
+
+    Raised when the stored secret (the Globus passphrase, the ServiceX
+    refresh token or the Kerberos keytab) was rejected and the provider
+    unlinked the identity. It answers the same status and detail as any
+    other ``RedeemNothingToReleaseError``; the type only lets the redeem
+    flow log the release of a still-valid credential as
+    ``reason="unlinked"`` rather than ``not_renewable``.
+    """
+
+
+class RedeemRejectedError(CredentialRequestError):
+    """A redeem's hands-free renewal was rejected by the token service for a user-actionable reason; *detail* is the service's own, safe to relay."""
+
+
+class RedeemUnavailableError(CredentialRequestError):
+    """A redeem's hands-free renewal failed because the token service is unreachable or failed; the link is kept."""

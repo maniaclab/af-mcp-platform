@@ -124,8 +124,8 @@ class X509Provider(CredentialProvider):
     def vault_store(self) -> VaultX509Store:
         """The Vault-backed link/proxy store.
 
-        Exposed so ``api/credentials.py``'s redeem endpoint can serve/renew
-        the Vault-stored proxy.
+        Exposed so the redeem flow in ``credentials/redeem.py`` can
+        serve/renew the Vault-stored proxy.
         """
         return self._vault_store
 

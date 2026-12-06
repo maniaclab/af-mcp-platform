@@ -31,13 +31,13 @@ from pydantic import SecretStr
 from request_logging_support import _capturing_info
 
 import af_mcp_broker.app as app_module
-from af_mcp_broker.api import credentials as credentials_api
 from af_mcp_broker.api.auth import keycloak_dependency
 from af_mcp_broker.credentials import (
     CredentialKind,
     ExecutionModel,
     IssuedCredential,
 )
+from af_mcp_broker.credentials import redeem as credentials_redeem
 from af_mcp_broker.credentials.errors import (
     Krb5TokenBadCredentialError,
     Krb5TokenMintError,
@@ -87,11 +87,11 @@ _DIVERGENT_YAML = (
 
 @pytest.fixture
 def captured_audits(monkeypatch: pytest.MonkeyPatch) -> list[AuditRecord]:
-    """Capture every ``write_audit`` call made from api/credentials.py.
+    """Capture every ``write_audit`` call made from credentials/redeem.py.
 
     Same pattern as test_mcp_middleware_authorization.py's fixture of the
     same name: monkeypatch the name as imported into the module under test
-    (``write_audit`` is imported by name into af_mcp_broker.api.credentials),
+    (``write_audit`` is imported by name into af_mcp_broker.credentials.redeem),
     rather than the audit logger itself.
     """
     records: list[AuditRecord] = []
@@ -99,7 +99,7 @@ def captured_audits(monkeypatch: pytest.MonkeyPatch) -> list[AuditRecord]:
     async def _fake_write_audit(record: AuditRecord) -> None:
         records.append(record)
 
-    monkeypatch.setattr(credentials_api, "write_audit", _fake_write_audit)
+    monkeypatch.setattr(credentials_redeem, "write_audit", _fake_write_audit)
     return records
 
 
@@ -801,7 +801,7 @@ class TestRedeemNearExpiry:
         with app_client_factory() as (client, _):
             store = _fake_vault_store(client)
             _store_renewable_ticket(
-                store, remaining=credentials_api.REDEEM_MIN_REMAINING_SECONDS - 300
+                store, remaining=credentials_redeem.REDEEM_MIN_REMAINING_SECONDS - 300
             )
             fake_client = _fake_service_client(
                 client, renew_ticket=_minted_ticket(ccache_b64="cmVuZXdlZA==")
@@ -821,7 +821,7 @@ class TestRedeemNearExpiry:
         with app_client_factory() as (client, _):
             store = _fake_vault_store(client)
             _store_renewable_ticket(
-                store, remaining=credentials_api.REDEEM_MIN_REMAINING_SECONDS + 300
+                store, remaining=credentials_redeem.REDEEM_MIN_REMAINING_SECONDS + 300
             )
             fake_client = _fake_service_client(
                 client, renew_ticket=_minted_ticket(ccache_b64="cmVuZXdlZA==")
@@ -865,7 +865,9 @@ class TestRedeemNearExpiry:
             # A fresh logger: the booted app's cache_logger_on_first_use would
             # otherwise pin the module logger and hide its events from capture_logs.
             monkeypatch.setattr(
-                credentials_api, "log", structlog.get_logger(credentials_api.__name__)
+                credentials_redeem,
+                "log",
+                structlog.get_logger(credentials_redeem.__name__),
             )
             with structlog.testing.capture_logs() as logs:
                 resp = client.post(
@@ -898,7 +900,9 @@ class TestRedeemNearExpiry:
             # A fresh logger: the booted app's cache_logger_on_first_use would
             # otherwise pin the module logger and hide its events from capture_logs.
             monkeypatch.setattr(
-                credentials_api, "log", structlog.get_logger(credentials_api.__name__)
+                credentials_redeem,
+                "log",
+                structlog.get_logger(credentials_redeem.__name__),
             )
             with structlog.testing.capture_logs() as logs:
                 resp = client.post(

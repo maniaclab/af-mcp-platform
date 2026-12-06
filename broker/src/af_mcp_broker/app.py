@@ -29,8 +29,15 @@ from af_mcp_broker.credentials.errors import (
     CredentialNotFoundError,
     CredentialRateLimitedError,
     CredentialReauthRequiredError,
+    CredentialRequestError,
     CredentialServiceError,
     CredentialSessionRequiredError,
+    CredentialTargetNotFoundError,
+    RedeemAudienceNotAllowedError,
+    RedeemIdentityUnlinkedError,
+    RedeemNothingToReleaseError,
+    RedeemRejectedError,
+    RedeemUnavailableError,
     UnlockRateLimitError,
 )
 from af_mcp_broker.feedback import (
@@ -664,6 +671,28 @@ async def _credential_error_handler(request: Request, exc: CredentialError) -> R
         request,
         HTTPException(
             status_code=_CREDENTIAL_ERROR_STATUS[type(exc)], detail=exc.detail
+        ),
+    )
+
+
+_CREDENTIAL_REQUEST_ERROR_STATUS: dict[type[CredentialRequestError], int] = {
+    CredentialTargetNotFoundError: status.HTTP_404_NOT_FOUND,
+    RedeemAudienceNotAllowedError: status.HTTP_403_FORBIDDEN,
+    RedeemNothingToReleaseError: status.HTTP_404_NOT_FOUND,
+    RedeemIdentityUnlinkedError: status.HTTP_404_NOT_FOUND,
+    RedeemRejectedError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    RedeemUnavailableError: status.HTTP_502_BAD_GATEWAY,
+}
+
+
+@app.exception_handler(CredentialRequestError)
+async def _credential_request_error_handler(
+    request: Request, exc: CredentialRequestError
+) -> Response:
+    return await _http_exception_handler(
+        request,
+        HTTPException(
+            status_code=_CREDENTIAL_REQUEST_ERROR_STATUS[type(exc)], detail=exc.detail
         ),
     )
 

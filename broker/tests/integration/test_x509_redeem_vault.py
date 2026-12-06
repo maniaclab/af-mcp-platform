@@ -29,7 +29,7 @@ from pydantic import SecretStr
 from x509_fakes import FakeVomsClient, FakeX509Store
 from x509_redeem_support import _BACKENDS_YAML
 
-from af_mcp_broker.api import credentials as credentials_api
+from af_mcp_broker.credentials import redeem as credentials_redeem
 from af_mcp_broker.credentials.cache import ProxyMeta
 from af_mcp_broker.credentials.errors import (
     VomsServiceBadPassphraseError,
@@ -452,7 +452,7 @@ class TestRedeemNearExpiry:
         client, store, voms_client, _ = service_app
         await _seed_link(store)
         await _seed_proxy(
-            store, remaining=credentials_api.REDEEM_MIN_REMAINING_SECONDS - 300
+            store, remaining=credentials_redeem.REDEEM_MIN_REMAINING_SECONDS - 300
         )
 
         resp = _redeem(client, _mint_token(client))
@@ -467,7 +467,7 @@ class TestRedeemNearExpiry:
         client, store, voms_client, _ = service_app
         await _seed_link(store)
         await _seed_proxy(
-            store, remaining=credentials_api.REDEEM_MIN_REMAINING_SECONDS + 300
+            store, remaining=credentials_redeem.REDEEM_MIN_REMAINING_SECONDS + 300
         )
 
         resp = _redeem(client, _mint_token(client))
@@ -487,7 +487,7 @@ class TestRedeemNearExpiry:
         # A fresh logger: the booted app's cache_logger_on_first_use would
         # otherwise pin the module logger and hide its events from capture_logs.
         monkeypatch.setattr(
-            credentials_api, "log", structlog.get_logger(credentials_api.__name__)
+            credentials_redeem, "log", structlog.get_logger(credentials_redeem.__name__)
         )
         with structlog.testing.capture_logs() as logs:
             resp = _redeem(client, _mint_token(client))
@@ -534,7 +534,7 @@ class TestRedeemNearExpiry:
         # A fresh logger: the booted app's cache_logger_on_first_use would
         # otherwise pin the module logger and hide its events from capture_logs.
         monkeypatch.setattr(
-            credentials_api, "log", structlog.get_logger(credentials_api.__name__)
+            credentials_redeem, "log", structlog.get_logger(credentials_redeem.__name__)
         )
         with structlog.testing.capture_logs() as logs:
             resp = _redeem(client, _mint_token(client))

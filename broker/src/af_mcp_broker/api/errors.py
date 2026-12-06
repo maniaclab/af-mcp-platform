@@ -18,19 +18,6 @@ class CorrelatedHTTPException(HTTPException):
     """
 
 
-class IdentityUnlinkedHTTPException(HTTPException):
-    """A redeem route's refusal after a hands-free renewal unlinked the identity (issue #637).
-
-    The ``_renew_*_hands_free`` helpers in ``api/credentials.py`` raise it
-    when the stored secret (the Globus passphrase, the ServiceX refresh token
-    or the Kerberos keytab) was rejected and the provider unlinked the
-    identity. It answers the same status and detail as a plain
-    ``HTTPException``; the type only lets the redeem route log the release of
-    a still-valid credential as ``reason="unlinked"`` rather than
-    ``not_renewable``.
-    """
-
-
 class RateLimitedHTTPException(HTTPException):
     """A 429 whose wait is ``Retry-After`` (whole seconds) and, in the body next to ``detail``, ``retry_after_seconds`` and ``retry_at``.
 
