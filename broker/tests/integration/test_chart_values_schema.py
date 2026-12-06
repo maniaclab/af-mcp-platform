@@ -752,3 +752,46 @@ def test_permission_map_reserved_keys_pass_the_schema_into_services_yaml() -> No
         "__prompt__: __none__",
     ):
         assert line in result.stdout
+
+
+_EXCLUDING_SERVICE = (
+    '"name": "toy", "prefix": "toy", '
+    '"url": "http://rucio-mcp.example.svc.cluster.local/site/example", '
+    '"required_permission": "__none__", '
+)
+
+
+def test_exclude_tools_map_of_reasons_passes_the_schema_into_services_yaml() -> None:
+    """exclude_tools maps each native tool name to the reason callers are shown (#575)."""
+    result = _helm_template(
+        set_jsons=(
+            f'aggregator.services=[{{{_EXCLUDING_SERVICE}"exclude_tools": '
+            '{"list_all": "Unpaginated; use get_one."}}]',
+        )
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "list_all: Unpaginated; use get_one." in result.stdout
+
+
+@pytest.mark.parametrize(
+    "exclude_tools",
+    [
+        pytest.param('["list_all"]', id="list_form"),
+        pytest.param('{"list_all": ""}', id="empty_reason"),
+        pytest.param('{"list_all": 3}', id="non_string_reason"),
+    ],
+)
+def test_exclude_tools_without_a_reason_per_name_is_rejected(
+    exclude_tools: str,
+) -> None:
+    result = _helm_template(
+        set_jsons=(
+            f'aggregator.services=[{{{_EXCLUDING_SERVICE}"exclude_tools": '
+            f"{exclude_tools}}}]",
+        )
+    )
+
+    assert result.returncode != 0
+    assert "values don't meet the specifications of the schema" in result.stderr
+    assert "exclude_tools" in result.stderr

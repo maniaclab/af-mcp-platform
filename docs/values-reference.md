@@ -214,7 +214,7 @@ each entry must set the field.
 | `aggregator.services[].trust_tier` | `user-tier`, `service-tier`, `infrastructure-tier` |  | no | The service's declared trust tier. |
 | `aggregator.services[].agent_policy` | string |  | no | Guidance on using the service that the broker gives the LLM agent; it is not an access-control boundary. |
 | `aggregator.services[].requires_posix` | boolean |  | no | Whether the broker puts the caller's uid, gid and unixname in the backend's identity token, and refuses a caller without them. |
-| `aggregator.services[].exclude_tools` | array |  | no | Native tool names the broker hides from `tools/list` and refuses on `tools/call`. |
+| `aggregator.services[].exclude_tools` | object |  | no | Map from native tool name to the reason it is excluded. The broker hides the tool from `tools/list` and answers a `tools/call` of it, from a caller entitled to the service, with the reason. |
 | `aggregator.services[].docs_url` | string |  | no | Absolute URL of the service's documentation, linked from its portal card. |
 
 ## 📋 `entitlements`
