@@ -47,6 +47,7 @@ from af_mcp_broker.authorization import EntitlementPolicy, load_policy
 from af_mcp_broker.config import Settings, get_settings
 from af_mcp_broker.credentials import stores as credential_stores_module
 from af_mcp_broker.credmon.state import CredmonSyncState
+from af_mcp_broker.feedback import service as feedback_service_module
 from af_mcp_broker.logging import AUDIT_LOGGER_NAME, configure_logging
 from af_mcp_broker.maintenance import InMemoryMaintenanceModeStore
 from af_mcp_broker.mcp import aggregator as aggregator_module
@@ -459,7 +460,7 @@ def shared_state_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
 
 @pytest.fixture(autouse=True)
 def unpinned_loggers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Give the aggregator, backend-client, cache-invalidation and lint-observation modules fresh loggers for one test.
+    """Give the aggregator, backend-client, cache-invalidation, feedback-service and lint-observation modules fresh loggers for one test.
 
     A booted app configures structlog with ``cache_logger_on_first_use``, so a
     module logger first used under that configuration stays pinned to its
@@ -472,6 +473,7 @@ def unpinned_loggers(monkeypatch: pytest.MonkeyPatch) -> None:
         aggregator_module,
         backend_client,
         cache_invalidation,
+        feedback_service_module,
         lint_observations,
     ):
         monkeypatch.setattr(module, "logger", structlog.get_logger(module.__name__))
