@@ -14,7 +14,11 @@ from af_mcp_broker.credmon.guidance import wired_kinds
 from af_mcp_broker.credmon.htcondor_api import HTCondorApiCredentialStore
 from af_mcp_broker.credmon.storer import CredmonKind, CredmonStorer
 from af_mcp_broker.credmon.sync import CredmonSyncService
-from af_mcp_broker.credmon.vault import VaultCredmonSyncState, VaultSubjectSource
+from af_mcp_broker.credmon.vault import (
+    VaultCredmonSyncState,
+    VaultStoredCredentialLedger,
+    VaultSubjectSource,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -101,6 +105,9 @@ async def build_credmon_sync(
             api_url=str(api.url),
             token_file=token_file,
             http_client=http_client,
+        ),
+        ledger=VaultStoredCredentialLedger(
+            vault_kv, kv_path_prefix=settings.vault_kv_paths.credmon_state
         ),
         audience_prefix=settings.credmon_audience_prefix,
         service_prefix=settings.credmon_service_prefix,

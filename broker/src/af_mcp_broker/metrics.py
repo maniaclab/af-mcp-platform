@@ -310,7 +310,8 @@ credmon_sync_credentials_total = Counter(
     "af_mcp_credmon_sync_credentials_total",
     "Per-user credmon sync outcomes, by credential kind (x509/krb5/servicex "
     "-- configuration-bound) and outcome ('stored', 'failed', 'not_linked', "
-    "'no_posix'). Per-user detail lives in the audit log, never here -- see "
+    "'no_posix', 'removed' -- a credential removed from credd because its "
+    "user stopped qualifying). Per-user detail lives in the audit log, never here -- see "
     "module docstring.",
     ["kind", "outcome"],
 )
