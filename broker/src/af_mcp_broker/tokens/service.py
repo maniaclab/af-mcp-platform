@@ -7,11 +7,13 @@ audit record exists once. An owner manages only their own tokens; the admin
 views check the ``admin`` permission themselves (``is_admin``),
 independently of any route dependency.
 
-Two mint methods keep two rule sets on purpose: ``mint`` is the portal's
-``POST /v1/tokens`` (rate-limited, audited, a duplicate name is a
-conflict), and ``mint_for_client`` is the OAuth bootstrap (a client-named
-token that falls back to the dated default name on a clash). Both build
-their record the same way, through ``_new_record``.
+Two mint methods keep two naming rules on purpose: ``mint`` is the
+portal's ``POST /v1/tokens`` (a duplicate name is a conflict), and
+``mint_for_client`` is the OAuth bootstrap (a client-named token that falls
+back to the dated default name on a clash). Both build their record the
+same way, through ``_new_record``, are held to one mint rate limit per
+subject, and write the same ``token.minted`` audit record, whose ``via``
+tells them apart.
 """
 
 from __future__ import annotations
@@ -127,12 +129,7 @@ class TokenService:
         is the explicit opt-in for a PAT without expiry. *permissions* None
         mints an identity PAT; a list mints a permission PAT limited to it.
         """
-        try:
-            await self._registry.check_mint_rate_limit(principal.subject)
-        except PatMintRateLimitError as exc:
-            raise TokenMintRateLimitedError(
-                str(exc), retry_after_seconds=exc.retry_after_seconds
-            ) from exc
+        await self._check_mint_rate_limit(principal.subject)
 
         # Permission PAT grant (issue #144 step 4) -- see MintTokenRequest
         # .permissions's docstring for why this check is advisory-only: it
@@ -189,14 +186,13 @@ class TokenService:
                 "tokens.mint_duplicate_name", subject=principal.subject, name=token_name
             )
             raise TokenNameConflictError(str(exc)) from exc
-        await self._registry.record_mint(principal.subject)
-
-        # Log lookup_id-only — never the token itself.
-        await self._audit(
-            principal,
-            "token.minted",
+        await self._record_mint(
+            principal.subject,
+            principal.uid,
             lookup_id,
-            args_summary=f"lookup_id={lookup_id} name={token_name!r} never_expires={expires_at is None}",
+            name=token_name,
+            expires_at=expires_at,
+            via="api",
         )
 
         return MintTokenResponse(
@@ -220,8 +216,11 @@ class TokenService:
         reusing one" decision) -- never looks up or reuses an existing
         record for this principal. The name prefers the MCP client's own
         CIMD ``client_name`` (issue #140's "sensible default name"), falling
-        back to the standard dated default when absent.
+        back to the standard dated default when absent. Held to the same
+        mint rate limit as ``mint``, and refused before anything is minted.
         """
+        await self._check_mint_rate_limit(subject)
+
         plaintext, lookup_id, secret_hash = mint_pat()
         now = time.time()
         record = _new_record(
@@ -240,10 +239,20 @@ class TokenService:
             # this principal (e.g. a second bootstrap from the same MCP client) --
             # retry with the guaranteed-unique dated default rather than failing
             # the whole flow over a cosmetic name clash.
-            await self._registry.put(
-                dataclasses.replace(record, name=default_token_name(lookup_id, now))
+            record = dataclasses.replace(
+                record, name=default_token_name(lookup_id, now)
             )
+            await self._registry.put(record)
         logger.info("mcp_oauth.pat_minted", lookup_id=lookup_id, subject=subject)
+        # The bootstrap has only the login's subject, so no POSIX uid.
+        await self._record_mint(
+            subject,
+            None,
+            lookup_id,
+            name=record.name,
+            expires_at=record.expires_at,
+            via="oauth_bootstrap",
+        )
         return plaintext
 
     # -- the owner's own tokens ---------------------------------------------
@@ -392,14 +401,57 @@ class TokenService:
             args_summary=f"lookup_id={lookup_id} subject={owner_subject} by_admin=true",
         )
 
+    async def _check_mint_rate_limit(self, subject: str) -> None:
+        """Refuse a mint once *subject* has used up the hourly PAT mint cap, whichever path minted."""
+        try:
+            await self._registry.check_mint_rate_limit(subject)
+        except PatMintRateLimitError as exc:
+            raise TokenMintRateLimitedError(
+                str(exc), retry_after_seconds=exc.retry_after_seconds
+            ) from exc
+
+    async def _record_mint(
+        self,
+        subject: str,
+        uid: int | None,
+        lookup_id: str,
+        *,
+        name: str,
+        expires_at: float | None,
+        via: str,
+    ) -> None:
+        """Count a stored PAT against *subject*'s mint cap and write its ``token.minted`` record; *via* names the mint path (``api`` or ``oauth_bootstrap``)."""
+        await self._registry.record_mint(subject)
+        # Log lookup_id-only — never the token itself.
+        await self._write_audit(
+            subject,
+            uid,
+            "token.minted",
+            lookup_id,
+            args_summary=f"lookup_id={lookup_id} name={name!r} never_expires={expires_at is None} via={via}",
+        )
+
     async def _audit(
         self, principal: Principal, action: str, lookup_id: str, args_summary: str
     ) -> None:
         """Write the audit record of a PAT state change by *principal*."""
+        await self._write_audit(
+            principal.subject, principal.uid, action, lookup_id, args_summary
+        )
+
+    async def _write_audit(
+        self,
+        subject: str,
+        uid: int | None,
+        action: str,
+        lookup_id: str,
+        args_summary: str,
+    ) -> None:
+        """Write the audit record of a PAT state change by *subject*."""
         await write_audit(
             AuditRecord(
-                subject=principal.subject,
-                uid=principal.uid,
+                subject=subject,
+                uid=uid,
                 permission="tokens",
                 target="mcp-gateway",
                 action=action,

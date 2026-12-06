@@ -337,9 +337,12 @@ ignoring case; the check runs inside `TokenRegistryBackend.add()`, so it holds
 when two replicas mint at once, and a conflict is a 409. A token minted with
 `never_expires: true` logs `tokens.pat_minted_without_expiry`.
 
-Before minting, `TokenService.mint` calls `TokenRegistry.check_mint_rate_limit`, and
-after a successful mint `record_mint`; both use a window in the shared state
-store keyed by `pat_mint_key(subject)`, so the budget holds across replicas.
+Before minting, `TokenService.mint` and `TokenService.mint_for_client` (the
+MCP OAuth bootstrap) call `TokenRegistry.check_mint_rate_limit`, and after a
+successful mint `record_mint`; both use a window in the shared state store
+keyed by `pat_mint_key(subject)`, so the budget holds across replicas and
+both mint paths draw on it. Each mint then writes a `token.minted` audit
+record whose `args_summary` ends in `via=api` or `via=oauth_bootstrap`.
 The limit is in
 [Rate-limit responses](architecture.md#rate-limit-responses).
 

@@ -331,11 +331,17 @@ whole seconds and this body. What a user does about a rate-limit error is in
 | Limiter | Where | Limit |
 |---|---|---|
 | Failed x509 unlocks | `POST /v1/x509/proxy`, credential issue | `CREDENTIAL_UNLOCK_MAX_FAILURES` per `CREDENTIAL_UNLOCK_WINDOW_SECONDS`, per uid |
-| PAT minting | `POST /v1/tokens` | 10 per hour per subject |
+| PAT minting | `POST /v1/tokens`, `POST /v1/oauth/token` | 10 per hour per subject, both routes together |
 | Feedback submissions | `POST /v1/feedback`, `/mcp` `af_report_feedback` | One per `FEEDBACK_SUBMIT_INTERVAL_SECONDS` (default 600) per subject, both surfaces together |
 | HTCondor token service | `/mcp` `tools/call` to an HTCondor service | The service's own limit, passed on |
 | Kerberos token service | `POST /v1/krb5/ticket`, `POST /v1/krb5/keytab` | The service's own limit, passed on |
 | Tool rate limits | `/mcp` `tools/call` | The `rate_limits` rules in `policy.yaml` ([Authentication](auth.md#tool-rate-limits)) |
+
+`POST /v1/oauth/token` answers its 429 in the OAuth error shape (RFC 6749,
+section 5.2) instead of `detail`: `error` is `temporarily_unavailable`, next to
+`error_description`, `retry_after_seconds` and `retry_at`, with the same
+`Retry-After` header
+([Authentication](auth.md#getting-a-pat-through-mcp-oauth-discovery)).
 
 A backend service that answers 429 without a usable `Retry-After` (missing, or
 in the HTTP-date form) is reported with 60 seconds. On `/mcp` the wait is in

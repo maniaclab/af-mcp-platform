@@ -383,6 +383,11 @@ shape as every other broker log line. Each is one JSON object with
 | `outcome` | On a tool call: `success`; `error` (see `error_class`); `denied` (the caller lacks the permission); `rate_limited`; or `input_required`, when the call was answered by asking the user for input (a portal link, or a confirmation such as `af_report_feedback`'s) and did nothing else. An `input_required` call is not metered and has no usage row; the call that carries the user's answer has its own record. |
 | everything else | The `AuditRecord` fields: `audit_id`, `uid`, `permission`, `permission_grant`, `target`, `action`, `action_type`, `args_summary`, `error`, `error_class`, `token_id`, `jti`, `trace_id`, and the measurements in [What gets measured per tool call](#what-gets-measured-per-tool-call). |
 
+A `token.minted` record's `args_summary` is
+`lookup_id=<id> name=<name> never_expires=<bool> via=<path>`, where `via` is
+`api` for `POST /v1/tokens` and `oauth_bootstrap` for a PAT minted by the MCP
+OAuth sign-in (`POST /v1/oauth/token`), whose record has no `uid`.
+
 A `tools/call` record's `action` is the tool name. A `resources/read` or
 `prompts/get` record's `action` is that method name, with `action_type` `read`:
 the resource URI is never recorded, because a templated URI carries argument
@@ -499,7 +504,7 @@ such line at `info`. On `/v1` it comes beside the `http.exception` line; on
 | Field | Value |
 |---|---|
 | `subject` | The caller, or `null` when no identity was bound yet. |
-| `limiter` | `x509_unlock` (too many failed passphrase attempts), `pat_mint` (PAT mint budget), `krb5_service` (krb5-token-service answered 429), `credential_service` (another credential service, such as condor-token-service, answered 429), `tool_rate_limit` (a `rate_limits` rule in `policy.yaml`), `feedback_submit` (the feedback inbox's submission limit). |
+| `limiter` | `x509_unlock` (too many failed passphrase attempts), `pat_mint` (PAT mint budget, on `POST /v1/tokens` and `POST /v1/oauth/token`; the second has no `http.exception` line), `krb5_service` (krb5-token-service answered 429), `credential_service` (another credential service, such as condor-token-service, answered 429), `tool_rate_limit` (a `rate_limits` rule in `policy.yaml`), `feedback_submit` (the feedback inbox's submission limit). |
 | `rule` | For `tool_rate_limit`, the exceeded rule as `<limit>/<window_seconds>s`; `null` otherwise. |
 | `retry_after_seconds` | The wait returned to the caller, the same value as the `Retry-After` header. |
 

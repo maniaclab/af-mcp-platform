@@ -90,7 +90,13 @@ from af_mcp_broker.oauth_state import (
     generate_nonce,
     generate_pkce_pair,
 )
+from af_mcp_broker.retry_after import (
+    RateLimiter,
+    log_rate_limited,
+    retry_at_timestamp,
+)
 from af_mcp_broker.shared_state import SharedStateUnavailableError
+from af_mcp_broker.tokens import TokenMintRateLimitedError
 
 if TYPE_CHECKING:
     from cryptography.fernet import Fernet
@@ -485,7 +491,9 @@ async def token(
 
     The PAT is minted here -- on redemption -- not eagerly at the Keycloak
     callback, so a code that is never redeemed (browser closed, network
-    failure) never produces an unclaimed credential.
+    failure) never produces an unclaimed credential. The mint shares
+    ``POST /v1/tokens``'s rate limit; past it the answer is a 429 and the
+    code is already spent, so the client restarts the flow after the wait.
     """
     if grant_type != "authorization_code":
         return JSONResponse(
@@ -522,11 +530,34 @@ async def token(
         )
 
     # Always a new PAT, named after the client (see
-    # TokenService.mint_for_client), with the bootstrap's own rules rather
-    # than POST /v1/tokens's.
-    pat = await get_broker_state(request).tokens.mint_for_client(
-        record.principal_id, record.client_name
-    )
+    # TokenService.mint_for_client), with the bootstrap's own naming rules
+    # but POST /v1/tokens's rate limit and audit record.
+    try:
+        pat = await get_broker_state(request).tokens.mint_for_client(
+            record.principal_id, record.client_name
+        )
+    except TokenMintRateLimitedError as exc:
+        # RFC 6749 section 5.2 has no rate-limit error for the token
+        # endpoint; temporarily_unavailable (section 4.1.2.1) is the
+        # registered code that says "try again later" without telling the
+        # client its grant is bad, which invalid_grant would. The wait is
+        # the same Retry-After header and body fields as /v1's 429.
+        log_rate_limited(
+            subject=record.principal_id,
+            limiter=RateLimiter.PAT_MINT,
+            retry_after_seconds=exc.retry_after_seconds,
+        )
+        return JSONResponse(
+            {
+                "error": "temporarily_unavailable",
+                "error_description": f"{exc.detail} Then restart the "
+                "authorization flow; this authorization code is used up.",
+                "retry_after_seconds": exc.retry_after_seconds,
+                "retry_at": retry_at_timestamp(exc.retry_after_seconds),
+            },
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        )
     return JSONResponse(
         {
             "access_token": pat,

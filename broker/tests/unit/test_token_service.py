@@ -142,7 +142,7 @@ class TestMint:
         assert record.subject == user.subject
         assert record.token_id == minted.lookup_id
         assert record.args_summary == (
-            f"lookup_id={minted.lookup_id} name='laptop' never_expires=False"
+            f"lookup_id={minted.lookup_id} name='laptop' never_expires=False via=api"
         )
 
     async def test_never_expires_mints_without_an_expiry(
@@ -158,7 +158,7 @@ class TestMint:
         )
 
         assert minted.expires_at is None
-        assert audited[0].args_summary.endswith("never_expires=True")
+        assert audited[0].args_summary.endswith("never_expires=True via=api")
 
     async def test_default_expiry_is_the_configured_days(
         self,
@@ -245,7 +245,7 @@ class TestMint:
 
 
 class TestClientMint:
-    """The OAuth bootstrap mint keeps its own rules: no rate limit, no audit, a client-named token that falls back to the dated default."""
+    """The OAuth bootstrap mint keeps its own naming rules (a client-named token that falls back to the dated default) and shares ``mint``'s rate limit and audit record."""
 
     async def test_mints_a_token_named_after_the_client(
         self, service: TokenService, user: Principal, audited: list[AuditRecord]
@@ -259,7 +259,25 @@ class TestClientMint:
             "Created automatically when you connected an MCP client."
         )
         assert summary.expires_at is not None
-        assert audited == []
+
+    async def test_audits_the_mint_as_from_the_oauth_bootstrap(
+        self, service: TokenService, user: Principal, audited: list[AuditRecord]
+    ) -> None:
+        plaintext = await service.mint_for_client(user.subject, "Claude Code")
+
+        [summary] = await service.list_own(user)
+        [record] = audited
+        assert record.action == "token.minted"
+        assert record.action_type == "state_change"
+        assert record.subject == user.subject
+        # The bootstrap knows only the login's subject, not a POSIX identity.
+        assert record.uid is None
+        assert record.token_id == summary.lookup_id
+        assert record.args_summary == (
+            f"lookup_id={summary.lookup_id} name='Claude Code' "
+            "never_expires=False via=oauth_bootstrap"
+        )
+        assert plaintext not in record.args_summary
 
     async def test_a_clashing_client_name_falls_back_to_the_dated_default(
         self, service: TokenService, user: Principal, audited: list[AuditRecord]
@@ -270,8 +288,11 @@ class TestClientMint:
         names = [s.name for s in await service.list_own(user)]
         assert len(names) == 2
         assert names.count("Claude Code") == 1
+        # The audit record names the token as stored, after the fallback.
+        [fallback_name] = [n for n in names if n != "Claude Code"]
+        assert f"name={fallback_name!r}" in audited[-1].args_summary
 
-    async def test_is_not_held_to_the_mint_rate_limit(
+    async def test_is_refused_at_the_mint_rate_limit_and_stores_nothing(
         self,
         service: TokenService,
         registry: TokenRegistry,
@@ -281,9 +302,31 @@ class TestClientMint:
         for _ in range(_MAX_MINTS_PER_HOUR):
             await registry.record_mint(user.subject)
 
-        await service.mint_for_client(user.subject, None)
+        with pytest.raises(TokenMintRateLimitedError) as excinfo:
+            await service.mint_for_client(user.subject, None)
 
-        assert len(await service.list_own(user)) == 1
+        assert excinfo.value.detail.startswith("Too many tokens minted")
+        assert excinfo.value.retry_after_seconds > 0
+        assert await service.list_own(user) == []
+        assert audited == []
+
+    async def test_bootstrap_mints_use_up_the_api_mint_budget(
+        self, service: TokenService, user: Principal, audited: list[AuditRecord]
+    ) -> None:
+        for _ in range(_MAX_MINTS_PER_HOUR):
+            await service.mint_for_client(user.subject, None)
+
+        with pytest.raises(TokenMintRateLimitedError):
+            await _mint(service, user, "one-too-many")
+
+    async def test_api_mints_use_up_the_bootstrap_mint_budget(
+        self, service: TokenService, user: Principal, audited: list[AuditRecord]
+    ) -> None:
+        for i in range(_MAX_MINTS_PER_HOUR):
+            await _mint(service, user, f"t{i}")
+
+        with pytest.raises(TokenMintRateLimitedError):
+            await service.mint_for_client(user.subject, None)
 
 
 class TestOwnerRevokeAndDelete:

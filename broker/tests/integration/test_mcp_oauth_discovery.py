@@ -21,6 +21,7 @@ Covers the ground rules laid out for this issue:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from typing import TYPE_CHECKING, Any
@@ -36,11 +37,13 @@ from mcp_oauth_discovery_support import (
 )
 from structlog.testing import capture_logs
 
+from af_mcp_broker import retry_after
 from af_mcp_broker.api import mcp_oauth
 from af_mcp_broker.api.auth import keycloak_dependency
 from af_mcp_broker.app import app
 from af_mcp_broker.mcp_auth_codes import McpAuthCodeRecord
 from af_mcp_broker.oauth_state import build_mcp_authorize_state, generate_pkce_pair
+from af_mcp_broker.token_registry import _MAX_MINTS_PER_HOUR
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -980,3 +983,49 @@ def test_token_refuses_redemption_when_shared_state_is_down(
         and entry["log_level"] == "error"
         for entry in logs
     )
+
+
+def test_token_refuses_redemption_past_the_pat_mint_limit(
+    monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., Any]
+) -> None:
+    """The bootstrap shares POST /v1/tokens's mint limit: a 429 in OAuth's error shape, with /v1's Retry-After, and no PAT."""
+    _configure_env(monkeypatch, Fernet.generate_key().decode())
+    # See test_token_refuses_redemption_when_shared_state_is_down.
+    monkeypatch.setattr(
+        retry_after, "logger", structlog.get_logger(retry_after.__name__)
+    )
+
+    with app_client_factory() as (client, _):
+        registry = client.app.state.broker.token_registry
+        for _ in range(_MAX_MINTS_PER_HOUR):
+            asyncio.run(registry.record_mint("sub-1"))
+        code = _bootstrap_code(client)
+        with capture_logs() as logs:
+            resp = _token_request(client, code)
+        replay = _token_request(client, code)
+        stored = asyncio.run(registry.list_for_principal("sub-1"))
+
+    assert resp.status_code == 429, resp.text
+    retry_after_seconds = int(resp.headers["Retry-After"])
+    assert 0 < retry_after_seconds <= 3600
+    body = resp.json()
+    assert body.keys() == {
+        "error",
+        "error_description",
+        "retry_after_seconds",
+        "retry_at",
+    }
+    assert body["error"] == "temporarily_unavailable"
+    assert body["error_description"].startswith("Too many tokens minted")
+    assert body["retry_after_seconds"] == retry_after_seconds
+    assert stored == []
+    assert any(
+        entry["event"] == "rate_limit.exceeded"
+        and entry["limiter"] == "pat_mint"
+        and entry["subject"] == "sub-1"
+        for entry in logs
+    )
+    # The code was redeemed before the limit was checked, so the client has
+    # to restart the authorization flow once the window allows a mint.
+    assert replay.status_code == 400
+    assert replay.json() == {"error": "invalid_grant"}
