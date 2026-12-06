@@ -23,5 +23,6 @@
       "action_type": "state_change",
       "permission": "read_data"
     }
-  ]
+  ],
+  "excluded_tools": []
 }

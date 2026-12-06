@@ -85,6 +85,7 @@ function listing(overrides: Partial<ServerToolsResponse> = {}): ServerToolsRespo
         permission: 'manage_data',
       },
     ],
+    excluded_tools: [],
     ...overrides,
   };
 }
@@ -239,6 +240,41 @@ describe('Tools accordion', () => {
     expect(cta.exists()).toBe(true);
     expect(cta.attributes('href')).toBe('/identities/');
     expect(countChip(wrapper)).toBeNull(); // no count chip for a blocked listing
+  });
+
+  it('lists excluded methods with their reasons as plain text', async () => {
+    vi.mocked(fetchServerTools).mockResolvedValueOnce(
+      listing({
+        excluded_tools: [
+          {
+            name: 'rucio_list_everything',
+            reason: 'Unpaginated <b>and</b> slow; use rucio_list_dids.',
+          },
+        ],
+      }),
+    );
+    const wrapper = mountCard();
+
+    await toolsToggle(wrapper).trigger('click');
+    await flushPromises();
+
+    const excluded = wrapper.get('[data-af-excluded-tools]');
+    expect(excluded.text()).toContain('Turned off on this gateway');
+    expect(excluded.text()).toContain('rucio_list_everything');
+    expect(excluded.text()).toContain('Unpaginated <b>and</b> slow; use rucio_list_dids.');
+    expect(excluded.find('b').exists()).toBe(false);
+    // Excluded methods cannot be called, so the count chip leaves them out.
+    expect(countChip(wrapper)).toBe('2 methods');
+  });
+
+  it('shows no excluded-methods list when nothing is excluded', async () => {
+    vi.mocked(fetchServerTools).mockResolvedValueOnce(listing());
+    const wrapper = mountCard();
+
+    await toolsToggle(wrapper).trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('[data-af-excluded-tools]').exists()).toBe(false);
   });
 
   it('says so when an ok listing carries zero tools', async () => {

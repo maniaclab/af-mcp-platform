@@ -308,6 +308,24 @@ const toolsView = computed(() =>
               {{ toolsView.cta.label }}
             </a>
           </p>
+          <!-- Methods the gateway turns off on purpose (services.yaml
+               exclude_tools), with the operator's reason, so a missing method
+               reads as deliberate rather than broken. Reasons are plain text. -->
+          <div
+            v-if="toolListing && toolListing.excluded_tools.length > 0"
+            class="bc__excluded"
+            data-af-excluded-tools
+          >
+            <p class="bc__excluded-title">Turned off on this gateway</p>
+            <dl class="bc__excluded-list">
+              <template v-for="t in toolListing.excluded_tools" :key="t.name">
+                <dt>
+                  <code>{{ t.name }}</code>
+                </dt>
+                <dd>{{ t.reason }}</dd>
+              </template>
+            </dl>
+          </div>
         </template>
       </div>
     </Disclosure>
@@ -444,5 +462,29 @@ const toolsView = computed(() =>
 .bc__tools-cta {
   font-weight: 500;
   white-space: nowrap;
+}
+
+.bc__excluded {
+  margin-top: var(--space-12);
+  font-size: var(--text-13);
+}
+
+.bc__excluded-title {
+  margin: 0 0 var(--space-4);
+  font-weight: 500;
+}
+
+.bc__excluded-list {
+  margin: 0;
+}
+
+.bc__excluded-list code {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.bc__excluded-list dd {
+  margin: 0 0 var(--space-8);
+  color: var(--color-af-text-secondary);
 }
 </style>

@@ -80,6 +80,7 @@ describe('AdminDriftSection', () => {
         },
       ],
       component_conflicts: [],
+      excluded_tools: [],
     });
 
     const wrapper = mount(AdminDriftSection);
@@ -98,6 +99,7 @@ describe('AdminDriftSection', () => {
         { method: 'prompts/get', component: 'a', services: ['x', 'y'], observed_at: 1 },
         { method: 'resources/read', component: 'b://c', services: ['x', 'y'], observed_at: 1 },
       ],
+      excluded_tools: [],
     });
 
     const wrapper = mount(AdminDriftSection);
@@ -105,6 +107,52 @@ describe('AdminDriftSection', () => {
 
     expect(wrapper.emitted('count')).toEqual([[0]]);
     expect(wrapper.emitted('conflicts')).toEqual([[2]]);
+  });
+
+  it('lists every exclusion with its reason as plain text', async () => {
+    vi.mocked(fetchToolMappingDrift).mockResolvedValue({
+      retention_seconds: 3600,
+      services: [],
+      drift: [],
+      component_conflicts: [],
+      excluded_tools: [
+        {
+          service: 'servicex',
+          tool: 'servicex_list_transforms',
+          reason: 'Unpaginated <i>1.5 GB</i>; use servicex_get_transform_status.',
+        },
+      ],
+    });
+
+    const wrapper = mount(AdminDriftSection);
+    await flushPromises();
+
+    const rows = wrapper.findAll('[data-af-excluded-tool]');
+    expect(rows).toHaveLength(1);
+    const cells = rows[0]!.findAll('td').map((td) => td.text());
+    expect(cells).toEqual([
+      'servicex',
+      'servicex_list_transforms',
+      'Unpaginated <i>1.5 GB</i>; use servicex_get_transform_status.',
+    ]);
+    expect(rows[0]!.find('i').exists()).toBe(false);
+    // Exclusions are deliberate, not drift: the banner count is unchanged.
+    expect(wrapper.emitted('count')).toEqual([[0]]);
+  });
+
+  it('shows no exclusions table when nothing is excluded', async () => {
+    vi.mocked(fetchToolMappingDrift).mockResolvedValue({
+      retention_seconds: 3600,
+      services: [],
+      drift: [],
+      component_conflicts: [],
+      excluded_tools: [],
+    });
+
+    const wrapper = mount(AdminDriftSection);
+    await flushPromises();
+
+    expect(wrapper.find('[data-af-excluded-tool]').exists()).toBe(false);
   });
 
   it('emits nothing when the load fails', async () => {

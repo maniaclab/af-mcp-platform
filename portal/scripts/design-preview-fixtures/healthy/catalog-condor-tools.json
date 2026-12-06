@@ -17,5 +17,11 @@
       "action_type": "state_change",
       "permission": "submit_jobs"
     }
+  ],
+  "excluded_tools": [
+    {
+      "name": "condor_advertise_to_collector",
+      "reason": "Infrastructure only: jobs advertise themselves to the collector. Use condor_query_pool to see the pool."
+    }
   ]
 }
