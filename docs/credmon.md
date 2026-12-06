@@ -179,9 +179,11 @@ section or from `GET /v1/admin/credmon`:
 - `not_linked` and `skipped_no_posix` count users skipped because the
   identity is not linked (or the user is deleted or disabled in Keycloak)
   or the user has no POSIX unixname.
+- `not_entitled` counts users skipped because they are not in
+  `ACCESS_GROUPS`, or hold none of the permissions the kind's service
+  requires ([Who qualifies](#who-qualifies)).
 - `removed` counts credentials removed from credd because their user stopped
-  qualifying ([How it works](#how-it-works)). `GET /v1/admin/credmon` and
-  the portal do not show it; it is in the metrics and the log.
+  qualifying ([How it works](#how-it-works)).
 - `failed` counts and `errors` show stores and removals that credd or
   htcondor-api refused, and users the directory could not answer for;
   [Operating it](#operating-it) lists the common errors and their fixes.
@@ -198,7 +200,7 @@ credential itself, and HTCondor ships the credential to the job.
 
 ```text
 broker (every replica polls; the lease holder runs a cycle every interval)
-  for each user with a linked identity of kind K and a POSIX unixname:
+  for each qualifying user of kind K (see "Who qualifies" below):
     mint top token  = AF Broker Identity Token, aud=af-credmon/K
     POST htcondor-api /api/v1/creds/service/af_K  {user, refresh: true}
       → credd writes  <creddir>/<user>/af_K.top
@@ -260,11 +262,11 @@ route answers 404. At the next cycle the storer also removes the user's
   (`<kvRoot>/credmon/stored`: per kind, unixname and subject), and checks
   every recorded user again each cycle, even when the kind's identity store
   no longer lists them.
-- It removes a recorded credential only on a definite answer: the identity
-  is not linked, the user has no POSIX unixname, Keycloak reports the user
-  deleted or disabled, or the user's unixname changed (the credential under
-  the old name is removed). When the directory cannot be reached, or a
-  link check fails, it removes nothing.
+- It removes a recorded credential only on a definite answer: the user no
+  longer qualifies ([Who qualifies](#who-qualifies)), Keycloak reports the
+  user deleted or disabled, or the user's unixname changed (the credential
+  under the old name is removed). When the directory cannot be reached, or
+  a link check fails, it removes nothing.
 - It removes only credentials it recorded, and only the `<prefix><kind>`
   services of the kinds it syncs; other credentials in credd are not
   touched.
@@ -277,6 +279,27 @@ The removal goes through htcondor-api (`DELETE
 /api/v1/creds/service/<service>?user=<unixname>@<domain>`), which uses the
 same storer token and `CRED_SUPER_USERS` entry as a store. There is no early
 revocation of a single top token.
+
+### Who qualifies
+
+A user qualifies for kind K, and the storer keeps a top token in credd for
+them, when all of these hold:
+
+1. The Keycloak principal directory resolves the user and gives a POSIX
+   unixname.
+2. The user is a platform member: they hold one of `ACCESS_GROUPS`, or
+   `ACCESS_GROUPS` is empty. This is the same check that refuses a
+   non-member on `/v1` and `/mcp`.
+3. The user holds at least one permission that the service K's credential
+   is for can require: the service named by K's first configured target in
+   `services.yaml`, with the permissions `policy.yaml` grants the user's
+   groups. A service with no permission gate, or with a tool open to every
+   caller (`__none__`), admits everyone, as in the catalog. A target with no
+   `services.yaml` entry adds no permission check.
+4. The provider for K reports the identity linked.
+
+Groups and the unixname come from one directory lookup. When it fails, the
+user is counted as `failed` and nothing is stored or removed for them.
 
 ## 📋 Broker settings and boot checks
 
@@ -522,8 +545,9 @@ take the gateway down.
   in credd, but stops redeeming as soon as the identity is unlinked.
 - A credential stored by a broker release that did not record its stores is
   not in the record, so it is not removed; it expires at the end of its TTL.
-- The storer checks the identity link and the POSIX unixname, not
-  `ACCESS_GROUPS` membership or the permission of a service, so a user who
-  loses those keeps a stored credential.
+- A status record written by a broker release without the `not_entitled`
+  and `removed` counts cannot be read by `GET /v1/admin/credmon` (and the
+  portal panel shows an error) until the next cycle rewrites it;
+  `POST /v1/admin/credmon/sync` rewrites it at once.
 - A failed cycle is retried at the next interval, not sooner. The top token
   TTL (by default six times the interval) covers missed cycles.
