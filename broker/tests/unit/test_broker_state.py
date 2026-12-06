@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from starlette.requests import Request
 
 from af_mcp_broker.broker_state import BrokerState, broker_state_of, get_broker_state
+from af_mcp_broker.usage import UsageService
 from af_mcp_broker.wiring.state import build_broker_state
 
 # Every field of BrokerState. Adding or removing a field is a deliberate act:
@@ -42,6 +43,7 @@ _FIELDS = {
     "mcp_auth_code_store",
     "broker_token_issuer",
     "usage_store",
+    "usage",
     "maintenance_mode_store",
     "lint_observations",
     "shared_state",
@@ -77,6 +79,7 @@ _FROM_GROUPS_OR_CREATED = {
     "krb5_vault_store",
     "servicex_vault_store",
     "tool_listing_cache",
+    "usage",
 }
 
 
@@ -141,6 +144,7 @@ def test_build_flattens_the_groups_the_lifespan_builds() -> None:
         **passed_through,
     )
 
-    for name in _FIELDS - {"tool_listing_cache"}:
+    for name in _FIELDS - {"tool_listing_cache", "usage"}:
         assert getattr(state, name) is marks[name], name
     assert state.tool_listing_cache.get("any", 60) is None
+    assert isinstance(state.usage, UsageService)

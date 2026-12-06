@@ -49,7 +49,7 @@ if TYPE_CHECKING:
     from af_mcp_broker.service_registry import ServiceRegistry, ServiceSpec
     from af_mcp_broker.shared_state import SharedState
     from af_mcp_broker.token_registry import TokenRegistry
-    from af_mcp_broker.usage import UsageStore
+    from af_mcp_broker.usage import UsageService, UsageStore
     from af_mcp_broker.user_search import UserSearch
 
 
@@ -63,7 +63,9 @@ class BrokerState:
     while the local-dev auth bypass is active. *metrics_port* is the port the
     metrics server bound, or None when it is disabled. *mcp_app* is the ASGI
     app serving *mcp_aggregator* at ``/mcp``. *feedback* is None unless
-    ``FEEDBACK_ENABLED``.
+    ``FEEDBACK_ENABLED``. *usage* is the usage service over *usage_store*
+    (which the metering pipeline writes); the request path reads usage
+    through it.
     """
 
     settings: Settings
@@ -91,6 +93,7 @@ class BrokerState:
     mcp_auth_code_store: McpAuthCodeStore | None
     broker_token_issuer: BrokerTokenIssuer | None
     usage_store: UsageStore
+    usage: UsageService
     maintenance_mode_store: MaintenanceModeStore
     lint_observations: LintObservationStore
     shared_state: SharedState
