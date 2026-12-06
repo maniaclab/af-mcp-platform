@@ -25,6 +25,11 @@ if TYPE_CHECKING:
     )
     from af_mcp_broker.usage.views import UsageResponse
 
+# The longest trailing window, in UTC calendar days, a usage read may span:
+# the bound ``GET /v1/usage`` and ``af_usage`` validate ``days`` against, and
+# the window the admin user search reads activity over.
+MAX_USAGE_WINDOW_DAYS = 365
+
 
 class UsageService:
     """The usage reads, scoped by the calling principal."""

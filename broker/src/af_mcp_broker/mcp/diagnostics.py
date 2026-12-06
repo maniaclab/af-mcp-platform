@@ -34,7 +34,7 @@ from af_mcp_broker.service_status import (
     granting_groups_for,
     service_status,
 )
-from af_mcp_broker.usage import UsageService
+from af_mcp_broker.usage import MAX_USAGE_WINDOW_DAYS, UsageService
 from af_mcp_broker.usage.summary import TOKEN_ESTIMATE_CAVEAT
 from af_mcp_broker.usage.views import (
     UsageResponse,  # noqa: TC001 -- FastMCP resolves the tool return annotation at runtime
@@ -524,7 +524,7 @@ def register_diagnostic_tools(
             "caller's tool calls (and nobody else's -- the subject comes from "
             "the authenticated principal, never a parameter). Relay this "
             f"caveat to the user: {TOKEN_ESTIMATE_CAVEAT} `days` is the "
-            "trailing window in UTC calendar days (1..365, today inclusive). "
+            f"trailing window in UTC calendar days (1..{MAX_USAGE_WINDOW_DAYS}, today inclusive). "
             "Needs no permission of its own and never contacts a service."
         ),
         annotations=ToolAnnotations(
@@ -534,7 +534,7 @@ def register_diagnostic_tools(
         ),
     )
     async def _usage(
-        days: Annotated[int, Field(ge=1, le=365)] = 30,
+        days: Annotated[int, Field(ge=1, le=MAX_USAGE_WINDOW_DAYS)] = 30,
     ) -> UsageResponse:
         principal = await _require_principal()
         # No subject: af_usage reads only the caller's own usage.
