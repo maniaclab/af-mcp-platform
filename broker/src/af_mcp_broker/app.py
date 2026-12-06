@@ -121,6 +121,7 @@ from af_mcp_broker.wiring.lifecycle import (
     start_maintenance_store,
     start_metering_pipeline,
     start_metrics_server,
+    start_notifications,
     start_usage_store,
 )
 from af_mcp_broker.wiring.services import build_identity_targets, build_service_catalog
@@ -284,12 +285,13 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
         init_otel_metrics(settings)
         stack.callback(shutdown_otel_metrics)
         metering = await start_metering_pipeline(settings, usage_store, stack)
+        notifications = await start_notifications(settings, http_client, stack)
         feedback = await start_feedback_service(
             settings,
             catalog.entitlement_policy,
             catalog.service_registry,
             shared_state,
-            http_client,
+            notifications,
             stack,
         )
         # One profile cache serves the admin user search and the names on

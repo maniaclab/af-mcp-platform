@@ -125,7 +125,10 @@ class _FakeSource(DailyReportSource):
 
 
 def _options(
-    *, include_users: bool = False, credmon_enabled: bool = True
+    *,
+    include_users: bool = False,
+    credmon_enabled: bool = True,
+    feedback_enabled: bool = True,
 ) -> DailyReportOptions:
     return DailyReportOptions(
         host="mcp.example.org",
@@ -133,6 +136,7 @@ def _options(
         sent_by="daily-report-abc",
         include_users=include_users,
         credmon_enabled=credmon_enabled,
+        feedback_enabled=feedback_enabled,
     )
 
 
@@ -283,6 +287,17 @@ async def test_credmon_is_left_out_when_it_is_not_enabled() -> None:
     assert "CREDMON" not in await _text(credmon_enabled=False)
 
 
+async def test_feedback_is_left_out_when_the_inbox_is_not_enabled() -> None:
+    """The report needs only the outbox (#666); the inbox is not read without FEEDBACK_ENABLED."""
+    source = _FakeSource(failing=frozenset({"feedback"}))
+    with structlog.testing.capture_logs() as logs:
+        text = await _text(source, feedback_enabled=False)
+
+    assert "FEEDBACK" not in text
+    assert "NOTIFICATIONS" in text
+    assert not [log for log in logs if log.get("section") == "feedback"]
+
+
 async def test_credmon_that_never_ran_says_so() -> None:
     class _NeverRan(_FakeSource):
         async def credmon_status(self) -> dict[str, Any] | None:
@@ -402,6 +417,7 @@ async def test_the_subject_keeps_one_line_whatever_the_host() -> None:
         sent_by="pod",
         include_users=False,
         credmon_enabled=False,
+        feedback_enabled=False,
     )
     report = await build_daily_report(_FakeSource(), options, now=_NOW)
     assert report.subject == (

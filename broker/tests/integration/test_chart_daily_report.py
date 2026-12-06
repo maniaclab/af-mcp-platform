@@ -30,7 +30,6 @@ _POSTGRES = (
     "broker.postgres.networkPolicy.podSelector.app=postgres",
 )
 _ENABLED = (
-    "broker.feedback.enabled=true",
     *_POSTGRES,
     "broker.reports.daily.enabled=true",
     "broker.reports.daily.channels[0]=admins-mail",
@@ -76,7 +75,7 @@ _JOB_POLICY = ("NetworkPolicy", "af-mcp-platform-broker-job")
 
 
 def test_no_cronjob_or_job_policy_by_default() -> None:
-    docs = _render()
+    docs = _render(*_POSTGRES)
     assert _CRONJOB not in docs
     assert _JOB_POLICY not in docs
 
@@ -96,6 +95,17 @@ def test_the_cronjob_runs_the_report_command_once_at_a_time() -> None:
     assert "command" not in container
     assert container["args"] == ["af-mcp-broker", "report", "daily"]
     assert pod["restartPolicy"] == "Never"
+
+
+def test_the_cronjob_renders_without_the_feedback_inbox() -> None:
+    """The report needs the notification outbox, not the feedback inbox (#666)."""
+    docs = _render(*_ENABLED, "broker.feedback.enabled=false")
+
+    job_pod = docs[_CRONJOB]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    [job] = job_pod["containers"]
+    env = {var["name"]: var.get("value") for var in job["env"]}
+    assert env["FEEDBACK_ENABLED"] == "false"
+    assert env["REPORT_DAILY_CHANNELS"] == "admins-mail"
 
 
 def test_the_schedule_is_configurable() -> None:
@@ -198,10 +208,6 @@ def test_job_egress_reaches_the_platform_database() -> None:
             ("broker.reports.daily.channels[0]=nowhere",),
             'broker.reports.daily.channels names "nowhere"',
         ),
-        (
-            ("broker.feedback.enabled=false",),
-            "broker.reports.daily.enabled needs broker.feedback.enabled",
-        ),
     ],
 )
 def test_wrong_report_settings_fail_the_render(
@@ -218,7 +224,6 @@ def test_wrong_report_settings_fail_the_render(
 
 def test_enabled_without_channels_is_rejected_by_the_schema() -> None:
     result = _helm_template(
-        "broker.feedback.enabled=true",
         *_POSTGRES,
         "broker.reports.daily.enabled=true",
     )
@@ -228,7 +233,6 @@ def test_enabled_without_channels_is_rejected_by_the_schema() -> None:
 
 def test_enabled_without_the_platform_dsn_is_rejected_by_the_schema() -> None:
     result = _helm_template(
-        "broker.feedback.enabled=true",
         "broker.reports.daily.enabled=true",
         "broker.reports.daily.channels[0]=admins-mail",
         set_jsons=(f"broker.notifications.channels={json.dumps(_CHANNELS)}",),

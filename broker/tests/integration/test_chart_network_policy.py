@@ -25,6 +25,11 @@ _NAMESPACE_LABEL = "kubernetes.io/metadata.name"
 _RELEASE_NAMESPACE = "mcp-test"
 _SELECTOR = {"app.kubernetes.io/name": "svc"}
 _NO_JWKS = {"ingress": {"broker": {"jwks": {"generate": False}}}}
+# Notification channels need the platform database their outbox lives in.
+_CHANNEL_DATABASE = {
+    "existingSecret": {"name": "dsn"},
+    "networkPolicy": {"podSelector": {"app": "postgres"}},
+}
 
 
 def _helm_template(
@@ -434,6 +439,7 @@ class TestExternalUrls:
             mailgun["apiBaseUrl"] = api_base_url
         overlay = {
             "broker": {
+                "postgres": _CHANNEL_DATABASE,
                 "notifications": {
                     "channels": [
                         {
@@ -443,7 +449,7 @@ class TestExternalUrls:
                             "apiKeySecret": {"name": "mailgun", "key": "api-key"},
                         }
                     ]
-                }
+                },
             }
         }
 
@@ -457,6 +463,7 @@ class TestExternalUrls:
         """A relay or test double for the Mailgun API inside the cluster gets its own rule."""
         overlay = {
             "broker": {
+                "postgres": _CHANNEL_DATABASE,
                 "notifications": {
                     "channels": [
                         {
@@ -471,7 +478,7 @@ class TestExternalUrls:
                             "apiKeySecret": {"name": "mailgun", "key": "api-key"},
                         }
                     ]
-                }
+                },
             },
             "networkPolicy": _endpoints("mailgun.relay.svc"),
         }

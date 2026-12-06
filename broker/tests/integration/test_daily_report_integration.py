@@ -6,11 +6,14 @@ session's database, so each test here empties them first.
 
 from __future__ import annotations
 
+import asyncio
 import time
+from contextlib import AsyncExitStack
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import asyncpg
+import httpx2
 import pytest
 import structlog.testing
 from usage_postgres_support import _record
@@ -18,8 +21,10 @@ from usage_postgres_support import _record
 from af_mcp_broker.config import Settings
 from af_mcp_broker.feedback import PostgresFeedbackStore
 from af_mcp_broker.notifications.outbox import OutboxMessage
+from af_mcp_broker.notifications.store import PostgresNotificationStore
 from af_mcp_broker.reports.run import run_daily_report
 from af_mcp_broker.usage import PostgresUsageStore, UsageCallCount
+from af_mcp_broker.wiring.lifecycle import start_notifications
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -33,18 +38,34 @@ _TABLES = (
 
 
 @pytest.fixture
-async def feedback(postgres_dsn: str) -> AsyncIterator[PostgresFeedbackStore]:
-    """A started feedback store (and with it the outbox) over empty tables."""
+async def notifications(
+    postgres_dsn: str,
+) -> AsyncIterator[PostgresNotificationStore]:
+    """A started notification store, the feedback and usage tables created, and every table the report reads emptied."""
     usage = PostgresUsageStore(postgres_dsn)
     await usage.start()
     await usage.aclose()
-    store = PostgresFeedbackStore(postgres_dsn)
+    store = PostgresNotificationStore(postgres_dsn)
     await store.start()
+    inbox = PostgresFeedbackStore(postgres_dsn)
+    await inbox.start()
+    await inbox.aclose()
     conn = await asyncpg.connect(postgres_dsn)
     try:
         await conn.execute(f"TRUNCATE {_TABLES} CASCADE")
     finally:
         await conn.close()
+    yield store
+    await store.aclose()
+
+
+@pytest.fixture
+async def feedback(
+    postgres_dsn: str, notifications: PostgresNotificationStore
+) -> AsyncIterator[PostgresFeedbackStore]:
+    """A started feedback store over empty tables, beside the outbox."""
+    store = PostgresFeedbackStore(postgres_dsn)
+    await store.start()
     yield store
     await store.aclose()
 
@@ -134,9 +155,9 @@ async def test_usage_calls_since_groups_raw_rows_after_the_moment(
 
 
 async def test_outbox_counts_delivered_abandoned_and_waiting(
-    feedback: PostgresFeedbackStore,
+    notifications: PostgresNotificationStore,
 ) -> None:
-    outbox = feedback.outbox()
+    outbox = notifications.outbox()
     await outbox.enqueue(
         [OutboxMessage(channel=c, source="test", text="t") for c in "abc"]
     )
@@ -151,9 +172,9 @@ async def test_outbox_counts_delivered_abandoned_and_waiting(
 
 
 async def test_enqueue_once_skips_a_message_already_in_the_outbox(
-    feedback: PostgresFeedbackStore,
+    notifications: PostgresNotificationStore,
 ) -> None:
-    outbox = feedback.outbox()
+    outbox = notifications.outbox()
     first = OutboxMessage(channel="ops", source="report.daily:2026-12-06", text="1")
     other_day = OutboxMessage(channel="ops", source="report.daily:2026-12-07", text="2")
 
@@ -308,6 +329,51 @@ async def test_force_resends_on_the_same_day(
     [enqueued] = [e for e in logs if e["event"] == "report.daily.enqueued"]
     assert enqueued["forced"] is True
     assert enqueued["channels"] == ["ops", "admins-mail"]
+
+
+class TestDailyReportWithoutTheFeedbackInbox:
+    """FEEDBACK_ENABLED false (#666): the report needs only the outbox, and the replicas' worker delivers it."""
+
+    async def test_the_report_is_built_enqueued_and_delivered(
+        self,
+        settings: Settings,
+        postgres_dsn: str,
+        notifications: PostgresNotificationStore,
+    ) -> None:
+        no_inbox = settings.model_copy(update={"feedback_enabled": False})
+        with structlog.testing.capture_logs() as logs:
+            assert await run_daily_report(no_inbox, force=False, now=_NOW) == 0
+
+        ops, mail = await _outbox_rows(postgres_dsn)
+        assert (ops["channel"], mail["channel"]) == ("ops", "admins-mail")
+        assert "FEEDBACK" not in mail["text"]
+        assert "NOTIFICATIONS\n" in mail["text"]
+        [enqueued] = [e for e in logs if e["event"] == "report.daily.enqueued"]
+        assert enqueued["unavailable"] == []
+
+        posts: list[str] = []
+
+        def _deliver(request: httpx2.Request) -> httpx2.Response:
+            request.read()
+            posts.append(str(request.url))
+            return httpx2.Response(200, json={"id": "<x@mg.example.org>"})
+
+        # The worker stops (stack) before its HTTP client closes, as in the app.
+        async with (
+            httpx2.AsyncClient(transport=httpx2.MockTransport(_deliver)) as client,
+            AsyncExitStack() as stack,
+        ):
+            await start_notifications(
+                no_inbox, client, stack, poll_interval_seconds=0.01
+            )
+            async with asyncio.timeout(5):
+                while len(posts) < 2:
+                    await asyncio.sleep(0.01)
+
+        assert sorted(posts) == [
+            "https://api.mailgun.net/v3/mg.example.org/messages",
+            "https://hooks.example/ops",
+        ]
 
 
 async def test_no_channels_refuses_to_run(postgres_dsn: str) -> None:

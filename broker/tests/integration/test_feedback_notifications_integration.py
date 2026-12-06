@@ -1,4 +1,4 @@
-"""A new feedback report reaches the operators' channels (issue #587): settings parsed from the environment, the lifespan's start_feedback_service, a real ephemeral Postgres, and the worker posting to webhooks (an httpx2 MockTransport)."""
+"""A new feedback report reaches the operators' channels (issue #587): settings parsed from the environment, the lifespan's start_notifications and start_feedback_service, a real ephemeral Postgres, and the worker posting to webhooks (an httpx2 MockTransport)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,10 @@ from af_mcp_broker.config import Settings
 from af_mcp_broker.feedback import FeedbackDraft
 from af_mcp_broker.service_registry import ServiceRegistry
 from af_mcp_broker.shared_state import InMemorySharedState
-from af_mcp_broker.wiring.lifecycle import start_feedback_service
+from af_mcp_broker.wiring.lifecycle import (
+    start_feedback_service,
+    start_notifications,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -74,6 +77,9 @@ async def test_a_new_report_is_posted_to_every_feedback_channel(
         httpx2.AsyncClient(transport=httpx2.MockTransport(_hook)) as client,
         AsyncExitStack() as stack,
     ):
+        notifications = await start_notifications(
+            settings, client, stack, poll_interval_seconds=0.01
+        )
         feedback = await start_feedback_service(
             settings,
             EntitlementPolicy(
@@ -81,9 +87,8 @@ async def test_a_new_report_is_posted_to_every_feedback_channel(
             ),
             ServiceRegistry(),
             InMemorySharedState(),
-            client,
+            notifications,
             stack,
-            notification_poll_interval_seconds=0.01,
         )
         assert feedback is not None
         report = await feedback.submit(
@@ -173,6 +178,9 @@ async def test_a_new_report_is_mailed_through_mailgun(
         httpx2.AsyncClient(transport=httpx2.MockTransport(_mailgun)) as client,
         AsyncExitStack() as stack,
     ):
+        notifications = await start_notifications(
+            settings, client, stack, poll_interval_seconds=0.01
+        )
         feedback = await start_feedback_service(
             settings,
             EntitlementPolicy(
@@ -180,9 +188,8 @@ async def test_a_new_report_is_mailed_through_mailgun(
             ),
             ServiceRegistry(),
             InMemorySharedState(),
-            client,
+            notifications,
             stack,
-            notification_poll_interval_seconds=0.01,
         )
         assert feedback is not None
         report = await feedback.submit(

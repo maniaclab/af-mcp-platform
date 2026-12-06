@@ -446,7 +446,8 @@ two stores need more than read and write on their own prefix:
 The platform keeps its durable state in one Postgres database, declared in
 `broker.postgres`. It is needed for a durable usage store
 (`broker.usage.backend: postgres`), maintenance mode on `postgres`, the
-[feedback inbox](admin.md#feedback-inbox) and the
+[feedback inbox](admin.md#feedback-inbox),
+[notification channels](admin.md#notification-channels) and the
 [daily status report](admin.md#daily-status-report). With the default
 `in-memory` usage backend, usage data is lost on restart and not shared
 between replicas.
@@ -792,7 +793,7 @@ The "Caught by" column says where each combination is refused. A render failure 
 | --- | --- | --- |
 | `broker.replicaCount` above 1 | `broker.sharedState.url` or `existingSecret.name`, or `allowPerReplicaState: true` | chart render (`values.schema.json`, with a template check as backstop) and broker start |
 | any Vault-backed store, or an x509, krb5-token or servicex-token provider | `broker.vault.kvRoot`, `broker.oauth21.tokenStore.vault.addr` and `authRole` | chart render |
-| `broker.usage.backend: postgres`, `broker.maintenanceMode.backend: postgres`, `broker.feedback.enabled` or `broker.reports.daily.enabled` | `broker.postgres.existingSecret.name` | chart render and broker start |
+| `broker.usage.backend: postgres`, `broker.maintenanceMode.backend: postgres`, `broker.feedback.enabled`, a `broker.notifications.channels` entry or `broker.reports.daily.enabled` | `broker.postgres.existingSecret.name` | chart render and broker start |
 | `broker.postgres.existingSecret.name` while `networkPolicy.enabled` | `broker.postgres.networkPolicy.podSelector` | chart render |
 | an `oauth21-direct` provider | `broker.publicOrigin` (no trailing slash) and `broker.oauth21.existingStateKeySecret` | chart render; the trailing slash at broker start |
 | `broker.tokenMint.clientId` | `broker.tokenMint.existingClientSecretSecret`, `broker.publicOrigin` and `broker.oauth21.existingStateKeySecret` | chart render |
@@ -1296,6 +1297,23 @@ while one of the removed variables is set, naming `POSTGRES_DSN`. Outside the
 chart, set `POSTGRES_DSN` and unset the old variables. The boot error for a
 missing connection string is now one log event, `config.postgres_invalid`
 (see [Renamed log and audit fields](#renamed-log-and-audit-fields)).
+
+#### Notification channels need `broker.postgres`, and the daily report no longer needs the feedback inbox
+
+The notification outbox no longer belongs to the feedback inbox. Every broker
+replica delivers it whenever `broker.notifications.channels` is not empty,
+whether or not `broker.feedback.enabled` is `true`.
+
+- A deployment that defines notification channels must set
+  `broker.postgres.existingSecret.name`. The chart refuses to render without
+  it, and the broker refuses to start, naming
+  `notification_channels (NOTIFICATION_CHANNELS)` in `config.postgres_invalid`.
+  A deployment that runs the feedback inbox already sets it.
+- `broker.reports.daily.enabled` no longer needs `broker.feedback.enabled`.
+  Without the inbox, the report has no Feedback section.
+- The outbox stays in the same table, `af_mcp_notification_outbox`, in the
+  same database, and messages that wait for delivery are kept. The upgrade
+  needs no manual step.
 
 ### 📋 Removed values
 

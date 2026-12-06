@@ -172,7 +172,7 @@ each entry must set the field.
 | `broker.feedback.notify.channels` | array | `[]` | no | Names of the broker.notifications.channels that announce inbox events; empty, the default, sends nothing. |
 | `broker.feedback.notify.events` | array | `[submitted]` | no | Which inbox events are announced (only "submitted", a new report, so far). |
 | `broker.feedback.notify.includeReporter` | boolean | `false` | no | Name the reporter (their display name, see broker.displayNameAttributes) in each announcement. |
-| `broker.notifications.channels` | array | `[]` | no | Named notification channels (docs/admin.md), defined once for the platform and named by the features that notify (today broker.feedback.notify). |
+| `broker.notifications.channels` | array | `[]` | no | Named notification channels (docs/admin.md), defined once for the platform and named by the features that notify (broker.feedback.notify, broker.reports.daily). |
 | `broker.notifications.channels[].name` | string |  | yes | The channel's id, which broker.feedback.notify.channels names; lowercase letters, digits and single hyphens. |
 | `broker.notifications.channels[].type` | `slack`, `mattermost`, `mailgun` |  | yes | Where messages go: a Slack or Mattermost incoming webhook (with `webhookSecret`), or email through Mailgun's HTTP API (with `mailgun` and `apiKeySecret`). It decides how messages are formatted and escaped. |
 | `broker.notifications.channels[].webhookSecret` | object |  | no | Slack and Mattermost channels only: Secret (`name`) and key (`key`) holding the channel's incoming-webhook URL, which must be https and is treated as a credential. |

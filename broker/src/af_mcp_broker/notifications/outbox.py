@@ -3,8 +3,9 @@
 A feature calls ``enqueue`` on the connection that stores its own change, so
 a message exists exactly when that change was committed: a failed insert
 sends nothing, and a crash after the commit still sends. The table lives in
-the feature's own database (today the feedback inbox's); ``PostgresOutbox``
-is the worker's view of it.
+the platform database (POSTGRES_DSN), beside every notifying feature's own
+tables; ``PostgresNotificationStore`` (notifications/store.py) creates it,
+and ``PostgresOutbox`` is the worker's view of it.
 
 Every replica runs a worker. ``claim_due`` takes due rows with ``FOR UPDATE
 SKIP LOCKED`` and pushes their ``next_attempt_at`` past a lease in the same
@@ -118,7 +119,7 @@ async def enqueue(
 
 
 class PostgresOutbox:
-    """The worker's operations on the outbox table, over the notifying feature's pool."""
+    """The worker's operations on the outbox table, over the notification store's pool."""
 
     def __init__(self, pool: asyncpg.Pool) -> None:
         self._pool = pool

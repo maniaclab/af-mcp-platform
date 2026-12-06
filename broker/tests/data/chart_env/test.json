@@ -17,8 +17,6 @@
     "MCP_REPLICA_COUNT": "2",
     "MCP_STATELESS_HTTP": "true",
     "METERING_BACKEND": "in_process",
-    "NOTIFICATION_CHANNELS": "[{\"mailgun\":{\"api_base_url\":\"https://api.mailgun.net\",\"domain\":\"mg.example.com\",\"from\":\"Example AF gateway \\u003cnoreply@mg.example.com\\u003e\",\"to\":[\"triage@example.com\"]},\"name\":\"triage-mail\",\"type\":\"mailgun\"}]",
-    "NOTIFICATION_MAILGUN_API_KEY_TRIAGE_MAIL": "<secret:example-mailgun/api-key>",
     "OAUTH21_CLIENT_ID": "https://mcp.example.com/.well-known/cimd",
     "OAUTH21_CLIENT_SECRET_JUPYTERHUB_EXAMPLE": "<secret:example-jupyterhub-client-secret/client-secret>",
     "OIDC_AUDIENCE": "mcp-gateway",
@@ -175,20 +173,7 @@
     "mcp_stateless_http": true,
     "metering_backend": "in_process",
     "metrics_port": 9090,
-    "notification_channels": [
-      {
-        "mailgun": {
-          "api_base_url": "https://api.mailgun.net",
-          "domain": "mg.example.com",
-          "recipients": [
-            "triage@example.com"
-          ],
-          "sender": "Example AF gateway <noreply@mg.example.com>"
-        },
-        "name": "triage-mail",
-        "type": "mailgun"
-      }
-    ],
+    "notification_channels": [],
     "oauth21_client_id": "https://mcp.example.com/.well-known/cimd",
     "oauth21_state_issuer": "",
     "oidc_audience": "mcp-gateway",

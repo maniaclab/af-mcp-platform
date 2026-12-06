@@ -24,6 +24,7 @@ from af_mcp_broker.identity import get_jwks
 from af_mcp_broker.maintenance import build_maintenance_store
 from af_mcp_broker.metering import build_metering_backend
 from af_mcp_broker.notifications.delivery import NotificationWorker, Notifier
+from af_mcp_broker.notifications.store import PostgresNotificationStore
 from af_mcp_broker.shared_state import build_shared_state
 from af_mcp_broker.usage import build_usage_store
 
@@ -78,22 +79,55 @@ async def start_maintenance_store(
     return store
 
 
+async def start_notifications(
+    settings: Settings,
+    http_client: httpx2.AsyncClient,
+    stack: AsyncExitStack,
+    *,
+    poll_interval_seconds: float = 5.0,
+) -> PostgresNotificationStore | None:
+    """Start the notification outbox's store (notifications/store.py) and this replica's delivery worker, and register their stops on *stack*; None when no NOTIFICATION_CHANNELS are defined.
+
+    Started whatever FEEDBACK_ENABLED says: the feedback inbox and the daily
+    report are two senders, and the report's job pod has no worker of its
+    own. Started before the inbox, whose announcements go into the table it
+    creates. The worker stops before the store closes, and both before the
+    HTTP client the worker posts with.
+    """
+    if not settings.notification_channels:
+        return None
+    dsn = require(
+        settings.postgres_dsn,
+        "Settings' Postgres validator requires a DSN when channels are defined",
+    )
+    store = PostgresNotificationStore(dsn.get_secret_value())
+    await store.start()
+    stack.push_async_callback(store.aclose)
+    worker = NotificationWorker(
+        store.outbox(),
+        {channel.name: channel for channel in settings.notification_channels},
+        http_client,
+        poll_interval_seconds=poll_interval_seconds,
+    )
+    worker.start()
+    stack.push_async_callback(worker.stop)
+    return store
+
+
 async def start_feedback_service(
     settings: Settings,
     policy: EntitlementPolicy,
     service_registry: ServiceRegistry,
     shared_state: SharedState,
-    http_client: httpx2.AsyncClient,
+    notifications: PostgresNotificationStore | None,
     stack: AsyncExitStack,
-    *,
-    notification_poll_interval_seconds: float = 5.0,
 ) -> FeedbackService | None:
     """Start the feedback inbox's store (feedback/) and register its close on *stack*; None unless FEEDBACK_ENABLED.
 
     Reached only from the tool-call path and the /v1 routes, both stopped
-    before shutdown closes it. With notification channels defined, also
-    starts this replica's notification worker over the inbox's outbox; it
-    stops before the store closes.
+    before shutdown closes it. A new report's announcements are written on
+    the inbox's own connection, in the report's transaction, to the outbox
+    *notifications* created in the same database (start_notifications).
     """
     if not settings.feedback_enabled:
         return None
@@ -104,25 +138,22 @@ async def start_feedback_service(
     store = PostgresFeedbackStore(dsn.get_secret_value())
     await store.start()
     stack.push_async_callback(store.aclose)
-    channels = {channel.name: channel for channel in settings.notification_channels}
     notify = None
     if settings.feedback_notify_channels:
+        require(
+            notifications,
+            "FEEDBACK_NOTIFY_CHANNELS names only defined channels, so the "
+            "notification store started",
+        )
         notify = FeedbackNotify(
-            notifier=Notifier(channels),
+            notifier=Notifier(
+                {channel.name: channel for channel in settings.notification_channels}
+            ),
             channels=tuple(settings.feedback_notify_channels),
             events=frozenset(settings.feedback_notify_events),
             portal_url=settings.portal_url,
             include_reporter=settings.feedback_notify_include_reporter,
         )
-    if channels:
-        worker = NotificationWorker(
-            store.outbox(),
-            channels,
-            http_client,
-            poll_interval_seconds=notification_poll_interval_seconds,
-        )
-        worker.start()
-        stack.push_async_callback(worker.stop)
     return FeedbackService(
         store,
         policy,
