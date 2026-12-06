@@ -595,8 +595,8 @@ async def resolve_list_time_credential(
       linked caller's mint failed for an operational reason.
 
     Callers must gate on holding at least one of the service's required
-    permissions first (``_might_be_entitled`` here; ``service_status.py``'s
-    ``holds_any_required_permission`` for ``api/catalog_tools.py``) -- a
+    permissions first (``_might_be_entitled`` here; ``ServiceSpec``'s
+    ``holds_any_required_permission`` for ``service_tools.py``) -- a
     caller who could never pass it shouldn't trigger a mint attempt at all.
     """
     if spec.auth_type == "none":

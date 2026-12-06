@@ -521,7 +521,9 @@ class CredmonRunResponse(BaseModel):
     stored: dict[str, int]
     not_linked: dict[str, int]
     skipped_no_posix: dict[str, int]
+    not_entitled: dict[str, int]
     failed: dict[str, int]
+    removed: dict[str, int]
     errors: list[str]
     errors_truncated: int
 
@@ -547,8 +549,9 @@ def _credmon_sync(request: Request) -> CredmonSyncService | None:
     description=(
         "Whether the credmon integration is enabled and the last sync "
         "cycle's outcome: per-kind counts of top tokens stored in credd, "
-        "users skipped (identity not linked, no POSIX unixname) and failed, "
-        "plus the first errors. Every replica serves the same record -- only "
+        "users skipped (identity not linked, no POSIX unixname, not entitled) "
+        "and failed, credentials removed from credd, plus the first errors. "
+        "Every replica serves the same record -- only "
         "the replica holding the cycle lease writes it."
     ),
 )

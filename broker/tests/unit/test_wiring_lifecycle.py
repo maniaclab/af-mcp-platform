@@ -15,11 +15,13 @@ import httpx2
 import pytest
 import structlog.testing
 
+from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.config import Settings
 from af_mcp_broker.credentials import CredentialRegistry
 from af_mcp_broker.credentials.stores import VaultLinkStores
 from af_mcp_broker.maintenance import InMemoryMaintenanceModeStore
 from af_mcp_broker.metering import InProcessMeteringBackend
+from af_mcp_broker.service_registry import ServiceRegistry
 from af_mcp_broker.shared_state import InMemorySharedState
 from af_mcp_broker.usage import InMemoryUsageStore
 from af_mcp_broker.vault_kv import VaultConnections
@@ -214,6 +216,8 @@ class TestStartCredmonSync:
                 _settings(),
                 targets=targets,
                 credential_registry=CredentialRegistry(),
+                policy=EntitlementPolicy(),
+                service_registry=ServiceRegistry(),
                 issuer=None,
                 link_stores=VaultLinkStores(),
                 vaults=VaultConnections(httpx2.AsyncClient()),

@@ -326,6 +326,8 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
             settings,
             targets=targets,
             credential_registry=providers.registry,
+            policy=catalog.entitlement_policy,
+            service_registry=catalog.service_registry,
             issuer=broker_token_issuer,
             link_stores=providers.link_stores,
             vaults=vaults,

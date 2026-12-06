@@ -33,6 +33,8 @@ class _FakeStorer:
             finished_at=1003.0,
             stored={"krb5": 2},
             failed={"krb5": 1},
+            not_entitled={"krb5": 3},
+            removed={"krb5": 1},
             errors=["krb5: store failed for alice: denied"],
         )
 
@@ -105,6 +107,8 @@ def test_post_sync_runs_a_cycle_and_get_shows_it(credmon_client) -> None:
     assert run["holder"] == "broker-pod-a"
     assert run["stored"] == {"krb5": 2}
     assert run["failed"] == {"krb5": 1}
+    assert run["not_entitled"] == {"krb5": 3}
+    assert run["removed"] == {"krb5": 1}
     assert run["errors"] == ["krb5: store failed for alice: denied"]
     assert run["last_success_at"] == 1003.0
 

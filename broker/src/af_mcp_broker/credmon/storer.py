@@ -95,10 +95,16 @@ class SubjectSource(ABC):
 
 @dataclass(frozen=True)
 class CredmonKind:
-    """A credential kind the credmon serves (``x509``/``krb5``/``servicex``), with the provider-owned linkage check for it."""
+    """A credential kind the credmon serves (``x509``/``krb5``/``servicex``), with the provider-owned linkage check and the access check for it.
+
+    ``is_entitled`` answers from the principal's directory-resolved groups:
+    whether the user is a platform member and holds a permission the kind's
+    service requires (``factory.credmon_entitlement``).
+    """
 
     name: str
     is_linked: Callable[[Principal], Awaitable[bool]]
+    is_entitled: Callable[[Principal], bool]
 
 
 @dataclass
@@ -110,6 +116,7 @@ class SyncReport:
     stored: dict[str, int] = field(default_factory=dict)
     not_linked: dict[str, int] = field(default_factory=dict)
     skipped_no_posix: dict[str, int] = field(default_factory=dict)
+    not_entitled: dict[str, int] = field(default_factory=dict)
     failed: dict[str, int] = field(default_factory=dict)
     removed: dict[str, int] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
@@ -119,8 +126,8 @@ class SyncReport:
 class _Check:
     """Whether one subject qualifies for a kind.
 
-    ``outcome`` is ``qualifies``, ``not_linked``, ``no_posix``, or
-    ``failed`` when there is no definite answer (the directory is
+    ``outcome`` is ``qualifies``, ``not_linked``, ``no_posix``,
+    ``not_entitled``, or ``failed`` when there is no definite answer (the directory is
     unavailable). ``uid`` and ``unixname`` are the directory's, when it
     answered.
     """
@@ -178,6 +185,7 @@ class CredmonStorer:
             stored=report.stored,
             not_linked=report.not_linked,
             skipped_no_posix=report.skipped_no_posix,
+            not_entitled=report.not_entitled,
             failed=report.failed,
             removed=report.removed,
             duration_seconds=round(report.finished_at - report.started_at, 3),
@@ -241,6 +249,8 @@ class CredmonStorer:
             report.not_linked[kind.name] = outcomes["not_linked"]
         if outcomes["no_posix"]:
             report.skipped_no_posix[kind.name] = outcomes["no_posix"]
+        if outcomes["not_entitled"]:
+            report.not_entitled[kind.name] = outcomes["not_entitled"]
         if outcomes["failed"]:
             report.failed[kind.name] = outcomes["failed"]
         if outcomes["removed"]:
@@ -283,6 +293,10 @@ class CredmonStorer:
             # provider whether the identity is linked.
             raw_token=SecretStr(""),
         )
+        # The groups came from the directory lookup above, so a failed
+        # lookup never reaches this check.
+        if not kind.is_entitled(principal):
+            return _Check.from_attrs("not_entitled", attrs)
         if not await kind.is_linked(principal):
             return _Check.from_attrs("not_linked", attrs)
         return _Check.from_attrs("qualifies", attrs)

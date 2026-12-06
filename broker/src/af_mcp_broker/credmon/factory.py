@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import anyio
 import structlog
 
+from af_mcp_broker.authorization import get_principal_permissions, is_platform_member
 from af_mcp_broker.credmon.guidance import wired_kinds
 from af_mcp_broker.credmon.htcondor_api import HTCondorApiCredentialStore
 from af_mcp_broker.credmon.storer import CredmonKind, CredmonStorer
@@ -21,14 +22,17 @@ from af_mcp_broker.credmon.vault import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     import httpx2
 
+    from af_mcp_broker.authorization import EntitlementPolicy
     from af_mcp_broker.config import CredmonApiConfig, Settings
     from af_mcp_broker.credentials.base import CredentialRegistry
     from af_mcp_broker.credentials.broker_issued import BrokerTokenIssuer
+    from af_mcp_broker.principal import Principal
     from af_mcp_broker.principal_cache import PrincipalCache
+    from af_mcp_broker.service_registry import ServiceRegistry, ServiceSpec
     from af_mcp_broker.vault_kv import VaultConnections
 
 log = structlog.get_logger(__name__)
@@ -40,12 +44,39 @@ _LEASE_TTL_SECONDS = 600.0
 _POLL_SECONDS = 60.0
 
 
+def credmon_entitlement(
+    settings: Settings, policy: EntitlementPolicy, service: ServiceSpec | None
+) -> Callable[[Principal], bool]:
+    """Return the access check a user must pass for the storer to hold a credential of a kind for them.
+
+    The user must be a platform member (``is_platform_member``, the
+    predicate ``identity.require_platform_member`` enforces on every
+    request) and hold a permission *service* -- the kind's first target --
+    can require (``ServiceSpec.holds_any_required_permission``, the catalog's
+    rule). A target with no entry in the service registry has no
+    permission gate of its own.
+    """
+
+    def _is_entitled(principal: Principal) -> bool:
+        if not is_platform_member(principal, settings):
+            return False
+        if service is None:
+            return True
+        return service.holds_any_required_permission(
+            get_principal_permissions(principal, policy)
+        )
+
+    return _is_entitled
+
+
 async def build_credmon_sync(
     settings: Settings,
     api: CredmonApiConfig,
     *,
     issuer: BrokerTokenIssuer | None,
     credential_registry: CredentialRegistry,
+    policy: EntitlementPolicy,
+    service_registry: ServiceRegistry,
     targets_by_kind: Mapping[str, Sequence[str]],
     store_prefixes: Mapping[str, str],
     vaults: VaultConnections,
@@ -57,7 +88,9 @@ async def build_credmon_sync(
     *targets_by_kind* is each kind's configured targets (app.py's
     ``x509_targets``/``krb5_targets``/``servicex_targets``); the first one
     supplies the provider whose ``is_linked`` the storer asks -- the same
-    default the redeem endpoints map the credmon audience to. *store_prefixes*
+    default the redeem endpoints map the credmon audience to -- and the
+    service in *service_registry* whose permission a user must hold
+    (``credmon_entitlement``). *store_prefixes*
     holds the Vault KV prefix of each kind's per-user store that is actually
     wired (a kind with no identity_providers entry has none and so is never
     enumerated).
@@ -93,8 +126,15 @@ async def build_credmon_sync(
             log.warning("credmon.kind_not_configured", kind=kind)
     kinds: list[CredmonKind] = []
     for kind in wired:
-        provider = await credential_registry.resolve(targets_by_kind[kind][0])
-        kinds.append(CredmonKind(kind, provider.is_linked))
+        target = targets_by_kind[kind][0]
+        provider = await credential_registry.resolve(target)
+        kinds.append(
+            CredmonKind(
+                kind,
+                provider.is_linked,
+                credmon_entitlement(settings, policy, service_registry.get(target)),
+            )
+        )
 
     storer = CredmonStorer(
         issuer=issuer,

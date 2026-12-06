@@ -89,30 +89,6 @@ NO_ROUTABLE_TOOLS_DETAIL = (
 )
 
 
-def holds_any_required_permission(spec: ServiceSpec, caps: set[str]) -> bool:
-    """Return whether *spec* has no permission gate, or *caps* holds one it can require.
-
-    True if *spec* has no permission gate at all (nothing declared -- an
-    omitted, "__none__", or degenerate empty-dict required_permission), if a
-    dict-form required_permission opens any tool to every caller (a
-    "__none__" value, as a tool's own entry or as "__default__"), or the
-    caller holds at least one of the permissions it can require.
-
-    Shared between service_status (GET /v1/catalog's per-service rollup) and
-    catalog_tools.get_service_tools' pre-fetch gate (GET /v1/catalog/{service}
-    /tools) -- both need the same "is at least one tool possibly reachable"
-    check before deciding whether it's worth fetching/filtering a live tool
-    listing at all.
-    """
-    rp = spec.required_permission
-    # all_required_permissions() drops "__none__", so it cannot tell a fully
-    # gated map from one that also opens some tools to everyone.
-    if isinstance(rp, dict) and "__none__" in rp.values():
-        return True
-    required = spec.all_required_permissions()
-    return not required or bool(required & caps)
-
-
 class ExcludedTool(BaseModel):
     """One tool a service's ``exclude_tools`` turns off on this gateway, and why (issue #575)."""
 
@@ -127,13 +103,13 @@ class ExcludedTool(BaseModel):
 def visible_excluded_tools(spec: ServiceSpec, caps: set[str]) -> list[ExcludedTool]:
     """Return *spec*'s excluded tools, by wire name, to a caller holding *caps* who could see any of its tools; empty otherwise.
 
-    The gate is holds_any_required_permission, the same "is at least one
-    tool possibly reachable" check the catalog applies, so an exclusion never
-    names a tool of a service the caller cannot use. af_list_mcp_servers,
+    The gate is ServiceSpec.holds_any_required_permission, the same "is at
+    least one tool possibly reachable" check the catalog applies, so an
+    exclusion never names a tool of a service the caller cannot use. af_list_mcp_servers,
     af_search_tools, a tools/call of an excluded name, and
     GET /v1/catalog/{service}/tools all read this.
     """
-    if not holds_any_required_permission(spec, caps):
+    if not spec.holds_any_required_permission(caps):
         return []
     return sorted(
         (
@@ -179,7 +155,7 @@ async def service_status(
     EntitlementMiddleware's per-tool tools/list filtering rather than an
     all-or-nothing gate on a single value.
     """
-    if not holds_any_required_permission(spec, caps):
+    if not spec.holds_any_required_permission(caps):
         request_id = current_request_id()
         logger.info(
             "catalog.service_status_flagged",

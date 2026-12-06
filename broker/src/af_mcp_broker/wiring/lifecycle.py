@@ -184,6 +184,8 @@ async def start_credmon_sync(
     *,
     targets: IdentityTargets,
     credential_registry: CredentialRegistry,
+    policy: EntitlementPolicy,
+    service_registry: ServiceRegistry,
     issuer: BrokerTokenIssuer | None,
     link_stores: VaultLinkStores,
     vaults: VaultConnections,
@@ -204,6 +206,8 @@ async def start_credmon_sync(
         api,
         issuer=issuer,
         credential_registry=credential_registry,
+        policy=policy,
+        service_registry=service_registry,
         targets_by_kind=targets.targets_by_kind,
         store_prefixes={
             kind: prefix

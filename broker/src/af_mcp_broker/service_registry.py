@@ -326,6 +326,30 @@ class ServiceSpec:
             return set() if rp == "__none__" else {rp}
         return {perm for perm in rp.values() if perm != "__none__"}
 
+    def holds_any_required_permission(self, caps: set[str]) -> bool:
+        """Return whether this service has no permission gate, or *caps* holds one it can require.
+
+        True if the service has no permission gate at all (nothing declared
+        -- an omitted, "__none__", or degenerate empty-dict
+        required_permission), if a dict-form required_permission opens any
+        tool to every caller (a "__none__" value, as a tool's own entry or as
+        "__default__"), or the caller holds at least one of the permissions
+        it can require.
+
+        Shared between service_status (GET /v1/catalog's per-service rollup,
+        and visible_excluded_tools), service_tools.list_service_tools'
+        pre-fetch gate (GET /v1/catalog/{service}/tools) and the credmon
+        storer -- all need the same "is at least one tool possibly reachable"
+        check.
+        """
+        rp = self.required_permission
+        # all_required_permissions() drops "__none__", so it cannot tell a fully
+        # gated map from one that also opens some tools to everyone.
+        if isinstance(rp, dict) and "__none__" in rp.values():
+            return True
+        required = self.all_required_permissions()
+        return not required or bool(required & caps)
+
     def default_permission_label(self) -> str | None:
         """Return the single representative permission GET /v1/catalog's coarse per-service ``permission`` field reports.
 
