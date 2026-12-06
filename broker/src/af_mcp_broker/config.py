@@ -750,7 +750,7 @@ class Settings(BaseSettings):
     # asyncpg-compatible DSN (postgresql://user:pass@host/db) of the
     # platform's one Postgres database, shared by every feature that keeps
     # state there: the postgres usage store, the postgres maintenance-mode
-    # store, the feedback inbox (with its notification outbox) and the daily
+    # store, the feedback inbox, the notification outbox and the daily
     # report. Their tables belong together (a feedback report and its
     # notification are written in one transaction), so they are never split
     # across databases. Required when any of them is selected -- fail-closed
@@ -812,9 +812,11 @@ class Settings(BaseSettings):
     feedback_notify_include_reporter: bool = False
 
     # Named notification channels, defined once for the platform and named by
-    # the features that notify (feedback_notify_channels). JSON list of
-    # {"name", "type"}; each channel's webhook URL is its own env var (see
-    # NotificationChannelConfig).
+    # the features that notify (feedback_notify_channels,
+    # report_daily_channels). JSON list of {"name", "type"}; each channel's
+    # webhook URL is its own env var (see NotificationChannelConfig). Their
+    # messages wait in the notification outbox in the platform database, so
+    # defining one needs postgres_dsn.
     notification_channels: list[NotificationChannelConfig] = Field(default_factory=list)
 
     # The daily status report (issue #662), run by `af-mcp-broker report
@@ -822,7 +824,8 @@ class Settings(BaseSettings):
     # form is a comma-separated list, like access_groups), whether it names
     # the most active users (their display names: personal data, off by
     # default), and the gateway host its subject names. The report is written
-    # to the feedback inbox's outbox, so a channel here needs feedback_enabled.
+    # to the notification outbox; its Feedback section is there only when
+    # feedback_enabled.
     report_daily_channels: Annotated[list[str], NoDecode] = Field(default_factory=list)
     report_daily_include_users: bool = False
     report_gateway_host: str = ""
@@ -1758,6 +1761,10 @@ class Settings(BaseSettings):
                     self.feedback_enabled,
                 ),
                 (
+                    "notification_channels (NOTIFICATION_CHANNELS) is set",
+                    bool(self.notification_channels),
+                ),
+                (
                     "report_daily_channels (REPORT_DAILY_CHANNELS) is set",
                     bool(self.report_daily_channels),
                 ),
@@ -1806,13 +1813,6 @@ class Settings(BaseSettings):
                 "REPORT_DAILY_CHANNELS names "
                 f"{', '.join(map(repr, report_undefined))}, not defined in "
                 "NOTIFICATION_CHANNELS"
-            )
-        if self.report_daily_channels and not self.feedback_enabled:
-            # The outbox, and the replicas' worker that delivers it, live
-            # with the feedback inbox (wiring/lifecycle.py).
-            problems.append(
-                "REPORT_DAILY_CHANNELS needs FEEDBACK_ENABLED: the report is "
-                "delivered through the feedback inbox's notification outbox"
             )
         if unknown_events:
             problems.append(

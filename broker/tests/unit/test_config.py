@@ -1106,6 +1106,8 @@ def test_a_negative_feedback_submit_interval_is_rejected():
 # ---------------------------------------------------------------------------
 
 _SLACK_WEBHOOK = "https://hooks.slack.example/services/T0/B0/xyz"
+# Notification channels need the platform database their outbox lives in.
+_DSN = "postgresql://u:p@db/af"
 
 
 def test_no_notification_channels_by_default():
@@ -1120,6 +1122,7 @@ def test_a_channel_reads_its_webhook_from_its_own_env_var(monkeypatch):
     monkeypatch.setenv(
         "NOTIFICATION_CHANNELS", '[{"name": "slack-ops", "type": "slack"}]'
     )
+    monkeypatch.setenv("POSTGRES_DSN", _DSN)
 
     [channel] = Settings().notification_channels
 
@@ -1159,7 +1162,8 @@ def test_two_channels_with_one_name_refuse_to_boot(monkeypatch):
             notification_channels=[
                 {"name": "ops", "type": "slack"},
                 {"name": "ops", "type": "mattermost"},
-            ]
+            ],
+            postgres_dsn=_DSN,
         )
 
 
@@ -1168,6 +1172,7 @@ def test_feedback_notify_lists_parse_from_comma_separated_env(monkeypatch):
     monkeypatch.setenv("NOTIFICATION_CHANNELS", '[{"name": "ops", "type": "slack"}]')
     monkeypatch.setenv("FEEDBACK_NOTIFY_CHANNELS", "ops")
     monkeypatch.setenv("FEEDBACK_NOTIFY_EVENTS", "submitted")
+    monkeypatch.setenv("POSTGRES_DSN", _DSN)
 
     settings = Settings()
 
@@ -1233,14 +1238,28 @@ def test_the_daily_report_without_the_platform_dsn_refuses_to_boot(monkeypatch):
         )
 
 
-def test_the_daily_report_without_the_feedback_outbox_refuses_to_boot(monkeypatch):
+def test_the_daily_report_boots_without_the_feedback_inbox(monkeypatch):
+    """The outbox stands on its own (#666): the report needs channels and the platform database, not FEEDBACK_ENABLED."""
     monkeypatch.setenv("NOTIFICATION_WEBHOOK_URL_OPS", _SLACK_WEBHOOK)
-    with pytest.raises(ValueError, match=r"REPORT_DAILY_CHANNELS.*FEEDBACK_ENABLED"):
-        Settings(
-            notification_channels=[{"name": "ops", "type": "slack"}],
-            report_daily_channels=["ops"],
-            postgres_dsn="postgresql://u:p@db/af",
-        )
+
+    settings = Settings(
+        notification_channels=[{"name": "ops", "type": "slack"}],
+        report_daily_channels=["ops"],
+        postgres_dsn=_DSN,
+    )
+
+    assert settings.feedback_enabled is False
+    assert settings.report_daily_channels == ["ops"]
+
+
+def test_notification_channels_without_the_platform_dsn_refuse_to_boot(monkeypatch):
+    """The outbox the channels are delivered from lives in the platform database."""
+    monkeypatch.setenv("NOTIFICATION_WEBHOOK_URL_OPS", _SLACK_WEBHOOK)
+    with pytest.raises(
+        ValueError,
+        match=r"POSTGRES_DSN.*notification_channels \(NOTIFICATION_CHANNELS\)",
+    ):
+        Settings(notification_channels=[{"name": "ops", "type": "slack"}])
 
 
 # Mailgun channels (#606)
@@ -1262,6 +1281,7 @@ def test_a_mailgun_channel_reads_its_api_key_from_its_own_env_var(monkeypatch):
         "NOTIFICATION_CHANNELS",
         json.dumps([_mailgun_channel(api_base_url="https://api.eu.mailgun.net")]),
     )
+    monkeypatch.setenv("POSTGRES_DSN", _DSN)
 
     [channel] = Settings().notification_channels
 
@@ -1282,7 +1302,7 @@ def test_a_mailgun_channel_defaults_to_the_us_region(monkeypatch):
     monkeypatch.setenv("NOTIFICATION_MAILGUN_API_KEY_TRIAGE_MAIL", "key-123")
 
     [channel] = Settings(
-        notification_channels=[_mailgun_channel()]
+        notification_channels=[_mailgun_channel()], postgres_dsn=_DSN
     ).notification_channels
 
     assert channel.mailgun is not None
@@ -1298,7 +1318,8 @@ def test_a_trailing_slash_on_the_api_base_url_is_ignored(monkeypatch):
     [channel] = Settings(
         notification_channels=[
             _mailgun_channel(api_base_url="https://api.eu.mailgun.net/")
-        ]
+        ],
+        postgres_dsn=_DSN,
     ).notification_channels
 
     assert channel.mailgun is not None
@@ -1362,7 +1383,7 @@ def test_bad_mailgun_settings_refuse_to_boot(monkeypatch, mailgun, fragment):
 def test_a_mailgun_channel_never_shows_its_api_key(monkeypatch):
     monkeypatch.setenv("NOTIFICATION_MAILGUN_API_KEY_TRIAGE_MAIL", "key-secret-123")
 
-    settings = Settings(notification_channels=[_mailgun_channel()])
+    settings = Settings(notification_channels=[_mailgun_channel()], postgres_dsn=_DSN)
 
     assert "key-secret-123" not in repr(settings.notification_channels)
     assert "key-secret-123" not in json.dumps(settings.model_dump(mode="json"))
