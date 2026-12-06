@@ -74,7 +74,6 @@
       "submitted"
     ],
     "feedback_notify_include_reporter": false,
-    "feedback_postgres_dsn": null,
     "feedback_submit_interval_seconds": 600,
     "identity_providers": [
       {
@@ -99,7 +98,6 @@
     "log_level": "INFO",
     "maintenance_mode_backend": "in_memory",
     "maintenance_mode_cache_ttl_seconds": 5.0,
-    "maintenance_mode_postgres_dsn": null,
     "mcp_list_timeout_seconds": 10.0,
     "mcp_replica_count": 2,
     "mcp_stateless_http": true,
@@ -119,6 +117,7 @@
     "posix_gid_attribute": "gid",
     "posix_uid_attribute": "uid",
     "posix_unixname_attribute": "unixname",
+    "postgres_dsn": null,
     "principal_cache_backend": "in_memory",
     "principal_cache_heartbeat_seconds": 10800.0,
     "principal_cache_max_staleness_seconds": 21600.0,
@@ -140,7 +139,6 @@
     "usage_batch_interval_ms": 1000,
     "usage_batch_max": 100,
     "usage_events_otlp_enabled": false,
-    "usage_postgres_dsn": null,
     "usage_retention_days": 365,
     "usage_rollup_interval_seconds": 3600,
     "usage_store_backend": "in_memory",

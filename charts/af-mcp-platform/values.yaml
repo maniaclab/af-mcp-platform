@@ -540,13 +540,45 @@ broker:
   metering:
     backend: "in-process"
 
+  # The platform's one Postgres database, shared by every feature that keeps
+  # state there: the usage store and the maintenance flag (when their
+  # backend is "postgres"), the feedback inbox with its notification outbox,
+  # and the daily report. Their tables belong together, so they are never
+  # split across databases. Postgres itself is BYO -- this chart only
+  # consumes an existing instance, it does not deploy one. The chart renders
+  # POSTGRES_DSN and the NetworkPolicy egress rule whenever
+  # existingSecret.name is set, whatever the backends, and refuses to render
+  # a feature that needs Postgres without it.
+  postgres:
+    # Secret carrying the asyncpg DSN, rendered as POSTGRES_DSN via
+    # secretKeyRef. With Crunchy PGO the operator generates a
+    # `<cluster>-pguser-<user>` secret whose `uri` key is exactly this DSN --
+    # point `name` at that secret and leave `key` as "uri".
+    existingSecret:
+      name: ""
+      key: "uri"
+    # The postgres pods for the broker's NetworkPolicy egress rule (rendered
+    # only when existingSecret.name is set and networkPolicy.enabled). The
+    # DSN is in a Secret, so the pods are declared here in the shape of a
+    # networkPolicy.egress.endpoints entry:
+    #   namespace:   the pods' namespace (empty = the release namespace)
+    #   podSelector: matchLabels of the postgres pods (required; `{}`
+    #                allows the whole namespace). For Crunchy PGO:
+    #                  postgres-operator.crunchydata.com/cluster: <cluster>
+    #                  postgres-operator.crunchydata.com/data: postgres
+    #   port:        the pods' port
+    networkPolicy:
+      # Namespace of the postgres pods; empty means the release namespace.
+      namespace: ""
+      # Port of the postgres pods.
+      port: 5432
+
   # Per-user usage accounting (broker usage/) -- the per-(day, service,
   # tool, outcome) aggregates behind GET /v1/usage and the portal's usage
   # card. "in-memory" is single-replica and lost on restart (fine for dev
   # and small facilities that treat usage as a convenience view; the audit
   # log stays authoritative either way); "postgres" persists events via
-  # asyncpg. Postgres itself is BYO -- this chart only consumes an existing
-  # instance, it does not deploy one.
+  # asyncpg in the broker.postgres database.
   usage:
     # Where usage records are stored: "in-memory" or "postgres".
     backend: "in-memory"  # or "postgres"
@@ -573,30 +605,6 @@ broker:
     retentionDays: 365
     # Seconds between attempts of the retention rollup job.
     rollupIntervalSeconds: 3600
-    postgres:
-      # Secret carrying the asyncpg DSN, rendered as USAGE_POSTGRES_DSN via
-      # secretKeyRef only when backend="postgres". With Crunchy PGO the
-      # operator generates a `<cluster>-pguser-<user>` secret whose `uri`
-      # key is exactly this DSN -- point `name` at that secret and leave
-      # `key` as "uri".
-      existingSecret:
-        name: ""
-        key: "uri"
-      # The postgres pods for the broker's NetworkPolicy egress rule (rendered
-      # only when backend="postgres" and networkPolicy.enabled). The DSN is in
-      # a Secret, so the pods are declared here in the shape of a
-      # networkPolicy.egress.endpoints entry:
-      #   namespace:   the pods' namespace (empty = the release namespace)
-      #   podSelector: matchLabels of the postgres pods (required; `{}`
-      #                allows the whole namespace). For Crunchy PGO:
-      #                  postgres-operator.crunchydata.com/cluster: <cluster>
-      #                  postgres-operator.crunchydata.com/data: postgres
-      #   port:        the pods' port
-      networkPolicy:
-        # Namespace of the postgres pods; empty means the release namespace.
-        namespace: ""
-        # Port of the postgres pods.
-        port: 5432
 
   # State that must agree across broker replicas (unlock brute-force limiter;
   # see docs/architecture.md "Replica consistency"). The store is BYO, like
@@ -652,7 +660,8 @@ broker:
   # enabled. Must be visible to every replica consistently -- "in-memory"
   # only ever affects the one replica that handled the toggle request (the
   # broker warns loudly at startup if this is selected alongside
-  # replicaCount > 1); "vault" and "postgres" propagate to every replica.
+  # replicaCount > 1); "vault" and "postgres" (the broker.postgres
+  # database) propagate to every replica.
   maintenanceMode:
     # Where the maintenance flag is stored: "in-memory", "vault" or "postgres".
     backend: "in-memory"  # or "vault" or "postgres"
@@ -660,33 +669,13 @@ broker:
     # MAINTENANCE_MODE_CACHE_TTL_SECONDS). A toggle reaches the other replicas
     # within this window; 0 disables the cache. Ignored for "in-memory".
     cacheTtlSeconds: 5
-    postgres:
-      # Secret carrying the asyncpg DSN, rendered as MAINTENANCE_MODE_POSTGRES_DSN
-      # via secretKeyRef only when backend="postgres" and this is set. With Crunchy
-      # PGO the operator generates a `<cluster>-pguser-<user>` secret whose `uri`
-      # key is exactly this DSN -- point `name` at that secret and leave `key` as
-      # "uri", same convention as broker.usage.postgres.existingSecret above.
-      # Optional: leave unset to reuse broker.usage.postgres's DSN instead (both
-      # point at the same database by default; Settings.
-      # maintenance_mode_effective_postgres_dsn falls back to it) -- set only if
-      # maintenance mode should use a genuinely different database than the usage
-      # store. CAVEAT: unlike broker.usage.postgres, there is no
-      # maintenanceMode.postgres.networkPolicy sub-block -- the broker's
-      # NetworkPolicy egress rule for postgres is wired only off
-      # broker.usage.postgres.networkPolicy. With networkPolicy.enabled=true a
-      # separate database here needs its own egress rule under
-      # networkPolicy.egress.extraEgress; the DSN-fallback case shares usage's
-      # already-open egress rule and needs nothing more.
-      existingSecret:
-        name: ""
-        key: "uri"
 
   # The feedback inbox (docs/admin.md): the af_report_feedback,
   # af_list_feedback, af_get_feedback and af_add_feedback_followup gateway
   # tools for groups granted report_feedback in policy.yaml, and the
   # af_triage_*_feedback tools for groups granted manage_feedback. Off by default. Reports must
-  # survive a restart, so it needs Postgres (rendered as FEEDBACK_ENABLED and
-  # FEEDBACK_POSTGRES_DSN).
+  # survive a restart, so it needs the broker.postgres database (rendered as
+  # FEEDBACK_ENABLED).
   feedback:
     enabled: false
     # A user may send one report per this many seconds, through the portal
@@ -706,15 +695,6 @@ broker:
       # in each announcement. Off by default: a name is personal data, and a
       # chat is a third party. Rendered as FEEDBACK_NOTIFY_INCLUDE_REPORTER.
       includeReporter: false
-    postgres:
-      # Secret carrying the asyncpg DSN, same convention as
-      # broker.maintenanceMode.postgres.existingSecret above. Leave `name`
-      # unset to reuse broker.usage.postgres's DSN; the chart refuses to render
-      # an enabled inbox with neither. The NetworkPolicy caveat there applies
-      # here too: a separate database needs its own egress rule.
-      existingSecret:
-        name: ""
-        key: "uri"
 
   # Named notification channels (docs/admin.md), defined once for the
   # platform and named by the features that notify (today
@@ -752,7 +732,7 @@ broker:
     # The daily status report: the gateway's version and maintenance mode,
     # its services, the last 24 hours of usage, feedback, credmon and
     # notifications. Written to the feedback inbox's notification outbox, so
-    # it needs broker.feedback.enabled.
+    # it needs broker.feedback.enabled and the broker.postgres database.
     daily:
       # Renders the CronJob `<release>-broker-daily-report`.
       enabled: false

@@ -21,19 +21,19 @@ broker:
   # opt-in; this file is not about shared state, so it opts in.
   sharedState:
     allowPerReplicaState: true
-  # The report reads usage from Postgres and the feedback inbox reuses its
-  # DSN.
+  # The report, the feedback inbox and the usage store share the
+  # platform's one database; the report reads usage from it.
+  postgres:
+    existingSecret:
+      name: "example-pguser-broker"
+      key: "uri"
+    networkPolicy:
+      namespace: "database"
+      podSelector:
+        postgres-operator.crunchydata.com/cluster: "example"
+        postgres-operator.crunchydata.com/data: postgres
   usage:
     backend: "postgres"
-    postgres:
-      existingSecret:
-        name: "example-usage-pguser-broker"
-        key: "uri"
-      networkPolicy:
-        namespace: "database"
-        podSelector:
-          postgres-operator.crunchydata.com/cluster: "example-usage"
-          postgres-operator.crunchydata.com/data: postgres
   feedback:
     enabled: true
   notifications:
