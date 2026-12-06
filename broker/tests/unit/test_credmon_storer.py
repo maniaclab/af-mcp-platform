@@ -97,6 +97,17 @@ def _linked(subjects: set[str]):  # type: ignore[no-untyped-def]
     return _is_linked
 
 
+def _entitled_all(principal: Principal) -> bool:
+    return True
+
+
+def _entitled(subjects: set[str]):  # type: ignore[no-untyped-def]
+    def _is_entitled(principal: Principal) -> bool:
+        return principal.subject in subjects
+
+    return _is_entitled
+
+
 @pytest.fixture
 def issuer(broker_signing_key_pem: bytes) -> BrokerTokenIssuer:
     return BrokerTokenIssuer(private_key_pem=broker_signing_key_pem, issuer=ISSUER_URL)
@@ -149,7 +160,7 @@ async def test_stores_top_token_for_linked_subject_with_unixname(
     storer = _storer(
         issuer,
         cache,
-        kinds=[CredmonKind("krb5", _linked({"sub-a"}))],
+        kinds=[CredmonKind("krb5", _linked({"sub-a"}), _entitled_all)],
         subjects={"krb5": ["sub-a"]},
         client=client,
     )
@@ -184,8 +195,8 @@ async def test_each_kind_gets_its_own_audience(
         issuer,
         cache,
         kinds=[
-            CredmonKind("krb5", _linked({"sub-a"})),
-            CredmonKind("x509", _linked({"sub-a"})),
+            CredmonKind("krb5", _linked({"sub-a"}), _entitled_all),
+            CredmonKind("x509", _linked({"sub-a"}), _entitled_all),
         ],
         subjects={"krb5": ["sub-a"], "x509": ["sub-a"]},
         client=client,
@@ -213,7 +224,7 @@ async def test_skips_subject_without_unixname(
     storer = _storer(
         issuer,
         cache,
-        kinds=[CredmonKind("krb5", _linked({"sub-a"}))],
+        kinds=[CredmonKind("krb5", _linked({"sub-a"}), _entitled_all)],
         subjects={"krb5": ["sub-a"]},
         client=client,
     )
@@ -236,7 +247,7 @@ async def test_skips_subject_whose_identity_is_not_linked(
     storer = _storer(
         issuer,
         cache,
-        kinds=[CredmonKind("krb5", _linked(set()))],
+        kinds=[CredmonKind("krb5", _linked(set()), _entitled_all)],
         subjects={"krb5": ["sub-a"]},
         client=client,
     )
@@ -257,7 +268,7 @@ async def test_store_failure_is_isolated_to_that_subject(
     storer = _storer(
         issuer,
         cache,
-        kinds=[CredmonKind("krb5", _linked({"sub-a", "sub-b"}))],
+        kinds=[CredmonKind("krb5", _linked({"sub-a", "sub-b"}), _entitled_all)],
         subjects={"krb5": ["sub-a", "sub-b"]},
         client=client,
     )
@@ -282,7 +293,7 @@ async def test_directory_outage_for_one_subject_is_isolated(
     storer = _storer(
         issuer,
         cache,
-        kinds=[CredmonKind("krb5", _linked({"sub-a", "sub-b"}))],
+        kinds=[CredmonKind("krb5", _linked({"sub-a", "sub-b"}), _entitled_all)],
         subjects={"krb5": ["sub-a", "sub-b"]},
         client=client,
     )
@@ -307,7 +318,7 @@ async def test_remembers_each_credential_it_stores(
     storer = _storer(
         issuer,
         cache,
-        kinds=[CredmonKind("krb5", _linked({"sub-a"}))],
+        kinds=[CredmonKind("krb5", _linked({"sub-a"}), _entitled_all)],
         subjects={"krb5": ["sub-a"]},
         client=_FakeStoreClient(),
         ledger=ledger,
@@ -331,7 +342,7 @@ async def test_removes_credential_of_user_who_unlinked(
     storer = _storer(
         issuer,
         cache,
-        kinds=[CredmonKind("krb5", _linked(set()))],
+        kinds=[CredmonKind("krb5", _linked(set()), _entitled_all)],
         subjects={"krb5": []},
         client=client,
         ledger=ledger,
@@ -358,7 +369,7 @@ async def test_removes_credential_of_listed_user_who_is_no_longer_linked(
     storer = _storer(
         issuer,
         cache,
-        kinds=[CredmonKind("x509", _linked(set()))],
+        kinds=[CredmonKind("x509", _linked(set()), _entitled_all)],
         subjects={"x509": ["sub-a"]},
         client=client,
         ledger=_FakeLedger({"x509": {"alice": "sub-a"}}),
@@ -381,7 +392,7 @@ async def test_removes_credential_under_remembered_unixname_when_user_loses_it(
     storer = _storer(
         issuer,
         cache,
-        kinds=[CredmonKind("krb5", _linked({"sub-a"}))],
+        kinds=[CredmonKind("krb5", _linked({"sub-a"}), _entitled_all)],
         subjects={"krb5": ["sub-a"]},
         client=client,
         ledger=ledger,
@@ -405,7 +416,7 @@ async def test_removes_credential_of_user_disabled_in_the_directory(
     storer = _storer(
         issuer,
         cache,
-        kinds=[CredmonKind("krb5", _linked({"sub-a"}))],
+        kinds=[CredmonKind("krb5", _linked({"sub-a"}), _entitled_all)],
         subjects={"krb5": ["sub-a"]},
         client=client,
         ledger=_FakeLedger({"krb5": {"alice": "sub-a"}}),
@@ -429,7 +440,7 @@ async def test_keeps_credential_while_the_directory_is_unavailable(
     storer = _storer(
         issuer,
         cache,
-        kinds=[CredmonKind("krb5", _linked(set()))],
+        kinds=[CredmonKind("krb5", _linked(set()), _entitled_all)],
         subjects={"krb5": []},
         client=client,
         ledger=ledger,
@@ -458,7 +469,7 @@ async def test_keeps_credential_when_the_link_check_errors(
     storer = _storer(
         issuer,
         cache,
-        kinds=[CredmonKind("krb5", _vault_down)],
+        kinds=[CredmonKind("krb5", _vault_down, _entitled_all)],
         subjects={"krb5": []},
         client=client,
         ledger=ledger,
@@ -468,6 +479,103 @@ async def test_keeps_credential_when_the_link_check_errors(
         await storer.run_once()
 
     assert client.removals == []
+    assert ledger.stored == {"krb5": {"alice": "sub-a"}}
+
+
+async def test_does_not_store_for_a_linked_user_who_is_not_entitled(
+    issuer, static_principal_cache, captured_audits
+) -> None:
+    """Not a platform member, or without the permission the kind's service
+    requires: the link alone does not qualify the user."""
+    cache, directory = static_principal_cache
+    directory.posix_by_subject["sub-a"] = {"unixname": "alice"}
+    client = _FakeStoreClient()
+    storer = _storer(
+        issuer,
+        cache,
+        kinds=[CredmonKind("krb5", _linked({"sub-a"}), _entitled(set()))],
+        subjects={"krb5": ["sub-a"]},
+        client=client,
+    )
+
+    report = await storer.run_once()
+
+    assert client.calls == []
+    assert report.stored == {"krb5": 0}
+    assert report.not_entitled == {"krb5": 1}
+
+
+async def test_removes_credential_of_user_who_lost_entitlement(
+    issuer, static_principal_cache, captured_audits
+) -> None:
+    cache, directory = static_principal_cache
+    directory.posix_by_subject["sub-a"] = {"unixname": "alice"}
+    client = _FakeStoreClient()
+    ledger = _FakeLedger({"krb5": {"alice": "sub-a"}})
+    storer = _storer(
+        issuer,
+        cache,
+        kinds=[CredmonKind("krb5", _linked({"sub-a"}), _entitled(set()))],
+        subjects={"krb5": ["sub-a"]},
+        client=client,
+        ledger=ledger,
+    )
+
+    report = await storer.run_once()
+
+    assert client.removals == [("alice@af.example.org", "af_krb5")]
+    assert report.removed == {"krb5": 1}
+    assert ledger.stored == {"krb5": {}}
+
+
+async def test_entitlement_is_checked_against_the_directorys_groups(
+    issuer, static_principal_cache, captured_audits
+) -> None:
+    """The predicate sees the groups the directory resolved, not a token's."""
+    cache, directory = static_principal_cache
+    directory.posix_by_subject["sub-a"] = {"unixname": "alice"}
+    directory.groups_by_subject["sub-a"] = ["af-users"]
+    seen: list[list[str]] = []
+
+    def _record_groups(principal: Principal) -> bool:
+        seen.append(list(principal.groups))
+        return True
+
+    storer = _storer(
+        issuer,
+        cache,
+        kinds=[CredmonKind("krb5", _linked({"sub-a"}), _record_groups)],
+        subjects={"krb5": ["sub-a"]},
+        client=_FakeStoreClient(),
+    )
+
+    await storer.run_once()
+
+    assert seen == [["af-users"]]
+
+
+async def test_keeps_credential_when_the_group_lookup_fails(
+    issuer, static_principal_cache, captured_audits
+) -> None:
+    """Groups come from the same directory lookup; when it fails, the
+    entitlement is never evaluated and nothing is removed."""
+    cache, directory = static_principal_cache
+    directory.unavailable_subjects.add("sub-a")
+    client = _FakeStoreClient()
+    ledger = _FakeLedger({"krb5": {"alice": "sub-a"}})
+    storer = _storer(
+        issuer,
+        cache,
+        kinds=[CredmonKind("krb5", _linked({"sub-a"}), _entitled(set()))],
+        subjects={"krb5": ["sub-a"]},
+        client=client,
+        ledger=ledger,
+    )
+
+    report = await storer.run_once()
+
+    assert client.removals == []
+    assert report.failed == {"krb5": 1}
     assert ledger.stored == {"krb5": {"alice": "sub-a"}}
 
 
@@ -482,7 +590,7 @@ async def test_never_removes_a_credential_it_did_not_store(
     storer = _storer(
         issuer,
         cache,
-        kinds=[CredmonKind("krb5", _linked(set()))],
+        kinds=[CredmonKind("krb5", _linked(set()), _entitled_all)],
         subjects={"krb5": ["sub-a"]},
         client=client,
         ledger=_FakeLedger(),
@@ -504,7 +612,7 @@ async def test_leaves_ledger_entries_of_kinds_it_does_not_sync(
     storer = _storer(
         issuer,
         cache,
-        kinds=[CredmonKind("krb5", _linked({"sub-a"}))],
+        kinds=[CredmonKind("krb5", _linked({"sub-a"}), _entitled_all)],
         subjects={"krb5": ["sub-a"]},
         client=client,
         ledger=ledger,
@@ -523,7 +631,7 @@ async def test_failed_removal_is_kept_and_retried_next_cycle(
     directory.posix_by_subject["sub-a"] = {"unixname": "alice"}
     ledger = _FakeLedger({"krb5": {"alice": "sub-a"}})
     failing = _FakeStoreClient(fail_remove_for_users={"alice@af.example.org"})
-    kinds = [CredmonKind("krb5", _linked(set()))]
+    kinds = [CredmonKind("krb5", _linked(set()), _entitled_all)]
 
     report = await _storer(
         issuer,
@@ -566,7 +674,7 @@ async def test_ledger_records_a_credential_before_storing_it(
     storer = _storer(
         issuer,
         cache,
-        kinds=[CredmonKind("krb5", _linked({"sub-a"}))],
+        kinds=[CredmonKind("krb5", _linked({"sub-a"}), _entitled_all)],
         subjects={"krb5": ["sub-a"]},
         client=_FakeStoreClient(fail_for_users={"alice@af.example.org"}),
         ledger=ledger,
@@ -589,7 +697,7 @@ async def test_changed_unixname_removes_the_credential_under_the_old_one(
     storer = _storer(
         issuer,
         cache,
-        kinds=[CredmonKind("krb5", _linked({"sub-a"}))],
+        kinds=[CredmonKind("krb5", _linked({"sub-a"}), _entitled_all)],
         subjects={"krb5": ["sub-a"]},
         client=client,
         ledger=ledger,
@@ -617,7 +725,7 @@ async def test_unixname_now_stored_for_another_user_is_not_removed(
     storer = _storer(
         issuer,
         cache,
-        kinds=[CredmonKind("krb5", _linked({"sub-new"}))],
+        kinds=[CredmonKind("krb5", _linked({"sub-new"}), _entitled_all)],
         subjects={"krb5": ["sub-new"]},
         client=client,
         ledger=ledger,
@@ -673,7 +781,7 @@ async def test_restarted_storer_removes_credential_stored_before_the_restart(
         return _storer(
             issuer,
             cache,
-            kinds=[CredmonKind("krb5", _linked(linked))],
+            kinds=[CredmonKind("krb5", _linked(linked), _entitled_all)],
             subjects={"krb5": sorted(linked)},
             client=HTCondorApiCredentialStore(
                 api_url="https://htcondor-api.af.example.org",

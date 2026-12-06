@@ -13,10 +13,12 @@ import pytest
 from broker_issued_support import ISSUER_URL
 from vault_fakes import ADDR, AUTH_MOUNT, AUTH_ROLE, KV_MOUNT, FakeVault
 
+from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.config import Settings
 from af_mcp_broker.credentials.base import CredentialRegistry
 from af_mcp_broker.credentials.broker_issued import BrokerTokenIssuer
-from af_mcp_broker.credmon.factory import build_credmon_sync
+from af_mcp_broker.credmon.factory import build_credmon_sync, credmon_entitlement
+from af_mcp_broker.service_registry import ServiceRegistry, ServiceSpec
 from af_mcp_broker.vault_kv import VaultConnections
 
 if TYPE_CHECKING:
@@ -71,6 +73,8 @@ async def test_refuses_without_signing_key(
             *_settings_and_api(tmp_path, sa_token_path),
             issuer=None,
             credential_registry=CredentialRegistry(),
+            policy=EntitlementPolicy(),
+            service_registry=ServiceRegistry(),
             targets_by_kind={},
             store_prefixes={},
             vaults=_vaults(),
@@ -87,6 +91,8 @@ async def test_refuses_without_principal_directory(
             *_settings_and_api(tmp_path, sa_token_path),
             issuer=issuer,
             credential_registry=CredentialRegistry(),
+            policy=EntitlementPolicy(),
+            service_registry=ServiceRegistry(),
             targets_by_kind={},
             store_prefixes={},
             vaults=_vaults(),
@@ -108,6 +114,8 @@ async def test_refuses_unreadable_token_file(
             ),
             issuer=issuer,
             credential_registry=CredentialRegistry(),
+            policy=EntitlementPolicy(),
+            service_registry=ServiceRegistry(),
             targets_by_kind={},
             store_prefixes={},
             vaults=_vaults(),
@@ -124,6 +132,8 @@ async def test_kinds_without_targets_are_skipped(
         *_settings_and_api(tmp_path, sa_token_path),
         issuer=issuer,
         credential_registry=CredentialRegistry(),
+        policy=EntitlementPolicy(),
+        service_registry=ServiceRegistry(),
         targets_by_kind={"x509": [], "krb5": [], "servicex": []},
         store_prefixes={},
         vaults=_vaults(),
@@ -132,3 +142,77 @@ async def test_kinds_without_targets_are_skipped(
     )
 
     assert sync.kinds == []
+
+
+# ---------------------------------------------------------------------------
+# credmon_entitlement: platform membership and the kind's service permission
+# ---------------------------------------------------------------------------
+
+
+def _service(required_permission: str | dict[str, str] | None) -> ServiceSpec:
+    return ServiceSpec(
+        name="ami",
+        prefix="ami",
+        url="http://ami.invalid/mcp",
+        transport="http",
+        required_permission=required_permission,
+        auth_type="none",
+    )
+
+
+def _access_settings(*access_groups: str) -> Settings:
+    return Settings(access_groups=list(access_groups))
+
+
+def test_entitlement_admits_everyone_without_access_groups_or_service(
+    make_principal,
+) -> None:
+    check = credmon_entitlement(_access_settings(), EntitlementPolicy(), None)
+
+    assert check(make_principal(groups=[]))
+
+
+@pytest.mark.parametrize(
+    ("groups", "expected"),
+    [([], False), (["other"], False), (["AF-Users"], True)],
+)
+def test_entitlement_requires_platform_membership(
+    make_principal, groups: list[str], expected: bool
+) -> None:
+    """The same predicate require_platform_member uses: any listed group,
+    compared case-insensitively."""
+    check = credmon_entitlement(_access_settings("af-users"), EntitlementPolicy(), None)
+
+    assert check(make_principal(groups=groups)) is expected
+
+
+@pytest.mark.parametrize(
+    ("groups", "expected"),
+    [(["physicists"], True), (["visitors"], False), ([], False)],
+)
+def test_entitlement_requires_a_permission_of_the_kinds_service(
+    make_principal, groups: list[str], expected: bool
+) -> None:
+    policy = EntitlementPolicy(group_permissions={"physicists": ["read_data"]})
+    check = credmon_entitlement(_access_settings(), policy, _service("read_data"))
+
+    assert check(make_principal(groups=groups)) is expected
+
+
+def test_entitlement_admits_everyone_for_an_open_service(make_principal) -> None:
+    check = credmon_entitlement(
+        _access_settings(), EntitlementPolicy(), _service("__none__")
+    )
+
+    assert check(make_principal(groups=[]))
+
+
+def test_entitlement_needs_both_membership_and_permission(make_principal) -> None:
+    policy = EntitlementPolicy(group_permissions={"physicists": ["read_data"]})
+    check = credmon_entitlement(
+        _access_settings("af-users"), policy, _service("read_data")
+    )
+
+    assert not check(make_principal(groups=["physicists"]))
+    assert not check(make_principal(groups=["af-users"]))
+    assert check(make_principal(groups=["af-users", "physicists"]))

@@ -227,7 +227,22 @@ async def test_removed_credentials_are_counted_and_recorded() -> None:
     assert _sample("af_mcp_credmon_sync_credentials_total", labels) == before + 2
 
 
-async def test_failed_cycle_status_has_an_empty_removed_count() -> None:
+async def test_not_entitled_users_are_counted_and_recorded() -> None:
+    labels = {"kind": "krb5", "outcome": "not_entitled"}
+    before = _sample("af_mcp_credmon_sync_credentials_total", labels)
+    state = InMemoryCredmonSyncState()
+    service = _service(
+        _FakeStorer(_report(not_entitled={"krb5": 3})), state, _Clock(1000.0)
+    )
+
+    status = await service.tick()
+
+    assert status is not None
+    assert status["not_entitled"] == {"krb5": 3}
+    assert _sample("af_mcp_credmon_sync_credentials_total", labels) == before + 3
+
+
+async def test_failed_cycle_status_has_empty_removed_and_not_entitled_counts() -> None:
     state = InMemoryCredmonSyncState()
     failing = _FakeStorer(error=RuntimeError("vault list failed"))
 
@@ -235,6 +250,7 @@ async def test_failed_cycle_status_has_an_empty_removed_count() -> None:
 
     assert status is not None
     assert status["removed"] == {}
+    assert status["not_entitled"] == {}
 
 
 @pytest.mark.parametrize("trigger", ["timer", "manual"])
