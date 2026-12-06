@@ -320,7 +320,7 @@ entry. The broker reads them from `services.yaml`
 | `trust_tier` | `user-tier`, `service-tier`, `infrastructure-tier` | unset | The service's declared trust tier; see [MCP Design Guide, P3](mcp-design.md#p3-declare-a-trust_tier). Another value stops the broker at startup. |
 | `agent_policy` | string | unset | Guidance on the service that the broker gives the large language model (LLM) agent in its MCP instructions; not an access-control boundary. See [MCP Design Guide, P2](mcp-design.md#p2-write-an-agent_policy-for-the-service). |
 | `requires_posix` | boolean | `false` | Put the caller's Portable Operating System Interface (POSIX) identity, its `uid`, `gid` and `unixname` in the backend's identity token, and refuse a caller who has none; see [below](#requires_posix-the-callers-posix-identity). |
-| `exclude_tools` | list of strings | `[]` | Backend tools the broker hides and refuses; see [below](#exclude_tools-hiding-backend-tools-entirely). |
+| `exclude_tools` | map of tool name to reason | `{}` | Backend tools the broker hides, each with the reason callers are told; see [below](#exclude_tools-hiding-backend-tools-entirely). |
 | `docs_url` | string | unset | Link to the service's documentation; see [below](#docs_url-linking-to-where-the-service-is-described). |
 
 ### `required_permission` — who may call the tools
@@ -474,19 +474,46 @@ happens when the backend renames its tools, is in
 
 ### `exclude_tools` — hiding backend tools entirely
 
-A list of native tool names that the broker removes from `tools/list` and
-refuses on `tools/call`, as if the backend did not advertise them. It is for a
-backend tool that has no use through the broker, such as condor-mcp's
-`advertise_to_collector`; to limit who may call a tool, use a per-tool
-`required_permission` instead.
+A map from native tool name to the reason the tool is excluded. The broker
+removes each named tool from `tools/list` and never forwards a call of it to
+the backend. It is for a backend tool that has no use through the broker, such
+as condor-mcp's `advertise_to_collector`, or one that is unsafe at facility
+scale; to limit who may call a tool, use a per-tool `required_permission`
+instead.
+
+Every exclusion needs a reason: a non-empty string that says why the tool is
+off and what to use instead. A list of names, or an empty reason, stops the
+broker at startup. For example, ServiceX's transform list is unpaginated, so a
+ServiceX service excludes it and points callers at the per-request tool:
 
 ```yaml
-- name: condor_service
-  prefix: condor
-  url: http://condor-mcp.my-namespace.svc.cluster.local:8000/mcp
-  required_permission: manage_jobs
-  exclude_tools: ["advertise_to_collector"]
+- name: servicex_service
+  prefix: servicex
+  url: http://servicex-mcp.my-namespace.svc.cluster.local:8000/mcp
+  required_permission: read_data
+  exclude_tools:
+    list_transforms: >-
+      ServiceX's transform list is unpaginated (~1.5 GB per call;
+      ssl-hep/ServiceX#1634). Keep the request_id that servicex_submit_query /
+      servicex_get_structure return, and use servicex_get_transform_status.
 ```
+
+Callers who could see any of the service's tools are told the reason, by the
+tool's wire name (`servicex_list_transforms` above):
+
+- `af_list_mcp_servers` lists it under the service's `excluded_tools`.
+- `af_search_tools` returns it for a matching query (its reason is searched in
+  place of a description), with `excluded` true and `excluded_reason` set.
+- A `tools/call` of it returns a tool error that carries the reason, instead
+  of an unknown-tool error. The audit record has `outcome` `denied`.
+- The portal's catalog lists it under the service's methods, as "Turned off on
+  this gateway".
+
+A caller who holds none of the service's permissions sees none of this, and a
+`tools/call` of the name gets the same denial as any other tool of the
+service. The reason is shown as plain text, so write it as one: no Markdown or
+HTML. Administrators see every exclusion and its reason in the portal's tool
+mapping drift section (`GET /v1/admin/tool-mapping-drift`, `excluded_tools`).
 
 A name the backend does not advertise logs one
 `aggregator.exclude_tools_not_found` warning.
@@ -536,7 +563,7 @@ the new ones start.
 | Two services declare different permissions for the same tool key. | `required_permission` or `prefix`. |
 | `trust_tier` is not `user-tier`, `service-tier` or `infrastructure-tier`. | The service entry. |
 | `docs_url` is not an absolute `https` URL (or `http` on a loopback host). | The service entry. |
-| `exclude_tools` is not a list of strings. | The service entry. |
+| `exclude_tools` is not a map from tool name to a non-empty reason (a list of names is refused). | The service entry. |
 | A required permission is neither built in nor in `entitlements.custom_permissions`. | `custom_permissions`, or the typo. |
 | A required permission is granted by no group in `entitlements.group_permissions`. | `group_permissions`. |
 | `required_permission` is unset and no credential provider resolves for the service. | Set `required_permission` (`__none__` to open it), or add an identity-provider entry that targets the service. |

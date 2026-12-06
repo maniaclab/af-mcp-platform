@@ -188,7 +188,7 @@ defines these in `broker/src/af_mcp_broker/metrics.py`:
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
 | `af_mcp_tool_invocations_total` | counter | `service`, `tool`, `action_type` | Tool calls attempted through `/mcp`, once per call whatever the outcome. |
-| `af_mcp_tool_invocations_denied_total` | counter | `service`, `action_type` | Calls denied by authorization for a known service. |
+| `af_mcp_tool_invocations_denied_total` | counter | `service`, `action_type` | Calls denied by authorization for a known service, including calls of a tool in its `exclude_tools`. |
 | `af_mcp_tool_invocations_rate_limited_total` | counter | `service`, `action_type` | Calls refused by a `rate_limits` rule in `policy.yaml` ([Authentication: Tool rate limits](auth.md#tool-rate-limits)). Also counted in `af_mcp_tool_invocations_total`. |
 | `af_mcp_component_reads_total` | counter | `service`, `method`, `outcome` | `resources/read` and `prompts/get` requests for a backend's resource, resource template or prompt. `method` is `resources/read` or `prompts/get`; `outcome` is `success`, `input_required` (the backend asked the user for input), `denied` or `error`. The URI and prompt name are never labels. A request no service resolves, or that more than one service resolves, is not counted. |
 | `af_mcp_tool_invocations_unmapped_total` | counter | none | Tool names that match no registered service prefix. The name comes from the client, so it is never a label. |
@@ -380,7 +380,7 @@ shape as every other broker log line. Each is one JSON object with
 | `logger` | `af_mcp_broker.audit.logger`. |
 | `recorded_at` | ISO 8601 UTC time the record was created; earlier than `timestamp` for a record the metering worker wrote later. |
 | `request_id`, `subject` | The request's id and the caller (for an admin action, the actor). A queued tool-call record carries the request that submitted it, so the audit, `http.request.*` and usage lines of one call share one id. |
-| `outcome` | On a tool call: `success`; `error` (see `error_class`); `denied` (the caller lacks the permission); `rate_limited`; or `input_required`, when the call was answered by asking the user for input (a portal link, or a confirmation such as `af_report_feedback`'s) and did nothing else. An `input_required` call is not metered and has no usage row; the call that carries the user's answer has its own record. |
+| `outcome` | On a tool call: `success`; `error` (see `error_class`); `denied` (the caller lacks the permission, or the tool is in the service's `exclude_tools`); `rate_limited`; or `input_required`, when the call was answered by asking the user for input (a portal link, or a confirmation such as `af_report_feedback`'s) and did nothing else. An `input_required` call is not metered and has no usage row; the call that carries the user's answer has its own record. |
 | everything else | The `AuditRecord` fields: `audit_id`, `uid`, `permission`, `permission_grant`, `target`, `action`, `action_type`, `args_summary`, `error`, `error_class`, `token_id`, `jti`, `trace_id`, and the measurements in [What gets measured per tool call](#what-gets-measured-per-tool-call). |
 
 A `token.minted` record's `args_summary` is

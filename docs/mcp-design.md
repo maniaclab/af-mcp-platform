@@ -1736,9 +1736,10 @@ audit because a backend that cannot meet them cannot be registered.
 
 - **Rule.** A tool with no user story behind the broker (infrastructure-facing,
   or unsafe at facility scale, as in B1) is listed in the service's
-  `exclude_tools` by its native, pre-namespace name, so it is absent from
-  `tools/list` and refused on `tools/call`. Better still, do not ship it in the
-  server's default configuration.
+  `exclude_tools` by its native, pre-namespace name, with a reason that says
+  what to use instead, so it is absent from `tools/list` and a `tools/call` of
+  it returns that reason. Better still, do not ship it in the server's default
+  configuration.
 - **Why.** `exclude_tools` is removal, not gating. For a tool you merely want
   fewer callers to reach, use per-tool `required_permission`.
 - **Verify.** After deploy, the name does not appear in `tools/list` and a
