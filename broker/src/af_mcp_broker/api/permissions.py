@@ -303,7 +303,12 @@ async def get_catalog(
         # omission (issue #123: a hidden, permission-gated service left the
         # portal unable to explain an empty tools/list).
         status, status_detail, request_id, link_state = await service_status(
-            spec, principal, caps, credential_registry, registry
+            spec,
+            principal,
+            caps,
+            credential_registry,
+            registry,
+            support_contact=get_broker_state(request).settings.support_contact,
         )
         granting_groups = granting_groups_for(spec, status, policy)
         servers.append(

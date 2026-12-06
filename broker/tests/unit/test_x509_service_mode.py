@@ -30,6 +30,7 @@ from prometheus_client import REGISTRY
 from pydantic import SecretBytes, SecretStr
 from x509_fakes import DN, PEM, VOMS_ATTRS, FakeVomsClient, FakeX509Store, minted
 
+from af_mcp_broker.config import SUPPORT_CONTACT_FALLBACK
 from af_mcp_broker.credentials.base import CredentialKind
 from af_mcp_broker.credentials.cache import CredentialCache, unlock_failures_key
 from af_mcp_broker.credentials.errors import (
@@ -79,6 +80,7 @@ def _make_provider(
         posix_uid_attribute="uid",
         posix_gid_attribute="gid",
         posix_unixname_attribute="unixname",
+        support_contact=SUPPORT_CONTACT_FALLBACK,
     )
     provider = X509Provider(
         settings=settings,  # type: ignore[arg-type]

@@ -88,8 +88,11 @@ class CondorTokenProvider(CredentialProvider):
         audience: str = "condor-token-service",
         *,
         http_client: httpx2.AsyncClient,
+        support_contact: str,
     ) -> None:
         self._http_client = http_client
+        # Settings.support_contact, named by the no-POSIX-identity error.
+        self._support_contact = support_contact
         self._issuer = issuer
         self._cache = cache
         self._alias = alias
@@ -132,7 +135,7 @@ class CondorTokenProvider(CredentialProvider):
                     f"Service {target!r} requires a POSIX identity "
                     "(uid/gid/unixname) — HTCondor IDTOKENs are minted for "
                     "your unix account, which your account does not have. "
-                    "Contact your Analysis Facility operator to request a "
+                    f"Contact {self._support_contact} to request a "
                     "POSIX identity."
                 ),
             )

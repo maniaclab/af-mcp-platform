@@ -32,6 +32,7 @@ from condor_token_support import (
 )
 
 from af_mcp_broker import metrics
+from af_mcp_broker.config import SUPPORT_CONTACT_FALLBACK
 from af_mcp_broker.credentials import CredentialKind, ExecutionModel
 from af_mcp_broker.credentials.broker_issued import BrokerTokenIssuer
 from af_mcp_broker.credentials.cache import CredentialCache
@@ -73,6 +74,7 @@ def provider_factory(issuer: BrokerTokenIssuer, fake_client: _FakeCondorClient):
             service_url=service_url,
             audience=audience,
             http_client=http_client or fake_client,
+            support_contact=SUPPORT_CONTACT_FALLBACK,
         )
         return provider, cache
 

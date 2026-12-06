@@ -25,7 +25,7 @@ from broker_issued_support import (
 from signing_keys import make_rsa_key, private_pem, public_pem, shared_rsa_key
 
 from af_mcp_broker import metrics
-from af_mcp_broker.config import Settings
+from af_mcp_broker.config import SUPPORT_CONTACT_FALLBACK, Settings
 from af_mcp_broker.credentials import CredentialKind, ExecutionModel
 from af_mcp_broker.credentials.broker_issued import (
     BrokerIssuedProvider,
@@ -375,6 +375,7 @@ def provider_factory(
             alias="af-native",
             targets=frozenset({"condor-token-service", "jupyter-mcp"}),
             token_options=token_options or {},
+            support_contact=SUPPORT_CONTACT_FALLBACK,
         )
         return provider, cache
 

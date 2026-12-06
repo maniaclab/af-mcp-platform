@@ -35,6 +35,7 @@ from oauth21_support import (  # noqa: F401
 )
 from pydantic import SecretStr
 
+from af_mcp_broker.config import SUPPORT_CONTACT_FALLBACK
 from af_mcp_broker.credentials import CredentialRegistry
 from af_mcp_broker.credentials.errors import (
     CredentialNotFoundError,
@@ -787,7 +788,12 @@ async def _catalog_state(
     credentials = CredentialRegistry()
     credentials.register(ALIAS, provider)
     status, detail, _request_id, link_state = await service_status(
-        spec, _principal(), set(), credentials, service_registry or ServiceRegistry()
+        spec,
+        _principal(),
+        set(),
+        credentials,
+        service_registry or ServiceRegistry(),
+        support_contact=SUPPORT_CONTACT_FALLBACK,
     )
     return status, detail, link_state
 

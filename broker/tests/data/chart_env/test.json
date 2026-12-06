@@ -210,6 +210,8 @@
     "services_file": "/etc/af-mcp/services.yaml",
     "shared_state_key_prefix": "af-mcp-platform:",
     "shared_state_url": "<secret:example-redis-url/url>",
+    "support_name": "",
+    "support_url": "",
     "token_estimate_encoding": "o200k_base",
     "token_registry_backend": "vault",
     "token_store_backend": "vault",

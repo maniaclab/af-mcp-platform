@@ -225,7 +225,7 @@ class PosixIdentityRequiredError(BrokerError):
             "looked for the Keycloak profile attributes "
             f"{settings.posix_uid_attribute!r}/{settings.posix_gid_attribute!r}/"
             f"{settings.posix_unixname_attribute!r} and found none of them "
-            "set. Contact your Analysis Facility operator to request a grid "
+            f"set. Contact {settings.support_contact} to request a grid "
             "identity."
         )
 

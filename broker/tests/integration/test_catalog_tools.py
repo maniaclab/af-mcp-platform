@@ -493,6 +493,50 @@ async def test_permission_required_without_contacting_backend(
     assert body["tools"] == []
 
 
+@pytest.mark.parametrize(
+    ("support", "contact"),
+    [
+        pytest.param({}, "your facility's administrators", id="unset"),
+        pytest.param(
+            {
+                "support_name": "AF support",
+                "support_url": "https://support.example.org",
+            },
+            "AF support (https://support.example.org)",
+            id="set",
+        ),
+    ],
+)
+async def test_permission_required_detail_names_the_support_contact(
+    support: dict[str, str],
+    contact: str,
+    policy: EntitlementPolicy,
+    make_principal: Callable[..., Any],
+    dead_backend_url: str,
+) -> None:
+    """The "Contact ..." sentence names the configured support contact (issue #556)."""
+    registry = ServiceRegistry()
+    registry.register(
+        _spec(
+            "secure",
+            dead_backend_url,
+            required_permission="read_data",
+            auth_type="bearer",
+        )
+    )
+    app, state = _make_app(registry, policy)
+    set_broker_state(app, settings=Settings(**support))
+    state["principal"] = make_principal(groups=[])
+
+    resp = await _get_tools(app, "secure")
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status_detail"] == (
+        "Your account doesn't have the access this service requires. "
+        f"Contact {contact}."
+    )
+
+
 async def test_not_linked_status_for_unlinked_caller(
     policy: EntitlementPolicy,
     make_principal: Callable[..., Any],
@@ -787,7 +831,11 @@ async def test_timeout_when_backend_never_answers(
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["status"] == "timeout"
-    assert body["status_detail"] == catalog_tools._STATUS_DETAILS["timeout"]
+    assert body["status_detail"] == (
+        "This service did not respond in time. It may be slow or temporarily "
+        "down, or it may have returned something unexpected — contact your "
+        "facility's administrators if this persists."
+    )
     assert body["tools"] == []
     [entry] = [e for e in logs if e["event"].startswith("catalog.tools_list_")]
     assert entry["event"] == "catalog.tools_list_failed"

@@ -25,6 +25,14 @@ from af_mcp_broker.vault_config import VaultConfig
 
 log = structlog.get_logger(__name__)
 
+# Who a user-facing "Contact ..." message names when the deployment sets no
+# support contact (Settings.support_contact). The portal words it the same
+# way (portal/src/lib/supportContact.ts).
+SUPPORT_CONTACT_FALLBACK = "your facility's administrators"
+
+# A support_url: an https:// URL or a mailto: address, with no whitespace.
+_SUPPORT_URL = re.compile(r"(https://|mailto:)\S+")
+
 # Environment variables the broker refuses to boot with (see
 # Settings._refuse_removed_env_vars), each with what to do instead.
 _REMOVED_ENV_VARS = {
@@ -682,6 +690,12 @@ class Settings(BaseSettings):
         default_factory=lambda: ["firstName", "lastName"]
     )
 
+    # The facility's support contact, named by every user-facing message that
+    # tells the user to contact someone (support_contact). support_url is an
+    # https:// URL or a mailto: address. Both empty by default.
+    support_name: str = ""
+    support_url: str = ""
+
     # Audit log destination; "-" means stdout
     audit_log_file: str = "-"
 
@@ -1237,6 +1251,19 @@ class Settings(BaseSettings):
         return self.oauth21_state_issuer or self.oidc_issuer
 
     @property
+    def support_contact(self) -> str:
+        """The phrase a user-facing message puts after "Contact".
+
+        ``"<support_name> (<support_url>)"`` when both are set, the one that
+        is set when only one is, else ``SUPPORT_CONTACT_FALLBACK``. Every
+        message that tells the user to contact someone uses it, so the
+        wording is the same everywhere.
+        """
+        if self.support_name and self.support_url:
+            return f"{self.support_name} ({self.support_url})"
+        return self.support_name or self.support_url or SUPPORT_CONTACT_FALLBACK
+
+    @property
     def uses_vault(self) -> bool:
         """Whether any configured subsystem persists state in Vault.
 
@@ -1463,6 +1490,18 @@ class Settings(BaseSettings):
             value = value.split(",")
         if isinstance(value, list):
             return [entry.strip() for entry in value if entry.strip()]
+        return value
+
+    @field_validator("support_url")
+    @classmethod
+    def _validate_support_url(cls, value: str) -> str:
+        # The same rule as the chart schema's support.url: the portal renders
+        # it as a link, so only a scheme that is safe there is accepted.
+        if value and not _SUPPORT_URL.fullmatch(value):
+            raise ValueError(
+                "support_url (SUPPORT_URL) must be empty, an https:// URL or a "
+                "mailto: address."
+            )
         return value
 
     @field_validator("broker_token_ttl_seconds")

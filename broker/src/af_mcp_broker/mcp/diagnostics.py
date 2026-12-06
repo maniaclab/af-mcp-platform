@@ -572,7 +572,12 @@ def register_diagnostic_tools(
         servers: list[DiagnosticMcpServer] = []
         for spec in registry.all_services():
             status, status_detail, _request_id, link_state = await service_status(
-                spec, principal, caps, credential_registry, registry
+                spec,
+                principal,
+                caps,
+                credential_registry,
+                registry,
+                support_contact=settings.support_contact,
             )
             granting_groups = granting_groups_for(spec, status, policy)
             servers.append(

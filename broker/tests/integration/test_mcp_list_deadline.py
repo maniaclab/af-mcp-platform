@@ -21,7 +21,7 @@ from fastmcp import Client, FastMCP
 
 from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.backend_errors import ListDeadlineExceededError
-from af_mcp_broker.config import Settings
+from af_mcp_broker.config import SUPPORT_CONTACT_FALLBACK, Settings
 from af_mcp_broker.credentials import (
     CredentialProvider,
     CredentialRegistry,
@@ -299,6 +299,7 @@ async def test_deadline_miss_shows_unavailable_service_wide_in_catalog(
         set(),
         credential_registry,
         registry,
+        support_contact=SUPPORT_CONTACT_FALLBACK,
     )
     assert status == "unavailable"
     assert link_state is None

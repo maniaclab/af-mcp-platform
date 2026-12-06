@@ -23,7 +23,8 @@ logger = structlog.get_logger(__name__)
 
 # Per-service availability status for /v1/catalog (issue #123). A short,
 # canned sentence per status -- never an upstream error body or policy/group
-# detail (see service_status below).
+# detail (see service_status below). A "{contact}" in a sentence is filled
+# with Settings.support_contact.
 ServiceStatus = Literal[
     "available",
     "link_required",
@@ -49,11 +50,12 @@ STATUS_DETAILS: dict[ServiceStatus, str] = {
     ),
     "permission_required": (
         "Your account doesn't have the access this service requires. "
-        f"Contact the AF admins. Call the {BUILTIN_SERVICE_NAME} service's "
+        "Contact {contact}. "
+        f"Call the {BUILTIN_SERVICE_NAME} service's "
         f"`{WHOAMI_TOOL_NAME}` method to see your current permissions."
     ),
     "unavailable": "Temporarily unavailable. Try again shortly.",
-    "misconfigured": "This service is misconfigured. Contact the AF admins.",
+    "misconfigured": "This service is misconfigured. Contact {contact}.",
 }
 
 # A stored credential that was itself rejected (a recorded "unauthorized"
@@ -81,7 +83,7 @@ SESSION_REQUIRED_LINK_DETAIL = (
 # sentence so the catalog says why the service shows no tools.
 NO_ROUTABLE_TOOLS_DETAIL = (
     "No routable tools: the service advertises tools the gateway cannot "
-    "route ({advertised} advertised, 0 routable). Contact the AF admins."
+    "route ({advertised} advertised, 0 routable). Contact {contact}."
 )
 
 
@@ -124,6 +126,8 @@ async def service_status(
     caps: set[str],
     credential_registry: CredentialRegistry,
     registry: ServiceRegistry,
+    *,
+    support_contact: str,
 ) -> tuple[ServiceStatus, str, str | None, LinkState | None]:
     """Derive one service's per-caller availability status for /v1/catalog (issue #123) from data the broker already has -- never an upstream probe of the service itself, an upstream error body, or a policy internal (see STATUS_DETAILS's canned sentences). The groups that would grant a missing permission travel separately, as CatalogServer.granting_groups.
 
@@ -153,7 +157,7 @@ async def service_status(
         )
         return (
             "permission_required",
-            STATUS_DETAILS["permission_required"],
+            STATUS_DETAILS["permission_required"].format(contact=support_contact),
             request_id,
             None,
         )
@@ -175,7 +179,9 @@ async def service_status(
         )
         return (
             "misconfigured",
-            NO_ROUTABLE_TOOLS_DETAIL.format(advertised=routing.advertised),
+            NO_ROUTABLE_TOOLS_DETAIL.format(
+                advertised=routing.advertised, contact=support_contact
+            ),
             request_id,
             None,
         )
@@ -207,7 +213,12 @@ async def service_status(
             status="misconfigured",
             request_id=request_id,
         )
-        return "misconfigured", STATUS_DETAILS["misconfigured"], request_id, None
+        return (
+            "misconfigured",
+            STATUS_DETAILS["misconfigured"].format(contact=support_contact),
+            request_id,
+            None,
+        )
 
     if provider.requires_interactive_session(principal):
         return (

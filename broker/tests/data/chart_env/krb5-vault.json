@@ -121,6 +121,8 @@
     "services_file": "/etc/af-mcp/services.yaml",
     "shared_state_key_prefix": "af-mcp:",
     "shared_state_url": null,
+    "support_name": "",
+    "support_url": "",
     "token_estimate_encoding": "o200k_base",
     "token_registry_backend": "in_memory",
     "token_store_backend": "in_memory",

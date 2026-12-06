@@ -18,7 +18,7 @@ from oauth21_support import (
 from signing_keys import private_pem, shared_rsa_key
 
 from af_mcp_broker import identity as identity_module
-from af_mcp_broker.config import Settings
+from af_mcp_broker.config import SUPPORT_CONTACT_FALLBACK, Settings
 from af_mcp_broker.credentials import (
     BrokerIssuedProvider,
     BrokerIssuedTokenOptions,
@@ -39,14 +39,14 @@ _POSIX_REQUIRED_CONDOR = (
     "Service 'condor-mcp' requires a POSIX identity "
     "(uid/gid/unixname) — HTCondor IDTOKENs are minted for "
     "your unix account, which your account does not have. "
-    "Contact your Analysis Facility operator to request a "
+    "Contact your facility's administrators to request a "
     "POSIX identity."
 )
 _POSIX_REQUIRED_BROKER_ISSUED = (
     "Service 'condor-token-service' requires POSIX identity claims "
     "(uid/gid/unixname) in its AF Broker Identity Token, "
     "which your account does not have. Contact your "
-    "Analysis Facility operator to request a POSIX "
+    "facility's administrators to request a POSIX "
     "identity."
 )
 _OIDC_401 = (
@@ -57,7 +57,7 @@ _OIDC_401 = (
 )
 _OIDC_403 = (
     "Your account isn't authorized to retrieve a stored "
-    "ATLAS IAM token. Contact the platform team to be "
+    "ATLAS IAM token. Contact your facility's administrators to be "
     "granted access, then link (or re-link) your ATLAS "
     "account from the portal's Identities page."
 )
@@ -186,6 +186,7 @@ def _condor_provider(http_client: Any) -> CondorTokenProvider:
         service_url=SERVICE_URL,
         audience="condor-token-service",
         http_client=http_client,
+        support_contact=SUPPORT_CONTACT_FALLBACK,
     )
 
 
@@ -230,6 +231,7 @@ async def _broker_issued_no_posix(make_principal) -> BaseException:
                 audience="condor-token-service", requires_posix=True
             )
         },
+        support_contact=SUPPORT_CONTACT_FALLBACK,
     )
     return await _raised(
         provider.issue(
