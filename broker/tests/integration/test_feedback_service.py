@@ -360,33 +360,38 @@ async def test_a_draft_sent_from_the_portal_is_recorded_as_written_there(
     assert report.via == "human"
 
 
-async def test_an_entry_stored_without_a_surface_reads_as_unknown(
-    service, user, postgres_dsn
+@pytest.mark.parametrize(
+    "table",
+    [
+        "af_mcp_feedback_reports",
+        "af_mcp_feedback_followups",
+        "af_mcp_feedback_history",
+    ],
+)
+@pytest.mark.parametrize(
+    ("value", "error"),
+    [
+        (None, asyncpg.NotNullViolationError),
+        ("robot", asyncpg.CheckViolationError),
+    ],
+)
+async def test_the_database_refuses_an_entry_without_a_known_surface(
+    service, user, postgres_dsn, table, value, error
 ) -> None:
-    """Rows written before the via columns existed keep NULL; no backfill."""
-    alice, manager = user(), user(groups=["triage"])
+    """Every row says how it was written: the column is NOT NULL and holds only agent or human."""
+    alice = user()
     report = await service.submit(alice, _draft(), via="agent")
     await service.add_own_followup(alice, report.report_id, "More.", via="agent")
     conn = await asyncpg.connect(postgres_dsn)
     try:
-        report_uuid = uuid.UUID(report.report_id)
-        for table in (
-            "af_mcp_feedback_reports",
-            "af_mcp_feedback_followups",
-            "af_mcp_feedback_history",
-        ):
+        with pytest.raises(error):
             await conn.execute(
-                f"UPDATE {table} SET via = NULL WHERE report_id = $1",
-                report_uuid,
+                f"UPDATE {table} SET via = $2 WHERE report_id = $1",
+                uuid.UUID(report.report_id),
+                value,
             )
     finally:
         await conn.close()
-
-    seen = await service.triage_get(manager, report.report_id)
-
-    assert seen.via is None
-    assert [f.via for f in seen.followups] == [None]
-    assert [h.via for h in seen.history] == [None]
 
 
 # ---------------------------------------------------------------------------

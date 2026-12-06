@@ -1033,22 +1033,57 @@ ALTER TABLE af_mcp_notification_outbox
 
 Until then, enqueuing a notification fails, for every channel type.
 
-#### The feedback tables gain a `via` column
+#### The feedback tables gain a required `via` column
 
 Only for a deployment that ran the feedback inbox before it recorded whether
 each entry was written through an agent or in the portal. The broker creates
-the report, follow-up and history tables with a `via` column but does not add
-the column to existing tables, so add it once, before or right after the
-upgrade, in the database that holds the feedback tables:
+the report, follow-up and history tables with a `via` column that is
+`NOT NULL` and holds only `agent` or `human`, but does not change existing
+tables. Run these three steps, in this order, in the database that holds the
+feedback tables. A deployment that already added the column for an earlier
+release starts at step 2.
 
-```sql
-ALTER TABLE af_mcp_feedback_reports ADD COLUMN IF NOT EXISTS via text;
-ALTER TABLE af_mcp_feedback_followups ADD COLUMN IF NOT EXISTS via text;
-ALTER TABLE af_mcp_feedback_history ADD COLUMN IF NOT EXISTS via text;
-```
+1. Add the column, before or right after the upgrade. Until then, every
+   feedback request fails.
 
-Until then, every feedback request fails. Existing rows keep no value, and the
-portal and the tools show no `via` for them.
+   ```sql
+   ALTER TABLE af_mcp_feedback_reports ADD COLUMN IF NOT EXISTS via text;
+   ALTER TABLE af_mcp_feedback_followups ADD COLUMN IF NOT EXISTS via text;
+   ALTER TABLE af_mcp_feedback_history ADD COLUMN IF NOT EXISTS via text;
+   ```
+
+2. Give every existing row a value. `agent` is correct when every existing
+   entry came through the MCP tools. An operator who knows that some entries
+   were written in the portal sets `human` on those rows instead.
+
+   ```sql
+   UPDATE af_mcp_feedback_reports SET via = 'agent' WHERE via IS NULL;
+   UPDATE af_mcp_feedback_followups SET via = 'agent' WHERE via IS NULL;
+   UPDATE af_mcp_feedback_history SET via = 'agent' WHERE via IS NULL;
+   ```
+
+3. Only after the new release runs on every broker replica, make the column
+   required. An older release inserts rows without `via`, so running this
+   step while an older replica still serves makes that replica's feedback
+   writes fail. The step also fails while any row has no value, so give rows
+   that an older replica wrote after step 2 a value first, as in step 2.
+
+   ```sql
+   ALTER TABLE af_mcp_feedback_reports
+       ALTER COLUMN via SET NOT NULL,
+       ADD CONSTRAINT af_mcp_feedback_reports_via_check
+           CHECK (via IN ('agent', 'human'));
+   ALTER TABLE af_mcp_feedback_followups
+       ALTER COLUMN via SET NOT NULL,
+       ADD CONSTRAINT af_mcp_feedback_followups_via_check
+           CHECK (via IN ('agent', 'human'));
+   ALTER TABLE af_mcp_feedback_history
+       ALTER COLUMN via SET NOT NULL,
+       ADD CONSTRAINT af_mcp_feedback_history_via_check
+           CHECK (via IN ('agent', 'human'));
+   ```
+
+   The constraint names match the ones the broker gives a table it creates.
 
 #### `broker.adminGroup` is replaced by the `admin` permission
 

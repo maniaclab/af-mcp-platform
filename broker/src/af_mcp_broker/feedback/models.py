@@ -51,8 +51,7 @@ AuthorRole = Literal["reporter", "manager"]
 
 # The surface an entry was written through, set by the broker from where the
 # request arrived, never from client input: "agent" through /mcp (an AI agent
-# drafted it), "human" through /v1 (a person typed it in the portal). Entries
-# stored before the broker recorded it have None.
+# drafted it), "human" through /v1 (a person typed it in the portal).
 Via = Literal["agent", "human"]
 
 MAX_SUMMARY_CHARS = 200
@@ -199,7 +198,7 @@ class Followup:
     # True for a manager's internal note, never shown to the reporter.
     internal: bool
     created_at: float
-    via: Via | None
+    via: Via
 
 
 @dataclass(frozen=True)
@@ -212,7 +211,7 @@ class HistoryEntry:
     old_value: str | None
     new_value: str | None
     at: float
-    via: Via | None
+    via: Via
 
 
 @dataclass(frozen=True)
@@ -233,7 +232,7 @@ class FeedbackReport:
     external_links: tuple[str, ...]
     updated_at: float
     # How the report itself was submitted.
-    via: Via | None
+    via: Via
     followups: tuple[Followup, ...] = field(default=())
     history: tuple[HistoryEntry, ...] = field(default=())
 

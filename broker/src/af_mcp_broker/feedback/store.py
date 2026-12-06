@@ -14,8 +14,9 @@ Tables are created with ``CREATE TABLE IF NOT EXISTS``, like the usage and
 maintenance stores.
 
 Every report, follow-up and history entry records ``via``, the surface it was
-written through (``models.Via``); the column is nullable because rows written
-before it existed have none.
+written through (``models.Via``); the column is ``NOT NULL`` and holds only
+``agent`` or ``human``, with no default, so every insert says how it was
+written.
 """
 
 from __future__ import annotations
@@ -63,7 +64,7 @@ CREATE TABLE IF NOT EXISTS af_mcp_feedback_reports (
     classification text,
     external_links text[] NOT NULL DEFAULT '{}',
     updated_at double precision NOT NULL,
-    via text,
+    via text NOT NULL CHECK (via IN ('agent', 'human')),
     UNIQUE (reporter_subject, idempotency_key)
 );
 CREATE INDEX IF NOT EXISTS af_mcp_feedback_reports_reporter
@@ -81,7 +82,7 @@ CREATE TABLE IF NOT EXISTS af_mcp_feedback_followups (
     body text NOT NULL,
     internal boolean NOT NULL,
     created_at double precision NOT NULL,
-    via text
+    via text NOT NULL CHECK (via IN ('agent', 'human'))
 );
 CREATE INDEX IF NOT EXISTS af_mcp_feedback_followups_report
     ON af_mcp_feedback_followups (report_id, seq);
@@ -94,7 +95,7 @@ CREATE TABLE IF NOT EXISTS af_mcp_feedback_history (
     old_value text,
     new_value text,
     at double precision NOT NULL,
-    via text
+    via text NOT NULL CHECK (via IN ('agent', 'human'))
 );
 CREATE INDEX IF NOT EXISTS af_mcp_feedback_history_report
     ON af_mcp_feedback_history (report_id, history_id);

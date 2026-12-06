@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+from pydantic import ValidationError
+
 from af_mcp_broker.feedback import FeedbackReport, Followup, HistoryEntry
 from af_mcp_broker.feedback.views import (
     report_view,
@@ -63,14 +66,13 @@ def _report() -> FeedbackReport:
                 at=3.0,
                 via="human",
             ),
-            # Written before the broker recorded how an entry was written.
             HistoryEntry(
                 actor_subject=_MANAGER,
                 field="classification",
                 old_value=None,
                 new_value="servicex-client",
                 at=3.0,
-                via=None,
+                via="agent",
             ),
         ),
     )
@@ -132,10 +134,9 @@ async def test_the_triage_view_says_how_every_entry_was_written() -> None:
         (_REPORTER, "agent"),
         ("Grace Hopper", "human"),
     ]
-    # An entry stored before via was recorded has none.
     assert [(h.actor_name, h.via) for h in view.history] == [
         ("Grace Hopper", "human"),
-        ("Grace Hopper", None),
+        ("Grace Hopper", "agent"),
     ]
 
 
@@ -146,3 +147,12 @@ def test_the_reporters_own_view_says_how_the_report_and_followups_were_written()
 
     assert view.via == "agent"
     assert [f.via for f in view.followups] == ["agent", "human"]
+
+
+async def test_every_view_refuses_an_entry_without_via() -> None:
+    own = report_view(_report())
+    triage = await triage_view(_report(), _Names())
+
+    for view in (own, own.followups[0], triage, triage.followups[0], triage.history[0]):
+        with pytest.raises(ValidationError, match="via"):
+            type(view).model_validate({**view.model_dump(), "via": None})
