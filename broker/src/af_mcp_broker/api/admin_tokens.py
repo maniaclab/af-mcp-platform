@@ -21,40 +21,18 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Depends, Query, Request
 
 from af_mcp_broker.api.auth import require_admin
-from af_mcp_broker.api.tokens import (
+from af_mcp_broker.broker_state import get_broker_state
+from af_mcp_broker.principal import Principal
+from af_mcp_broker.tokens.views import (
+    RevokeAllTokensResponse,
     RevokeTokenResponse,
     TokenSummary,
-    audit_token_action,
-    get_token_registry,
-    to_summary,
 )
-from af_mcp_broker.principal import Principal
 
 router = APIRouter(prefix="/admin/tokens", tags=["admin"])
-
-
-class RevokeAllTokensResponse(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    subject: str
-    # lookup_ids this call revoked; tokens that were already revoked or
-    # expired are not included.
-    revoked: list[str]
-
-
-async def _audit_revocation(
-    admin: Principal, lookup_id: str, owner_subject: str
-) -> None:
-    await audit_token_action(
-        admin,
-        "token.revoked",
-        lookup_id,
-        args_summary=f"lookup_id={lookup_id} subject={owner_subject} by_admin=true",
-    )
 
 
 @router.get(
@@ -64,12 +42,10 @@ async def _audit_revocation(
 )
 async def list_principal_tokens(
     request: Request,
-    _admin: Annotated[Principal, Depends(require_admin)],
+    admin: Annotated[Principal, Depends(require_admin)],
     subject: Annotated[str, Query(min_length=1)],
 ) -> list[TokenSummary]:
-    registry = get_token_registry(request)
-    rows = await registry.list_for_principal(subject)
-    return [to_summary(r) for r in rows]
+    return await get_broker_state(request).tokens.list_tokens_of(admin, subject)
 
 
 @router.delete(
@@ -82,24 +58,9 @@ async def revoke_principal_token(
     request: Request,
     admin: Annotated[Principal, Depends(require_admin)],
 ) -> RevokeTokenResponse:
-    registry = get_token_registry(request)
-
-    # The owner is resolved from the lookup index rather than taken from the
-    # caller, which is what lets an admin revoke a token they do not own.
-    owner_principal_id = await registry.owner_principal_id(lookup_id)
-    if owner_principal_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Unknown token"
-        )
-
-    record = await registry.revoke(owner_principal_id, lookup_id)
-    if record is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Unknown token"
-        )
-
-    await _audit_revocation(admin, lookup_id, owner_principal_id)
-    return RevokeTokenResponse(lookup_id=lookup_id, revoked=True)
+    return await get_broker_state(request).tokens.revoke_token_of_anyone(
+        admin, lookup_id
+    )
 
 
 @router.delete(
@@ -112,11 +73,4 @@ async def revoke_all_principal_tokens(
     admin: Annotated[Principal, Depends(require_admin)],
     subject: Annotated[str, Query(min_length=1)],
 ) -> RevokeAllTokensResponse:
-    registry = get_token_registry(request)
-
-    records = await registry.revoke_all(subject)
-    for record in records:
-        await _audit_revocation(admin, record.lookup_id, subject)
-    return RevokeAllTokensResponse(
-        subject=subject, revoked=[r.lookup_id for r in records]
-    )
+    return await get_broker_state(request).tokens.revoke_all_tokens_of(admin, subject)

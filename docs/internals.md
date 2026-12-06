@@ -312,7 +312,8 @@ endpoints and fields a user sees are in
 
 ### Minting and storage
 
-`POST /v1/tokens` (`api/tokens.py`) calls `pat.mint_pat`, which generates a
+`POST /v1/tokens` (`api/tokens.py`) calls `TokenService.mint`
+(`tokens/service.py`), which calls `pat.mint_pat`. That generates a
 random `lookup_id` and a 256-bit random secret and returns
 `mcp_pat_<lookup_id>_<secret>`. The broker is the only issuer; minting involves
 no identity-provider request. Only `pat.hash_secret(secret)`, a SHA-256 digest,
@@ -329,7 +330,7 @@ ignoring case; the check runs inside `TokenRegistryBackend.add()`, so it holds
 when two replicas mint at once, and a conflict is a 409. A token minted with
 `never_expires: true` logs `tokens.pat_minted_without_expiry`.
 
-Before minting, the route calls `TokenRegistry.check_mint_rate_limit`, and
+Before minting, `TokenService.mint` calls `TokenRegistry.check_mint_rate_limit`, and
 after a successful mint `record_mint`; both use a window in the shared state
 store keyed by `pat_mint_key(subject)`, so the budget holds across replicas.
 The limit is in

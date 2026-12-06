@@ -37,8 +37,9 @@ writeup — these are real gaps, not oversights):
 
 * Listing covers every PAT minted for the principal regardless of mint
   path -- both this endpoint and the OAuth discovery bootstrap flow
-  (``api/mcp_oauth.py``'s ``_mint_bootstrap_pat``) mint through the same
-  ``TokenRegistry.put()`` primitives, keyed by the same ``principal_id``,
+  (``api/mcp_oauth.py``, through ``TokenService.mint_for_client``) mint
+  through the same ``TokenRegistry.put()`` primitives, keyed by the same
+  ``principal_id``,
   and ``TokenRegistryBackend.list_for_principal()`` has no mint-source
   filter.
 * ``name`` is a unique-per-principal identifier, not free text (issue #116,
@@ -65,35 +66,21 @@ writeup — these are real gaps, not oversights):
 
 from __future__ import annotations
 
-import time
-from datetime import UTC, datetime
 from typing import Annotated
 
-import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from af_mcp_broker.api.auth import keycloak_dependency
-from af_mcp_broker.api.errors import RateLimitedHTTPException
-from af_mcp_broker.audit import AuditRecord, write_audit
-from af_mcp_broker.authorization import get_principal_permissions
-from af_mcp_broker.broker_state import get_broker_state, get_state_settings
-from af_mcp_broker.config import (
-    Settings,  # noqa: TC001 -- FastAPI resolves the dependency annotations at runtime
-)
-from af_mcp_broker.logging import current_request_id
-from af_mcp_broker.pat import mint_pat
+from af_mcp_broker.broker_state import get_broker_state
 from af_mcp_broker.principal import Principal
-from af_mcp_broker.retry_after import RateLimiter
-from af_mcp_broker.token_registry import (
-    DuplicateNameError,
-    PatMintRateLimitError,
-    TokenRecord,
-    TokenRegistry,
-    default_token_name,
+from af_mcp_broker.tokens.views import (
+    ClearTokensResponse,
+    DeleteTokenResponse,
+    MintTokenResponse,
+    RevokeTokenResponse,
+    TokenSummary,
 )
-
-logger = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/tokens", tags=["tokens"])
 
@@ -103,7 +90,7 @@ _MIN_EXPIRES_IN_DAYS = 1
 _MAX_EXPIRES_IN_DAYS = 3650
 
 # ---------------------------------------------------------------------------
-# Request / response models
+# Request model
 # ---------------------------------------------------------------------------
 
 
@@ -119,7 +106,7 @@ class MintTokenRequest(BaseModel):
     # consumed by the broker. None (absent) by default.
     note: str | None = Field(default=None, max_length=_MAX_NOTE_LENGTH)
     # None (the default) means "use Settings.pat_default_expiry_days" --
-    # resolved in mint_token, not here, so the default tracks the broker's
+    # resolved in TokenService.mint, not here, so the default tracks the broker's
     # configured value rather than a value frozen into this model.
     expires_in_days: int | None = Field(
         default=None, ge=_MIN_EXPIRES_IN_DAYS, le=_MAX_EXPIRES_IN_DAYS
@@ -132,7 +119,7 @@ class MintTokenRequest(BaseModel):
     # default) mints an ordinary identity PAT: its authority is always the
     # caller's CURRENT permissions, re-derived fresh on every request, same
     # as before this field existed. A non-None value mints a **permission
-    # PAT** instead: mint_token below validates it's a subset of the
+    # PAT** instead: TokenService.mint validates it's a subset of the
     # caller's permissions at mint time, purely for a clear error message
     # naming any offending permission -- that check is advisory only, never
     # the thing standing between a caller and extra access. Enforcement is
@@ -149,113 +136,6 @@ class MintTokenRequest(BaseModel):
         return self
 
 
-class MintTokenResponse(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    # Present ONLY in this response — never returned again by GET /v1/tokens.
-    token: str
-    lookup_id: str
-    created_at: str
-    # None means the PAT never expires.
-    expires_at: str | None
-    name: str
-    note: str | None
-    # None means an identity PAT (this token's authority is always the
-    # caller's current permissions); a sorted list of permission names means
-    # a permission PAT scoped to at most those (issue #144 step 4) -- see
-    # MintTokenRequest.permissions and docs/auth.md's "Permission PATs".
-    permission_grant: list[str] | None
-
-
-class TokenSummary(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    lookup_id: str
-    name: str
-    note: str | None
-    created_at: str
-    expires_at: str | None
-    # None until revoked; once set, the portal shows a "revoked" status
-    # instead of removing the row (see docs/auth.md and issue #115): the row
-    # stays until the token sweep deletes it.
-    revoked_at: str | None
-    last_used_at: str | None
-    # See MintTokenResponse.permission_grant -- same meaning, read back from
-    # the stored record rather than the mint request.
-    permission_grant: list[str] | None
-
-
-class RevokeTokenResponse(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    lookup_id: str
-    revoked: bool
-
-
-class DeleteTokenResponse(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    lookup_id: str
-    deleted: bool
-
-
-class ClearTokensResponse(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    # How many revoked or expired rows were deleted.
-    deleted: int
-
-
-def get_token_registry(request: Request) -> TokenRegistry:
-    return get_broker_state(request).token_registry
-
-
-def _iso(epoch: float) -> str:
-    return datetime.fromtimestamp(epoch, tz=UTC).isoformat()
-
-
-def to_summary(record: TokenRecord) -> TokenSummary:
-    return TokenSummary(
-        lookup_id=record.lookup_id,
-        name=record.name,
-        note=record.note,
-        created_at=_iso(record.created_at),
-        expires_at=_iso(record.expires_at) if record.expires_at is not None else None,
-        revoked_at=_iso(record.revoked_at) if record.revoked_at is not None else None,
-        last_used_at=(
-            _iso(record.last_used_at) if record.last_used_at is not None else None
-        ),
-        permission_grant=sorted(record.permission_grant)
-        if record.permission_grant is not None
-        else None,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Audit helper
-# ---------------------------------------------------------------------------
-
-
-async def audit_token_action(
-    principal: Principal, action: str, lookup_id: str, args_summary: str
-) -> None:
-    await write_audit(
-        AuditRecord(
-            subject=principal.subject,
-            uid=principal.uid,
-            permission="tokens",
-            target="mcp-gateway",
-            action=action,
-            action_type="state_change",
-            args_summary=args_summary,
-            timestamp=time.time(),
-            request_id=current_request_id(),
-            token_id=lookup_id,
-            audit_id=lookup_id,
-        )
-    )
-
-
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -270,7 +150,6 @@ async def mint_token(
     body: MintTokenRequest,
     request: Request,
     principal: Annotated[Principal, Depends(keycloak_dependency)],
-    settings: Annotated[Settings, Depends(get_state_settings)],
 ) -> MintTokenResponse:
     """Mint a broker-issued PAT for the calling (Keycloak-JWT-authenticated) principal.
 
@@ -280,103 +159,16 @@ async def mint_token(
     a PAT -- see this module's docstring for why a PAT must never be able to
     authenticate here.
     """
-    registry = get_token_registry(request)
-    try:
-        await registry.check_mint_rate_limit(principal.subject)
-    except PatMintRateLimitError as exc:
-        raise RateLimitedHTTPException(
-            str(exc),
-            limiter=RateLimiter.PAT_MINT,
-            retry_after_seconds=exc.retry_after_seconds,
-        ) from exc
-
-    # Permission PAT grant (issue #144 step 4) -- see MintTokenRequest
-    # .permissions's docstring for why this check is advisory-only: it
-    # exists purely to name the offending permissions in a clear error
-    # right now, never as the sole thing preventing escalation. Enforcement
-    # is the intersection get_principal_permissions performs against the
-    # caller's CURRENT permissions on every request, which does not
-    # consult this check at all.
-    permission_grant: frozenset[str] | None = None
-    if body.permissions is not None:
-        requested = frozenset(body.permissions)
-        current_caps = get_principal_permissions(
-            principal, get_broker_state(request).entitlement_policy
-        )
-        missing = sorted(requested - current_caps)
-        if missing:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    "Cannot grant permissions you don't currently hold: "
-                    + ", ".join(missing)
-                ),
-            )
-        permission_grant = requested
-
-    plaintext, lookup_id, secret_hash = mint_pat()
-    now = time.time()
-
-    if body.never_expires:
-        expires_at: float | None = None
-        logger.warning(
-            "tokens.pat_minted_without_expiry",
-            subject=principal.subject,
-            lookup_id=lookup_id,
-        )
-    else:
-        days = (
-            body.expires_in_days
-            if body.expires_in_days is not None
-            else settings.pat_default_expiry_days
-        )
-        expires_at = now + days * 86400
-
-    name = (body.name or "").strip() or default_token_name(lookup_id, now)
-    note = (body.note or "").strip() or None
-
-    try:
-        await registry.put(
-            TokenRecord(
-                lookup_id=lookup_id,
-                principal_id=principal.subject,
-                secret_hash=secret_hash,
-                name=name,
-                created_at=now,
-                expires_at=expires_at,
-                revoked_at=None,
-                last_used_at=None,
-                note=note,
-                permission_grant=permission_grant,
-            )
-        )
-    except DuplicateNameError as exc:
-        logger.warning(
-            "tokens.mint_duplicate_name", subject=principal.subject, name=name
-        )
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
-        ) from exc
-    await registry.record_mint(principal.subject)
-
-    # Log lookup_id-only — never the token itself.
-    await audit_token_action(
+    # The rate limit, the grant check, a duplicate name and the audit record
+    # are the service's; the app maps its TokenError subclasses onto the
+    # same 429/400/409 responses.
+    return await get_broker_state(request).tokens.mint(
         principal,
-        "token.minted",
-        lookup_id,
-        args_summary=f"lookup_id={lookup_id} name={name!r} never_expires={expires_at is None}",
-    )
-
-    return MintTokenResponse(
-        token=plaintext,
-        lookup_id=lookup_id,
-        created_at=_iso(now),
-        expires_at=_iso(expires_at) if expires_at is not None else None,
-        name=name,
-        note=note,
-        permission_grant=sorted(permission_grant)
-        if permission_grant is not None
-        else None,
+        name=body.name,
+        note=body.note,
+        expires_in_days=body.expires_in_days,
+        never_expires=body.never_expires,
+        permissions=body.permissions,
     )
 
 
@@ -398,9 +190,7 @@ async def list_tokens(
     rather than disappearing, so the portal can show a revoked/active/expired
     status.
     """
-    registry = get_token_registry(request)
-    rows = await registry.list_for_principal(principal.subject)
-    return [to_summary(r) for r in rows]
+    return await get_broker_state(request).tokens.list_own(principal)
 
 
 @router.delete(
@@ -413,32 +203,7 @@ async def revoke_token(
     request: Request,
     principal: Annotated[Principal, Depends(keycloak_dependency)],
 ) -> RevokeTokenResponse:
-    registry = get_token_registry(request)
-
-    # owner_principal_id() distinguishes "unknown token" (404) from "exists
-    # but belongs to someone else" (403) without a principal-scoped lookup
-    # first -- see token_registry.TokenRegistryBackend.owner_principal_id.
-    owner_principal_id = await registry.owner_principal_id(lookup_id)
-    if owner_principal_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Unknown token"
-        )
-    if owner_principal_id != principal.subject:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Not your token"
-        )
-
-    record = await registry.revoke(principal.subject, lookup_id)
-    if record is None:  # pragma: no cover - guarded by the ownership check above
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Unknown token"
-        )
-
-    await audit_token_action(
-        principal, "token.revoked", lookup_id, args_summary=f"lookup_id={lookup_id}"
-    )
-
-    return RevokeTokenResponse(lookup_id=lookup_id, revoked=True)
+    return await get_broker_state(request).tokens.revoke_own(principal, lookup_id)
 
 
 @router.delete(
@@ -458,40 +223,9 @@ async def delete_token_record(
     first, so a single mis-click can never both disable and erase a
     credential.
     """
-    registry = get_token_registry(request)
-
-    owner_principal_id = await registry.owner_principal_id(lookup_id)
-    if owner_principal_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Unknown token"
-        )
-    if owner_principal_id != principal.subject:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Not your token"
-        )
-
-    # A record only ever moves from active to inactive, so an inactive record
-    # read here is still inactive when delete_inactive() runs.
-    record = await registry.get(principal.subject, lookup_id)
-    if record is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Unknown token"
-        )
-    if record.is_active(time.time()):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Token is still active; revoke it before deleting it",
-        )
-
-    deleted = await registry.delete_inactive(principal.subject, frozenset({lookup_id}))
-    if deleted:
-        await audit_token_action(
-            principal,
-            "token.deleted",
-            lookup_id,
-            args_summary=f"lookup_id={lookup_id}",
-        )
-    return DeleteTokenResponse(lookup_id=lookup_id, deleted=True)
+    return await get_broker_state(request).tokens.delete_own_record(
+        principal, lookup_id
+    )
 
 
 @router.delete(
@@ -514,14 +248,4 @@ async def clear_inactive_tokens(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="inactive=true is required",
         )
-    registry = get_token_registry(request)
-
-    deleted = await registry.delete_inactive(principal.subject)
-    for lookup_id in deleted:
-        await audit_token_action(
-            principal,
-            "token.deleted",
-            lookup_id,
-            args_summary=f"lookup_id={lookup_id}",
-        )
-    return ClearTokensResponse(deleted=len(deleted))
+    return await get_broker_state(request).tokens.clear_own_inactive(principal)

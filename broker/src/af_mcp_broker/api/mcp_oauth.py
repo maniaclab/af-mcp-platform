@@ -51,7 +51,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import time
 from typing import TYPE_CHECKING, Annotated
 from urllib.parse import urlencode
 
@@ -91,13 +90,7 @@ from af_mcp_broker.oauth_state import (
     generate_nonce,
     generate_pkce_pair,
 )
-from af_mcp_broker.pat import mint_pat
 from af_mcp_broker.shared_state import SharedStateUnavailableError
-from af_mcp_broker.token_registry import (
-    DuplicateNameError,
-    TokenRecord,
-    default_token_name,
-)
 
 if TYPE_CHECKING:
     from cryptography.fernet import Fernet
@@ -266,59 +259,6 @@ async def _verify_keycloak_id_token(
     if not sub:
         raise _bad_request("Keycloak id_token has no sub claim")
     return str(sub)
-
-
-def _pick_pat_name(client_name: str | None, lookup_id: str, created_at: float) -> str:
-    """Prefer the MCP client's own CIMD ``client_name`` (issue #140's "sensible default name"), falling back to the standard dated default when absent."""
-    return client_name or default_token_name(lookup_id, created_at)
-
-
-async def _mint_bootstrap_pat(
-    request: Request, settings: Settings, principal_id: str, client_name: str | None
-) -> str:
-    """Mint a fresh PAT for *principal_id* via the existing token-registry machinery (``pat.mint_pat`` + ``TokenRegistry.put``) -- the same primitives ``POST /v1/tokens`` uses, not a second minting path.
-
-    Always mints a *new* PAT (issue #140's "create a new PAT per successful
-    bootstrap rather than reusing one" decision) -- never looks up or reuses
-    an existing record for this principal.
-    """
-    registry = get_broker_state(request).token_registry
-    plaintext, lookup_id, secret_hash = mint_pat()
-    now = time.time()
-    expires_at = now + settings.pat_default_expiry_days * 86400
-    name = _pick_pat_name(client_name, lookup_id, now)
-    record = TokenRecord(
-        lookup_id=lookup_id,
-        principal_id=principal_id,
-        secret_hash=secret_hash,
-        name=name,
-        created_at=now,
-        expires_at=expires_at,
-        revoked_at=None,
-        last_used_at=None,
-        note="Created automatically when you connected an MCP client.",
-    )
-    try:
-        await registry.put(record)
-    except DuplicateNameError:
-        # The client-name candidate collided with an existing live PAT for
-        # this principal (e.g. a second bootstrap from the same MCP client) --
-        # retry with the guaranteed-unique dated default rather than failing
-        # the whole flow over a cosmetic name clash.
-        record = TokenRecord(
-            lookup_id=lookup_id,
-            principal_id=principal_id,
-            secret_hash=secret_hash,
-            name=default_token_name(lookup_id, now),
-            created_at=now,
-            expires_at=expires_at,
-            revoked_at=None,
-            last_used_at=None,
-            note=record.note,
-        )
-        await registry.put(record)
-    log.info("mcp_oauth.pat_minted", lookup_id=lookup_id, subject=principal_id)
-    return plaintext
 
 
 # ---------------------------------------------------------------------------
@@ -581,8 +521,11 @@ async def token(
             {"error": "invalid_grant"}, status_code=status.HTTP_400_BAD_REQUEST
         )
 
-    pat = await _mint_bootstrap_pat(
-        request, settings, record.principal_id, record.client_name
+    # Always a new PAT, named after the client (see
+    # TokenService.mint_for_client), with the bootstrap's own rules rather
+    # than POST /v1/tokens's.
+    pat = await get_broker_state(request).tokens.mint_for_client(
+        record.principal_id, record.client_name
     )
     return JSONResponse(
         {
