@@ -32,6 +32,8 @@ from af_mcp_broker.feedback import (
     TriageUpdate,
 )
 from af_mcp_broker.notifications.delivery import Notifier
+from af_mcp_broker.notifications.outbox import OutboxMessage
+from af_mcp_broker.notifications.store import PostgresNotificationStore
 from af_mcp_broker.shared_state import InMemorySharedState, SharedState
 
 if TYPE_CHECKING:
@@ -42,10 +44,15 @@ if TYPE_CHECKING:
 
 @pytest.fixture
 async def store(postgres_dsn: str) -> AsyncIterator[PostgresFeedbackStore]:
+    # The notification store creates the outbox the inbox's announcements
+    # are written to, as start_notifications does before the inbox starts.
+    notifications = PostgresNotificationStore(postgres_dsn)
+    await notifications.start()
     s = PostgresFeedbackStore(postgres_dsn)
     await s.start()
     yield s
     await s.aclose()
+    await notifications.aclose()
 
 
 def _service(
@@ -916,6 +923,34 @@ async def test_without_the_submitted_event_nothing_is_enqueued(
     report = await notifying(events=frozenset()).submit(user(), _draft(), via="human")
 
     assert await _outbox_texts(postgres_dsn, report.report_id) == {}
+
+
+async def test_a_failing_announcement_stores_no_report(store, user) -> None:
+    """A report and its announcement commit in one transaction, on the inbox's connection: an outbox insert that fails leaves no report."""
+    alice = user()
+
+    # Postgres refuses a NUL character in text, so the outbox insert fails
+    # after the report row was written in the same transaction.
+    with pytest.raises(asyncpg.PostgresError):
+        await store.insert_report(
+            reporter_subject=alice.subject,
+            category="broken_tool",
+            service=None,
+            summary="s",
+            details="d",
+            audit_ids=(),
+            context={},
+            idempotency_key=None,
+            via="human",
+            notifications=lambda _report_id: [
+                OutboxMessage(channel="ops", source="feedback.submitted", text="\x00")
+            ],
+        )
+
+    page = await store.list_own_reports(
+        alice.subject, status=None, state=None, limit=10, offset=0
+    )
+    assert page.reports == ()
 
 
 async def test_a_refused_submission_is_not_announced(notifying, user) -> None:

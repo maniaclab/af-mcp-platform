@@ -40,7 +40,7 @@ from af_mcp_broker.feedback.models import (
     Followup,
     HistoryEntry,
 )
-from af_mcp_broker.notifications.outbox import OUTBOX_DDL, PostgresOutbox, enqueue
+from af_mcp_broker.notifications.outbox import enqueue
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -159,17 +159,12 @@ class PostgresFeedbackStore:
         async with self._pool.acquire() as conn:
             await conn.execute(_DDL)
             await conn.execute(DRAFTS_DDL)
-            await conn.execute(OUTBOX_DDL)
 
     async def aclose(self) -> None:
         if self._pool is None:
             return
         await self._pool.close()
         self._pool = None
-
-    def outbox(self) -> PostgresOutbox:
-        """Return the notification outbox in this store's database, for the delivery worker."""
-        return PostgresOutbox(self._require_pool())
 
     def drafts(self) -> FeedbackDraftStore:
         """Return the saved drafts in this store's database."""
@@ -197,9 +192,11 @@ class PostgresFeedbackStore:
         """Store a new report owned by *reporter_subject* and return its id; a repeated *idempotency_key* from the same reporter returns the first report's id instead.
 
         *notifications*, given the new report's id, returns the messages
-        announcing it; they are enqueued in the same transaction, so they
-        exist exactly when the report does. A repeated key stores nothing and
-        enqueues nothing.
+        announcing it; they are enqueued on this store's connection in the
+        same transaction, so they exist exactly when the report does. The
+        outbox is in the same database, created by the notification store
+        (notifications/store.py). A repeated key stores nothing and enqueues
+        nothing.
         """
         now = time.time()
         report_uuid = uuid.uuid4()

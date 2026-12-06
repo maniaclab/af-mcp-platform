@@ -2,8 +2,8 @@
 
 Run by the chart's daily-report CronJob with the broker's own environment.
 It writes one message per channel in ``REPORT_DAILY_CHANNELS`` to the
-feedback inbox's notification outbox and exits; the broker replicas' outbox
-workers deliver them. Each message's ``source`` is ``report.daily:<UTC
+notification outbox and exits; the broker replicas' outbox workers deliver
+them. Each message's ``source`` is ``report.daily:<UTC
 date>``, and a message is added only when the outbox holds none with its
 source and channel (``PostgresOutbox.enqueue_once``), so a retried or
 repeated run on the same UTC day adds nothing. ``force`` adds them anyway,
@@ -25,7 +25,7 @@ import structlog
 
 from af_mcp_broker._version import version as __version__
 from af_mcp_broker.errors import require
-from af_mcp_broker.feedback import PostgresFeedbackStore
+from af_mcp_broker.notifications.store import PostgresNotificationStore
 from af_mcp_broker.reports.daily import (
     DailyReportOptions,
     build_daily_report,
@@ -53,6 +53,7 @@ async def run_daily_report(
         sent_by=socket.gethostname(),
         include_users=settings.report_daily_include_users,
         credmon_enabled=settings.credmon_enabled,
+        feedback_enabled=settings.feedback_enabled,
     )
     dsn = require(
         settings.postgres_dsn,
@@ -64,17 +65,17 @@ async def run_daily_report(
             http_client = await stack.enter_async_context(
                 httpx2.AsyncClient(timeout=10.0)
             )
-            feedback = PostgresFeedbackStore(dsn.get_secret_value())
-            await feedback.start()
-            stack.push_async_callback(feedback.aclose)
+            notifications = PostgresNotificationStore(dsn.get_secret_value())
+            await notifications.start()
+            stack.push_async_callback(notifications.aclose)
+            outbox = notifications.outbox()
             source = await open_daily_report_source(
-                settings, feedback, http_client, stack
+                settings, outbox, http_client, stack
             )
             report = await build_daily_report(source, options, now=now)
             messages = daily_report_messages(
                 report, channels, settings.report_daily_channels
             )
-            outbox = feedback.outbox()
             if force:
                 await outbox.enqueue(messages)
                 added = messages

@@ -133,6 +133,7 @@ class DailyReportOptions:
     sent_by: str
     include_users: bool
     credmon_enabled: bool
+    feedback_enabled: bool
 
 
 class DailyReportSource(abc.ABC):
@@ -390,11 +391,13 @@ async def build_daily_report(
     ]
     if options.include_users:
         sections.append(await _top_users(source, calls))
-    sections.append(
-        _feedback(
-            await _read("feedback", lambda: source.feedback(since.timestamp())), now
+    if options.feedback_enabled:
+        sections.append(
+            _feedback(
+                await _read("feedback", lambda: source.feedback(since.timestamp())),
+                now,
+            )
         )
-    )
     if options.credmon_enabled:
         # None is a real answer here (no cycle has run yet), so the status
         # travels in a one-element tuple, apart from Unavailable.

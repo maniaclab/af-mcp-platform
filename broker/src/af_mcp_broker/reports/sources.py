@@ -1,9 +1,9 @@
 """The daily report's data, read from the stores every broker replica shares (issue #662).
 
 The report runs in its own pod, so it can read only what the replicas keep
-outside their own memory: the Postgres usage store, the feedback inbox and
-its outbox, the maintenance-mode store, the credmon status record in Vault,
-and the Keycloak directory for display names. Anything a replica keeps in
+outside their own memory: the Postgres usage store, the feedback inbox, the
+notification outbox, the maintenance-mode store, the credmon status record
+in Vault, and the Keycloak directory for display names. Anything a replica keeps in
 memory (an ``in_memory`` backend, a backend's last listing failure) is not
 visible here; a section built on it says what setting to change instead of
 showing a job pod's empty copy. A service's status is therefore what the job sees
@@ -19,6 +19,8 @@ import httpx2
 
 from af_mcp_broker.config import PostgresUsageStoreConfig
 from af_mcp_broker.credmon.vault import VaultCredmonSyncState
+from af_mcp_broker.errors import require
+from af_mcp_broker.feedback import PostgresFeedbackStore
 from af_mcp_broker.maintenance import build_maintenance_store
 from af_mcp_broker.principal_directory import KeycloakPrincipalDirectory
 from af_mcp_broker.reports.daily import (
@@ -38,10 +40,9 @@ if TYPE_CHECKING:
 
     from af_mcp_broker.config import Settings
     from af_mcp_broker.credmon.state import CredmonSyncState
-    from af_mcp_broker.feedback import PostgresFeedbackStore
     from af_mcp_broker.feedback.models import FeedbackSummary
     from af_mcp_broker.maintenance import MaintenanceModeStore, MaintenanceState
-    from af_mcp_broker.notifications.outbox import OutboxCounts
+    from af_mcp_broker.notifications.outbox import OutboxCounts, PostgresOutbox
     from af_mcp_broker.service_registry import ServiceSpec
     from af_mcp_broker.usage import UsageCallCount
 
@@ -55,7 +56,8 @@ class BrokerDailyReportSource(DailyReportSource):
     def __init__(
         self,
         *,
-        feedback: PostgresFeedbackStore,
+        outbox: PostgresOutbox,
+        feedback: PostgresFeedbackStore | None,
         services: list[ServiceSpec],
         http_client: httpx2.AsyncClient,
         usage: PostgresUsageStore | None,
@@ -64,6 +66,7 @@ class BrokerDailyReportSource(DailyReportSource):
         credmon_state: CredmonSyncState | None,
         unavailable: dict[str, str],
     ) -> None:
+        self._outbox = outbox
         self._feedback = feedback
         self._services = services
         self._http_client = http_client
@@ -112,22 +115,22 @@ class BrokerDailyReportSource(DailyReportSource):
         return await self._require(self._user_search, "users").display_names(subjects)
 
     async def feedback(self, since: float) -> FeedbackSummary:
-        return await self._feedback.summary(since=since)
+        return await self._require(self._feedback, "feedback").summary(since=since)
 
     async def credmon_status(self) -> dict[str, Any] | None:
         return await self._require(self._credmon_state, "credmon").read_status()
 
     async def outbox(self, since: float) -> OutboxCounts:
-        return await self._feedback.outbox().counts_since(since)
+        return await self._outbox.counts_since(since)
 
 
 async def open_daily_report_source(
     settings: Settings,
-    feedback: PostgresFeedbackStore,
+    outbox: PostgresOutbox,
     http_client: httpx2.AsyncClient,
     stack: AsyncExitStack,
 ) -> BrokerDailyReportSource:
-    """Open the stores the report reads, beside the started *feedback* store, and register their closes on *stack*."""
+    """Open the stores the report reads, beside the started notification *outbox*, and register their closes on *stack*."""
     unavailable: dict[str, str] = {}
     registry = ServiceRegistry(settings.builtin_service_name)
     registry.load(settings.services_file)
@@ -146,6 +149,18 @@ async def open_daily_report_source(
             "Not available with the in-memory usage store: set USAGE_STORE_BACKEND "
             "(chart value broker.usage.backend) to postgres."
         )
+
+    feedback = None
+    if settings.feedback_enabled:
+        dsn = require(
+            settings.postgres_dsn,
+            "Settings' Postgres validator requires a DSN when feedback is enabled",
+        )
+        feedback = PostgresFeedbackStore(dsn.get_secret_value())
+        await feedback.start()
+        stack.push_async_callback(feedback.aclose)
+    else:
+        unavailable["feedback"] = "Not available while FEEDBACK_ENABLED is false."
 
     maintenance = None
     if settings.maintenance_mode_backend == "in_memory":
@@ -184,6 +199,7 @@ async def open_daily_report_source(
         unavailable["credmon"] = "Not available while CREDMON_ENABLED is false."
 
     return BrokerDailyReportSource(
+        outbox=outbox,
         feedback=feedback,
         services=[s for s in registry.all_services() if s.name != builtin.name],
         http_client=http_client,
