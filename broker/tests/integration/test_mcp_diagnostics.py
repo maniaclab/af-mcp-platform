@@ -321,6 +321,39 @@ async def test_af_list_identities_describes_job_credentials_when_credmon_is_wire
     assert rows["atlas-oidc"]["job_credential"] is None
 
 
+async def test_af_list_identities_description_does_not_assume_htcondor(
+    settings: Any, sig_key: Any, prime_jwks: Any, static_principal_cache: Any
+) -> None:
+    """The tool description is the same on every deployment, and not every
+    deployment runs HTCondor or the credmon integration, so it names neither;
+    the job-credential paragraph of the server instructions, present only
+    where credmon is wired, is what sends agents here for batch jobs."""
+    principal_cache, directory = static_principal_cache
+    directory.groups_by_subject["user-123"] = []
+    prime_jwks([sig_key.jwk])
+    token = sig_key.sign(make_claims())
+
+    mcp = build_aggregator(
+        ServiceRegistry(),
+        settings,
+        EntitlementPolicy(),
+        CredentialRegistry(),
+        **aggregator_inputs(),
+    )
+    async with (
+        run_aggregator_async(
+            mcp, path="/mcp", settings=settings, principal_cache=principal_cache
+        ) as server,
+        server.client(headers={"Authorization": f"Bearer {token}"}) as client,
+    ):
+        tools = await client.list_tools()
+
+    description = {t.name: t for t in tools}[LIST_IDENTITIES_TOOL_NAME].description
+    assert description is not None
+    for word in ("HTCondor", "batch job", "job_credential"):
+        assert word not in description
+
+
 async def test_af_link_identity_returns_portal_url_and_linked_status(
     settings: Any, sig_key: Any, prime_jwks: Any, static_principal_cache: Any
 ) -> None:

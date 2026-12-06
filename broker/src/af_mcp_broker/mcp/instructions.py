@@ -71,10 +71,17 @@ def compose_agent_instructions(
 
     *job_credentials*, given only when the HTCondor credmon integration is
     enabled, adds its kind-agnostic section on using linked credentials in
-    jobs (credmon/guidance.py) -- omitted when no kind is wired, so sites
-    without HTCondor never see it.
+    jobs (credmon/guidance.py) between the preamble and the per-service
+    policies -- omitted when no kind is wired, so sites without HTCondor never
+    see it.
     """
     sections = [_PLATFORM_PREAMBLE]
+    # Clients truncate long instructions from the end (Claude Code keeps the
+    # first 4096 characters by default, issue #526), so the platform-wide
+    # sections come first and the per-service policies, the longest and least
+    # critical part, come last.
+    if job_credentials is not None and job_credentials.kinds:
+        sections.append(job_credentials.instructions())
     policy_lines = [
         f"- {spec.name}: {spec.agent_policy}"
         for spec in registry.all_services()
@@ -82,6 +89,4 @@ def compose_agent_instructions(
     ]
     if policy_lines:
         sections.append("Per-service policies:\n" + "\n".join(policy_lines))
-    if job_credentials is not None and job_credentials.kinds:
-        sections.append(job_credentials.instructions())
     return "\n\n".join(sections)

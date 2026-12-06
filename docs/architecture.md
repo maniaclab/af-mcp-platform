@@ -374,8 +374,12 @@ lists the forms `required_permission` takes.
 **The model-facing policy** guides. The aggregator returns text in the MCP
 `initialize` response (`instructions`) that the LLM agent reads: a platform
 preamble (a denial is a policy decision, not a transient error, so do not
-retry it; a missing credential means the user must link an identity) and one
-paragraph per service from its `agent_policy` in `services.yaml`. A model can
+retry it; a missing credential means the user must link an identity), then,
+where credmon is enabled, the paragraph on job credentials
+([HTCondor credmon integration](credmon.md#what-agents-see)), and last one
+paragraph per service from its `agent_policy` in `services.yaml`. Clients may truncate long instructions from
+the end (Claude Code keeps the first 4096 characters by default), so the
+platform-wide paragraphs come before the per-service ones. A model can
 ignore this text; the technical gate still stops the call. Its purpose is to
 make a cooperative agent behave well, for example to confirm with the user
 before it changes real facility state. `agent_policy` is separate from
