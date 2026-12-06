@@ -458,7 +458,7 @@ def test_mint_writes_one_audit_record_with_every_field(
     assert record.action == "token.minted"
     assert record.action_type == "state_change"
     assert record.args_summary == (
-        f"lookup_id={lookup_id} name='audited-mint' never_expires=False"
+        f"lookup_id={lookup_id} name='audited-mint' never_expires=False via=api"
     )
     assert record.token_id == lookup_id
     assert record.audit_id == lookup_id
@@ -475,7 +475,7 @@ def test_mint_never_expires_is_recorded_in_the_audit_summary(
 
     [record] = audited
     assert record.args_summary == (
-        f"lookup_id={body['lookup_id']} name='forever' never_expires=True"
+        f"lookup_id={body['lookup_id']} name='forever' never_expires=True via=api"
     )
 
 
