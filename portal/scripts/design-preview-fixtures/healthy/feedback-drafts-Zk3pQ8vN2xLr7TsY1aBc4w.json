@@ -1,0 +1,9 @@
+{
+  "draft_id": "Zk3pQ8vN2xLr7TsY1aBc4w",
+  "category": "broken_tool",
+  "summary": "rucio_list_replicas times out for a large container",
+  "details": "Called with a container of about 40 000 files; the call fails after 60 s with a timeout. Smaller datasets in the same scope work.",
+  "service": "rucio",
+  "audit_ids": ["3e8a1f2c-7b4d-4e6a-9c1f-5d2b8a0e7f34"],
+  "client_name": "claude-code"
+}
