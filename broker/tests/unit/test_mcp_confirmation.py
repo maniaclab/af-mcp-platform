@@ -10,7 +10,12 @@ from typing import Any
 
 import mcp_types
 import pytest
-from fastmcp.server.elicitation import AcceptedElicitation, DeclinedElicitation
+import structlog.testing
+from fastmcp.server.elicitation import (
+    AcceptedElicitation,
+    CancelledElicitation,
+    DeclinedElicitation,
+)
 
 from af_mcp_broker.mcp import confirmation
 from af_mcp_broker.mcp.confirmation import (
@@ -145,7 +150,7 @@ def _continuation(
             Confirmation.DECLINED,
         ),
         (mcp_types.ElicitResult(action="decline"), Confirmation.DECLINED),
-        (mcp_types.ElicitResult(action="cancel"), Confirmation.DECLINED),
+        (mcp_types.ElicitResult(action="cancel"), Confirmation.UNANSWERED),
         (
             mcp_types.ElicitResult(action="accept", content={"confirm": True}),
             Confirmation.DECLINED,
@@ -173,6 +178,7 @@ async def test_the_continuation_answers_the_choice(
             Confirmation.DECLINED,
         ),
         (mcp_types.ElicitResult(action="decline"), Confirmation.DECLINED),
+        (mcp_types.ElicitResult(action="cancel"), Confirmation.UNANSWERED),
         (
             mcp_types.ElicitResult(
                 action="accept", content={"value": "Review in the portal first"}
@@ -180,7 +186,7 @@ async def test_the_continuation_answers_the_choice(
             Confirmation.DECLINED,
         ),
     ],
-    ids=["checked", "unchecked", "declined", "choice-value"],
+    ids=["checked", "unchecked", "declined", "cancelled", "choice-value"],
 )
 async def test_the_continuation_answers_the_checkbox(
     route, response: mcp_types.ElicitResult, expected: Confirmation
@@ -188,6 +194,19 @@ async def test_the_continuation_answers_the_checkbox(
     route(PromptRoute.INPUT_REQUIRED)
 
     assert await _ask(_continuation(response), None) is expected
+
+
+@pytest.mark.parametrize("choice", [None, _CHOICE], ids=["checkbox", "choice"])
+async def test_a_continuation_without_a_response_is_unanswered(
+    route, choice: Choice | None
+) -> None:
+    """The client came back for this prompt but carried no answer to it."""
+    route(PromptRoute.INPUT_REQUIRED)
+    ctx = _FakeContext(
+        request_state=confirmation._state(_SUBJECT, _PROMPT), input_responses={}
+    )
+
+    assert await _ask(ctx, choice) is Confirmation.UNANSWERED
 
 
 async def test_an_answer_to_another_prompt_asks_again(route) -> None:
@@ -214,8 +233,9 @@ async def test_an_answer_to_another_prompt_asks_again(route) -> None:
             Confirmation.ALTERNATIVE,
         ),
         (DeclinedElicitation(), Confirmation.DECLINED),
+        (CancelledElicitation(), Confirmation.UNANSWERED),
     ],
-    ids=["proceed", "alternative", "declined"],
+    ids=["proceed", "alternative", "declined", "cancelled"],
 )
 async def test_the_elicitation_offers_the_choice(
     route, elicited: Any, expected: Confirmation
@@ -239,14 +259,40 @@ async def test_the_elicitation_without_a_choice_is_the_checkbox(route) -> None:
     assert ctx.elicit_calls[0]["response_type"] is confirmation._ConfirmForm
 
 
-async def test_a_failed_elicitation_is_a_decline(route) -> None:
+@pytest.mark.parametrize(
+    ("elicited", "expected"),
+    [
+        (
+            AcceptedElicitation(data=confirmation._ConfirmForm(confirm=False)),
+            Confirmation.DECLINED,
+        ),
+        (DeclinedElicitation(), Confirmation.DECLINED),
+        (CancelledElicitation(), Confirmation.UNANSWERED),
+    ],
+    ids=["unchecked", "declined", "cancelled"],
+)
+async def test_the_elicitation_checkbox_tells_a_decline_from_no_answer(
+    route, elicited: Any, expected: Confirmation
+) -> None:
+    route(PromptRoute.ELICIT)
+
+    assert await _ask(_FakeContext(elicited=elicited), None) is expected
+
+
+async def test_a_failed_elicitation_is_unanswered_and_logged(route) -> None:
     route(PromptRoute.ELICIT)
 
     class _Broken(_FakeContext):
         async def elicit(self, message: str, response_type: Any = None, **kwargs: Any):  # type: ignore[no-untyped-def]
             raise RuntimeError("transport closed")
 
-    assert await _ask(_Broken(), _CHOICE) is Confirmation.DECLINED
+    with structlog.testing.capture_logs() as logs:
+        answer = await _ask(_Broken(), _CHOICE)
+
+    assert answer is Confirmation.UNANSWERED
+    assert [(e["event"], e["log_level"], e["exc_type"]) for e in logs] == [
+        ("mcp.confirmation_elicit_failed", "warning", "RuntimeError")
+    ]
 
 
 async def test_a_client_that_cannot_be_asked_is_unsupported(route) -> None:

@@ -302,7 +302,37 @@ async def test_an_unconfirmed_report_sends_nothing(
         listed = await client.call_tool("af_list_feedback", {})
 
     assert submitted.structured_content["submitted"] is False
+    assert submitted.structured_content["detail"] == (
+        "The user did not confirm; nothing was sent."
+    )
     assert listed.structured_content["reports"] == []
+
+
+class _Broken:
+    """An elicitation handler whose round trip fails."""
+
+    async def __call__(self, message, response_type, params, context):  # type: ignore[no-untyped-def]
+        raise RuntimeError("the client lost its terminal")
+
+
+@pytest.mark.parametrize("mode", ["2026-07-28", "legacy"])
+async def test_an_unanswered_report_without_a_portal_is_refused_without_blaming_the_user(
+    server, sign_in, mode: str
+) -> None:
+    cancel = _Choose(None, action="cancel")
+
+    async with _client(server, sign_in(), mode=mode, handler=cancel) as client:
+        with pytest.raises(ToolError) as excinfo:
+            await client.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        listed = await client.call_tool("af_list_feedback", {})
+
+    error = str(excinfo.value)
+    assert error.startswith("No one answered the confirmation")
+    assert "nothing was sent" in error
+    assert "declined" not in error
+    assert "did not confirm" not in error
+    assert listed.structured_content["reports"] == []
+    assert len(cancel.messages) == 1
 
 
 async def test_the_list_tool_filters_by_state_and_says_what_is_left(
@@ -415,12 +445,11 @@ async def test_review_in_the_portal_saves_a_draft_and_sends_nothing(
 
 
 @pytest.mark.parametrize("mode", ["2026-07-28", "legacy"])
-@pytest.mark.parametrize("action", ["decline", "cancel"])
 @pytest.mark.parametrize("settings", [_PORTAL], indirect=True)
 async def test_declining_the_choice_sends_nothing_and_saves_no_draft(
-    server, sign_in, mode: str, action: str
+    server, sign_in, mode: str
 ) -> None:
-    choose = _Choose(None, action=action)
+    choose = _Choose(None, action="decline")
 
     async with _client(server, sign_in(), mode=mode, handler=choose) as client:
         result = await client.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
@@ -428,8 +457,45 @@ async def test_declining_the_choice_sends_nothing_and_saves_no_draft(
 
     assert result.structured_content["submitted"] is False
     assert result.structured_content["review_url"] is None
+    assert result.structured_content["detail"] == (
+        "The user did not confirm; nothing was sent."
+    )
     assert listed.structured_content["reports"] == []
     assert len(choose.messages) == 1
+
+
+@pytest.mark.parametrize(
+    ("mode", "handler"),
+    [
+        ("2026-07-28", _Choose(None, action="cancel")),
+        ("legacy", _Choose(None, action="cancel")),
+        ("legacy", _Broken()),
+    ],
+    ids=["cancelled", "cancelled-legacy", "failed-legacy"],
+)
+@pytest.mark.parametrize("settings", [_PORTAL], indirect=True)
+async def test_an_unanswered_choice_saves_a_draft_for_review(
+    server, sign_in, feedback, make_principal, mode: str, handler: Any
+) -> None:
+    token = sign_in()
+
+    async with _client(server, token, mode=mode, handler=handler) as client:
+        result = await client.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        listed = await client.call_tool("af_list_feedback", {})
+
+    saved = result.structured_content
+    assert saved["submitted"] is False
+    assert saved["report_id"] is None
+    assert saved["review_url"].startswith(f"{_PORTAL}feedback/?draft=")
+    assert saved["detail"].startswith("No one answered the confirmation")
+    assert saved["review_url"] in saved["detail"]
+    assert "declined" not in saved["detail"]
+    assert listed.structured_content["reports"] == []
+    draft_id = saved["review_url"].rsplit("=", 1)[1]
+    draft = await feedback.get_draft(
+        make_principal(subject=_subject_of(token), groups=["reporters"]), draft_id
+    )
+    assert draft.summary == _REPORT["summary"]
 
 
 @pytest.mark.parametrize("settings", [_PORTAL], indirect=True)
@@ -777,6 +843,34 @@ async def test_closing_a_report_needs_confirmation(
     assert result.structured_content["updated"] is confirm
     assert seen.structured_content["status"] == expected_status
     assert len(answer.messages) == 1
+
+
+@pytest.mark.parametrize("mode", ["2026-07-28", "legacy"])
+async def test_an_unanswered_close_changes_nothing_without_blaming_the_user(
+    server, sign_in, mode: str
+) -> None:
+    async with _client(server, sign_in(), handler=_Answer(confirm=True)) as c:
+        report_id = (
+            await c.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        ).structured_content["report_id"]
+
+    cancel = _Choose(None, action="cancel")
+    async with _client(
+        server, sign_in(["triage"]), mode=mode, handler=cancel
+    ) as manager:
+        result = await manager.call_tool(
+            "af_triage_update_feedback", {"report_id": report_id, "status": "closed"}
+        )
+        seen = await manager.call_tool(
+            "af_triage_get_feedback", {"report_id": report_id}
+        )
+
+    assert result.structured_content["updated"] is False
+    assert result.structured_content["detail"] == (
+        "No one answered the confirmation; nothing was changed."
+    )
+    assert seen.structured_content["status"] == "submitted"
+    assert len(cancel.messages) == 1
 
 
 # ---------------------------------------------------------------------------
