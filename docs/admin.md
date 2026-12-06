@@ -698,8 +698,9 @@ named notification channels once; a feature that notifies, today the
 ### 🔧 Create a Slack app for a channel
 
 A Slack incoming webhook belongs to a Slack app. This app only posts
-messages: it has the incoming-webhook feature and no bot user, slash
-commands or interactivity.
+messages: it has the incoming-webhook feature and no slash commands or
+interactivity. Slack requires a bot user for the `incoming-webhook` scope, so
+the manifest declares one; the broker never uses its token.
 
 1. Open [api.slack.com/apps](https://api.slack.com/apps), choose
    **Create New App**, then **From a manifest**, and pick the workspace.
@@ -711,6 +712,12 @@ commands or interactivity.
      "display_information": {
        "name": "Example AF Feedback",
        "description": "Announces new feedback reports from the example.org MCP gateway."
+     },
+     "features": {
+       "bot_user": {
+         "display_name": "Example AF Feedback",
+         "always_online": false
+       }
      },
      "oauth_config": {
        "scopes": {
@@ -728,11 +735,14 @@ commands or interactivity.
    }
    ```
 
-3. In the app's settings, open **Incoming Webhooks** and check that
-   **Activate Incoming Webhooks** is on.
-4. Choose **Add New Webhook to Workspace**, pick the channel, and allow it.
-   For a private channel, you must be a member of that channel first.
-5. Copy the webhook URL that appears for the channel. It contains a secret:
+3. In the app's settings, open **Features > Incoming Webhooks** and check
+   that **Activate Incoming Webhooks** is on.
+4. At the bottom of that page, under **Webhook URLs for Your Workspace**,
+   choose **Add New Webhook** (reinstall the app first if Slack asks), pick
+   the channel, and allow it. For a private channel, you must be a member of
+   that channel first.
+5. Copy the webhook URL that appears for the channel. The broker needs only
+   this URL, not the app's bot token or an app-level token. It contains a secret:
    store it only in the Secret of step 2 of
    [Add a notification channel](#add-a-notification-channel), and give the
    channel `type: slack` in the chart values.
