@@ -26,6 +26,7 @@ import structlog
 from af_mcp_broker._version import version as __version__
 from af_mcp_broker.errors import require
 from af_mcp_broker.notifications.store import PostgresNotificationStore
+from af_mcp_broker.postgres import open_pool
 from af_mcp_broker.reports.daily import (
     DailyReportOptions,
     build_daily_report,
@@ -55,22 +56,23 @@ async def run_daily_report(
         credmon_enabled=settings.credmon_enabled,
         feedback_enabled=settings.feedback_enabled,
     )
-    dsn = require(
-        settings.postgres_dsn,
-        "Settings' Postgres validator requires a DSN for REPORT_DAILY_CHANNELS",
-    )
     channels = {channel.name: channel for channel in settings.notification_channels}
     try:
         async with AsyncExitStack() as stack:
             http_client = await stack.enter_async_context(
                 httpx2.AsyncClient(timeout=10.0)
             )
-            notifications = PostgresNotificationStore(dsn.get_secret_value())
+            # One pool for every store the report reads and writes, closed
+            # after them (issue #670).
+            pool = require(
+                await open_pool(settings, stack),
+                "REPORT_DAILY_CHANNELS needs Postgres, so the platform pool is open",
+            )
+            notifications = PostgresNotificationStore(pool)
             await notifications.start()
-            stack.push_async_callback(notifications.aclose)
             outbox = notifications.outbox()
             source = await open_daily_report_source(
-                settings, outbox, http_client, stack
+                settings, pool, outbox, http_client, stack
             )
             report = await build_daily_report(source, options, now=now)
             messages = daily_report_messages(

@@ -55,16 +55,17 @@ class _BlockingExporter(LogRecordExporter):
 
 
 @pytest.fixture
-async def pg_store(postgres_dsn: str) -> AsyncIterator[PostgresUsageStore]:
-    s = PostgresUsageStore(postgres_dsn)
+async def pg_store(
+    postgres_dsn: str, postgres_pool: asyncpg.Pool
+) -> AsyncIterator[PostgresUsageStore]:
+    s = PostgresUsageStore(postgres_pool)
     await s.start()
     conn = await asyncpg.connect(postgres_dsn)
     try:
         await conn.execute("TRUNCATE af_mcp_usage_events CASCADE")
     finally:
         await conn.close()
-    yield s
-    await s.aclose()
+    return s
 
 
 async def _pg_count(dsn: str) -> int:

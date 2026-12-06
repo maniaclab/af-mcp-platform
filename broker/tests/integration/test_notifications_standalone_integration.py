@@ -13,6 +13,7 @@ import pytest
 
 from af_mcp_broker.config import Settings
 from af_mcp_broker.notifications.outbox import OutboxMessage
+from af_mcp_broker.postgres import open_pool
 from af_mcp_broker.wiring.lifecycle import start_notifications
 
 _SLACK_URL = "https://hooks.slack.example/services/T0/B0/secret-part"
@@ -69,7 +70,11 @@ class TestNotificationsWithoutTheFeedbackInbox:
             AsyncExitStack() as stack,
         ):
             notifications = await start_notifications(
-                settings, client, stack, poll_interval_seconds=0.01
+                settings,
+                await open_pool(settings, stack),
+                client,
+                stack,
+                poll_interval_seconds=0.01,
             )
             assert notifications is not None
             await notifications.outbox().enqueue(
@@ -96,6 +101,8 @@ class TestNotificationsWithoutTheFeedbackInbox:
         settings = Settings(_env_file=None, postgres_dsn=postgres_dsn)
 
         async with httpx2.AsyncClient() as client, AsyncExitStack() as stack:
-            assert await start_notifications(settings, client, stack) is None
+            pool = await open_pool(settings, stack)
+            assert pool is None
+            assert await start_notifications(settings, pool, client, stack) is None
 
         assert await _outbox_exists(postgres_dsn) is False

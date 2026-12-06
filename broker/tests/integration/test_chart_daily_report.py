@@ -145,6 +145,7 @@ def test_the_job_pod_has_the_broker_s_image_env_secrets_and_files() -> None:
     assert job_env["POSTGRES_DSN"] == {
         "secretKeyRef": {"name": "example-dsn", "key": "uri"}
     }
+    assert job_env["POSTGRES_POOL_MAX_SIZE"] == "10"
     assert job_env["NOTIFICATION_MAILGUN_API_KEY_ADMINS_MAIL"] == {
         "secretKeyRef": {"name": "mailgun", "key": "api-key"}
     }

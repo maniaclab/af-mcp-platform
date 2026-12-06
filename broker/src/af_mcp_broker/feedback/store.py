@@ -26,9 +26,6 @@ import time
 import uuid
 from typing import TYPE_CHECKING, Any
 
-import asyncpg
-
-from af_mcp_broker.constants import POOL_MAX_SIZE, POOL_MIN_SIZE
 from af_mcp_broker.errors import require
 from af_mcp_broker.feedback.drafts import DRAFTS_DDL, FeedbackDraftStore
 from af_mcp_broker.feedback.errors import FeedbackConflictError
@@ -45,6 +42,7 @@ from af_mcp_broker.notifications.outbox import enqueue
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    import asyncpg
     from asyncpg.pool import PoolConnectionProxy
 
     from af_mcp_broker.feedback.models import AuthorRole, Via
@@ -146,34 +144,19 @@ def _report(
 
 
 class PostgresFeedbackStore:
-    """Feedback reports, follow-ups and history in Postgres (asyncpg)."""
+    """Feedback reports, follow-ups and history in Postgres, on the process's shared asyncpg *pool* (postgres.py), which its opener closes."""
 
-    def __init__(self, dsn: str) -> None:
-        self._dsn = dsn
-        self._pool: asyncpg.Pool | None = None
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
 
     async def start(self) -> None:
-        self._pool = await asyncpg.create_pool(
-            self._dsn, min_size=POOL_MIN_SIZE, max_size=POOL_MAX_SIZE
-        )
         async with self._pool.acquire() as conn:
             await conn.execute(_DDL)
             await conn.execute(DRAFTS_DDL)
 
-    async def aclose(self) -> None:
-        if self._pool is None:
-            return
-        await self._pool.close()
-        self._pool = None
-
     def drafts(self) -> FeedbackDraftStore:
         """Return the saved drafts in this store's database."""
-        return FeedbackDraftStore(self._require_pool())
-
-    def _require_pool(self) -> asyncpg.Pool:
-        if self._pool is None:
-            raise RuntimeError("PostgresFeedbackStore used before start()")
-        return self._pool
+        return FeedbackDraftStore(self._pool)
 
     async def insert_report(
         self,
@@ -200,7 +183,7 @@ class PostgresFeedbackStore:
         """
         now = time.time()
         report_uuid = uuid.uuid4()
-        async with self._require_pool().acquire() as conn, conn.transaction():
+        async with self._pool.acquire() as conn, conn.transaction():
             report_id = await self._insert_report(
                 conn,
                 report_uuid,
@@ -273,7 +256,7 @@ class PostgresFeedbackStore:
         self, reporter_subject: str, idempotency_key: str
     ) -> str | None:
         """Return the id of *reporter_subject*'s report sent with *idempotency_key*, or None."""
-        report_id = await self._require_pool().fetchval(
+        report_id = await self._pool.fetchval(
             "SELECT report_id FROM af_mcp_feedback_reports "
             "WHERE reporter_subject = $1 AND idempotency_key = $2",
             reporter_subject,
@@ -283,7 +266,7 @@ class PostgresFeedbackStore:
 
     async def summary(self, *, since: float) -> FeedbackSummary:
         """Return the counts over every user's reports the daily report shows: reports created at or after *since*, in all and per category, and the reports not in a final status with the oldest one's creation time."""
-        pool = self._require_pool()
+        pool = self._pool
         row = require(
             await pool.fetchrow(
                 "SELECT count(*) FILTER (WHERE created_at >= $1) AS new, "
@@ -311,7 +294,7 @@ class PostgresFeedbackStore:
         self, report_id: uuid.UUID, reporter_subject: str
     ) -> FeedbackReport | None:
         """Return the report if *reporter_subject* owns it, with its non-internal follow-ups and no history."""
-        pool = self._require_pool()
+        pool = self._pool
         row = await pool.fetchrow(
             f"SELECT {_REPORT_COLUMNS} FROM af_mcp_feedback_reports "  # noqa: S608
             "WHERE report_id = $1 AND reporter_subject = $2",
@@ -324,7 +307,7 @@ class PostgresFeedbackStore:
 
     async def fetch_any_report(self, report_id: uuid.UUID) -> FeedbackReport | None:
         """Return the report whoever owns it, with every follow-up and its history."""
-        pool = self._require_pool()
+        pool = self._pool
         row = await pool.fetchrow(
             f"SELECT {_REPORT_COLUMNS} FROM af_mcp_feedback_reports "  # noqa: S608
             "WHERE report_id = $1",
@@ -396,7 +379,7 @@ class PostgresFeedbackStore:
         n = len(args)
         final, state_param = f"${n + 1}::text[]", f"${n + 2}::text"
         async with (
-            self._require_pool().acquire() as conn,
+            self._pool.acquire() as conn,
             conn.transaction(isolation="repeatable_read", readonly=True),
         ):
             # One row past the page says whether another page follows.
@@ -441,7 +424,7 @@ class PostgresFeedbackStore:
     ) -> None:
         """Append a follow-up and its history entry in one transaction."""
         now = time.time()
-        async with self._require_pool().acquire() as conn, conn.transaction():
+        async with self._pool.acquire() as conn, conn.transaction():
             await self._insert_followup(
                 conn,
                 report_id,
@@ -482,7 +465,7 @@ class PostgresFeedbackStore:
         *expected_updated_at* is given and the report's ``updated_at`` differs.
         """
         now = time.time()
-        async with self._require_pool().acquire() as conn, conn.transaction():
+        async with self._pool.acquire() as conn, conn.transaction():
             current = await conn.fetchrow(
                 "SELECT status, classification, service, updated_at "
                 "FROM af_mcp_feedback_reports WHERE report_id = $1 FOR UPDATE",

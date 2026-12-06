@@ -106,14 +106,15 @@ def test_enabled_without_an_endpoint_is_a_startup_error(
 
 
 async def test_disabled_leaves_the_store_unwrapped() -> None:
-    store = build_usage_store(Settings())
+    store = build_usage_store(Settings(), None)
 
     assert isinstance(store, InMemoryUsageStore)
 
 
 async def test_enabled_wraps_the_configured_store() -> None:
     store = build_usage_store(
-        Settings(usage_events_otlp_enabled=True, otel_exporter_otlp_endpoint=_ENDPOINT)
+        Settings(usage_events_otlp_enabled=True, otel_exporter_otlp_endpoint=_ENDPOINT),
+        None,
     )
 
     assert isinstance(store, EventEmittingUsageStore)

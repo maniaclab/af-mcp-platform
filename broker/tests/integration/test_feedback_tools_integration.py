@@ -46,6 +46,7 @@ from af_mcp_broker.user_search import UserSearch
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
+    import asyncpg
     from fastmcp import Client
     from fastmcp.utilities.tests import ASGIServer
 
@@ -85,11 +86,11 @@ def settings(request: pytest.FixtureRequest) -> Settings:
 
 
 @pytest.fixture
-async def feedback(postgres_dsn: str) -> AsyncIterator[FeedbackService]:
-    store = PostgresFeedbackStore(postgres_dsn)
+async def feedback(postgres_pool: asyncpg.Pool) -> FeedbackService:
+    store = PostgresFeedbackStore(postgres_pool)
     await store.start()
     policy = _policy()
-    yield FeedbackService(
+    return FeedbackService(
         store,
         policy,
         InMemorySharedState(),
@@ -97,7 +98,6 @@ async def feedback(postgres_dsn: str) -> AsyncIterator[FeedbackService]:
         service_names=frozenset({"gateway_service"}),
         submit_interval_seconds=600,
     )
-    await store.aclose()
 
 
 class _Profiles(UserProfileDirectory):

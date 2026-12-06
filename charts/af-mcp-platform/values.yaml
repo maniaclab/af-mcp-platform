@@ -563,6 +563,15 @@ broker:
     existingSecret:
       name: ""
       key: "uri"
+    # Every feature above shares one connection pool per process, rendered
+    # as POSTGRES_POOL_MAX_SIZE (only beside POSTGRES_DSN): each broker
+    # replica, and each job pod that reads the database (the daily report,
+    # the usage rollup), opens one connection at start and at most maxSize
+    # under load. Size the server's max_connections for maxSize times the
+    # replicas and job pods that run at once, plus whatever else shares it.
+    pool:
+      # Most connections one process opens to the platform database; at least 1.
+      maxSize: 10
     # The postgres pods for the broker's NetworkPolicy egress rule (rendered
     # only when existingSecret.name is set and networkPolicy.enabled). The
     # DSN is in a Secret, so the pods are declared here in the shape of a

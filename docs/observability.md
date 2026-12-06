@@ -82,6 +82,7 @@ The usage store holds the per-user aggregates behind `GET /v1/usage`,
 |---|---|---|---|
 | `USAGE_STORE_BACKEND` | `broker.usage.backend` | `in_memory` (chart: `in-memory`) | `in_memory`: one replica, lost on restart. `postgres`: one raw row per tool-call audit record, through asyncpg. |
 | `POSTGRES_DSN` | `broker.postgres.existingSecret.name`, `.key` | key `uri` | The asyncpg DSN of the platform's Postgres database, read from that Secret key. Required for `postgres`. |
+| `POSTGRES_POOL_MAX_SIZE` | `broker.postgres.pool.maxSize` | `10` | The most connections one process opens to that database; every Postgres-backed feature in the process shares the pool. At least 1. |
 | none | `broker.postgres.networkPolicy.podSelector`, `.namespace`, `.port` | port `5432` | The Postgres pods for the broker's NetworkPolicy egress rule. `networkPolicy.enabled` defaults to `true`, and then the chart refuses to render `broker.postgres.existingSecret.name` without `podSelector`. |
 | `USAGE_BATCH_MAX` | `broker.usage.batchMax` | `100` | Write a batch as soon as this many records are buffered. |
 | `USAGE_BATCH_INTERVAL_MS` | `broker.usage.batchIntervalMs` | `1000` | Write a batch once its oldest record has waited this long, even if the batch is not full. |

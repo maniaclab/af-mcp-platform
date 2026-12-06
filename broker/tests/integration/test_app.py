@@ -4,15 +4,23 @@ FastAPI app (see test_dev_bypass.py / test_api.py for full-boot coverage).
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from typing import TYPE_CHECKING, Any
 
+import asyncpg
 import pytest
 
 import af_mcp_broker.app as app_module
+from af_mcp_broker.feedback import PostgresFeedbackStore
+from af_mcp_broker.maintenance import PostgresMaintenanceModeStore
 from af_mcp_broker.mcp.middleware.authorization_mw import AuthorizationMiddleware
+from af_mcp_broker.metering import InProcessMeteringBackend
+from af_mcp_broker.notifications.delivery import NotificationWorker
+from af_mcp_broker.notifications.store import PostgresNotificationStore
 from af_mcp_broker.shared_state import RedisSharedState
+from af_mcp_broker.usage import PostgresUsageStore
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -229,6 +237,116 @@ def test_maintenance_mode_warning_does_not_fire_for_replica_visible_backend(
     assert not any(
         event == "maintenance.in_memory_multi_replica" for event, _ in events
     )
+
+
+def _spy_on_postgres(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[list[asyncpg.Pool], dict[str, asyncpg.Pool], list[str]]:
+    """Record every pool asyncpg creates, the pool each Postgres store is given, and the shutdown order of the pool and of the workers that write through it."""
+    pools: list[asyncpg.Pool] = []
+    store_pools: dict[str, asyncpg.Pool] = {}
+    events: list[str] = []
+
+    real_create_pool = asyncpg.create_pool
+
+    def _create_pool(*args: Any, **kwargs: Any) -> asyncpg.Pool:
+        pool = real_create_pool(*args, **kwargs)
+        pools.append(pool)
+        return pool
+
+    monkeypatch.setattr(asyncpg, "create_pool", _create_pool)
+
+    real_close = asyncpg.Pool.close
+
+    async def _close(self: asyncpg.Pool) -> None:
+        events.append("pool.close")
+        await real_close(self)
+
+    monkeypatch.setattr(asyncpg.Pool, "close", _close)
+
+    for store in (
+        PostgresUsageStore,
+        PostgresMaintenanceModeStore,
+        PostgresFeedbackStore,
+        PostgresNotificationStore,
+    ):
+        real_init = store.__init__
+
+        def _init(
+            self: Any,
+            pool: asyncpg.Pool,
+            *,
+            _real: Any = real_init,
+            _name: str = store.__name__,
+        ) -> None:
+            store_pools[_name] = pool
+            _real(self, pool)
+
+        monkeypatch.setattr(store, "__init__", _init)
+
+    for owner, method, event in (
+        (InProcessMeteringBackend, "aclose", "metering.drained"),
+        (NotificationWorker, "stop", "notification_worker.stopped"),
+    ):
+        real = getattr(owner, method)
+
+        async def _stopped(
+            self: Any, *, _real: Any = real, _event: str = event
+        ) -> None:
+            await _real(self)
+            events.append(_event)
+
+        monkeypatch.setattr(owner, method, _stopped)
+
+    return pools, store_pools, events
+
+
+def test_the_lifespan_opens_one_postgres_pool_for_every_store_and_closes_it_last(
+    monkeypatch: pytest.MonkeyPatch,
+    app_client_factory: Callable[..., Any],
+    postgres_dsn: str,
+) -> None:
+    """Issue #670: every feature that keeps state in Postgres shares one pool, closed only after the metering pipeline has drained into the usage store and the outbox worker has stopped."""
+    monkeypatch.setenv("POSTGRES_DSN", postgres_dsn)
+    monkeypatch.setenv("POSTGRES_POOL_MAX_SIZE", "4")
+    monkeypatch.setenv("USAGE_STORE_BACKEND", "postgres")
+    monkeypatch.setenv("MAINTENANCE_MODE_BACKEND", "postgres")
+    monkeypatch.setenv("FEEDBACK_ENABLED", "true")
+    monkeypatch.setenv(
+        "NOTIFICATION_CHANNELS", json.dumps([{"name": "ops", "type": "slack"}])
+    )
+    monkeypatch.setenv(
+        "NOTIFICATION_WEBHOOK_URL_OPS", "https://hooks.slack.example/services/x"
+    )
+    pools, store_pools, events = _spy_on_postgres(monkeypatch)
+
+    with app_client_factory():
+        (pool,) = pools
+        assert pool.get_max_size() == 4
+        assert store_pools == {
+            "PostgresUsageStore": pool,
+            "PostgresMaintenanceModeStore": pool,
+            "PostgresFeedbackStore": pool,
+            "PostgresNotificationStore": pool,
+        }
+        assert events == []
+
+    assert events == ["notification_worker.stopped", "metering.drained", "pool.close"]
+
+
+def test_the_lifespan_opens_no_postgres_pool_when_no_feature_needs_it(
+    monkeypatch: pytest.MonkeyPatch,
+    app_client_factory: Callable[..., Any],
+    postgres_dsn: str,
+) -> None:
+    """A DSN alone opens nothing: only a feature that keeps state in Postgres does."""
+    monkeypatch.setenv("POSTGRES_DSN", postgres_dsn)
+    pools, _, _ = _spy_on_postgres(monkeypatch)
+
+    with app_client_factory():
+        pass
+
+    assert pools == []
 
 
 def test_lifespan_teardown_flushes_tracing(

@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Self
@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Self
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Iterator
 
+    import asyncpg
     from cryptography.hazmat.primitives.asymmetric import rsa
     from fastmcp import FastMCP
 
@@ -48,9 +49,11 @@ from af_mcp_broker.authorization import EntitlementPolicy, load_policy
 from af_mcp_broker.config import Settings, get_settings
 from af_mcp_broker.credentials import stores as credential_stores_module
 from af_mcp_broker.credmon.state import CredmonSyncState
+from af_mcp_broker.errors import require
 from af_mcp_broker.logging import AUDIT_LOGGER_NAME, configure_logging
 from af_mcp_broker.maintenance import InMemoryMaintenanceModeStore
 from af_mcp_broker.mcp.aggregator import build_asgi_middleware
+from af_mcp_broker.postgres import open_pool
 from af_mcp_broker.principal import Principal
 from af_mcp_broker.principal_cache import (
     InMemoryPrincipalCacheBackend,
@@ -391,6 +394,18 @@ def postgres_dsn(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
             ["pg_ctl", "-D", str(datadir), "-m", "immediate", "stop"],
             check=False,
             capture_output=True,
+        )
+
+
+@pytest.fixture
+async def postgres_pool(postgres_dsn: str) -> AsyncIterator[asyncpg.Pool]:
+    """The session Postgres's pool, opened as the broker opens its one pool to the platform database (postgres.py) and closed after the test."""
+    settings = Settings(
+        _env_file=None, postgres_dsn=postgres_dsn, usage_store_backend="postgres"
+    )
+    async with AsyncExitStack() as stack:
+        yield require(
+            await open_pool(settings, stack), "a postgres backend opens the pool"
         )
 
 

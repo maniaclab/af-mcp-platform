@@ -27,7 +27,6 @@ from af_mcp_broker.usage import PostgresUsageStore, UsageCallCount
 from af_mcp_broker.wiring.lifecycle import start_notifications
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
     from pathlib import Path
 
 _NOW = datetime(2026, 12, 6, 15, 0, tzinfo=UTC)
@@ -38,36 +37,24 @@ _TABLES = (
 
 
 @pytest.fixture
-async def notifications(
-    postgres_dsn: str,
-) -> AsyncIterator[PostgresNotificationStore]:
+async def notifications(postgres_pool: asyncpg.Pool) -> PostgresNotificationStore:
     """A started notification store, the feedback and usage tables created, and every table the report reads emptied."""
-    usage = PostgresUsageStore(postgres_dsn)
-    await usage.start()
-    await usage.aclose()
-    store = PostgresNotificationStore(postgres_dsn)
+    await PostgresUsageStore(postgres_pool).start()
+    store = PostgresNotificationStore(postgres_pool)
     await store.start()
-    inbox = PostgresFeedbackStore(postgres_dsn)
-    await inbox.start()
-    await inbox.aclose()
-    conn = await asyncpg.connect(postgres_dsn)
-    try:
-        await conn.execute(f"TRUNCATE {_TABLES} CASCADE")
-    finally:
-        await conn.close()
-    yield store
-    await store.aclose()
+    await PostgresFeedbackStore(postgres_pool).start()
+    await postgres_pool.execute(f"TRUNCATE {_TABLES} CASCADE")
+    return store
 
 
 @pytest.fixture
 async def feedback(
-    postgres_dsn: str, notifications: PostgresNotificationStore
-) -> AsyncIterator[PostgresFeedbackStore]:
+    postgres_pool: asyncpg.Pool, notifications: PostgresNotificationStore
+) -> PostgresFeedbackStore:
     """A started feedback store over empty tables, beside the outbox."""
-    store = PostgresFeedbackStore(postgres_dsn)
+    store = PostgresFeedbackStore(postgres_pool)
     await store.start()
-    yield store
-    await store.aclose()
+    return store
 
 
 async def _report(
@@ -84,17 +71,13 @@ async def _report(
         idempotency_key=None,
         via="human",
     )
-    pool = await asyncpg.connect(store._dsn)
-    try:
-        await pool.execute(
-            "UPDATE af_mcp_feedback_reports SET created_at = $2, status = $3 "
-            "WHERE report_id = $1::uuid",
-            report_id,
-            created_at,
-            status,
-        )
-    finally:
-        await pool.close()
+    await store._pool.execute(
+        "UPDATE af_mcp_feedback_reports SET created_at = $2, status = $3 "
+        "WHERE report_id = $1::uuid",
+        report_id,
+        created_at,
+        status,
+    )
 
 
 async def test_the_feedback_summary_counts_new_open_and_oldest(
@@ -126,27 +109,24 @@ async def test_an_empty_inbox_has_no_oldest_open_report(
 
 
 async def test_usage_calls_since_groups_raw_rows_after_the_moment(
-    postgres_dsn: str, feedback: PostgresFeedbackStore
+    postgres_pool: asyncpg.Pool, feedback: PostgresFeedbackStore
 ) -> None:
-    store = PostgresUsageStore(postgres_dsn)
+    store = PostgresUsageStore(postgres_pool)
     await store.start()
     now = datetime.now(tz=UTC)
-    try:
-        await store.record_many(
-            [
-                _record(audit_id="a1", subject="alice"),
-                _record(audit_id="a2", subject="alice"),
-                _record(audit_id="a3", subject="alice", outcome="error"),
-                _record(
-                    audit_id="old",
-                    subject="bob",
-                    timestamp=(now - timedelta(hours=25)).timestamp(),
-                ),
-            ]
-        )
-        calls = await store.calls_since(now - timedelta(hours=24))
-    finally:
-        await store.aclose()
+    await store.record_many(
+        [
+            _record(audit_id="a1", subject="alice"),
+            _record(audit_id="a2", subject="alice"),
+            _record(audit_id="a3", subject="alice", outcome="error"),
+            _record(
+                audit_id="old",
+                subject="bob",
+                timestamp=(now - timedelta(hours=25)).timestamp(),
+            ),
+        ]
+    )
+    calls = await store.calls_since(now - timedelta(hours=24))
 
     assert sorted(calls, key=lambda c: c.outcome) == [
         UsageCallCount("alice", "rucio", "rucio_list_dids", "error", 1),
@@ -263,6 +243,29 @@ async def test_the_report_is_enqueued_once_per_channel(
     }
 
 
+async def test_the_report_opens_one_pool_of_the_configured_size_and_closes_it(
+    settings: Settings,
+    feedback: PostgresFeedbackStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #670: every store the report reads and writes shares one pool, so the job pod holds at most POSTGRES_POOL_MAX_SIZE connections."""
+    pools: list[asyncpg.Pool] = []
+    real_create_pool = asyncpg.create_pool
+
+    def _create_pool(*args: Any, **kwargs: Any) -> asyncpg.Pool:
+        pools.append(real_create_pool(*args, **kwargs))
+        return pools[-1]
+
+    monkeypatch.setattr(asyncpg, "create_pool", _create_pool)
+    sized = settings.model_copy(update={"postgres_pool_max_size": 3})
+
+    assert await run_daily_report(sized, force=False, now=_NOW) == 0
+
+    (pool,) = pools
+    assert pool.get_max_size() == 3
+    assert pool.is_closing()
+
+
 async def test_in_memory_stores_make_sections_say_what_to_change(
     settings: Settings, postgres_dsn: str, feedback: PostgresFeedbackStore
 ) -> None:
@@ -338,6 +341,7 @@ class TestDailyReportWithoutTheFeedbackInbox:
         self,
         settings: Settings,
         postgres_dsn: str,
+        postgres_pool: asyncpg.Pool,
         notifications: PostgresNotificationStore,
     ) -> None:
         no_inbox = settings.model_copy(update={"feedback_enabled": False})
@@ -364,7 +368,7 @@ class TestDailyReportWithoutTheFeedbackInbox:
             AsyncExitStack() as stack,
         ):
             await start_notifications(
-                no_inbox, client, stack, poll_interval_seconds=0.01
+                no_inbox, postgres_pool, client, stack, poll_interval_seconds=0.01
             )
             async with asyncio.timeout(5):
                 while len(posts) < 2:

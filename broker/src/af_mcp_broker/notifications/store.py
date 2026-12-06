@@ -10,34 +10,24 @@ table.
 
 from __future__ import annotations
 
-import asyncpg
+from typing import TYPE_CHECKING
 
-from af_mcp_broker.constants import POOL_MAX_SIZE, POOL_MIN_SIZE
 from af_mcp_broker.notifications.outbox import OUTBOX_DDL, PostgresOutbox
+
+if TYPE_CHECKING:
+    import asyncpg
 
 
 class PostgresNotificationStore:
-    """The notification outbox in Postgres (asyncpg), over a pool of its own."""
+    """The notification outbox in Postgres, on the process's shared asyncpg *pool* (postgres.py), which its opener closes."""
 
-    def __init__(self, dsn: str) -> None:
-        self._dsn = dsn
-        self._pool: asyncpg.Pool | None = None
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
 
     async def start(self) -> None:
-        self._pool = await asyncpg.create_pool(
-            self._dsn, min_size=POOL_MIN_SIZE, max_size=POOL_MAX_SIZE
-        )
         async with self._pool.acquire() as conn:
             await conn.execute(OUTBOX_DDL)
 
-    async def aclose(self) -> None:
-        if self._pool is None:
-            return
-        await self._pool.close()
-        self._pool = None
-
     def outbox(self) -> PostgresOutbox:
         """Return the outbox, for the delivery worker and for a sender that enqueues in a transaction of its own."""
-        if self._pool is None:
-            raise RuntimeError("PostgresNotificationStore used before start()")
         return PostgresOutbox(self._pool)

@@ -82,7 +82,7 @@ export function credmonSyncErrorMessage(err: unknown): string {
     sessionExpired: 'Your session has expired. Reload the page to sign in again.',
     byStatus: {
       404: 'The HTCondor credmon integration is not enabled on this broker.',
-      409: 'A sync is already running on another broker replica. Try again shortly.',
+      409: 'A sync is already running (the scheduled job or another broker replica). Try again shortly.',
       403: 'Running a sync requires admin access.',
     },
     fallback: 'The sync could not be started.',

@@ -625,6 +625,16 @@
               },
               "additionalProperties": false
             },
+            "pool": {
+              "type": "object",
+              "properties": {
+                "maxSize": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "additionalProperties": false
+            },
             "networkPolicy": {
               "type": "object",
               "properties": {

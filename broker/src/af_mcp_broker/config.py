@@ -20,7 +20,7 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, NoDecode
 
-from af_mcp_broker.constants import BUILTIN_SERVICE_NAME
+from af_mcp_broker.constants import BUILTIN_SERVICE_NAME, POOL_MIN_SIZE
 from af_mcp_broker.vault_config import VaultConfig
 
 log = structlog.get_logger(__name__)
@@ -591,12 +591,19 @@ class InMemoryUsageStoreConfig(BaseModel):
     model_config = ConfigDict(frozen=True)
 
 
-class PostgresUsageStoreConfig(BaseModel):
-    """Usage records are kept in Postgres."""
+class PostgresConfig(BaseModel):
+    """The platform database every Postgres-backed feature shares, and the size of the process's one connection pool to it."""
 
     model_config = ConfigDict(frozen=True)
 
     dsn: PostgresDsn
+    pool_max_size: int = Field(ge=POOL_MIN_SIZE)
+
+
+class PostgresUsageStoreConfig(BaseModel):
+    """Usage records are kept in Postgres (the platform database, ``Settings.postgres``)."""
+
+    model_config = ConfigDict(frozen=True)
 
 
 UsageStoreConfig = InMemoryUsageStoreConfig | PostgresUsageStoreConfig
@@ -636,11 +643,9 @@ class VaultMaintenanceStoreConfig(BaseModel):
 
 
 class PostgresMaintenanceStoreConfig(BaseModel):
-    """The maintenance-mode flag is kept in Postgres."""
+    """The maintenance-mode flag is kept in Postgres (the platform database, ``Settings.postgres``)."""
 
     model_config = ConfigDict(frozen=True)
-
-    dsn: PostgresDsn
 
 
 MaintenanceStoreConfig = (
@@ -767,6 +772,11 @@ class Settings(BaseSettings):
     # `<cluster>-pguser-<user>` secret, wired in the chart via
     # broker.postgres.existingSecret.
     postgres_dsn: SecretStr | None = None
+    # Every feature above shares one asyncpg connection pool per process (a
+    # broker replica or a job pod), which opens at most this many
+    # connections; Postgres max_connections is sized from it. At least
+    # POOL_MIN_SIZE, the connections the pool opens at start.
+    postgres_pool_max_size: int = Field(default=10, ge=POOL_MIN_SIZE)
 
     # The metering worker (metering.py) buffers usage records and hands
     # them to the usage store as one batch -- one round trip instead of one per
@@ -1390,11 +1400,7 @@ class Settings(BaseSettings):
             case "in_memory":
                 return InMemoryUsageStoreConfig()
             case "postgres":
-                # Parsed so ``_validate_postgres_config``'s guarantee is
-                # re-proved by the model rather than assumed.
-                return PostgresUsageStoreConfig.model_validate(
-                    {"dsn": self.postgres_dsn}
-                )
+                return PostgresUsageStoreConfig()
             case _:
                 assert_never(backend)
 
@@ -1436,11 +1442,7 @@ class Settings(BaseSettings):
             case "vault":
                 return VaultMaintenanceStoreConfig.model_validate({"vault": self.vault})
             case "postgres":
-                # Parsed so ``_validate_postgres_config``'s guarantee is
-                # re-proved by the model rather than assumed.
-                return PostgresMaintenanceStoreConfig.model_validate(
-                    {"dsn": self.postgres_dsn}
-                )
+                return PostgresMaintenanceStoreConfig()
             case _:
                 assert_never(backend)
 
@@ -1749,10 +1751,20 @@ class Settings(BaseSettings):
             )
         return self
 
-    @model_validator(mode="after")
-    def _validate_postgres_config(self) -> Settings:
-        """Fail startup loudly when a feature that keeps state in Postgres is selected without ``postgres_dsn`` -- a half-configured store would otherwise fail at first request instead of at boot, same rationale as ``_validate_vault_config``."""
-        features = [
+    @property
+    def postgres(self) -> PostgresConfig | None:
+        """The platform database and its pool size, or None when no feature keeps state in Postgres (then no pool is opened)."""
+        if not self._postgres_features():
+            return None
+        # Parsed so ``_validate_postgres_config``'s guarantee is re-proved by
+        # the model rather than assumed.
+        return PostgresConfig.model_validate(
+            {"dsn": self.postgres_dsn, "pool_max_size": self.postgres_pool_max_size}
+        )
+
+    def _postgres_features(self) -> list[str]:
+        """Describe each selected feature that keeps state in Postgres, for the boot error that names them."""
+        return [
             description
             for description, selected in (
                 (
@@ -1778,6 +1790,11 @@ class Settings(BaseSettings):
             )
             if selected
         ]
+
+    @model_validator(mode="after")
+    def _validate_postgres_config(self) -> Settings:
+        """Fail startup loudly when a feature that keeps state in Postgres is selected without ``postgres_dsn`` -- a half-configured store would otherwise fail at first request instead of at boot, same rationale as ``_validate_vault_config``."""
+        features = self._postgres_features()
         if not features or (
             self.postgres_dsn is not None and self.postgres_dsn.get_secret_value()
         ):

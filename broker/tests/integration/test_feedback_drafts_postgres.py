@@ -21,8 +21,6 @@ from af_mcp_broker.feedback import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
-
     from af_mcp_broker.feedback.drafts import FeedbackDraftStore
 
 _DRAFT = FeedbackDraft(
@@ -37,11 +35,10 @@ _DRAFT = FeedbackDraft(
 
 
 @pytest.fixture
-async def feedback_store(postgres_dsn: str) -> AsyncIterator[PostgresFeedbackStore]:
-    s = PostgresFeedbackStore(postgres_dsn)
+async def feedback_store(postgres_pool: asyncpg.Pool) -> PostgresFeedbackStore:
+    s = PostgresFeedbackStore(postgres_pool)
     await s.start()
-    yield s
-    await s.aclose()
+    return s
 
 
 @pytest.fixture

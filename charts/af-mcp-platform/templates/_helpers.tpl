@@ -510,6 +510,10 @@ startup refusal (Settings._validate_replica_state_config) for the chart path.
     secretKeyRef:
       name: {{ .name | quote }}
       key: {{ .key | quote }}
+# Most connections the process's one pool to that database opens (see
+# broker.postgres.pool.maxSize in values.yaml).
+- name: POSTGRES_POOL_MAX_SIZE
+  value: {{ $.Values.broker.postgres.pool.maxSize | quote }}
 {{- end }}
 {{- end }}
 # Maintenance-mode backend -- always set, same visibility rationale as

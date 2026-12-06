@@ -160,6 +160,8 @@ def test_the_rollup_job_runs_the_rollup_command_on_its_schedule() -> None:
     assert _env(container)["POSTGRES_DSN"] == {
         "secretKeyRef": {"name": "example-dsn", "key": "uri"}
     }
+    # The job pod's one pool is sized like a replica's (issue #670).
+    assert _env(container)["POSTGRES_POOL_MAX_SIZE"] == "10"
 
 
 def test_the_rollup_schedule_is_configurable() -> None:

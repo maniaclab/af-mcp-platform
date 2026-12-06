@@ -25,6 +25,7 @@ from af_mcp_broker.usage.summary import build_usage_summary
 
 async def test_duplicate_audit_ids_through_the_pipeline_count_once_in_postgres(
     postgres_dsn: str,
+    postgres_pool: asyncpg.Pool,
     audit_buffer,
 ) -> None:
     """End to end against a real postgres: the same record redelivered in one
@@ -35,7 +36,8 @@ async def test_duplicate_audit_ids_through_the_pipeline_count_once_in_postgres(
             postgres_dsn=postgres_dsn,
             usage_batch_max=2,
             usage_batch_interval_ms=_NEVER_MS,
-        )
+        ),
+        postgres_pool,
     )
     await store.start()
     conn = await asyncpg.connect(postgres_dsn)
@@ -62,6 +64,7 @@ async def test_duplicate_audit_ids_through_the_pipeline_count_once_in_postgres(
 
 async def test_image_result_is_measured_end_to_end_into_postgres_and_the_audit_line(
     postgres_dsn: str,
+    postgres_pool: asyncpg.Pool,
     audit_buffer,
 ) -> None:
     """The production gap: a call returning a 640x480 PNG as ImageContent was
@@ -69,7 +72,8 @@ async def test_image_result_is_measured_end_to_end_into_postgres_and_the_audit_l
     audit line must carry the breakdown, and the same breakdown must reach the
     usage store and be served back by the usage summary."""
     store = build_usage_store(
-        Settings(usage_store_backend="postgres", postgres_dsn=postgres_dsn)
+        Settings(usage_store_backend="postgres", postgres_dsn=postgres_dsn),
+        postgres_pool,
     )
     await store.start()
     conn = await asyncpg.connect(postgres_dsn)

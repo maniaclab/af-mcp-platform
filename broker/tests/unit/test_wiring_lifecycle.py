@@ -91,12 +91,12 @@ class TestStartMaintenanceStore:
         monkeypatch.setattr(
             lifecycle,
             "build_maintenance_store",
-            lambda settings, vaults: _RecordingMaintenanceStore(events),
+            lambda settings, vaults, pool: _RecordingMaintenanceStore(events),
         )
 
         async with AsyncExitStack() as stack:
             await start_maintenance_store(
-                _settings(), VaultConnections(httpx2.AsyncClient()), stack
+                _settings(), VaultConnections(httpx2.AsyncClient()), None, stack
             )
             assert events == ["maintenance.start"]
 
@@ -128,10 +128,12 @@ class TestUsageAndMetering:
     ) -> None:
         events: list[str] = []
         built = _RecordingUsageStore(events)
-        monkeypatch.setattr(lifecycle, "build_usage_store", lambda settings: built)
+        monkeypatch.setattr(
+            lifecycle, "build_usage_store", lambda settings, pool: built
+        )
 
         async with AsyncExitStack() as stack:
-            store = await start_usage_store(_settings(), stack)
+            store = await start_usage_store(_settings(), None, stack)
             assert store is built
             assert events == []
 
@@ -160,7 +162,7 @@ class TestUsageAndMetering:
         events: list[str] = []
         usage_store = _RecordingUsageStore(events)
         monkeypatch.setattr(
-            lifecycle, "build_usage_store", lambda settings: usage_store
+            lifecycle, "build_usage_store", lambda settings, pool: usage_store
         )
         monkeypatch.setattr(
             lifecycle,
@@ -169,7 +171,7 @@ class TestUsageAndMetering:
         )
 
         async with AsyncExitStack() as stack:
-            store = await start_usage_store(_settings(), stack)
+            store = await start_usage_store(_settings(), None, stack)
             await start_metering_pipeline(_settings(), store, stack)
 
         assert events == ["metering.drain", "usage.close"]
@@ -179,7 +181,7 @@ class TestUsageAndMetering:
 
         async def _start_then_fail() -> None:
             async with AsyncExitStack() as stack:
-                store = await start_usage_store(_settings(), stack)
+                store = await start_usage_store(_settings(), None, stack)
                 backends.append(
                     await start_metering_pipeline(_settings(), store, stack)
                 )

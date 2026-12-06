@@ -1359,8 +1359,9 @@ export async function fetchCredmonStatus(): Promise<CredmonStatus> {
 
 /**
  * Admin-only: runs one credmon sync cycle now and returns its result. 404
- * when the integration is disabled; 409 when another replica is mid-cycle
- * (the broker's `detail` says to retry shortly).
+ * when the integration is disabled; 409 when a cycle is already running (the
+ * scheduled job or another replica; the broker's `detail` says to retry
+ * shortly).
  */
 export async function runCredmonSync(): Promise<CredmonRun> {
   return apiFetch<CredmonRun>('/admin/credmon/sync', { method: 'POST' });

@@ -92,6 +92,19 @@ of `httpx2`.
 reverse build order, and a builder that raises partway through startup still
 closes everything built before it.
 
+**One Postgres pool.** `postgres.open_pool` opens one asyncpg pool to the
+platform database (`Settings.postgres`: `POSTGRES_DSN` and
+`POSTGRES_POOL_MAX_SIZE`) and registers its close on the exit stack; it returns
+`None` when no feature keeps state in Postgres. The lifespan opens it before
+any store, so it closes after all of them, including after the metering
+pipeline drains into the usage store. Every Postgres store (usage, maintenance
+mode, feedback, notification outbox) takes the pool; its `start()` only creates
+its own tables, and it never closes the pool. The `report daily` and
+`usage rollup` commands open their one pool the same way. Sharing is safe
+because no store keeps state on a connection: the advisory locks are
+transaction-scoped (`pg_try_advisory_xact_lock`, `pg_advisory_xact_lock`) and
+nothing sets session variables.
+
 **Choosing a backend.** A setting that selects a backend is exposed as a typed
 config (or, for metering, read as its `Literal`). Its builder `match`es on it
 and ends in `assert_never`, so mypy fails when a backend is added without a
@@ -102,7 +115,7 @@ branch:
 | `token_store_backend` | `Settings.token_store`: `InMemoryBackendConfig` or `VaultBackendConfig` (which carries its `VaultConfig`) | `credentials.stores.build_token_store` |
 | `token_registry_backend` | `Settings.token_registry` (same union) | `token_registry.build_token_registry_backend` |
 | `principal_cache_backend` | `Settings.principal_cache` (same union) | `principal_cache.build_principal_cache_backend` |
-| `usage_store_backend` | `Settings.usage_store`; the Postgres variant carries its DSN, so the builder receives it non-optional | `usage.build_usage_store` |
+| `usage_store_backend` | `Settings.usage_store`; the Postgres variant runs over the process's one pool (below), which the builder receives as an argument | `usage.build_usage_store` |
 | `maintenance_mode_backend` | `Settings.maintenance_store`; the same for its Postgres variant | `maintenance.build_maintenance_store` |
 | `metering_backend` | the `Literal` itself | `metering.build_metering_backend` |
 

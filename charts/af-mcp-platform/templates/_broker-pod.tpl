@@ -271,9 +271,11 @@ spec:
                 {{- toYaml (prepend .args "af-mcp-broker") | nindent 16 }}
               env:
                 {{- include "af-mcp-platform.broker.env" $root | nindent 16 }}
-                {{- include "af-mcp-platform.broker.credmonEnv" $root | nindent 16 }}
-                {{- with .env }}
+                {{- with include "af-mcp-platform.broker.credmonEnv" $root | trim }}
                 {{- . | nindent 16 }}
+                {{- end }}
+                {{- with .env }}
+                {{- . | trim | nindent 16 }}
                 {{- end }}
               resources:
                 requests:
@@ -285,11 +287,11 @@ spec:
               volumeMounts:
                 {{- include "af-mcp-platform.broker.configVolumeMounts" $root | nindent 16 }}
                 {{- with .volumeMounts }}
-                {{- . | nindent 16 }}
+                {{- . | trim | nindent 16 }}
                 {{- end }}
           volumes:
             {{- include "af-mcp-platform.broker.configVolumes" $root | nindent 12 }}
             {{- with .volumes }}
-            {{- . | nindent 12 }}
+            {{- . | trim | nindent 12 }}
             {{- end }}
 {{- end }}

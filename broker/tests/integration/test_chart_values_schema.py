@@ -427,11 +427,37 @@ def test_the_platform_dsn_renders_whatever_the_backends() -> None:
     ), result.stdout
 
 
+def test_the_pool_size_renders_beside_the_platform_dsn() -> None:
+    """Issue #670: the process's one pool to the platform database grows to broker.postgres.pool.maxSize connections (POSTGRES_POOL_MAX_SIZE)."""
+    result = _render_minimal(*_POSTGRES, "broker.postgres.pool.maxSize=4")
+
+    assert result.returncode == 0, result.stderr
+    assert re.search(
+        r'- name: POSTGRES_POOL_MAX_SIZE\n\s+value: "4"\n', result.stdout
+    ), result.stdout
+
+
+def test_the_pool_size_defaults_to_ten() -> None:
+    result = _render_minimal(*_POSTGRES)
+
+    assert result.returncode == 0, result.stderr
+    assert re.search(
+        r'- name: POSTGRES_POOL_MAX_SIZE\n\s+value: "10"\n', result.stdout
+    ), result.stdout
+
+
+def test_a_pool_smaller_than_one_connection_is_rejected() -> None:
+    result = _render_minimal(*_POSTGRES, set_jsons=("broker.postgres.pool.maxSize=0",))
+
+    _assert_rejected_naming(result, ["maxSize"])
+
+
 def test_no_platform_dsn_renders_without_its_secret() -> None:
     result = _render_minimal()
 
     assert result.returncode == 0, result.stderr
     assert "POSTGRES_DSN" not in result.stdout
+    assert "POSTGRES_POOL_MAX_SIZE" not in result.stdout
 
 
 @pytest.mark.parametrize(

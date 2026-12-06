@@ -37,22 +37,19 @@ from af_mcp_broker.notifications.store import PostgresNotificationStore
 from af_mcp_broker.shared_state import InMemorySharedState, SharedState
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable
+    from collections.abc import Callable
 
     from af_mcp_broker.principal import Principal
 
 
 @pytest.fixture
-async def store(postgres_dsn: str) -> AsyncIterator[PostgresFeedbackStore]:
+async def store(postgres_pool: asyncpg.Pool) -> PostgresFeedbackStore:
     # The notification store creates the outbox the inbox's announcements
     # are written to, as start_notifications does before the inbox starts.
-    notifications = PostgresNotificationStore(postgres_dsn)
-    await notifications.start()
-    s = PostgresFeedbackStore(postgres_dsn)
+    await PostgresNotificationStore(postgres_pool).start()
+    s = PostgresFeedbackStore(postgres_pool)
     await s.start()
-    yield s
-    await s.aclose()
-    await notifications.aclose()
+    return s
 
 
 def _service(

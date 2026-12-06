@@ -146,17 +146,21 @@ describe('credmonSyncErrorMessage', () => {
       409,
       'Conflict',
       JSON.stringify({
-        detail: 'A credmon sync cycle is already running on another replica -- retry shortly.',
+        detail:
+          'A credmon sync cycle is already running (the scheduled job or another replica) -- retry shortly.',
       }),
     );
     expect(credmonSyncErrorMessage(err)).toBe(
-      'A credmon sync cycle is already running on another replica -- retry shortly.',
+      'A credmon sync cycle is already running (the scheduled job or another replica) -- retry shortly.',
     );
   });
 
   it.each([
     [404, 'The HTCondor credmon integration is not enabled on this broker.'],
-    [409, 'A sync is already running on another broker replica. Try again shortly.'],
+    [
+      409,
+      'A sync is already running (the scheduled job or another broker replica). Try again shortly.',
+    ],
     [403, 'Running a sync requires admin access.'],
   ])('falls back to a plain message for a %d without a detail body', (code, expected) => {
     expect(credmonSyncErrorMessage(new APIError(code, 'x', '<html></html>'))).toBe(expected);

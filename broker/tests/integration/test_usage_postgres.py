@@ -26,9 +26,11 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-async def store(postgres_dsn: str) -> AsyncIterator[PostgresUsageStore]:
+async def store(
+    postgres_dsn: str, postgres_pool: asyncpg.Pool
+) -> AsyncIterator[PostgresUsageStore]:
     """A started store on the session server, with a clean table per test."""
-    s = PostgresUsageStore(postgres_dsn)
+    s = PostgresUsageStore(postgres_pool)
     await s.start()
     conn = await asyncpg.connect(postgres_dsn)
     try:
@@ -37,38 +39,16 @@ async def store(postgres_dsn: str) -> AsyncIterator[PostgresUsageStore]:
         )
     finally:
         await conn.close()
-    yield s
-    await s.aclose()
+    return s
 
 
-async def test_start_bounds_the_pool_instead_of_asyncpgs_defaults(
-    postgres_dsn: str,
+async def test_start_ddl_is_idempotent(
+    postgres_dsn: str, postgres_pool: asyncpg.Pool
 ) -> None:
-    """asyncpg.create_pool()'s own defaults (min_size=10, max_size=10) eagerly
-    open 10 connections per replica regardless of load -- with this store's
-    DSN commonly sharing a small Postgres instance with the maintenance-mode
-    store and a second broker deployment, that exhausted the instance's
-    max_connections during a routine rolling restart (issue: 2026-09-19
-    production incident). start() must request a much smaller pool."""
-    s = PostgresUsageStore(postgres_dsn)
-    await s.start()
-    try:
-        assert s._pool is not None
-        assert s._pool.get_min_size() <= 2
-        assert s._pool.get_max_size() <= 5
-    finally:
-        await s.aclose()
-
-
-async def test_start_ddl_is_idempotent(postgres_dsn: str) -> None:
     """start() runs CREATE TABLE/INDEX IF NOT EXISTS -- a second broker
     start (or a second replica) against the same database must not fail."""
-    first = PostgresUsageStore(postgres_dsn)
-    await first.start()
-    await first.aclose()
-    second = PostgresUsageStore(postgres_dsn)
-    await second.start()
-    await second.aclose()
+    await PostgresUsageStore(postgres_pool).start()
+    await PostgresUsageStore(postgres_pool).start()
 
     conn = await asyncpg.connect(postgres_dsn)
     try:
@@ -80,7 +60,9 @@ async def test_start_ddl_is_idempotent(postgres_dsn: str) -> None:
         await conn.close()
 
 
-async def test_start_renames_the_legacy_tool_column(postgres_dsn: str) -> None:
+async def test_start_renames_the_legacy_tool_column(
+    postgres_dsn: str, postgres_pool: asyncpg.Pool
+) -> None:
     """A table whose column is still named `tool` (the Elwood-era schema) is migrated
     in place by start(): column renamed to `method`, data preserved, and the
     migration is idempotent (a second start() is a no-op)."""
@@ -114,15 +96,13 @@ async def test_start_renames_the_legacy_tool_column(postgres_dsn: str) -> None:
     finally:
         await conn.close()
 
-    migrated = PostgresUsageStore(postgres_dsn)
+    migrated = PostgresUsageStore(postgres_pool)
     await migrated.start()
-    again = PostgresUsageStore(postgres_dsn)
+    again = PostgresUsageStore(postgres_pool)
     await again.start()  # idempotent
 
     aggs = await migrated.query("user-a", days=1)
     assert [a.method for a in aggs] == ["old_tool"]
-    await migrated.aclose()
-    await again.aclose()
 
 
 async def test_record_and_query_round_trip(store: PostgresUsageStore) -> None:

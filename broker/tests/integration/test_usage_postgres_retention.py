@@ -8,6 +8,7 @@ advisory lock, and the planner's use of the ``ts`` indexes.
 from __future__ import annotations
 
 import asyncio
+from contextlib import AsyncExitStack
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -25,13 +26,14 @@ _LOCK_KEY = usage_postgres._ROLLUP_LOCK_KEY
 
 
 @pytest.fixture
-async def store(postgres_dsn: str) -> AsyncIterator[PostgresUsageStore]:
+async def store(
+    postgres_dsn: str, postgres_pool: asyncpg.Pool
+) -> AsyncIterator[PostgresUsageStore]:
     """A started store on the session server, with clean tables per test."""
-    s = PostgresUsageStore(postgres_dsn)
+    s = PostgresUsageStore(postgres_pool)
     await s.start()
     await _truncate(postgres_dsn)
-    yield s
-    await s.aclose()
+    return s
 
 
 async def _truncate(dsn: str) -> None:
@@ -103,7 +105,7 @@ async def test_record_persists_token_id_and_trace_id(
 
 
 async def test_start_adds_token_and_trace_columns_to_an_existing_table(
-    postgres_dsn: str,
+    postgres_dsn: str, postgres_pool: asyncpg.Pool
 ) -> None:
     """A table without the token_id/trace_id columns is altered in place by
     start(): existing rows keep their data with NULLs in the added columns,
@@ -138,19 +140,15 @@ async def test_start_adds_token_and_trace_columns_to_an_existing_table(
     finally:
         await conn.close()
 
-    first = PostgresUsageStore(postgres_dsn)
+    first = PostgresUsageStore(postgres_pool)
     await first.start()
-    second = PostgresUsageStore(postgres_dsn)
+    second = PostgresUsageStore(postgres_pool)
     await second.start()  # idempotent
-    try:
-        await first.record(_record(audit_id="post-1", token_id="tok", trace_id="tr"))
-        assert await _token_trace_rows(postgres_dsn) == [
-            ("post-1", "tok", "tr"),
-            ("pre-1", None, None),
-        ]
-    finally:
-        await first.aclose()
-        await second.aclose()
+    await first.record(_record(audit_id="post-1", token_id="tok", trace_id="tr"))
+    assert await _token_trace_rows(postgres_dsn) == [
+        ("post-1", "tok", "tr"),
+        ("pre-1", None, None),
+    ]
 
 
 # --- retention and daily rollup --------------------------------------------
@@ -299,10 +297,18 @@ async def test_rollup_is_skipped_while_another_replica_holds_the_lock(
 async def test_racing_replicas_roll_each_row_up_exactly_once(
     postgres_dsn: str,
 ) -> None:
-    stores = [PostgresUsageStore(postgres_dsn) for _ in range(4)]
-    for s in stores:
-        await s.start()
-    try:
+    async with AsyncExitStack() as stack:
+        # One pool per replica, as each process opens its own.
+        stores = [
+            PostgresUsageStore(
+                await stack.enter_async_context(
+                    asyncpg.create_pool(postgres_dsn, min_size=1, max_size=2)
+                )
+            )
+            for _ in range(4)
+        ]
+        for s in stores:
+            await s.start()
         await _truncate(postgres_dsn)
         await stores[0].record_many(
             [_record(audit_id=f"old-{i}", timestamp=_days_ago(100)) for i in range(50)]
@@ -313,9 +319,6 @@ async def test_racing_replicas_roll_each_row_up_exactly_once(
         assert await _count(postgres_dsn, "af_mcp_usage_events") == 0
         (agg,) = await stores[0].query("sub-abc", days=365)
         assert (agg.calls, agg.result_bytes) == (50, 5000)
-    finally:
-        for s in stores:
-            await s.aclose()
 
 
 async def test_a_started_store_never_rolls_up_on_its_own(

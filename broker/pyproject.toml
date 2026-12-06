@@ -253,7 +253,8 @@ root_package = "af_mcp_broker"
 #   7. registry      credential providers and the service registry.
 #   8. metering      the audit pipeline above the usage store and OTel metrics,
 #                    above the audit record writer.
-#   9. platform      stores, caches and the entitlement policy.
+#   9. platform      stores, caches and the entitlement policy; postgres, the
+#                    one connection pool to the platform database they share.
 #  10. settings      config and the infrastructure clients it sits beside.
 #  11. leaf          types, constants and helpers with no first-party imports.
 [[tool.importlinter.contracts]]
@@ -278,7 +279,7 @@ layers = [
   "usage",
   "audit",
   "tracing | principal_cache | mcp_auth_codes | authorization",
-  "principal_directory | token_registry",
+  "principal_directory | token_registry | postgres",
   "config | otel_resource | vault_kv | shared_state | oauth_state | cimd_client | backend_errors",
   "errors | constants | principal | logging | metrics | _version | pat | retry_after | vault_config",
 ]
