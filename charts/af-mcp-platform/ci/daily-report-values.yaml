@@ -1,0 +1,79 @@
+# Exercises the daily status report (broker.reports.daily): the CronJob, the
+# job NetworkPolicy and the REPORT_DAILY_* env vars, with the feedback inbox
+# whose notification outbox carries the report, so a broken render is caught
+# by CI's `ct lint`, which lints the chart once per values file in this
+# directory. Placeholder example.com values, same caveats as test-values.yaml;
+# the named Secrets only need to exist for a real deployment, not for linting.
+oidc:
+  issuer: "https://keycloak.example.com/realms/example"
+portal:
+  oidc:
+    clientId: "example-portal-client"
+    scope: "openid profile email example-audience"
+  brokerOrigin: "https://mcp.example.com"
+
+broker:
+  # The broker refuses to start without its Keycloak admin service account.
+  keycloakAdmin:
+    clientId: "example-keycloak-admin-client"
+    existingClientSecretSecret: "example-keycloak-admin-client-secret"
+  # Two replicas (the chart default) need a shared state store or an explicit
+  # opt-in; this file is not about shared state, so it opts in.
+  sharedState:
+    allowPerReplicaState: true
+  # The report reads usage from Postgres and the feedback inbox reuses its
+  # DSN.
+  usage:
+    backend: "postgres"
+    postgres:
+      existingSecret:
+        name: "example-usage-pguser-broker"
+        key: "uri"
+      networkPolicy:
+        namespace: "database"
+        podSelector:
+          postgres-operator.crunchydata.com/cluster: "example-usage"
+          postgres-operator.crunchydata.com/data: postgres
+  feedback:
+    enabled: true
+  notifications:
+    channels:
+      - name: admins-mail
+        type: mailgun
+        mailgun:
+          domain: mg.example.com
+          from: "AF gateway <noreply@mg.example.com>"
+          to: [admins@example.com]
+        apiKeySecret:
+          name: example-mailgun
+          key: api-key
+  reports:
+    daily:
+      enabled: true
+      channels: [admins-mail]
+      includeUsers: true
+
+# values.schema.json requires a non-empty service registry and group map.
+aggregator:
+  services:
+    - name: docs-example
+      prefix: docs
+      url: "http://docs-mcp.example.svc.cluster.local/mcp"
+      transport: http
+      required_permission: __none__
+entitlements:
+  group_permissions:
+    __authenticated__: [read_metadata]
+
+# An enabled Ingress needs both hostnames (values.schema.json).
+ingress:
+  mcpHost: "mcp.example.com"
+  portalHost: "mcp-portal.example.com"
+
+# Every in-cluster URL needs the pods behind it (networkPolicy.endpoints).
+networkPolicy:
+  egress:
+    endpoints:
+      docs-mcp.example.svc.cluster.local:
+        podSelector:
+          app.kubernetes.io/name: docs-mcp

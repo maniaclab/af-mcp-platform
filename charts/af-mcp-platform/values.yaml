@@ -745,6 +745,28 @@ broker:
   notifications:
     channels: []
 
+  # Scheduled reports to the operators (docs/admin.md), each a CronJob that
+  # runs a broker command with the broker's image, settings, Secrets and
+  # egress.
+  reports:
+    # The daily status report: the gateway's version and maintenance mode,
+    # its services, the last 24 hours of usage, feedback, credmon and
+    # notifications. Written to the feedback inbox's notification outbox, so
+    # it needs broker.feedback.enabled.
+    daily:
+      # Renders the CronJob `<release>-broker-daily-report`.
+      enabled: false
+      # Cron schedule of the report, evaluated in UTC.
+      schedule: "0 15 * * *"
+      # Names of the broker.notifications.channels the report is sent to; at
+      # least one when enabled, and naming an undefined channel fails the
+      # render. Rendered as REPORT_DAILY_CHANNELS.
+      channels: []
+      # Name the five most active users (their display names, see
+      # broker.displayNameAttributes). Off by default: a name is personal
+      # data. Rendered as REPORT_DAILY_INCLUDE_USERS.
+      includeUsers: false
+
   # OTLP TRANSPORT shared by every OpenTelemetry signal the broker can emit
   # (traces, metrics; broker tracing.py / otel_metrics.py): the collector
   # endpoint, its auth headers and the NetworkPolicy egress rule to it. The

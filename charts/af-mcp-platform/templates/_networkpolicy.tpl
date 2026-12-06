@@ -223,3 +223,107 @@ endpoint: `{}` opts into the whole namespace explicitly.
 {{- end -}}
 {{- include "af-mcp-platform.netpol.peer" (dict "namespace" (.policy.namespace | default .root.Release.Namespace) "podSelector" .policy.podSelector) -}}
 {{- end }}
+
+{{/*
+The egress rules of the broker's pods: DNS, the URLs the broker connects
+to, the stores declared under broker.usage.postgres and broker.sharedState,
+and networkPolicy.egress.extraEgress. Shared by the broker's policy and its
+jobs' policy (networkpolicy.yaml), since a job runs the broker's code with
+the broker's settings. Renders a YAML list.
+*/}}
+{{- define "af-mcp-platform.netpol.brokerEgress" -}}
+{{- $egress := .Values.networkPolicy.egress }}
+{{- $ipv4 := has "IPv4" .Values.networkPolicy.ipFamilies }}
+{{- $ipv6 := has "IPv6" .Values.networkPolicy.ipFamilies }}
+# DNS — required for all outbound name resolution.
+- ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
+
+{{- if $egress.generate }}
+{{- $targets := include "af-mcp-platform.netpol.targets" (dict "root" . "urls" (include "af-mcp-platform.netpol.urls" . | fromJsonArray)) | fromJson }}
+# External URLs (an external OIDC issuer, an identity provider's token
+# endpoint, a CIMD client metadata document, ...). A NetworkPolicy cannot
+# select a DNS name and the destination IPs of external providers are not
+# stable, so every external host shares this rule: any public address on
+# the port of each external URL (443 and, e.g., 8443 for
+# https://host:8443). Restrict it further with an egress FQDN policy
+# (e.g., Cilium NetworkPolicy or an external firewall rule).
+# Pods are dual-stack, so the rule has one ipBlock per family in
+# networkPolicy.ipFamilies: IPv6 egress not listed here is dropped, and
+# clients that try IPv6 first stall until they fall back. Private (RFC-1918 / ULA), link-local and cloud-metadata
+# addresses are excluded, plus networkPolicy.egress.external.exceptCidrs.
+- to:
+    {{- if $ipv4 }}
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+          {{- include "af-mcp-platform.netpol.exceptCidrs" (dict "family" "4" "root" .) | fromJsonArray | toYaml | nindent 10 }}
+    {{- end }}
+    {{- if $ipv6 }}
+    - ipBlock:
+        cidr: ::/0
+        except:
+          {{- include "af-mcp-platform.netpol.exceptCidrs" (dict "family" "6" "root" .) | fromJsonArray | toYaml | nindent 10 }}
+    {{- end }}
+  ports:
+    {{- range $targets.publicPorts }}
+    - protocol: TCP
+      port: {{ . }}
+    {{- end }}
+
+# In-cluster URLs (aggregator services, Vault, in-cluster Keycloak, token
+# services, the OTLP collector, ...): one rule per host, pairing the
+# host's namespace with the pods behind it (networkPolicy.egress.endpoints) on the
+# URL's port or the endpoint's targetPort.
+{{- range $host, $target := $targets.hosts }}
+# {{ $host }}
+- to:
+    - {{ include "af-mcp-platform.netpol.peer" $target | nindent 6 | trim }}
+  ports:
+    {{- range $port := keys $target.ports | sortAlpha }}
+    - protocol: TCP
+      port: {{ $port }}
+    {{- end }}
+{{- end }}
+
+# Postgres usage store (broker.usage.backend="postgres") -- the URL is in a
+# Secret, so the pods are declared in broker.usage.postgres.networkPolicy.
+{{- if eq .Values.broker.usage.backend "postgres" }}
+{{- $postgres := .Values.broker.usage.postgres.networkPolicy }}
+- to:
+    - {{ include "af-mcp-platform.netpol.storePeer" (dict "policy" $postgres "path" "broker.usage.postgres.networkPolicy" "root" .) | nindent 6 | trim }}
+  ports:
+    - protocol: TCP
+      port: {{ $postgres.port }}
+{{- end }}
+
+# Shared cross-replica state store (broker.sharedState) -- the URL is in a
+# Secret, so the store is declared in broker.sharedState.networkPolicy: an
+# ipBlock when `cidr` is set (managed instance outside the cluster),
+# otherwise a namespace and pod selector.
+{{- if include "af-mcp-platform.sharedState.configured" . }}
+{{- $store := .Values.broker.sharedState.networkPolicy }}
+- to:
+    {{- if $store.cidr }}
+    {{- if not (has (ternary "IPv6" "IPv4" (contains ":" $store.cidr)) .Values.networkPolicy.ipFamilies) }}
+    {{- fail (printf "broker.sharedState.networkPolicy.cidr %s is in an address family missing from networkPolicy.ipFamilies" $store.cidr) }}
+    {{- end }}
+    - ipBlock:
+        cidr: {{ $store.cidr | quote }}
+    {{- else }}
+    - {{ include "af-mcp-platform.netpol.storePeer" (dict "policy" $store "path" "broker.sharedState.networkPolicy" "root" .) | nindent 6 | trim }}
+    {{- end }}
+  ports:
+    - protocol: TCP
+      port: {{ $store.port }}
+{{- end }}
+{{- end }}
+
+# Anything else the broker must reach (networkPolicy.egress.extraEgress).
+{{- with $egress.extraEgress }}
+{{- toYaml . | nindent 0 }}
+{{- end }}
+{{- end }}
