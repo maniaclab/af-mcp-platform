@@ -8,6 +8,7 @@ import shutil
 import socket
 import socketserver
 import subprocess
+import sys
 import tempfile
 import time
 from contextlib import asynccontextmanager, contextmanager
@@ -39,7 +40,7 @@ from pydantic import SecretStr
 from signing_keys import make_rsa_key, private_pem, shared_rsa_key
 from x509_fakes import FakeX509Store
 
-from af_mcp_broker import backend_client, identity, lint_observations
+from af_mcp_broker import backend_client, identity
 from af_mcp_broker.api.auth import keycloak_dependency
 from af_mcp_broker.app import app as broker_app
 from af_mcp_broker.audit import measure
@@ -49,8 +50,6 @@ from af_mcp_broker.credentials import stores as credential_stores_module
 from af_mcp_broker.credmon.state import CredmonSyncState
 from af_mcp_broker.logging import AUDIT_LOGGER_NAME, configure_logging
 from af_mcp_broker.maintenance import InMemoryMaintenanceModeStore
-from af_mcp_broker.mcp import aggregator as aggregator_module
-from af_mcp_broker.mcp import cache_invalidation
 from af_mcp_broker.mcp.aggregator import build_asgi_middleware
 from af_mcp_broker.principal import Principal
 from af_mcp_broker.principal_cache import (
@@ -459,22 +458,25 @@ def shared_state_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
 
 @pytest.fixture(autouse=True)
 def unpinned_loggers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Give the aggregator, backend-client, cache-invalidation and lint-observation modules fresh loggers for one test.
+    """Give every loaded broker module a fresh module logger for one test.
 
     A booted app configures structlog with ``cache_logger_on_first_use``, so a
     module logger first used under that configuration stays pinned to its
     processor list and ``structlog.testing.capture_logs`` in later tests stops
     seeing its events (see test_admin_api.py's ``_list_renamed_backend``).
-    Autouse, so no test's first use pins anything for the tests that follow it
-    in the same process, whichever file it lives in.
+    Which test pins which logger depends on how pytest-xdist distributes the
+    tests, so every module-level ``log``/``logger`` lazy proxy is replaced,
+    not a hand-kept list that misses the next new module. Autouse, so no
+    test's first use pins anything for the tests that follow it in the same
+    process, whichever file it lives in.
     """
-    for module in (
-        aggregator_module,
-        backend_client,
-        cache_invalidation,
-        lint_observations,
-    ):
-        monkeypatch.setattr(module, "logger", structlog.get_logger(module.__name__))
+    proxy_type = type(structlog.get_logger())
+    for name, module in list(sys.modules.items()):
+        if module is None or not name.startswith("af_mcp_broker"):
+            continue
+        for attr in ("log", "logger"):
+            if isinstance(getattr(module, attr, None), proxy_type):
+                monkeypatch.setattr(module, attr, structlog.get_logger(name))
 
 
 @pytest.fixture

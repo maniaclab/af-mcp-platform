@@ -1435,6 +1435,16 @@ export interface FeedbackDraft {
   client_name: string | null;
 }
 
+/** One of the caller's saved drafts as the draft list shows it; times are unix seconds. */
+export interface FeedbackDraftSummary {
+  draft_id: string;
+  summary: string;
+  category: string;
+  service: string | null;
+  created_at: number;
+  expires_at: number;
+}
+
 /**
  * The triage views carry the reporter's text in `reporter_*` fields: it was
  * written by the reporter or their agent. A feedback manager's own text is
@@ -1562,9 +1572,20 @@ export async function fetchFeedbackReport(reportId: string): Promise<FeedbackRep
   return apiFetch<FeedbackReport>(`/feedback/${encodeURIComponent(reportId)}`);
 }
 
-/** 404 when the draft is another user's, expired, unknown, or already sent. */
+/** 404 when the draft is another user's, expired, unknown, or already sent or discarded. */
 export async function fetchFeedbackDraft(draftId: string): Promise<FeedbackDraft> {
   return apiFetch<FeedbackDraft>(`/feedback/drafts/${encodeURIComponent(draftId)}`);
+}
+
+/** The caller's unexpired drafts, newest first. */
+export async function listFeedbackDrafts(): Promise<FeedbackDraftSummary[]> {
+  const { drafts } = await apiFetch<{ drafts: FeedbackDraftSummary[] }>('/feedback/drafts');
+  return drafts;
+}
+
+/** Deletes one of the caller's drafts unsent; 404 under the same conditions as fetchFeedbackDraft. */
+export async function discardFeedbackDraft(draftId: string): Promise<void> {
+  return apiFetch<void>(`/feedback/drafts/${encodeURIComponent(draftId)}`, { method: 'DELETE' });
 }
 
 export async function addFeedbackFollowup(reportId: string, body: string): Promise<FeedbackReport> {

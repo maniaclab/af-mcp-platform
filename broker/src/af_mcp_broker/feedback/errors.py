@@ -23,11 +23,12 @@ class FeedbackNotFoundError(FeedbackError):
 
 
 class FeedbackDraftNotFoundError(FeedbackError):
-    """No draft the caller may see has this id: it never existed, has expired, was sent, or belongs to another user."""
+    """No draft the caller may see has this id: it never existed, has expired, was sent or discarded, or belongs to another user."""
 
     def __init__(self) -> None:
         super().__init__(
-            "Feedback draft not found. Drafts last seven days and can be sent once."
+            "Feedback draft not found. Drafts last seven days, and a sent or "
+            "discarded draft is gone."
         )
 
 

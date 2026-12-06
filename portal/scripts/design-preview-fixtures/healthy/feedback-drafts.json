@@ -1,0 +1,12 @@
+{
+  "drafts": [
+    {
+      "draft_id": "Zk3pQ8vN2xLr7TsY1aBc4w",
+      "summary": "rucio_list_replicas times out for a large container",
+      "category": "broken_tool",
+      "service": "rucio",
+      "created_at": "@unix-5h",
+      "expires_at": "@unix+163h"
+    }
+  ]
+}
