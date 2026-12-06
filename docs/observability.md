@@ -86,7 +86,7 @@ The usage store holds the per-user aggregates behind `GET /v1/usage`,
 | `USAGE_BATCH_MAX` | `broker.usage.batchMax` | `100` | Write a batch as soon as this many records are buffered. |
 | `USAGE_BATCH_INTERVAL_MS` | `broker.usage.batchIntervalMs` | `1000` | Write a batch once its oldest record has waited this long, even if the batch is not full. |
 | `USAGE_RETENTION_DAYS` | `broker.usage.retentionDays` | `365` | Postgres only: raw rows older than this many UTC days are rolled up and deleted. `0` keeps raw rows forever and runs no job. |
-| `USAGE_ROLLUP_INTERVAL_SECONDS` | `broker.usage.rollupIntervalSeconds` | `3600` | How often each replica attempts the rollup job. |
+| none | `broker.usage.rollupSchedule` | `30 0 * * *` | Cron schedule (UTC) of the usage-rollup CronJob. The chart renders the CronJob only with the `postgres` backend and `retentionDays` above `0`. |
 
 The batch settings must be at least 1. The chart consumes an existing
 Postgres; it does not deploy one. Deploying one with Crunchy PGO is in
@@ -121,10 +121,16 @@ deletes them in the same statement. Their per-content-type rows go into
 - `GET /v1/usage` and `af_usage` sum raw and rollup rows, so a window returns
   the same totals before and after a row moves. What ages out is per-call
   detail (`audit_id`, `token_id`, `trace_id`); the audit log keeps it.
-- Every replica runs the job; a Postgres advisory lock
-  (`pg_try_advisory_xact_lock`) lets one proceed and the rest skip until the
-  next interval. The `DELETE ... RETURNING` that feeds the rollup is one
-  statement, so two replicas that both ran would still count each row once.
+- The chart's usage-rollup CronJob runs the job as `af-mcp-broker usage
+  rollup`, on `broker.usage.rollupSchedule`; the broker replicas do not run
+  it. The command exits `0` when the pass completed or another run held the
+  lock, `1` when it failed (`usage.rollup_failed`), and `2` when the broker's
+  settings have no Postgres store or no retention (`usage.rollup_refused`).
+- A Postgres advisory lock (`pg_try_advisory_xact_lock`) lets one run proceed
+  and the rest skip (`usage.rollup_skipped`), for example a Job started by
+  hand while the scheduled one runs. The `DELETE ... RETURNING` that feeds the
+  rollup is one statement, so two runs that both proceeded would still count
+  each row once.
 - The first run on a large table moves every row older than the window in one
   statement; expect one burst of Postgres work.
 
@@ -211,10 +217,11 @@ defines these in `broker/src/af_mcp_broker/metrics.py`:
 | `af_mcp_service_tools_advertised` | gauge | `service` | Tools the backend advertised on its last successful upstream `tools/list`, after `exclude_tools`. |
 | `af_mcp_service_tools_routable` | gauge | `service` | Of those, the tools that carry the service's prefix and can be routed. `0` with `advertised > 0` means callers see none of the service's tools; the chart's optional `prometheusRule` alerts on it (`AfMcpServiceNoRoutableTools`). See [Adding a Service](adding-a-service.md). |
 | `af_mcp_service_tools_unmapped` | gauge | `service` | Routable tools disabled by a dict-form `required_permission` with no key and no `__default__`, as of the last listing. |
-| `af_mcp_credmon_sync_runs_total` | counter | `outcome`, `trigger` | Credmon sync cycles this replica attempted. `outcome` is `success`, `partial`, `failed` or `skipped_lease`; `trigger` is `timer` or `manual`. See [Credmon](credmon.md). |
-| `af_mcp_credmon_sync_last_success_timestamp_seconds` | gauge | none | Unix time this replica last finished a `success` or `partial` cycle. Alert on the maximum across replicas; the chart's `broker.credmon.prometheusRule.enabled` adds such an alert. |
-| `af_mcp_credmon_sync_credentials_total` | counter | `kind`, `outcome` | Per-user sync outcomes by credential kind (`x509`, `krb5`, `servicex`) and `outcome` (`stored`, `failed`, `not_linked`, `no_posix`, `not_entitled`, `removed`). `not_entitled` counts users outside `ACCESS_GROUPS` or without a permission the kind's service requires; `removed` counts credentials removed from credd because their user stopped qualifying. |
-| `af_mcp_credmon_sync_duration_seconds` | histogram | none | Duration of the credmon sync cycles this replica ran. |
+| `af_mcp_credmon_sync_runs_total` | counter | `outcome`, `trigger` | Credmon sync cycles this process attempted. The scheduled cycles run in the credmon-sync CronJob, which is not scraped, so on a broker replica this counts manual runs. `outcome` is `success`, `partial`, `failed` or `skipped_lease`; `trigger` is `timer` or `manual`. See [Credmon](credmon.md). |
+| `af_mcp_credmon_sync_last_success_timestamp_seconds` | gauge | none | Unix time the last `success` or `partial` cycle finished, by whichever process ran it. Each replica reads it from the credmon status record in Vault every minute. Alert on the maximum across replicas; the chart's `broker.credmon.prometheusRule.enabled` adds such an alert. |
+| `af_mcp_credmon_sync_last_cycle_users` | gauge | `kind`, `outcome` | Per-user outcomes of the last finished cycle, read from the same status record: `kind` as below, `outcome` `stored`, `failed`, `not_linked`, `no_posix`, `not_entitled` or `removed`. |
+| `af_mcp_credmon_sync_credentials_total` | counter | `kind`, `outcome` | Per-user sync outcomes of the cycles this process ran by credential kind (`x509`, `krb5`, `servicex`) and `outcome` (`stored`, `failed`, `not_linked`, `no_posix`, `not_entitled`, `removed`). `not_entitled` counts users outside `ACCESS_GROUPS` or without a permission the kind's service requires; `removed` counts credentials removed from credd because their user stopped qualifying. |
+| `af_mcp_credmon_sync_duration_seconds` | histogram | none | Duration of the credmon sync cycles this process ran. |
 
 Error rate per service:
 
@@ -446,6 +453,8 @@ error bodies.
 | `uid`, `unixname` | POSIX identity. |
 | `channel`, `source`, `attempts` | On `notifications.*` lines: the notification channel's name, the event that caused the message (`feedback.submitted`), and how many sends it has taken. A `notifications.delivery_abandoned` line for a Mailgun answer that a retry cannot fix (such as 401) also has a `detail` naming what to check. A Mailgun channel's API key and email addresses are never logged. See [Notification channels](admin.md#notification-channels). |
 | `day`, `channels`, `skipped`, `forced`, `unavailable`, `section` | On `report.daily.*` lines: the report's UTC date, the channels a message was added for, the channels that already had today's report, whether `--force` was given, the report sections that could not be read, and the section a `report.daily.section_failed` or `report.daily.section_unavailable` line is about (`detail` on the latter is the sentence the report shows). See [Daily status report](admin.md#daily-status-report). |
+| `trigger` | On `credmon_sync.*` lines: what started the cycle, `timer` (the credmon-sync CronJob, `af-mcp-broker credmon sync`) or `manual` (**Run sync now**). See [Credmon](credmon.md). |
+| `retention_days` | On `usage.rollup_completed`: the retention window the pass used. The `usage.rollup_*` lines come from the usage-rollup CronJob (`af-mcp-broker usage rollup`); see [Retention and daily rollup](#usage-store-settings). |
 | `draft_id` | On `feedback.draft_discarded`: the id of the feedback draft the user discarded. The draft's text is never logged. |
 | `claimed_subject` | A `sub` read from a token whose signature was not verified (`jwt.expired`, `jwt.audience_mismatch`). The caller controls it, so it is never in `subject`. |
 
