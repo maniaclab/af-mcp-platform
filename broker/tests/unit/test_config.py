@@ -1013,13 +1013,10 @@ def test_usage_batch_settings_default_and_read_env(monkeypatch):
     assert Settings().usage_batch_interval_ms == 250
 
 
-def test_usage_retention_settings_default_and_read_env(monkeypatch):
+def test_usage_retention_days_default_and_read_env(monkeypatch):
     assert Settings().usage_retention_days == 365
-    assert Settings().usage_rollup_interval_seconds == 3600
     monkeypatch.setenv("USAGE_RETENTION_DAYS", "0")
-    monkeypatch.setenv("USAGE_ROLLUP_INTERVAL_SECONDS", "60")
     assert Settings().usage_retention_days == 0
-    assert Settings().usage_rollup_interval_seconds == 60
 
 
 def test_usage_retention_days_rejects_negative():
@@ -1027,10 +1024,14 @@ def test_usage_retention_days_rejects_negative():
         Settings(usage_retention_days=-1)
 
 
-@pytest.mark.parametrize("value", [0, -1])
-def test_usage_rollup_interval_must_be_positive(value):
-    with pytest.raises(ValueError, match="usage_rollup_interval_seconds"):
-        Settings(usage_rollup_interval_seconds=value)
+def test_a_leftover_usage_rollup_interval_refuses_to_boot(monkeypatch):
+    """The rollup runs as a CronJob (af-mcp-broker usage rollup) on a schedule, not on a per-replica interval."""
+    monkeypatch.setenv("USAGE_ROLLUP_INTERVAL_SECONDS", "3600")
+    with pytest.raises(
+        ValueError, match=r"USAGE_ROLLUP_INTERVAL_SECONDS .* was removed"
+    ) as exc_info:
+        Settings()
+    assert "broker.usage.rollupSchedule" in str(exc_info.value)
 
 
 @pytest.mark.parametrize("name", ["usage_batch_max", "usage_batch_interval_ms"])

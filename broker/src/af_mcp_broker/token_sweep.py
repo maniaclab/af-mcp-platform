@@ -1,8 +1,8 @@
 """CLI entrypoint for the expired-token sweep (issue #28 -> #116 -> #117's last layer).
 
-Runnable as ``python -m af_mcp_broker.token_sweep``, meant to be invoked by
-the ``CronJob`` in ``charts/af-mcp-platform/templates/cronjob-token-sweep.yaml``
-on a schedule. Builds ``Settings`` from the environment exactly like
+Runnable as ``af-mcp-broker token sweep`` (``__main__.py``), the command the
+``CronJob`` in ``charts/af-mcp-platform/templates/cronjob-token-sweep.yaml``
+runs on a schedule, or as ``python -m af_mcp_broker.token_sweep``. Builds ``Settings`` from the environment exactly like
 ``app.py``'s lifespan does, constructs the same ``VaultKV`` transport +
 ``VaultTokenRegistryBackend`` the broker process itself uses, and runs one
 ``TokenRegistryBackend.sweep_expired()`` pass.
@@ -55,7 +55,7 @@ def _build_vault_backend(
     )
 
 
-async def _run(settings: Settings) -> int:
+async def run_token_sweep(settings: Settings) -> int:
     """Run one sweep pass; return the process exit code."""
     if settings.token_registry_backend != "vault":  # noqa: S105 -- backend selector name, not a secret
         log.error(
@@ -89,7 +89,7 @@ async def _run(settings: Settings) -> int:
 def main() -> None:
     settings = Settings()
     configure_logging(settings.log_level)
-    sys.exit(asyncio.run(_run(settings)))
+    sys.exit(asyncio.run(run_token_sweep(settings)))
 
 
 if __name__ == "__main__":

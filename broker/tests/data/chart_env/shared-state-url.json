@@ -27,7 +27,6 @@
     "USAGE_BATCH_INTERVAL_MS": "1000",
     "USAGE_BATCH_MAX": "100",
     "USAGE_RETENTION_DAYS": "365",
-    "USAGE_ROLLUP_INTERVAL_SECONDS": "3600",
     "USAGE_STORE_BACKEND": "in_memory"
   },
   "settings": {
@@ -120,7 +119,6 @@
     "usage_batch_max": 100,
     "usage_events_otlp_enabled": false,
     "usage_retention_days": 365,
-    "usage_rollup_interval_seconds": 3600,
     "usage_store_backend": "in_memory",
     "vault_addr": "",
     "vault_auth_mount": "kubernetes",

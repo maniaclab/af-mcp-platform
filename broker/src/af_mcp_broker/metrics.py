@@ -289,21 +289,33 @@ annotation_policy_mismatches_total = Counter(
 
 credmon_sync_runs_total = Counter(
     "af_mcp_credmon_sync_runs_total",
-    "HTCondor credmon sync cycles attempted by this replica, by outcome "
+    "HTCondor credmon sync cycles attempted by this process, by outcome "
     "('success', 'partial' -- some users stored and some failed, "
     "'failed' -- the cycle raised, or stored nothing while some users "
-    "failed, 'skipped_lease' -- another replica "
-    "holds the cycle lease) and trigger ('timer' or 'manual'). See "
+    "failed, 'skipped_lease' -- another run "
+    "holds the cycle lease) and trigger ('timer' -- the credmon-sync job, "
+    "or 'manual'). A replica counts its manual runs; the job's pod is not "
+    "scraped. See "
     "GET /v1/admin/credmon for the last cycle's detail (docs/credmon.md).",
     ["outcome", "trigger"],
 )
 
 credmon_sync_last_success_timestamp_seconds = Gauge(
     "af_mcp_credmon_sync_last_success_timestamp_seconds",
-    "Unix time this replica last finished a 'success' or 'partial' credmon "
-    "sync cycle. Only the lease holder runs a cycle, so alert on the max "
-    "across replicas: time() - max(...) > 2x the sync interval means no "
-    "replica is pushing top tokens to credd. No labels.",
+    "Unix time the last 'success' or 'partial' credmon sync cycle "
+    "finished, read by every replica from the shared status record (or "
+    "set by a cycle this process ran). Alert on the max across replicas: "
+    "time() - max(...) > 2x the sync interval means no "
+    "sync is pushing top tokens to credd. No labels.",
+)
+
+credmon_sync_last_cycle_users = Gauge(
+    "af_mcp_credmon_sync_last_cycle_users",
+    "Users per credential kind and outcome in the last credmon sync cycle "
+    "(the outcomes of af_mcp_credmon_sync_credentials_total), read by every "
+    "replica from the shared status record. Every replica reports the same "
+    "values, so take the max across replicas.",
+    ["kind", "outcome"],
 )
 
 credmon_sync_credentials_total = Counter(
@@ -320,6 +332,6 @@ credmon_sync_credentials_total = Counter(
 
 credmon_sync_duration_seconds = Histogram(
     "af_mcp_credmon_sync_duration_seconds",
-    "Wall-clock duration of credmon sync cycles this replica ran.",
+    "Wall-clock duration of credmon sync cycles this process ran.",
     buckets=(1, 5, 15, 30, 60, 120, 300, 600, 1800),
 )

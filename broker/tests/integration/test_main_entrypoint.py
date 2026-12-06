@@ -47,6 +47,33 @@ def test_report_daily_runs_the_report_and_exits_with_its_code(
     assert runs == [force]
 
 
+@pytest.mark.parametrize(
+    ("argv", "runner"),
+    [
+        (["usage", "rollup"], "run_usage_rollup"),
+        (["token", "sweep"], "run_token_sweep"),
+        (["credmon", "sync"], "run_credmon_sync"),
+    ],
+)
+def test_a_job_command_runs_its_job_and_exits_with_its_code(
+    monkeypatch: pytest.MonkeyPatch, argv: list[str], runner: str
+) -> None:
+    runs: list[Settings] = []
+
+    async def _run(settings: Settings) -> int:
+        runs.append(settings)
+        return 3
+
+    monkeypatch.setattr(entrypoint, runner, _run)
+    monkeypatch.setattr(entrypoint, "configure_logging", lambda level: None)
+
+    with pytest.raises(SystemExit) as exited:
+        entrypoint.main(argv)
+
+    assert exited.value.code == 3
+    assert len(runs) == 1
+
+
 def test_an_unknown_command_is_a_usage_error(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

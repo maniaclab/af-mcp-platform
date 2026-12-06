@@ -68,6 +68,14 @@ _REMOVED_ENV_VARS = {
             ("FEEDBACK_POSTGRES_DSN", "broker.feedback.postgres.existingSecret"),
         )
     },
+    # The retention rollup is a CronJob (af-mcp-broker usage rollup), not a
+    # loop in every replica.
+    "USAGE_ROLLUP_INTERVAL_SECONDS": (
+        "USAGE_ROLLUP_INTERVAL_SECONDS (chart value "
+        "broker.usage.rollupIntervalSeconds) was removed: the retention "
+        "rollup runs as the usage-rollup CronJob, on the cron schedule "
+        "broker.usage.rollupSchedule. Unset USAGE_ROLLUP_INTERVAL_SECONDS."
+    ),
 }
 
 # ---------------------------------------------------------------------------
@@ -776,11 +784,10 @@ class Settings(BaseSettings):
     # the table; /v1/usage reads raw rows inside the window and the rollup
     # beyond it, so history is not lost -- only per-call detail (audit_id,
     # token_id, trace_id) ages out, and the audit log keeps that. 0 keeps raw
-    # rows forever (no job runs). usage_rollup_interval_seconds is how often
-    # each replica attempts the job; a Postgres advisory lock lets exactly
-    # one proceed.
+    # rows forever (the job refuses to run). The job is the usage-rollup
+    # CronJob (af-mcp-broker usage rollup, usage/rollup.py), on the chart's
+    # broker.usage.rollupSchedule.
     usage_retention_days: int = Field(default=365, ge=0)
-    usage_rollup_interval_seconds: int = Field(default=3600, ge=1)
 
     # Which MaintenanceModeStore implementation (maintenance.py) holds the
     # broker's maintenance-mode flag -- must be visible to every replica
