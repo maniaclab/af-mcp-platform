@@ -907,6 +907,11 @@ async def test_observable_proxy_provider_success_clears_only_own_subject_record(
     [
         (NotLinkedForListingError("not linked"), "not_linked", "info"),
         (
+            NotLinkedForListingError("PAT", session_required=True),
+            "session_required",
+            "info",
+        ),
+        (
             NotLinkedForListingError("rejected", rejected=True),
             "unauthorized",
             "warning",
@@ -923,7 +928,12 @@ async def test_observable_proxy_provider_success_clears_only_own_subject_record(
             "warning",
         ),
     ],
-    ids=["not_linked", "rejected_stored_credential", "rejected_by_backend"],
+    ids=[
+        "not_linked",
+        "session_required",
+        "rejected_stored_credential",
+        "rejected_by_backend",
+    ],
 )
 async def test_observable_proxy_provider_logs_unlinked_listing_failure_at_info(
     monkeypatch: pytest.MonkeyPatch,

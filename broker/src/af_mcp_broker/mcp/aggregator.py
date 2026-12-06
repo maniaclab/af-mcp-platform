@@ -13,7 +13,7 @@ import asyncio
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import structlog
 from fastmcp import FastMCP
@@ -802,6 +802,23 @@ class _CachedFailure(_SubjectListCacheEntry):
         raise self.error
 
 
+class _SubjectListCacheKey(NamedTuple):
+    """Whose listing a ``_SubjectListCacheEntry`` holds: one listing *kind* for one *subject*, signed in one way.
+
+    ``by_pat`` (``Principal.authenticated_by_pat``) is in the key because a
+    listing's outcome can depend on how the caller signed in, not only on who
+    they are: a PAT cannot obtain a credential that needs the caller's
+    Keycloak session (``session_required``), so the same user's PAT and
+    Keycloak session can see different listings (issue #621). The kind of
+    credential is enough; every PAT of one user lists the same, so keying on
+    the token itself would only multiply cold listings.
+    """
+
+    kind: str
+    subject: str
+    by_pat: bool
+
+
 # How many unroutable tool names one aggregator.tool_prefix_mismatch warning
 # carries; the full set is on GET /v1/admin/tool-mapping-drift.
 _PREFIX_MISMATCH_LOG_SAMPLE = 5
@@ -900,22 +917,23 @@ class _ObservableProxyProvider(ProxyProvider):
         # warning fires once per service for the life of this provider
         # instance, not on every uncached tools/list.
         self._warned_missing_exclude_tools = False
-        # Per-(kind, subject) listing cache (issue #320, generalized to every
-        # listing kind -- tools/resources/resource templates/prompts -- see
-        # _cached_list's docstring). Pruned opportunistically on every write
+        # Per-(kind, subject, by_pat) listing cache (issue #320, generalized
+        # to every listing kind -- tools/resources/resource templates/prompts
+        # -- see _cached_list's docstring; by_pat from issue #621, see
+        # _SubjectListCacheKey). Pruned opportunistically on every write
         # (_prune_subject_list_cache), never on a timer, so memory stays
-        # bounded by recently active (kind, subject) pairs without a separate
-        # cleanup task.
-        self._subject_list_cache: dict[tuple[str, str], _SubjectListCacheEntry] = {}
-        # One asyncio.Lock per (kind, subject), created on first use and
-        # never removed -- cheap (naturally bounded by the number of distinct
-        # kinds x subjects this service has ever listed for), and lets N
-        # concurrent cache-miss callers for the SAME kind+subject share one
+        # bounded by recently active keys without a separate cleanup task.
+        self._subject_list_cache: dict[
+            _SubjectListCacheKey, _SubjectListCacheEntry
+        ] = {}
+        # One asyncio.Lock per key, created on first use and never removed
+        # -- cheap (naturally bounded by the number of distinct kinds x
+        # subjects x credential kinds this service has ever listed for), and
+        # lets N concurrent cache-miss callers for the SAME key share one
         # upstream listing instead of each triggering their own
-        # (single-flight). Different kinds, different subjects, and
-        # different services (each provider has its own lock dict), never
-        # block each other.
-        self._subject_list_locks: dict[tuple[str, str], asyncio.Lock] = {}
+        # (single-flight). Different keys and different services (each
+        # provider has its own lock dict) never block each other.
+        self._subject_list_locks: dict[_SubjectListCacheKey, asyncio.Lock] = {}
 
     async def _get_tool(
         self, name: str, version: VersionSpec | None = None
@@ -1034,7 +1052,7 @@ class _ObservableProxyProvider(ProxyProvider):
         ``_subject_list_locks`` alone: an in-flight refresh for *subject* (if
         any) is unaffected, and the next cache miss just creates a fresh lock.
         """
-        stale = [key for key in self._subject_list_cache if key[1] == subject]
+        stale = [key for key in self._subject_list_cache if key.subject == subject]
         for key in stale:
             del self._subject_list_cache[key]
         self._registry.clear_caller_list_failure(self._service_name, subject)
@@ -1048,11 +1066,11 @@ class _ObservableProxyProvider(ProxyProvider):
         ``invalidate_subject``, leaves the service-wide failure reason and
         ``_subject_list_locks`` alone.
         """
-        for subject in {subject for _, subject in self._subject_list_cache}:
+        for subject in {key.subject for key in self._subject_list_cache}:
             self.invalidate_subject(subject)
 
     def _prune_subject_list_cache(self) -> None:
-        """Drop every expired entry, so the cache dict never grows past recently active (kind, subject) pairs."""
+        """Drop every expired entry, so the cache dict never grows past recently active keys."""
         expired = [
             key
             for key, entry in self._subject_list_cache.items()
@@ -1062,7 +1080,12 @@ class _ObservableProxyProvider(ProxyProvider):
             del self._subject_list_cache[key]
 
     async def _caller_subject(self, kind: str) -> str | None:
-        """Best-effort ``Principal.subject`` from the current fastmcp request context, or ``None``.
+        """Best-effort ``Principal.subject`` from the current fastmcp request context, or ``None`` (see ``_caller_principal``)."""
+        principal = await self._caller_principal(kind)
+        return None if principal is None else principal.subject
+
+    async def _caller_principal(self, kind: str) -> Principal | None:
+        """Best-effort ``Principal`` from the current fastmcp request context, or ``None``.
 
         ``None`` covers both "no active context at all" (``get_context()``
         raises ``RuntimeError`` outside a request -- exercised directly by
@@ -1095,12 +1118,12 @@ class _ObservableProxyProvider(ProxyProvider):
                 reason="no_principal",
             )
             return None
-        return principal.subject
+        return principal
 
     def _fresh_subject_entry(
-        self, key: tuple[str, str]
+        self, key: _SubjectListCacheKey
     ) -> _SubjectListCacheEntry | None:
-        """Return the *(kind, subject)* cache entry if it's still fresh under its own TTL (success: ``_cache_ttl``; failure: the negative TTL), else ``None``."""
+        """Return the *key* cache entry if it's still fresh under its own TTL (success: ``_cache_ttl``; failure: the negative TTL), else ``None``."""
         entry = self._subject_list_cache.get(key)
         if entry is None:
             return None
@@ -1109,7 +1132,7 @@ class _ObservableProxyProvider(ProxyProvider):
     async def _cached_list(
         self, kind: str, fetch: Callable[[], Awaitable[Sequence[Any]]]
     ) -> Sequence[Any]:
-        """Serve *fetch*'s result from the per-(subject, kind) cache for this service, single-flighted per (kind, subject) -- issue #320, generalized beyond tools.
+        """Serve *fetch*'s result from the per-(kind, subject, by_pat) cache for this service, single-flighted per key -- issue #320, generalized beyond tools.
 
         Shared mechanics for all four listing kinds this provider caches
         (tools, resources, resource templates, prompts): no active request
@@ -1118,8 +1141,8 @@ class _ObservableProxyProvider(ProxyProvider):
         straight through every time, exactly fastmcp's own uncached
         behavior. Otherwise, a fresh cached entry (success or failure) is
         served directly by ``_serve_or_raise``. A cache miss or expired entry
-        takes an ``asyncio.Lock`` keyed by *(kind, subject)* before
-        refreshing, so concurrent callers for the same kind+subject share
+        takes an ``asyncio.Lock`` keyed by the same ``_SubjectListCacheKey``
+        before refreshing, so concurrent callers for the same key share
         one upstream listing (single-flight) rather than each triggering
         their own; the entry is re-checked after acquiring the lock in case
         another task already refreshed it while this one was waiting.
@@ -1130,11 +1153,15 @@ class _ObservableProxyProvider(ProxyProvider):
         own ``super()._list_resources``/etc, since those have no equivalent
         failure-classification hook to preserve.
         """
-        subject = await self._caller_subject(kind)
-        if subject is None or self._cache_ttl <= 0:
+        principal = await self._caller_principal(kind)
+        if principal is None or self._cache_ttl <= 0:
             return await fetch()
 
-        key = (kind, subject)
+        key = _SubjectListCacheKey(
+            kind=kind,
+            subject=principal.subject,
+            by_pat=principal.authenticated_by_pat,
+        )
         entry = self._fresh_subject_entry(key)
         if entry is not None:
             return entry.serve()
@@ -1252,10 +1279,11 @@ class _ObservableProxyProvider(ProxyProvider):
             # leaves no record for the catalog to surface.
             if reason != "not_entitled":
                 self._registry.record_list_failure(self._service_name, reason, subject)
-            # An unlinked or unentitled caller is an expected state, not a fault.
+            # An unlinked or unentitled caller, or a PAT caller who needs a
+            # Keycloak session to check a link, is an expected state, not a fault.
             log = (
                 logger.info
-                if reason in ("not_linked", "not_entitled")
+                if reason in ("not_linked", "not_entitled", "session_required")
                 else logger.warning
             )
             log(
