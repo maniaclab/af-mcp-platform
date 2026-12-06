@@ -815,7 +815,7 @@ def test_postgres_dsn_parses_from_env(monkeypatch):
 
 
 def test_every_feature_needing_postgres_is_named_in_one_error():
-    with pytest.raises(ValueError) as exc_info:
+    with pytest.raises(ValueError, match="POSTGRES_DSN") as exc_info:
         Settings(
             usage_store_backend="postgres",
             maintenance_mode_backend="postgres",
