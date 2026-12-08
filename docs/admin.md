@@ -415,6 +415,13 @@ on them through their own agents.
   permission, and a caller without it does not see the tool in its tool list.
   A `/v1` route without it answers 403 with the groups that grant it. The
   feedback service checks the permission again itself.
+- **Audit.** Each submission, follow-up and triage update writes an audit
+  record (`feedback.submitted`, `feedback.followup_added`,
+  `feedback.triage_updated`) naming the report, the fields changed and
+  whether the change came from an agent (`via=agent`, `/mcp`) or the portal
+  (`via=human`, `/v1`). It holds no report or note text; see
+  [the audit log line shape](observability.md#audit-log-line-shape) for the fields. A draft
+  sent from the portal is recorded as `human`, like the report it becomes.
 - **Confirmation.** `af_report_feedback` shows the user everything the report
   will store, summary first and details last, and sends it only if they
   confirm. With `PORTAL_URL` set, the form offers a choice, **Send now** or

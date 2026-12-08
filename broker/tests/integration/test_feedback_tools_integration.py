@@ -26,6 +26,7 @@ from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.config import Settings
 from af_mcp_broker.credentials import CredentialRegistry
 from af_mcp_broker.feedback import FeedbackService, PostgresFeedbackStore
+from af_mcp_broker.feedback import service as feedback_service
 from af_mcp_broker.mcp.aggregator import build_aggregator
 from af_mcp_broker.mcp.middleware import authorization_mw
 from af_mcp_broker.pat import mint_pat
@@ -901,3 +902,53 @@ async def test_without_a_feedback_service_no_feedback_tool_exists(
         names = {t.name for t in await client.list_tools()}
 
     assert not names & (_USER_TOOLS | TRIAGE_FEEDBACK_TOOL_NAMES)
+
+
+@pytest.fixture
+def feedback_audits(monkeypatch: pytest.MonkeyPatch) -> list[AuditRecord]:
+    """Capture every audit record the feedback service writes."""
+    records: list[AuditRecord] = []
+
+    async def _capture(record: AuditRecord) -> None:
+        records.append(record)
+
+    monkeypatch.setattr(feedback_service, "write_audit", _capture)
+    return records
+
+
+async def test_every_mcp_feedback_change_is_audited_as_agent(
+    server, sign_in, feedback_audits
+) -> None:
+    async with _client(server, sign_in(), handler=_Answer(confirm=True)) as c:
+        report_id = (
+            await c.call_tool(REPORT_FEEDBACK_TOOL_NAME, _REPORT)
+        ).structured_content["report_id"]
+        await c.call_tool(
+            "af_add_feedback_followup", {"report_id": report_id, "body": "More."}
+        )
+        await c.call_tool("af_get_feedback", {"report_id": report_id})
+
+    async with _client(server, sign_in(["triage"])) as manager:
+        await manager.call_tool(
+            "af_triage_update_feedback",
+            {
+                "report_id": report_id,
+                "status": "acknowledged",
+                "internal_note": "Known bug.",
+            },
+        )
+        await manager.call_tool("af_triage_get_feedback", {"report_id": report_id})
+
+    assert [r.action for r in feedback_audits] == [
+        "feedback.submitted",
+        "feedback.followup_added",
+        "feedback.triage_updated",
+    ]
+    assert [r.args_summary.rsplit(" ", 1)[-1] for r in feedback_audits] == [
+        "via=agent"
+    ] * 3
+    assert feedback_audits[2].args_summary == (
+        f"report_id={report_id} changed=status,note status=acknowledged via=agent"
+    )
+    assert all(r.request_id and r.audit_id for r in feedback_audits)
+    assert "Known bug" not in repr(feedback_audits)

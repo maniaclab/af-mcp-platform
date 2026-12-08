@@ -31,6 +31,7 @@ from af_mcp_broker.feedback import (
     PostgresFeedbackStore,
     TriageUpdate,
 )
+from af_mcp_broker.feedback import service as service_module
 from af_mcp_broker.notifications.delivery import Notifier
 from af_mcp_broker.notifications.outbox import OutboxMessage
 from af_mcp_broker.notifications.store import PostgresNotificationStore
@@ -39,6 +40,7 @@ from af_mcp_broker.shared_state import InMemorySharedState, SharedState
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from af_mcp_broker.audit import AuditRecord
     from af_mcp_broker.principal import Principal
 
 
@@ -1184,3 +1186,174 @@ async def test_draft_list_and_discard_require_report_feedback(
 
     with pytest.raises(FeedbackForbiddenError):
         await getattr(service, method)(*args)
+
+
+# ---------------------------------------------------------------------------
+# Audit records (#643)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def audited(monkeypatch: pytest.MonkeyPatch) -> list[AuditRecord]:
+    records: list[AuditRecord] = []
+
+    async def _capture(record: AuditRecord) -> None:
+        records.append(record)
+
+    monkeypatch.setattr(service_module, "write_audit", _capture)
+    return records
+
+
+async def test_a_submission_is_audited_with_the_category_and_via(
+    service, user, audited
+) -> None:
+    alice = user()
+
+    report = await service.submit(alice, _draft(), via="agent")
+
+    [record] = audited
+    assert record.action == "feedback.submitted"
+    assert record.action_type == "state_change"
+    assert record.subject == alice.subject
+    assert record.permission == "report_feedback"
+    assert record.args_summary == (
+        f"report_id={report.report_id} category=broken_tool "
+        "service=servicex_service via=agent"
+    )
+    assert record.audit_id
+    assert record.request_id
+
+
+async def test_a_replayed_idempotency_key_writes_no_second_audit_record(
+    service, user, audited
+) -> None:
+    alice = user()
+    draft = _draft(idempotency_key="retry-key")
+
+    await service.submit(alice, draft, via="human")
+    await service.submit(alice, draft, via="human")
+
+    assert [r.action for r in audited] == ["feedback.submitted"]
+
+
+async def test_a_refused_submission_writes_no_audit_record(
+    limited, user, audited
+) -> None:
+    alice = user()
+    await limited.submit(alice, _draft(), via="human")
+    audited.clear()
+
+    with pytest.raises(FeedbackRateLimitedError):
+        await limited.submit(alice, _draft(), via="human")
+
+    assert audited == []
+
+
+async def test_a_sent_draft_is_audited_with_the_via_the_report_records(
+    service, user, audited
+) -> None:
+    alice = user()
+    draft_id = await service.save_draft(alice, _draft())
+
+    report = await service.submit_draft(alice, draft_id, _draft(), via="human")
+
+    [record] = audited
+    assert record.action == "feedback.submitted"
+    assert record.args_summary.endswith("via=human")
+    assert report.via == "human"
+
+
+async def test_a_followup_is_audited_by_report_id_and_via(
+    service, user, audited
+) -> None:
+    alice = user()
+    report = await service.submit(alice, _draft(), via="human")
+    audited.clear()
+
+    await service.add_own_followup(alice, report.report_id, "More.", via="agent")
+
+    [record] = audited
+    assert record.action == "feedback.followup_added"
+    assert record.subject == alice.subject
+    assert record.args_summary == f"report_id={report.report_id} via=agent"
+
+
+async def test_a_triage_update_audits_changed_field_names_and_enum_values_only(
+    service, user, audited
+) -> None:
+    alice, manager = user(), user(groups=["triage"])
+    report = await service.submit(alice, _draft(), via="human")
+    audited.clear()
+
+    await service.triage_update(
+        manager,
+        report.report_id,
+        TriageUpdate(
+            status="acknowledged",
+            service="gateway_service",
+            classification="duplicate",
+            add_external_link="https://example.org/issues/7",
+            internal_note="PRIVATE-NOTE",
+            followup="PRIVATE-REPLY",
+        ),
+        via="human",
+    )
+
+    [record] = audited
+    assert record.action == "feedback.triage_updated"
+    assert record.permission == "manage_feedback"
+    assert record.subject == manager.subject
+    assert record.args_summary == (
+        f"report_id={report.report_id} "
+        "changed=status,classification,service,link,note,reply "
+        "status=acknowledged service=gateway_service via=human"
+    )
+
+
+async def test_no_free_text_reaches_an_audit_record(service, user, audited) -> None:
+    alice, manager = user(), user(groups=["triage"])
+    draft = _draft(summary="SECRET-SUMMARY", details="SECRET-DETAILS")
+    report = await service.submit(alice, draft, via="agent")
+    await service.add_own_followup(
+        alice, report.report_id, "SECRET-FOLLOWUP", via="agent"
+    )
+    await service.triage_update(
+        manager,
+        report.report_id,
+        TriageUpdate(
+            classification="SECRET-CLASS",
+            add_external_link="https://example.org/SECRET-LINK",
+            internal_note="SECRET-NOTE",
+            followup="SECRET-REPLY",
+        ),
+        via="agent",
+    )
+
+    assert len(audited) == 3
+    assert "SECRET" not in json.dumps([vars(r) for r in audited])
+
+
+async def test_a_failed_triage_update_writes_no_audit_record(
+    service, user, audited
+) -> None:
+    manager = user(groups=["triage"])
+
+    with pytest.raises(FeedbackNotFoundError):
+        await service.triage_update(
+            manager, str(uuid.uuid4()), TriageUpdate(status="closed"), via="human"
+        )
+
+    assert audited == []
+
+
+async def test_reads_write_no_audit_record(service, user, audited) -> None:
+    alice, manager = user(), user(groups=["triage"])
+    report = await service.submit(alice, _draft(), via="human")
+    audited.clear()
+
+    await service.get_own(alice, report.report_id)
+    await service.list_own(alice)
+    await service.triage_get(manager, report.report_id)
+    await service.triage_list(manager)
+
+    assert audited == []

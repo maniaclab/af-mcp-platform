@@ -10,6 +10,12 @@ functions, ``manage_feedback`` for the triage ones), even though the gateway
 already checks it on ``/mcp``, so a new caller of this layer cannot skip the
 check by forgetting a dependency.
 
+Every state change writes one audit record (``feedback.submitted``,
+``feedback.followup_added``, ``feedback.triage_updated``) after the store
+commits it, through ``_write_audit``. The record's ``args_summary`` holds the
+report id, field names, enum values and ``via``, never text a reporter or
+manager wrote. Reads write none.
+
 A user may send one report per submission interval
 (``FEEDBACK_SUBMIT_INTERVAL_SECONDS``), on ``/v1`` and ``/mcp`` together;
 the window is in shared state, so it holds across replicas, and falls back
@@ -25,11 +31,13 @@ user reviews and sends or discards it in the portal.
 from __future__ import annotations
 
 import math
+import time
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import structlog
 
+from af_mcp_broker.audit import AuditRecord, write_audit
 from af_mcp_broker.authorization import get_principal_permissions
 from af_mcp_broker.errors import require
 from af_mcp_broker.feedback.errors import (
@@ -47,6 +55,7 @@ from af_mcp_broker.feedback.models import (
     validate_followup_body,
 )
 from af_mcp_broker.feedback.store import parse_report_id
+from af_mcp_broker.logging import current_request_id
 from af_mcp_broker.shared_state import FallbackSharedState
 
 if TYPE_CHECKING:
@@ -102,6 +111,28 @@ def _check_filter(value: str | None, allowed: frozenset[str], name: str) -> None
 def _reporter_view(report: FeedbackReport) -> FeedbackReport:
     """Drop what only feedback managers see: the classification and the history (internal notes never leave the store on this path)."""
     return replace(report, classification=None, history=())
+
+
+def _triage_summary(update: TriageUpdate) -> str:
+    """Name the fields *update* changes, with the new value of each enum or registry-name field; never the text of a link, note or reply."""
+    changed = [
+        name
+        for name, value in (
+            ("status", update.status),
+            ("classification", update.classification),
+            ("service", update.service),
+            ("link", update.add_external_link),
+            ("note", update.internal_note),
+            ("reply", update.followup),
+        )
+        if value is not None
+    ]
+    summary = f"changed={','.join(changed)}"
+    if update.status is not None:
+        summary += f" status={update.status}"
+    if update.service is not None:
+        summary += f" service={update.service or 'none'}"
+    return summary
 
 
 class FeedbackService:
@@ -171,6 +202,14 @@ class FeedbackService:
             await self._shared_state.incr_window(
                 submit_window_key(principal.subject), self._submit_interval_seconds
             )
+        await self._write_audit(
+            principal,
+            "feedback.submitted",
+            REPORT_FEEDBACK_PERMISSION,
+            f"report_id={report_id} category={draft.category}"
+            + (f" service={draft.service}" if draft.service else "")
+            + f" via={via}",
+        )
         return await self._own_report(principal, report_id)
 
     def _announcement(
@@ -332,7 +371,31 @@ class FeedbackService:
             internal=False,
             via=via,
         )
+        await self._write_audit(
+            principal,
+            "feedback.followup_added",
+            REPORT_FEEDBACK_PERMISSION,
+            f"report_id={report_id} via={via}",
+        )
         return await self._own_report(principal, report_id)
+
+    async def _write_audit(
+        self, principal: Principal, action: str, permission: str, args_summary: str
+    ) -> None:
+        """Write the audit record of a feedback state change by *principal*; *args_summary* must hold no reporter or manager text."""
+        await write_audit(
+            AuditRecord(
+                subject=principal.subject,
+                uid=principal.uid,
+                permission=permission,
+                target="mcp-gateway",
+                action=action,
+                action_type="state_change",
+                args_summary=args_summary,
+                timestamp=time.time(),
+                request_id=current_request_id(),
+            )
+        )
 
     def _require(self, principal: Principal, permission: str) -> None:
         """Refuse *principal* unless its current groups (narrowed by a PAT's grant) hold *permission*."""
@@ -405,4 +468,10 @@ class FeedbackService:
             expected_updated_at=update.expected_updated_at,
         ):
             raise FeedbackNotFoundError
+        await self._write_audit(
+            principal,
+            "feedback.triage_updated",
+            MANAGE_FEEDBACK_PERMISSION,
+            f"report_id={report_id} {_triage_summary(update)} via={via}",
+        )
         return await self.triage_get(principal, report_id)

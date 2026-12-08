@@ -16,6 +16,7 @@ import pytest
 from broker_state_helpers import set_broker_state
 
 from af_mcp_broker.feedback import DRAFT_TTL_SECONDS, FeedbackDraft
+from af_mcp_broker.feedback import service as feedback_service
 from af_mcp_broker.principal_directory import (
     PrincipalNotFoundError,
     UserProfile,
@@ -27,6 +28,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from fastapi.testclient import TestClient
+
+    from af_mcp_broker.audit import AuditRecord
 
 _REPORT = {
     "category": "broken_tool",
@@ -641,3 +644,47 @@ def test_every_route_is_404_when_the_inbox_is_off(app_client) -> None:
         assert resp.json()["detail"] == (
             "The feedback inbox is not enabled on this deployment."
         )
+
+
+# ---------------------------------------------------------------------------
+# Audit records (#643)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def feedback_audits(monkeypatch) -> list[AuditRecord]:
+    """Capture every audit record the feedback service writes."""
+    records: list[AuditRecord] = []
+
+    async def _capture(record: AuditRecord) -> None:
+        records.append(record)
+
+    monkeypatch.setattr(feedback_service, "write_audit", _capture)
+    return records
+
+
+def test_every_v1_feedback_change_is_audited_as_human(api, feedback_audits) -> None:
+    client, act_as = api
+    reporter = act_as()
+    report_id = _submit(client)["report_id"]
+    client.post(f"/v1/feedback/{report_id}/followups", json={"body": "More detail."})
+    manager = act_as(["af-admins"])
+    client.patch(
+        f"/v1/triage/feedback/{report_id}",
+        json={"status": "acknowledged", "internal_note": "Known bug."},
+    )
+    client.get(f"/v1/feedback/{report_id}")
+    client.get("/v1/triage/feedback")
+
+    assert [(r.action, r.subject) for r in feedback_audits] == [
+        ("feedback.submitted", reporter.subject),
+        ("feedback.followup_added", reporter.subject),
+        ("feedback.triage_updated", manager.subject),
+    ]
+    assert [r.args_summary for r in feedback_audits] == [
+        f"report_id={report_id} category=broken_tool via=human",
+        f"report_id={report_id} via=human",
+        f"report_id={report_id} changed=status,note status=acknowledged via=human",
+    ]
+    assert all(r.request_id and r.audit_id for r in feedback_audits)
+    assert "Known bug" not in repr(feedback_audits)
