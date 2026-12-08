@@ -22,6 +22,7 @@ from fastmcp.exceptions import ToolError
 from pydantic import SecretStr
 
 from af_mcp_broker import metering as pipeline
+from af_mcp_broker.audit import AuditRecord
 from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.config import Settings
 from af_mcp_broker.credentials import CredentialRegistry
@@ -42,6 +43,7 @@ from af_mcp_broker.service_registry import (
 )
 from af_mcp_broker.shared_state import InMemorySharedState
 from af_mcp_broker.token_registry import InMemoryTokenRegistryBackend, TokenRecord
+from af_mcp_broker.usage import InMemoryUsageStore
 from af_mcp_broker.user_search import UserSearch
 
 if TYPE_CHECKING:
@@ -51,7 +53,6 @@ if TYPE_CHECKING:
     from fastmcp import Client
     from fastmcp.utilities.tests import ASGIServer
 
-    from af_mcp_broker.audit import AuditRecord
 
 _AUDIT_SUFFIX = re.compile(r" \(audit_id: [0-9a-f-]{36}\)$")
 
@@ -87,7 +88,15 @@ def settings(request: pytest.FixtureRequest) -> Settings:
 
 
 @pytest.fixture
-async def feedback(postgres_pool: asyncpg.Pool) -> FeedbackService:
+def usage_store() -> InMemoryUsageStore:
+    """The usage store the inbox resolves a report's cited audit_ids in."""
+    return InMemoryUsageStore()
+
+
+@pytest.fixture
+async def feedback(
+    postgres_pool: asyncpg.Pool, usage_store: InMemoryUsageStore
+) -> FeedbackService:
     store = PostgresFeedbackStore(postgres_pool)
     await store.start()
     policy = _policy()
@@ -98,6 +107,7 @@ async def feedback(postgres_pool: asyncpg.Pool) -> FeedbackService:
         broker_version="9.9.9",
         service_names=frozenset({"gateway_service"}),
         submit_interval_seconds=600,
+        usage_store=usage_store,
     )
 
 
@@ -613,6 +623,52 @@ async def test_another_users_report_looks_missing(server, sign_in) -> None:
             await mallory.call_tool(
                 "af_add_feedback_followup", {"report_id": report_id, "body": "x"}
             )
+
+
+async def test_an_agents_report_carries_its_cited_calls_to_the_triager(
+    server, sign_in, usage_store
+) -> None:
+    reporter = f"sub-{uuid.uuid4()}"
+    call = AuditRecord(
+        subject=reporter,
+        uid=None,
+        permission="use_servicex",
+        target="servicex_service",
+        action="servicex_get_structure",
+        action_type="read",
+        args_summary="dataset=SECRET-ARGUMENT",
+        timestamp=time.time(),
+        request_id="req-674",
+        mcp_service="servicex_service",
+        outcome="error",
+        duration_ms=1500.0,
+    )
+    await usage_store.record(call)
+
+    async with _client(
+        server, sign_in(subject=reporter), handler=_Answer(confirm=True)
+    ) as c:
+        report_id = (
+            await c.call_tool(
+                REPORT_FEEDBACK_TOOL_NAME, {**_REPORT, "audit_ids": [call.audit_id]}
+            )
+        ).structured_content["report_id"]
+    async with _client(server, sign_in(["triage"])) as manager:
+        seen = await manager.call_tool(
+            "af_triage_get_feedback", {"report_id": report_id}
+        )
+
+    assert seen.structured_content["context"]["calls"] == [
+        {
+            "audit_id": call.audit_id,
+            "tool": "servicex_get_structure",
+            "service": "servicex_service",
+            "outcome": "error",
+            "duration_ms": 1500.0,
+            "request_id": "req-674",
+        }
+    ]
+    assert "SECRET" not in str(seen.structured_content)
 
 
 async def test_only_feedback_managers_see_the_admin_tools(server, sign_in) -> None:

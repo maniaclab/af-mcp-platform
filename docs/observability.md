@@ -152,6 +152,8 @@ able to create tables in its schema, or startup fails
 
 - A parent row's `result_bytes` and `result_tokens_est` are the totals over its
   content rows; parent and content rows are written in one transaction.
+- The primary key on `audit_id` also serves the per-call lookup that the
+  [feedback inbox](admin.md) uses to attach a cited call's fields to a report.
 - Inserts use `ON CONFLICT (audit_id) DO NOTHING`, so a record delivered twice
   is stored once.
 - `token_id` is the calling PAT's `lookup_id` (`NULL` for a session JWT) and

@@ -9,7 +9,10 @@ import {
   PAGE_SIZE,
   STATUS_OPTIONS,
   categoryLabel,
+  contextCalls,
+  contextEntries,
   contextLabel,
+  describeCall,
   describeHistoryEntry,
   feedbackAccess,
   isFinalStatus,
@@ -276,5 +279,37 @@ describe('describeHistoryEntry()', () => {
     expect(describeHistoryEntry(entry('priority', 'low', 'high'), label).text).toBe(
       'Priority changed from low to high',
     );
+  });
+});
+
+describe('the cited calls in a report context', () => {
+  const resolved = {
+    audit_id: 'a-1',
+    tool: 'servicex_get_structure',
+    service: 'servicex_service',
+    outcome: 'error',
+    duration_ms: 1500,
+    request_id: 'req-674',
+  };
+
+  it('keeps the calls out of the labelled context entries', () => {
+    const context = { broker_version: '9.9.9', calls: [resolved] };
+
+    expect(contextEntries(context)).toEqual([['broker_version', '9.9.9']]);
+    expect(contextCalls(context)).toEqual([resolved]);
+  });
+
+  it('has no calls when the report cited none', () => {
+    expect(contextCalls({ broker_version: '9.9.9' })).toEqual([]);
+  });
+
+  it('says what the broker recorded of a call', () => {
+    expect(describeCall(resolved)).toBe(
+      'servicex_get_structure on servicex_service: error, 1500 ms, request req-674',
+    );
+  });
+
+  it('says the broker has no record of an id it could not resolve', () => {
+    expect(describeCall({ audit_id: 'a-2' })).toBe('No usage record');
   });
 });

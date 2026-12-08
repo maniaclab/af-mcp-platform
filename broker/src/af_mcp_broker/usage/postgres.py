@@ -45,6 +45,7 @@ from af_mcp_broker.usage.store import (
     UsageActivityCounts,
     UsageAggregate,
     UsageCallCount,
+    UsageEvent,
     UsageStore,
     window_start,
 )
@@ -222,6 +223,12 @@ INSERT INTO af_mcp_usage_event_content (
     audit_id, content_type, blocks, bytes, tokens_est
 ) VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (audit_id, content_type) DO NOTHING
+"""
+
+# One call by audit_id, over the table's primary key.
+_EVENT_QUERY = """
+SELECT audit_id, subject, service, method, outcome, request_id, duration_ms
+FROM af_mcp_usage_events WHERE audit_id = $1
 """
 
 # Advisory lock key serializing runs of the rollup job (see
@@ -476,6 +483,10 @@ class PostgresUsageStore(UsageStore):
             await conn.executemany(_INSERT, [self._insert_args(r) for r in usage])
             if content_args:
                 await conn.executemany(_INSERT_CONTENT, content_args)
+
+    async def get_event(self, audit_id: str) -> UsageEvent | None:
+        row = await self._pool.fetchrow(_EVENT_QUERY, audit_id)
+        return None if row is None else UsageEvent(**row)
 
     async def query(self, subject: str, days: int) -> list[UsageAggregate]:
         start = window_start(days)

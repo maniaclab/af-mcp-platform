@@ -19,7 +19,7 @@ from usage_postgres_support import (
     _record,
 )
 
-from af_mcp_broker.usage import PostgresUsageStore
+from af_mcp_broker.usage import PostgresUsageStore, UsageEvent
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -287,3 +287,25 @@ async def test_record_many_is_all_or_nothing_when_one_row_is_rejected(
         await store.record_many(batch)
 
     assert await store.query("sub-abc", days=30) == []
+
+
+async def test_get_event_returns_the_recorded_call(store: PostgresUsageStore) -> None:
+    await store.record(
+        _record(audit_id="a-1", outcome="error", duration_ms=12.5, request_id="req-9")
+    )
+
+    assert await store.get_event("a-1") == UsageEvent(
+        audit_id="a-1",
+        subject="sub-abc",
+        service="rucio",
+        method="rucio_list_dids",
+        outcome="error",
+        request_id="req-9",
+        duration_ms=12.5,
+    )
+
+
+async def test_get_event_of_an_unknown_audit_id_is_none(
+    store: PostgresUsageStore,
+) -> None:
+    assert await store.get_event("never-recorded") is None

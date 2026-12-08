@@ -119,13 +119,15 @@ async def start_feedback_service(
     shared_state: SharedState,
     notifications: PostgresNotificationStore | None,
     pool: asyncpg.Pool | None,
+    usage_store: UsageStore,
 ) -> FeedbackService | None:
     """Start the feedback inbox's store (feedback/) on the platform database's *pool*; None unless FEEDBACK_ENABLED.
 
     Reached only from the tool-call path and the /v1 routes, both stopped
     before shutdown closes the pool. A new report's announcements are written on
     the inbox's own connection, in the report's transaction, to the outbox
-    *notifications* created in the same database (start_notifications).
+    *notifications* created in the same database (start_notifications). A
+    submitted report's cited audit_ids are resolved in *usage_store*.
     """
     if not settings.feedback_enabled:
         return None
@@ -156,6 +158,7 @@ async def start_feedback_service(
         broker_version=__version__,
         service_names=frozenset(spec.name for spec in service_registry.all_services()),
         submit_interval_seconds=settings.feedback_submit_interval_seconds,
+        usage_store=usage_store,
         notify=notify,
     )
 

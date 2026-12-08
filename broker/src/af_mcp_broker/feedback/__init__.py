@@ -27,6 +27,7 @@ from af_mcp_broker.feedback.models import (
     HistoryEntry,
     SavedDraft,
     TriageUpdate,
+    call_context,
     validate_followup_body,
 )
 from af_mcp_broker.feedback.notify import FeedbackNotify
@@ -61,5 +62,6 @@ __all__ = [
     "PostgresFeedbackStore",
     "SavedDraft",
     "TriageUpdate",
+    "call_context",
     "validate_followup_body",
 ]

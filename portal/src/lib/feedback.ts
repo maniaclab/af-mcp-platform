@@ -82,6 +82,35 @@ export function contextLabel(key: string): string {
   return CONTEXT_LABELS[key] ?? asWords(key);
 }
 
+/** One audit_id a report cites, with what the broker recorded of the call when it could resolve it. */
+export interface CallContext {
+  audit_id: string;
+  tool?: string;
+  service?: string;
+  outcome?: string;
+  duration_ms?: number;
+  request_id?: string;
+}
+
+/** The context entries that read as a label and a value: everything but the cited calls. */
+export function contextEntries(context: Record<string, unknown>): [string, unknown][] {
+  return Object.entries(context).filter(([key]) => key !== 'calls');
+}
+
+/** The calls the broker resolved at submission, one per cited audit id. */
+export function contextCalls(context: Record<string, unknown>): CallContext[] {
+  return Array.isArray(context.calls) ? (context.calls as CallContext[]) : [];
+}
+
+/** What the broker recorded of a call, or that it has no record of it. */
+export function describeCall(call: CallContext): string {
+  if (call.tool === undefined) return 'No usage record';
+  const outcome = [call.outcome];
+  if (call.duration_ms !== undefined) outcome.push(`${call.duration_ms} ms`);
+  if (call.request_id !== undefined) outcome.push(`request ${call.request_id}`);
+  return `${call.tool} on ${call.service}: ${outcome.join(', ')}`;
+}
+
 // ── Services ───────────────────────────────────────────────────────────────
 // A report names a service by its registry name; both pages show the
 // catalog's display name instead, and the raw name when the catalog does not

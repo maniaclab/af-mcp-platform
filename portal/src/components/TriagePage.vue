@@ -45,7 +45,10 @@ import {
   MAX_FOLLOWUP_CHARS,
   STATUS_OPTIONS,
   categoryLabel,
+  contextCalls,
+  contextEntries,
   contextLabel,
+  describeCall,
   describeHistoryEntry,
   feedbackAccess,
   isFinalStatus,
@@ -134,6 +137,12 @@ function changePage(next: number): void {
 
 // ── One report ───────────────────────────────────────────────────────────
 const selected = ref<TriageReport | null>(null);
+
+/** What the broker recorded of the call a report cites as *id*; the id alone when it has no record. */
+function callFor(id: string) {
+  const calls = contextCalls(selected.value?.context ?? {});
+  return calls.find((call) => call.audit_id === id) ?? { audit_id: id };
+}
 const detailState = useLoadState();
 
 const newStatus = ref('');
@@ -499,14 +508,17 @@ onMounted(async () => {
               </dd>
               <dt>Sent</dt>
               <dd>{{ formatEpochSeconds(selected.created_at) }}</dd>
-              <template v-for="(value, key) in selected.context" :key="key">
+              <template v-for="[key, value] in contextEntries(selected.context)" :key="key">
                 <dt>{{ contextLabel(key) }}</dt>
                 <dd>{{ value }}</dd>
               </template>
               <template v-if="selected.audit_ids.length > 0">
                 <dt>Audit ids</dt>
-                <dd>
-                  <code v-for="id in selected.audit_ids" :key="id" class="tr__id">{{ id }}</code>
+                <dd data-af-audit-ids>
+                  <div v-for="id in selected.audit_ids" :key="id" class="tr__id">
+                    <code>{{ id }}</code>
+                    <div>{{ describeCall(callFor(id)) }}</div>
+                  </div>
                 </dd>
               </template>
               <template v-if="selected.external_links.length > 0">

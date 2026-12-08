@@ -44,6 +44,7 @@ from af_mcp_broker.usage.store import (
     SubjectActivity,
     UsageActivityCounts,
     UsageAggregate,
+    UsageEvent,
     UsageStore,
 )
 
@@ -180,6 +181,9 @@ class EventEmittingUsageStore(UsageStore):
         finally:
             for record in records:
                 self._emitter.emit(record)
+
+    async def get_event(self, audit_id: str) -> UsageEvent | None:
+        return await self._store.get_event(audit_id)
 
     async def query(self, subject: str, days: int) -> list[UsageAggregate]:
         return await self._store.query(subject, days)

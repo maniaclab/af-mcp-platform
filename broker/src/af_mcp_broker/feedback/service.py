@@ -33,7 +33,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
@@ -52,6 +52,7 @@ from af_mcp_broker.feedback.models import (
     MAX_LIST_LIMIT,
     STATES,
     STATUSES,
+    call_context,
     validate_followup_body,
 )
 from af_mcp_broker.feedback.store import parse_report_id
@@ -75,6 +76,7 @@ if TYPE_CHECKING:
     from af_mcp_broker.notifications.outbox import OutboxMessage
     from af_mcp_broker.principal import Principal
     from af_mcp_broker.shared_state import SharedState
+    from af_mcp_broker.usage import UsageStore
 
 logger = structlog.get_logger(__name__)
 
@@ -147,6 +149,7 @@ class FeedbackService:
         broker_version: str,
         service_names: frozenset[str],
         submit_interval_seconds: int,
+        usage_store: UsageStore,
         notify: FeedbackNotify | None = None,
     ) -> None:
         self._store = store
@@ -163,6 +166,8 @@ class FeedbackService:
         self._submit_interval_seconds = submit_interval_seconds
         # None: the inbox announces nothing (no FEEDBACK_NOTIFY_CHANNELS).
         self._notify = notify
+        # Resolves the audit_ids a report cites into the call's recorded fields.
+        self._usage_store = usage_store
         self._broker_version = broker_version
         # The registry is fixed at boot, so the names a report may cite are too.
         self._service_names = service_names
@@ -183,9 +188,11 @@ class FeedbackService:
         if existing is not None:
             return await self._own_report(principal, existing)
         await self._check_submit_window(principal)
-        context: dict[str, str] = {"broker_version": self._broker_version}
+        context: dict[str, Any] = {"broker_version": self._broker_version}
         if draft.client_name:
             context["client_name"] = draft.client_name
+        if draft.audit_ids:
+            context["calls"] = await self._calls(principal, draft.audit_ids)
         report_id = await self._store.insert_report(
             reporter_subject=principal.subject,
             category=draft.category,
@@ -211,6 +218,26 @@ class FeedbackService:
             + f" via={via}",
         )
         return await self._own_report(principal, report_id)
+
+    async def _calls(
+        self, principal: Principal, audit_ids: tuple[str, ...]
+    ) -> list[dict[str, Any]]:
+        """One ``call_context`` entry per cited id, copied now so it outlives the usage retention window.
+
+        A usage store failure leaves the ids unresolved: a report is worth
+        more than its context.
+        """
+        calls = []
+        for audit_id in audit_ids:
+            try:
+                event = await self._usage_store.get_event(audit_id)
+            except Exception as exc:  # noqa: BLE001 -- the report is submitted without the call's fields
+                logger.warning(
+                    "feedback.call_lookup_failed", audit_id=audit_id, error=str(exc)
+                )
+                event = None
+            calls.append(call_context(audit_id, event, principal.subject))
+        return calls
 
     def _announcement(
         self, principal: Principal, draft: FeedbackDraft, via: Via
