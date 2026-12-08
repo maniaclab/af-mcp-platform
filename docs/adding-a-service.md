@@ -69,7 +69,10 @@ The identity-provider types are described in
 Also declare the service's `trust_tier`, and an `agent_policy` if the service
 can change state; the MCP Design Guide says how to choose them
 ([P2](mcp-design.md#p2-write-an-agent_policy-for-the-service),
-[P3](mcp-design.md#p3-declare-a-trust_tier)).
+[P3](mcp-design.md#p3-declare-a-trust_tier)). The policy should also say what
+a user's explicit allowance covers for the service: for example the agent's
+own resources for the task, but not other resources, bulk or
+constraint-based operations, or much larger work than the user asked for.
 
 ## 🔧 Step 2 — Pick (or reuse) a permission for the service
 

@@ -177,3 +177,15 @@ def test_instructions_fit_claude_codes_instruction_limit() -> None:
     assert guide.instructions() in text
     assert "example29_service" in text
     assert len(text) <= _CLAUDE_CODE_INSTRUCTIONS_LIMIT
+
+
+def test_compose_says_an_explicit_allowance_is_the_confirmation() -> None:
+    registry = ServiceRegistry()
+    registry.register(_spec(name="widgets", prefix="widgets", agent_policy="Hi."))
+    text = compose_agent_instructions(registry)
+    pointer = text.split("Services with an agent_policy:")[0].rstrip().split("\n\n")[-1]
+    # Confirming first stays the default; a grant for the task replaces the
+    # confirmation, and a request that merely implies the action does not.
+    assert "confirmed with the user first" in pointer
+    assert "explicit allowance" in pointer
+    assert "only implies the action" in pointer

@@ -1702,7 +1702,13 @@ audit because a backend that cannot meet them cannot be registered.
 - **Rule.** Set `agent_policy` on the service entry: one to three imperative
   sentences for the agent, saying which operations are safe reads and which
   change real facility state and should be confirmed with the user first. Keep
-  it separate from `description`, which is user-facing catalog text.
+  it separate from `description`, which is user-facing catalog text. The
+  gateway's instructions already say that the user's explicit allowance for
+  the current task, naming the service or the whole gateway, counts as that
+  confirmation, and that a request which only implies the action does not.
+  State what an allowance covers for this service: for example the agent's own
+  resources for the task, but not other resources, bulk or constraint-based
+  operations, or much larger work than the user asked for.
 - **Why.** `af_list_mcp_servers` returns the service's `agent_policy` in the
   service's entry, and the gateway's server `instructions` tell the model to
   call it before its first call to the service's tools and to follow the

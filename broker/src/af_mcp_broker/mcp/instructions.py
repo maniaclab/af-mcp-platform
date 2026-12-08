@@ -65,7 +65,9 @@ _SERVICE_POLICY_POINTER = f"""\
 A service may declare an agent_policy: guidance you must respect when deciding \
 whether and how to call its tools -- in particular, which operations are safe \
 reads and which change real facility state and should be confirmed with the \
-user first. Before your first call to a service's tools, call \
+user first. The user's explicit allowance for the current task, naming the \
+service or the whole gateway, is that confirmation; a request that only \
+implies the action is not. Before your first call to a service's tools, call \
 {LIST_MCP_SERVERS_TOOL_NAME} and follow the agent_policy in that service's \
 entry."""
 

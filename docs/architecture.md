@@ -387,7 +387,11 @@ keeps the first 4096 characters by default), and the policies together are
 longer than that. A model can
 ignore this text; the technical gate still stops the call. Its purpose is to
 make a cooperative agent behave well, for example to confirm with the user
-before it changes real facility state. `agent_policy` is separate from
+before it changes real facility state. The instructions also say that the
+user's explicit allowance for the current task, naming the service or the
+whole gateway, is that confirmation, and that a request which only implies
+the action is not; each service's `agent_policy` says what an allowance
+covers for that service. `agent_policy` is separate from
 `description` (catalog text for people) and from `required_permission` (the
 gate). [MCP Design Guide, P2](mcp-design.md#p2-write-an-agent_policy-for-the-service)
 says how to write one.
