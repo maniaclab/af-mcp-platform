@@ -215,8 +215,8 @@ With the bypass set, this needs no Keycloak admin service account.
 
 ### View the Admin page
 
-The Admin page and `/v1/admin/*` require the `admin` permission. The
-development policy grants it to `af-admins`, so add that group to the
+The Admin page and `/v1/admin/*` require the platform permissions. The
+development policy grants them to `af-admins`, so add that group to the
 development principal's groups:
 
 ```bash
@@ -225,7 +225,7 @@ pixi run -e bypass env \
   uvicorn af_mcp_broker.app:app --port 8080 --reload
 ```
 
-`GET /v1/permissions` then lists `admin`, and the portal shows the Admin page.
+`GET /v1/permissions` then lists the platform permissions, and the portal shows the Admin page.
 
 ### View the Feedback and Triage pages
 

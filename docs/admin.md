@@ -12,7 +12,7 @@ does and who it serves, read the [Overview](overview.md) instead.
 ## 📖 Why admin access is a set of permissions
 
 Admin access is granted in `policy.yaml` through `group_permissions`, in the
-same way as service permissions. Five platform permissions each gate a group
+same way as service permissions. Six platform permissions each gate a group
 of `/v1/admin/` routes, so a group, such as the service account of an
 operations agent, can hold only the views it needs:
 
@@ -23,32 +23,32 @@ operations agent, can hold only the views it needs:
 | `platform:users:read` | User search, and listing another user's PATs. |
 | `platform:tokens:revoke` | Revoking another user's PATs. |
 | `platform:maintenance:write` | Turning maintenance mode on or off. |
+| `platform:credmon:write` | Running a credmon sync on demand. |
 
-The `admin` permission is shorthand for all five, so a deployment that grants
-only `admin` needs no change. `admin` also bypasses maintenance mode, which no
-platform permission does, and it alone gates running a credmon sync on demand
-(`POST /v1/admin/credmon/sync`), because that route changes state and fits
-none of the five. `admin` implies no service permission. An admin who also
-uses services needs those permissions granted as well; the example policy
-lists `admin` next to the service permissions of its `admins` group.
+Each platform permission is granted on its own. The `admin` permission implies
+none of them and no service permission; it is the maintenance-mode bypass,
+which no platform permission grants. A group of platform
+administrators therefore holds `admin` and all six platform permissions, as the
+example policy's `admins` group does, next to its service permissions.
 
 The route-to-permission table is `ADMIN_ROUTE_PERMISSIONS` in
 `broker/src/af_mcp_broker/api/auth.py`. A group name that starts with
-`platform:` in `group_permissions` but is not one of the five (for example a
+`platform:` in `group_permissions` but is not one of the six (for example a
 misspelling) stops the broker at startup with an error that lists the valid
 names.
 
 ## 🔧 Grant the admin permission
 
-To grant a narrower view, list the platform permission instead of `admin`, for
-example `ops-agent: [platform:usage:read, platform:diagnostics:read]`. Steps 1
-to 4 apply unchanged; the portal shows each Admin panel only to a caller
-holding the permission it needs.
+To grant a narrower view, list only the platform permissions the group needs,
+for example `ops-agent: [platform:usage:read, platform:diagnostics:read]`. For
+a full administrator, grant `admin` and all six platform permissions. The
+portal shows each Admin panel only to a caller holding the permission it needs.
 
 1. In Keycloak, create the group, or choose an existing one, and add each
    admin as a direct member. Membership of a subgroup does not count, because
    the broker's directory reports only direct memberships.
-2. Grant `admin` to the group in `group_permissions`, the chart value
+2. Grant `admin` and the platform permissions to the group in
+   `group_permissions`, the chart value
    `entitlements.group_permissions`. Name the group as the broker sees it: the
    bare name by default, or the full path when `broker.groupFullPath` is
    `true`.
@@ -56,7 +56,14 @@ holding the permission it needs.
    ```yaml
    entitlements:
      group_permissions:
-       platform-admins: [admin]
+       platform-admins:
+         - admin
+         - platform:usage:read
+         - platform:diagnostics:read
+         - platform:users:read
+         - platform:tokens:revoke
+         - platform:maintenance:write
+         - platform:credmon:write
    ```
 
 3. If `broker.accessGroups` is set, make sure each admin also holds one of
@@ -64,11 +71,10 @@ holding the permission it needs.
    caller outside it is refused with 403 everywhere; see
    [Platform membership](auth.md#platform-membership-access_groups).
 4. Deploy, then sign in to the portal as an admin. The navigation shows an
-   **Admin** link when `GET /v1/permissions` lists `admin` or a platform
-   permission.
+   **Admin** link when `GET /v1/permissions` lists a platform permission.
 
-When no group holds `admin`, nobody is an admin and every admin route answers
-403. Grant it before you rely on maintenance mode; see
+When no group holds a platform permission, every admin route answers 403, and
+when none holds `admin`, nobody passes maintenance mode. Grant it before you rely on maintenance mode; see
 [Recover when no one is an admin](#recover-when-no-one-is-an-admin).
 
 Membership is read from the directory on each request, through the principal
@@ -79,14 +85,15 @@ value for it, so the default applies); see
 [Authorization is an attribute of the principal](auth.md#authorization-is-an-attribute-of-the-principal-not-the-token).
 
 A personal access token (PAT) holds `admin` or a platform permission only when
-its owner does and the token's grant does not leave it out. Such a PAT passes maintenance mode on
-`/mcp`; it never reaches an admin route, because `/v1` does not accept PATs.
+its owner does and the token's grant does not leave it out. A PAT that holds
+`admin` passes maintenance mode on `/mcp`; no PAT reaches an admin route,
+because `/v1` does not accept PATs.
 
 ## 📋 What the admin permissions gate
 
 Each route below takes a Keycloak access token (`/v1` does not accept
 personal access tokens, PATs) and answers 403 to a caller without the
-permission in the first column, or `admin`, with a detail that names the
+permission in the second column, with a detail that names the
 groups granting it, for example
 `This action requires the platform:usage:read permission. Granted by membership in: platform-admins.`
 
@@ -101,7 +108,7 @@ groups granting it, for example
 | `GET /v1/admin/annotation-mismatches` | `platform:diagnostics:read` | Tools whose declared [`readOnlyHint` annotation](mcp-design.md#a1-declare-annotations-on-every-tool) disagrees with the action type that `policy.yaml` resolves. |
 | `GET /v1/admin/tool-mapping-drift` | `platform:diagnostics:read` | Tools where a service's dict-form `required_permission` and the tools its backend advertises disagree, and resources or prompts more than one service serves; see [Tool-mapping drift](adding-a-service.md#tool-mapping-drift). |
 | `GET /v1/admin/credmon` | `platform:diagnostics:read` | HTCondor credmon sync status; see [HTCondor Credmon](credmon.md#operating-it). |
-| `POST /v1/admin/credmon/sync` | `admin` | A credmon sync run on demand. |
+| `POST /v1/admin/credmon/sync` | `platform:credmon:write` | A credmon sync run on demand. |
 
 The portal's Admin page (`/admin/`) calls these routes. Its panels are
 **Usage across users**, **User tokens**, **Maintenance mode**, **Annotation
