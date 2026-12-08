@@ -353,6 +353,31 @@ requests, account problems and feature requests belong with your facility's
 support contact (`<contact>` in [Errors you'll see](#errors-youll-see)), not
 here.
 
+## 🔧 Approve actions in your prompt
+
+Use this when your assistant stops to ask before each call that changes real
+facility state, such as submitting a batch job, and you want to approve once.
+By default the assistant asks first. It treats your explicit allowance for the
+task as that confirmation. A request that only implies the action, such as
+"re-implement this analysis using the approach in that paper", is not an
+allowance, so it still asks.
+
+1. State the allowance in the prompt, and name the service or the gateway.
+   Examples:
+   - `Using the gateway, you are allowed to use condor to make me a plot.`
+   - `You are allowed to use everything in the MCP without explicit permission.`
+2. Expect the allowance to cover the task you described, and the resources
+   the assistant creates for it. Each service's `agent_policy` says what an
+   allowance covers there; a typical policy does not cover other resources,
+   bulk or constraint-based operations, or much larger work than you asked
+   for. The assistant asks again for those.
+3. Give the allowance again in a new task. It does not carry over.
+
+An allowance changes only what the assistant asks you. The gateway still
+checks your permissions on every call, and rate limits still apply (see
+[Your rate limits](#your-rate-limits)). Permission prompts your own client
+shows, such as those of Claude Code, are set in the client and are separate.
+
 ## 🔧 Running agents unattended
 
 This section is for users who run an agent with no one present to answer its
