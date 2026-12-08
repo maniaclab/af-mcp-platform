@@ -29,10 +29,10 @@ from af_mcp_broker.feedback import (
     FeedbackRateLimitedError,
     FeedbackService,
     FeedbackValidationError,
-    PostgresFeedbackStore,
     TriageUpdate,
 )
 from af_mcp_broker.feedback import service as service_module
+from af_mcp_broker.feedback.store import PostgresFeedbackStore
 from af_mcp_broker.notifications.delivery import Notifier
 from af_mcp_broker.notifications.outbox import OutboxMessage
 from af_mcp_broker.notifications.store import PostgresNotificationStore

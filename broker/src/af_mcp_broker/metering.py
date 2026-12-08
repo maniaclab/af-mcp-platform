@@ -46,12 +46,8 @@ import structlog
 from af_mcp_broker import metrics, otel_metrics
 from af_mcp_broker.audit.logger import AuditRecord, write_audit
 from af_mcp_broker.audit.measure import measure_tool_result
-from af_mcp_broker.usage import (
-    UsageBatcher,
-    counts_as_usage,
-    record_usage,
-    record_usage_batch,
-)
+from af_mcp_broker.usage import counts_as_usage, record_usage, record_usage_batch
+from af_mcp_broker.usage.batcher import UsageBatcher
 
 if TYPE_CHECKING:
     from fastmcp.tools.base import ToolResult

@@ -19,7 +19,7 @@ import httpx2
 
 from af_mcp_broker.config import PostgresUsageStoreConfig
 from af_mcp_broker.credmon.vault import VaultCredmonSyncState
-from af_mcp_broker.feedback import PostgresFeedbackStore
+from af_mcp_broker.feedback.store import PostgresFeedbackStore
 from af_mcp_broker.maintenance.store import build_maintenance_store
 from af_mcp_broker.principal_directory import KeycloakPrincipalDirectory
 from af_mcp_broker.reports.daily import (
@@ -28,7 +28,7 @@ from af_mcp_broker.reports.daily import (
     ServiceLine,
 )
 from af_mcp_broker.service_registry import ServiceRegistry
-from af_mcp_broker.usage import PostgresUsageStore
+from af_mcp_broker.usage.postgres import PostgresUsageStore
 from af_mcp_broker.user_search import UserSearch
 from af_mcp_broker.vault_kv import VaultConnections
 

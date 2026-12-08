@@ -40,11 +40,9 @@ from af_mcp_broker.token_registry import (
     VaultTokenRegistryBackend,
     build_token_registry_backend,
 )
-from af_mcp_broker.usage import (
-    InMemoryUsageStore,
-    PostgresUsageStore,
-    build_usage_store,
-)
+from af_mcp_broker.usage import InMemoryUsageStore
+from af_mcp_broker.usage.factory import build_usage_store
+from af_mcp_broker.usage.postgres import PostgresUsageStore
 from af_mcp_broker.vault_kv import VaultConnections
 
 _DSN = "postgresql://u:p@localhost/db"

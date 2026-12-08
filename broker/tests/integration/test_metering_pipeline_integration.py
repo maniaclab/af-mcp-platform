@@ -19,7 +19,7 @@ from metering_pipeline_support import (  # noqa: F401
 )
 
 from af_mcp_broker.config import Settings
-from af_mcp_broker.usage import build_usage_store
+from af_mcp_broker.usage.factory import build_usage_store
 from af_mcp_broker.usage.summary import build_usage_summary
 
 

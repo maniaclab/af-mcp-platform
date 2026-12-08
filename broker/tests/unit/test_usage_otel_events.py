@@ -28,13 +28,11 @@ from usage_otel_events_support import (  # noqa: F401
 from af_mcp_broker import otel_metrics, tracing
 from af_mcp_broker.audit.measure import ContentMeasure
 from af_mcp_broker.config import Settings
-from af_mcp_broker.usage import (
+from af_mcp_broker.usage import InMemoryUsageStore, record_usage, record_usage_batch
+from af_mcp_broker.usage.factory import build_usage_store
+from af_mcp_broker.usage.otel_events import (
     EventEmittingUsageStore,
-    InMemoryUsageStore,
     OtelUsageEventEmitter,
-    build_usage_store,
-    record_usage,
-    record_usage_batch,
 )
 
 if TYPE_CHECKING:

@@ -16,8 +16,9 @@ import asyncpg
 import pytest
 from usage_postgres_support import _record
 
-from af_mcp_broker.usage import PostgresUsageStore, UsageActivityCounts
+from af_mcp_broker.usage import UsageActivityCounts
 from af_mcp_broker.usage import postgres as usage_postgres
+from af_mcp_broker.usage.postgres import PostgresUsageStore
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator

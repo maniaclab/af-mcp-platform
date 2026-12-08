@@ -2,28 +2,20 @@
 
 See ``usage/store.py`` for the store contract and the design constraints
 (best-effort, audit records authoritative, no dollars stored). This module
-builds the store selected by ``settings.usage_store`` (the lifespan
-owns it and hands it to its consumers) and provides the never-raising
-``record_usage``/``record_usage_batch`` helpers the metering backends call,
-with the store they feed, after each audit write.
+provides the never-raising ``record_usage``/``record_usage_batch`` helpers the
+metering backends call, with the store they feed, after each audit write. The
+backends (``postgres.py``, ``batcher.py``, ``otel_events.py``) and the builder
+(``factory.py``) are imported from their own modules, not from here.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING
 
 import structlog
 
 from af_mcp_broker import metrics
-from af_mcp_broker.config import InMemoryUsageStoreConfig, PostgresUsageStoreConfig
-from af_mcp_broker.errors import require
-from af_mcp_broker.usage.batcher import UsageBatcher
 from af_mcp_broker.usage.errors import UsageError, UsageForbiddenError
-from af_mcp_broker.usage.otel_events import (
-    EventEmittingUsageStore,
-    OtelUsageEventEmitter,
-)
-from af_mcp_broker.usage.postgres import PostgresUsageStore
 from af_mcp_broker.usage.service import MAX_USAGE_WINDOW_DAYS, UsageService
 from af_mcp_broker.usage.store import (
     InMemoryUsageStore,
@@ -36,62 +28,26 @@ from af_mcp_broker.usage.store import (
 )
 
 if TYPE_CHECKING:
-    import asyncpg
-
     from af_mcp_broker.audit.logger import AuditRecord
-    from af_mcp_broker.config import Settings
 
 __all__ = [
     "MAX_USAGE_WINDOW_DAYS",
-    "EventEmittingUsageStore",
     "InMemoryUsageStore",
-    "OtelUsageEventEmitter",
-    "PostgresUsageStore",
     "SubjectActivity",
     "UsageActivityCounts",
     "UsageAggregate",
-    "UsageBatcher",
     "UsageCallCount",
     "UsageError",
     "UsageEvent",
     "UsageForbiddenError",
     "UsageService",
     "UsageStore",
-    "build_usage_store",
     "counts_as_usage",
     "record_usage",
     "record_usage_batch",
 ]
 
 logger = structlog.get_logger(__name__)
-
-
-def build_usage_store(settings: Settings, pool: asyncpg.Pool | None) -> UsageStore:
-    """Build the (not yet started) store selected by ``settings.usage_store``.
-
-    *pool* is the process's pool to the platform database (``postgres.py``),
-    opened whenever the postgres backend is selected.
-
-    With ``settings.usage_events_otlp_enabled`` the store is wrapped so each
-    recorded usage is also emitted as an OTel log record (``otel_events.py``).
-    The ``match`` is exhaustive over the ``UsageStoreConfig`` union:
-    ``assert_never`` makes mypy fail when a backend is added without a branch
-    here.
-    """
-    store: UsageStore
-    backend = settings.usage_store
-    match backend:
-        case InMemoryUsageStoreConfig():
-            store = InMemoryUsageStore()
-        case PostgresUsageStoreConfig():
-            store = PostgresUsageStore(
-                require(pool, "the postgres usage backend opens the platform pool")
-            )
-        case _:
-            assert_never(backend)
-    if settings.usage_events_otlp_enabled:
-        store = EventEmittingUsageStore(store, OtelUsageEventEmitter())
-    return store
 
 
 async def record_usage(store: UsageStore, record: AuditRecord) -> None:
