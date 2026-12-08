@@ -209,16 +209,20 @@ which works even when other tools do not.
    portal's Identities page), link or re-link the identity, and call the tool
    again.
 5. If the status is `unavailable`, wait and try again. If it is
-   `misconfigured`, or the problem continues, contact your facility.
+   `misconfigured`, or the problem continues, report it (see
+   [Report a problem with the platform](#report-a-problem-with-the-platform))
+   or, where you cannot report one, contact your facility.
 
-When you contact your facility, give the full message (including any ID it
-quotes), the tool name, and the time of the call.
+A report, or a message to your facility, needs the full error message
+(including any ID it quotes), the tool name, and the time of the call.
 
 ## 📋 Errors you'll see
 
 The messages below are the exact texts the gateway returns. "You" means you
 can fix it; "Wait" means it is temporary; "Facility" means you must contact
-the people who run the gateway at your site.
+the people who run the gateway at your site. Ask for access at `<contact>`; a
+service that fails or is misconfigured can instead be reported as described in
+[Report a problem with the platform](#report-a-problem-with-the-platform).
 
 `<contact>` in a message is your facility's support contact: its name and its
 web address or email address, as `<name> (<url>)`, when the facility has
@@ -253,10 +257,11 @@ maintenance messages, which come before the call is recorded.
 | `No Kerberos ticket is cached for this account — mint one via POST /v1/krb5/ticket and retry.` | You | Link your Kerberos login on the Identities page, then call again. |
 | `No ServiceX refresh token is linked for this account — link one via POST /v1/servicex/link and retry.` | You | Link ServiceX on the Identities page, then call again. |
 | `The stored ServiceX refresh token was rejected (revoked/expired?) — the ServiceX identity has been unlinked. Re-link it via POST /v1/servicex/link and retry.` | You | Re-link ServiceX on the Identities page. |
-| `No credential provider registered for target '<service>'. …` | Facility | The facility configured the service without the identity it needs. Tell your facility, naming the service. |
+| `No credential provider registered for target '<service>'. …` | Facility | The facility configured the service without the identity it needs. [Report it](#report-a-problem-with-the-platform), or tell your facility, naming the service. |
 | `Rate limit of <N> calls per <S>s exceeded for <tool>. Retry-After: <s> seconds; retry_at: <time>. Call af_rate_limits to see all your limits and usage. (audit_id: <id>)` | Wait | Wait until `retry_at`. See [Your rate limits](#your-rate-limits). |
 | `The broker is in maintenance mode.`, sometimes followed by `Reason: <reason>` (HTTP 503) | Wait | Your facility has paused the gateway for maintenance. Try again later; the reason, when given, says why. |
-| An error naming a service and saying it failed or timed out, ending with `(audit_id: <id>)` | Wait | Try again later; if it continues, contact your facility. |
+| An error naming a service and saying it failed or timed out, ending with `(audit_id: <id>)` | Wait | Try again later; if it continues, [report it](#report-a-problem-with-the-platform) or contact your facility. |
+| `Only one feedback report can be sent every <interval>; add new findings to your last report as a follow-up instead.` | You | Add the findings to your last report with `af_add_feedback_followup` or on the portal's **Feedback** page. |
 
 A client that can ask you questions during a call shows the "not linked",
 "rejected" and "unlock required" cases as a prompt instead: the same portal link
@@ -292,8 +297,11 @@ PAT, `af_list_identities` and `af_link_identity` report `linked: null` (or
 
 ## 📋 Gateway tools for diagnosing problems
 
-The gateway provides its own tools, named with the `af_` prefix. They need no
-permission and no linked identity, so they work when other tools do not.
+The gateway provides its own tools, named with the `af_` prefix. Those below
+need no permission and no linked identity, so they work when other tools do
+not. When troubleshooting does not fix a problem, `af_report_feedback` reports
+it; it needs the `report_feedback` permission (see
+[Report a problem with the platform](#report-a-problem-with-the-platform)).
 
 | Tool | Call it when |
 |---|---|
@@ -312,9 +320,12 @@ Your client, or the assistant working for you, calls them like any other tool.
 Use this when a tool or service behaves wrongly and troubleshooting, including
 other arguments or approaches, did not help. It is available only where your
 facility has turned on the feedback inbox and granted you the
-`report_feedback` permission; `af_whoami` lists your permissions. You can
-send one report every 10 minutes unless your facility sets another interval;
-add later findings to your last report as a follow-up instead.
+`report_feedback` permission; `af_whoami` lists your permissions. Without
+them, your tools include no `af_report_feedback` and the portal shows no
+**Feedback** page; contact `<contact>` (see
+[Errors you'll see](#errors-youll-see)) instead. You can send one report
+every 10 minutes unless your facility sets another interval; add later
+findings to your last report as a follow-up instead.
 
 1. Ask your assistant to report it, or have it call `af_report_feedback` with a
    category (`broken_tool`, `wrong_result`, `schema_problem`,
@@ -324,19 +335,23 @@ add later findings to your last report as a follow-up instead.
    until you do. If your client cannot show the confirmation, or no one
    answers it, the assistant gives you a link to the portal's **Feedback**
    page instead, where you review the report, change it if needed, and send
-   it. The link works for seven days and only for you.
+   it. The link works for seven days and only for you. Where your facility
+   runs no portal, nothing is sent; see
+   [Running agents unattended](#running-agents-unattended).
 3. Follow it with `af_list_feedback` and `af_get_feedback`, which show the
    status and the facility's replies, or on the portal's **Feedback** page.
    Add new findings with `af_add_feedback_followup` or on that page; a report
    itself is never edited.
 
 You can also write a report yourself on the portal's **Feedback** page, which
-appears in the navigation when your facility has turned the inbox on.
+appears in the navigation when your facility has turned the inbox on and you
+hold `report_feedback`.
 
 Only you and the people who triage reports at your facility can read your
 reports. Do not put passwords, tokens or other secrets in one. Access
 requests, account problems and feature requests belong with your facility's
-usual support channel, not here.
+support contact (`<contact>` in [Errors you'll see](#errors-youll-see)), not
+here.
 
 ## 🔧 Running agents unattended
 
