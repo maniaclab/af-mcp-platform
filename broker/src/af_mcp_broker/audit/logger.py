@@ -116,6 +116,22 @@ class AuditRecord:
     # request itself; this names the token, which is not a request. None on
     # every other record.
     jti: str | None = None
+    # The status the broker answers a refused tool call with, where one
+    # applies: 403 for a denial, 429 for a rate limit -- what the same
+    # refusal is on /v1. A tool call has no HTTP status of its own (the
+    # answer to /mcp is a tool error inside HTTP 200), so every other
+    # outcome, a backend failure included, leaves it None.
+    status_code: int | None = None
+    # The HTTP status the backend answered a failed request of the call with
+    # (>= 400), on an error record whose failure came from it. None when the
+    # backend answered no request with a failure status: a connection that
+    # never completed, a tool that reports failure in its result, and every
+    # call that did not fail.
+    upstream_status: int | None = None
+    # ``serverInfo.version`` the backend reported when the call's connection
+    # was initialized. None when it reports none, and on a call that never
+    # reached a backend.
+    backend_version: str | None = None
 
 
 async def write_audit(record: AuditRecord) -> None:

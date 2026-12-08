@@ -31,6 +31,7 @@ from af_mcp_broker.backend_errors import (
     ERROR_CLASS_TOOL_REPORTED,
     ActionRequiredError,
     classify_backend_error,
+    observe_backend_call,
 )
 from af_mcp_broker.logging import current_request_id
 from af_mcp_broker.mcp.input_required import (
@@ -122,6 +123,14 @@ PROMPTS_GET = "prompts/get"
 _COMPONENT_KIND: dict[str, ComponentKind] = {
     RESOURCES_READ: "resource",
     PROMPTS_GET: "prompt",
+}
+
+
+# The status of the refusal an outcome records on its audit record: what the
+# same refusal is on /v1. No other outcome has one (see AuditRecord.status_code).
+_OUTCOME_STATUS_CODES: dict[str, int] = {
+    "denied": 403,
+    "rate_limited": 429,
 }
 
 
@@ -306,6 +315,7 @@ class AuthorizationMiddleware(Middleware):
             permission_grant=_permission_grant_field(principal),
             token_id=principal.token_id,
             trace_id=current_trace_id(),
+            status_code=_OUTCOME_STATUS_CODES.get(outcome),
             **fields,
         )
 
@@ -803,6 +813,7 @@ class AuthorizationMiddleware(Middleware):
             # calls above never executed anything, so their audit records carry
             # duration_ms=None.
             started = time.perf_counter()
+            observed = observe_backend_call()
             try:
                 # On a portal retry the continuation params are the broker's,
                 # not the backend's, so the proxy must not relay them.
@@ -891,6 +902,8 @@ class AuthorizationMiddleware(Middleware):
                     error=str(exc),
                     duration_ms=duration * 1000.0,
                     error_class=error_class,
+                    upstream_status=observed.upstream_status,
+                    backend_version=observed.backend_version,
                 )
                 await self.metering.submit(record, None)
                 # Only a plain ToolError -- fastmcp's wrapping of a backend
@@ -950,6 +963,7 @@ class AuthorizationMiddleware(Middleware):
                     error=error_text,
                     duration_ms=duration * 1000.0,
                     error_class=ERROR_CLASS_TOOL_REPORTED,
+                    backend_version=observed.backend_version,
                 )
                 await self.metering.submit(record, None)
                 # Appended after the audit text was read, so the record's
@@ -979,6 +993,7 @@ class AuthorizationMiddleware(Middleware):
                     mcp_service=service.name,
                     outcome="success",
                     duration_ms=duration * 1000.0,
+                    backend_version=observed.backend_version,
                 ),
                 result,
             )

@@ -8,7 +8,7 @@ from __future__ import annotations
 # listing (api/catalog_tools.py), so both always see a backend the same way.
 import json
 import time
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Self
 
 import httpx2
 import structlog
@@ -24,6 +24,7 @@ from mcp.client.session import ClientSession
 from af_mcp_broker.backend_errors import (
     BackendInvalidResponseError,
     NotLinkedForListingError,
+    current_backend_call,
 )
 from af_mcp_broker.credentials import CredentialKind
 from af_mcp_broker.credentials.errors import CredentialError, NeedsUnlockError
@@ -77,6 +78,24 @@ logger = structlog.get_logger(__name__)
 async def _raise_for_401(response: httpx2.Response) -> None:
     if response.status_code == 401:
         response.raise_for_status()
+
+
+async def _observe_failure_status(response: httpx2.Response) -> None:
+    """Record, on the tool call being observed, the status of a backend answer to a JSON-RPC POST that failed (>= 400).
+
+    Only a POST is a JSON-RPC request: the GET that opens the server-to-client
+    stream is routinely refused with 405 by a backend that has none, and is no
+    failure of the call. Installed ahead of the hooks that raise, so a 401 is
+    recorded too. The observation is the middleware's object, shared with this
+    task (see ``observe_backend_call``), so setting a field here is seen by it.
+    """
+    observation = current_backend_call()
+    if (
+        observation is not None
+        and response.request.method == "POST"
+        and response.status_code >= 400
+    ):
+        observation.upstream_status = response.status_code
 
 
 def report_401(
@@ -230,7 +249,9 @@ def _checked_httpx_client_factory(
             on_unauthorized=on_unauthorized,
             **kwargs,
         )
-        client.event_hooks["response"].append(_raise_for_invalid_response(service_name))
+        response_hooks = client.event_hooks["response"]
+        response_hooks.insert(0, _observe_failure_status)
+        response_hooks.append(_raise_for_invalid_response(service_name))
         return client
 
     return factory
@@ -272,6 +293,20 @@ class BackendClient(Client):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._transport_options = TransportOptions(session_class=RelayingClientSession)
+
+    async def __aenter__(self) -> Self:
+        """Connect, then record the backend's reported version on the tool call being observed.
+
+        ``server_info`` is the identity the connection's initialize handshake
+        already returned, so this makes no request of its own. The proxy opens
+        a connection per call, so the version is the one that served it.
+        """
+        await super().__aenter__()
+        observation = current_backend_call()
+        server_info = self.server_info
+        if observation is not None and server_info is not None:
+            observation.backend_version = server_info.version or None
+        return self
 
 
 def build_client(

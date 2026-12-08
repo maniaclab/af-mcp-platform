@@ -99,6 +99,12 @@ def call_context(
     }
     if event.duration_ms is not None:
         entry["duration_ms"] = event.duration_ms
+    if event.status_code is not None:
+        entry["status_code"] = event.status_code
+    if event.upstream_status is not None:
+        entry["upstream_status"] = event.upstream_status
+    if event.backend_version is not None:
+        entry["backend_version"] = event.backend_version
     entry["request_id"] = event.request_id
     return entry
 
