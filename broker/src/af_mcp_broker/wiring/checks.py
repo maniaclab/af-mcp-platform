@@ -10,7 +10,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from af_mcp_broker.authorization import DISABLED_PERMISSION, PERMISSIONS
+from af_mcp_broker.authorization import (
+    DISABLED_PERMISSION,
+    PERMISSIONS,
+    PLATFORM_PERMISSIONS,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -150,6 +154,30 @@ def validate_service_permissions(
     specs = list(services)
     _validate_permissions_declared(specs, entitlement_policy)
     _validate_permissions_granted(specs, entitlement_policy)
+
+
+def validate_platform_permissions(entitlement_policy: EntitlementPolicy) -> None:
+    """Refuse to boot when a group is granted a ``platform:`` permission that does not exist.
+
+    The platform permissions are a fixed set the broker's routes check; a
+    typo (``platform:usage:reed``) would grant nothing and leave an operator
+    believing a group has read-only access.
+    """
+    unknown = sorted(
+        {
+            permission
+            for granted in entitlement_policy.group_permissions.values()
+            for permission in granted
+            if permission.startswith("platform:")
+            and permission not in PLATFORM_PERMISSIONS
+        }
+    )
+    if unknown:
+        msg = (
+            f"group_permissions grants unknown platform permissions: {unknown}. "
+            f"The platform permissions are {sorted(PLATFORM_PERMISSIONS)}."
+        )
+        raise RuntimeError(msg)
 
 
 def _validate_permissions_declared(

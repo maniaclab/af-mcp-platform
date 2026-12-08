@@ -72,7 +72,7 @@ router.include_router(feedback.triage_router, dependencies=_maintenance_gated)
 
 # No maintenance-mode dependency here -- GET must stay reachable during
 # maintenance (see api/admin.py's GET route docstring), and POST is gated by
-# require_admin instead, which doesn't consult maintenance state at all (an
+# require_admin_route instead, which doesn't consult maintenance state at all (an
 # admin is never blocked by require_not_in_maintenance either, but this
 # router simply isn't wired with that dependency in the first place).
 router.include_router(admin.router)

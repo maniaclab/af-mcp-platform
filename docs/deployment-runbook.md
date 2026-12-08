@@ -257,7 +257,7 @@ Setting `broker.tokenMint.clientId` also makes `broker.publicOrigin` and
 Create the groups that receive permissions, and assign users to them. The
 broker grants permissions per group through `entitlements.group_permissions`;
 [Group-to-Permission Mapping Example](#group-to-permission-mapping-example)
-under step 7 shows the values; the `admin` permission there makes a group's
+under step 7 shows the values; the `admin` and `platform:*` permissions there make a group's
 members platform admins ([Admin Capabilities](admin.md)). Two more values name
 groups:
 
@@ -599,7 +599,7 @@ entitlements:
     # Analysis and compute access.
     users: [read_data, read_metadata, read_monitoring, submit_jobs, manage_jobs, launch_compute, read_files]
     # Full access plus data management and platform administration.
-    admins: [read_data, read_metadata, read_monitoring, submit_jobs, manage_jobs, launch_compute, manage_jupyter, manage_data, admin, read_files]
+    admins: [read_data, read_metadata, read_monitoring, submit_jobs, manage_jobs, launch_compute, manage_jupyter, manage_data, admin, platform:usage:read, platform:diagnostics:read, platform:users:read, platform:tokens:revoke, platform:maintenance:write, platform:credmon:write, read_files]
     # Any authenticated user, no group membership required.
     __authenticated__: [read_metadata, read_monitoring]
 ```
@@ -634,10 +634,10 @@ permission that no group grants, and names the service and the permission.
   memberships only, so list subgroups too) is admitted; everyone else gets a
   `403` that names the groups. See
   [Platform membership](auth.md#platform-membership-access_groups).
-- **The `admin` permission.** Until `entitlements.group_permissions` grants
-  `admin` to a group, nobody is an admin. Grant it before you rely on
-  maintenance mode, which a broker without admins cannot turn off through the
-  API.
+- **The `admin` and platform permissions.** Until `entitlements.group_permissions`
+  grants `admin` and the `platform:*` permissions to a group, nobody is an
+  admin. Grant them before you rely on maintenance mode, which a broker
+  without admins cannot turn off through the API.
 
 #### Support contact
 
@@ -1115,6 +1115,35 @@ release starts at step 2.
 
    The constraint names match the ones the broker gives a table it creates.
 
+#### The admin routes need platform permissions
+
+Only for a deployment where a group holds `admin`. The `/v1/admin/*` routes,
+and the portal's Admin page, are gated by six platform permissions
+(`platform:usage:read`, `platform:diagnostics:read`, `platform:users:read`,
+`platform:tokens:revoke`, `platform:maintenance:write` and
+`platform:credmon:write`), and `admin` implies none of them. Before upgrading,
+grant all six to each group that holds `admin`, or its members lose the admin
+routes and the Admin page, and every one of them answers 403. `admin` itself
+stays what lets a caller through maintenance mode, so keep it in the list:
+
+```yaml
+entitlements:
+  group_permissions:
+    platform-admins:
+      - admin
+      - platform:usage:read
+      - platform:diagnostics:read
+      - platform:users:read
+      - platform:tokens:revoke
+      - platform:maintenance:write
+      - platform:credmon:write
+```
+
+To give a group, such as an operations agent's service account, only some of
+the views, list just those permissions. A `platform:` name that is not one of
+the six stops the broker at startup, with an error that lists the valid names.
+See [Admin Capabilities](admin.md#why-admin-access-is-a-set-of-permissions).
+
 #### `broker.adminGroup` is replaced by the `admin` permission
 
 Admin access is the `admin` permission in `policy.yaml`, not membership in the
@@ -1127,6 +1156,11 @@ entitlements:
   group_permissions:
     platform-admins: [admin]
 ```
+
+An upgrade that also crosses
+[The admin routes need platform permissions](#the-admin-routes-need-platform-permissions)
+grants that group the `platform:*` permissions too; `admin` alone no longer
+opens the admin routes or the Admin page.
 
 - The schema rejects `broker.adminGroup`, and the broker refuses to start while
   `ADMIN_GROUP` is set, so an old value cannot silently leave the deployment

@@ -171,13 +171,13 @@ def test_get_status_requires_no_auth_at_all(maintenance_client):
     assert resp.json()["enabled"] is False
 
 
-def test_post_requires_admin(maintenance_client):
+def test_post_requires_the_maintenance_permission(maintenance_client):
     client, _state = maintenance_client
     resp = client.post("/v1/admin/maintenance", json={"enabled": True, "reason": "r"})
     assert resp.status_code == 403
     assert (
         resp.json()["detail"]
-        == "This action requires the admin permission. Granted by membership in: af-admins."
+        == "This action requires the platform:maintenance:write permission. Granted by membership in: af-admins."
     )
     # The refused request left maintenance mode off.
     assert client.get("/v1/admin/maintenance").json()["enabled"] is False
@@ -472,7 +472,7 @@ def test_lint_tables_require_admin(maintenance_client, path):
     assert resp.status_code == 403
     assert (
         resp.json()["detail"]
-        == "This action requires the admin permission. Granted by membership in: af-admins."
+        == "This action requires the platform:diagnostics:read permission. Granted by membership in: af-admins."
     )
 
 

@@ -9,6 +9,8 @@ from authorization_support import (
 
 from af_mcp_broker.authorization import (
     DISABLED_PERMISSION,
+    PERMISSIONS,
+    PLATFORM_PERMISSIONS,
     EntitlementPolicy,
     check_entitlement,
     get_action_type,
@@ -450,3 +452,61 @@ def test_groups_granting_any_is_empty_for_an_ungranted_permission() -> None:
     policy = EntitlementPolicy(group_permissions={"atlas": ["read_data"]})
     assert groups_granting_any(policy, {"manage_jobs"}) == []
     assert groups_granting_any(policy, set()) == []
+
+
+def test_the_platform_permissions_are_the_six_named_in_the_design() -> None:
+    assert (
+        frozenset(
+            {
+                "platform:usage:read",
+                "platform:diagnostics:read",
+                "platform:users:read",
+                "platform:tokens:revoke",
+                "platform:maintenance:write",
+                "platform:credmon:write",
+            }
+        )
+        == PLATFORM_PERMISSIONS
+    )
+    assert set(PERMISSIONS) >= PLATFORM_PERMISSIONS
+
+
+def test_a_platform_permission_grants_only_itself(
+    make_principal: Callable[..., object],
+) -> None:
+    policy = EntitlementPolicy(group_permissions={"ops": ["platform:usage:read"]})
+    principal = make_principal(groups=["ops"])
+    assert get_principal_permissions(principal, policy) == {"platform:usage:read"}
+    assert not is_admin(principal, policy)
+
+
+def test_admin_grants_no_platform_permission(
+    make_principal: Callable[..., object],
+) -> None:
+    policy = EntitlementPolicy(group_permissions={"admins": ["admin"]})
+    caps = get_principal_permissions(make_principal(groups=["admins"]), policy)
+    assert caps == {"admin"}
+
+
+def test_a_pat_grant_of_admin_carries_no_platform_permission(
+    make_principal: Callable[..., object],
+) -> None:
+    policy = EntitlementPolicy(
+        group_permissions={"admins": ["admin", "platform:usage:read"]}
+    )
+    granted = make_principal(groups=["admins"], permission_grant=frozenset({"admin"}))
+    assert get_principal_permissions(granted, policy) == {"admin"}
+
+
+def test_a_pat_grant_narrows_platform_permissions(
+    make_principal: Callable[..., object],
+) -> None:
+    policy = EntitlementPolicy(
+        group_permissions={
+            "ops": ["platform:usage:read", "platform:users:read"],
+        }
+    )
+    narrowed = make_principal(
+        groups=["ops"], permission_grant=frozenset({"platform:usage:read"})
+    )
+    assert get_principal_permissions(narrowed, policy) == {"platform:usage:read"}

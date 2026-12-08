@@ -2,7 +2,7 @@
 /**
  * AdminCredmonSection.vue -- the admin page's "HTCondor credmon sync" panel
  * (docs/credmon.md): sync health, the last run, per-credential counts, and a
- * manual "Run sync now".
+ * manual "Run sync now" (`canSync`, from platform:credmon:write).
  */
 import { computed, onMounted, ref } from 'vue';
 import { fetchCredmonStatus, runCredmonSync } from '../lib/api';
@@ -24,6 +24,10 @@ import StatusMark from './ui/StatusMark.vue';
 function nowSeconds(): number {
   return Date.now() / 1000;
 }
+
+defineProps<{
+  canSync: boolean;
+}>();
 
 const credmonState = useLoadState();
 
@@ -100,6 +104,7 @@ onMounted(() => {
         />
       </span>
       <button
+        v-if="canSync"
         type="button"
         data-af-credmon-sync
         class="btn"

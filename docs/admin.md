@@ -1,36 +1,54 @@
 # Admin Capabilities
 
 This page is for operators of a gateway deployment. It covers the `admin`
-permission (what it unlocks and how to grant it), the admin tools for finding a user
+permission and the platform permissions (what they unlock and how to grant
+them), the admin tools for finding a user
 and cutting one off, maintenance mode, the feedback inbox, and notification
 channels. How the broker identifies a caller
 and resolves their groups is in [Authentication](auth.md); every chart value
 is listed in the [Values Reference](values-reference.md). For what the platform
 does and who it serves, read the [Overview](overview.md) instead.
 
-## 📖 Why admin access is one permission
+## 📖 Why admin access is a set of permissions
 
-Admin access is the `admin` permission. `policy.yaml` grants it to groups in
-`group_permissions`, in the same way it grants service permissions, and
-`is_admin()` in `authorization/base.py` checks for it. The `/v1/admin/` routes
-and the maintenance-mode bypass use that one check, so one grant in one file
-decides who manages the platform.
+Admin access is granted in `policy.yaml` through `group_permissions`, in the
+same way as service permissions. Six platform permissions each gate a group
+of `/v1/admin/` routes, so a group, such as the service account of an
+operations agent, can hold only the views it needs:
 
-`admin` implies no other permission. An admin who also uses services needs
-those permissions granted as well; the example policy lists `admin` next to
-the service permissions of its `admins` group.
+| Permission | Gates |
+| --- | --- |
+| `platform:usage:read` | The platform-wide usage summary, and another user's usage. |
+| `platform:diagnostics:read` | Annotation mismatches, tool-mapping drift and credmon status. |
+| `platform:users:read` | User search, and listing another user's PATs. |
+| `platform:tokens:revoke` | Revoking another user's PATs. |
+| `platform:maintenance:write` | Turning maintenance mode on or off. |
+| `platform:credmon:write` | Running a credmon sync on demand. |
 
-The check is all or nothing. A holder of `admin` can use every admin route,
-and no admin route can be granted on its own. Issue #546 tracks platform
-roles, which would split `admin` into a named permission for each admin
-route.
+Each platform permission is granted on its own. The `admin` permission implies
+none of them and no service permission; it is the maintenance-mode bypass,
+which no platform permission grants. A group of platform
+administrators therefore holds `admin` and all six platform permissions, as the
+example policy's `admins` group does, next to its service permissions.
+
+The route-to-permission table is `ADMIN_ROUTE_PERMISSIONS` in
+`broker/src/af_mcp_broker/api/auth.py`. A group name that starts with
+`platform:` in `group_permissions` but is not one of the six (for example a
+misspelling) stops the broker at startup with an error that lists the valid
+names.
 
 ## 🔧 Grant the admin permission
+
+To grant a narrower view, list only the platform permissions the group needs,
+for example `ops-agent: [platform:usage:read, platform:diagnostics:read]`. For
+a full administrator, grant `admin` and all six platform permissions. The
+portal shows each Admin panel only to a caller holding the permission it needs.
 
 1. In Keycloak, create the group, or choose an existing one, and add each
    admin as a direct member. Membership of a subgroup does not count, because
    the broker's directory reports only direct memberships.
-2. Grant `admin` to the group in `group_permissions`, the chart value
+2. Grant `admin` and the platform permissions to the group in
+   `group_permissions`, the chart value
    `entitlements.group_permissions`. Name the group as the broker sees it: the
    bare name by default, or the full path when `broker.groupFullPath` is
    `true`.
@@ -38,7 +56,14 @@ route.
    ```yaml
    entitlements:
      group_permissions:
-       platform-admins: [admin]
+       platform-admins:
+         - admin
+         - platform:usage:read
+         - platform:diagnostics:read
+         - platform:users:read
+         - platform:tokens:revoke
+         - platform:maintenance:write
+         - platform:credmon:write
    ```
 
 3. If `broker.accessGroups` is set, make sure each admin also holds one of
@@ -46,10 +71,10 @@ route.
    caller outside it is refused with 403 everywhere; see
    [Platform membership](auth.md#platform-membership-access_groups).
 4. Deploy, then sign in to the portal as an admin. The navigation shows an
-   **Admin** link when `GET /v1/permissions` lists `admin`.
+   **Admin** link when `GET /v1/permissions` lists a platform permission.
 
-When no group holds `admin`, nobody is an admin and every admin route answers
-403. Grant it before you rely on maintenance mode; see
+When no group holds a platform permission, every admin route answers 403, and
+when none holds `admin`, nobody passes maintenance mode. Grant it before you rely on maintenance mode; see
 [Recover when no one is an admin](#recover-when-no-one-is-an-admin).
 
 Membership is read from the directory on each request, through the principal
@@ -59,33 +84,37 @@ removing an admin takes effect within one principal-cache refresh
 value for it, so the default applies); see
 [Authorization is an attribute of the principal](auth.md#authorization-is-an-attribute-of-the-principal-not-the-token).
 
-A personal access token (PAT) holds `admin` only when its owner does and the
-token's grant does not leave it out. Such a PAT passes maintenance mode on
-`/mcp`; it never reaches an admin route, because `/v1` does not accept PATs.
+A personal access token (PAT) holds `admin` or a platform permission only when
+its owner does and the token's grant does not leave it out. A PAT that holds
+`admin` passes maintenance mode on `/mcp`; no PAT reaches an admin route,
+because `/v1` does not accept PATs.
 
-## 📋 What the admin permission gates
+## 📋 What the admin permissions gate
 
 Each route below takes a Keycloak access token (`/v1` does not accept
-personal access tokens, PATs) and answers 403 to a caller without `admin`, with a detail that names the groups
-granting it, for example
-`This action requires the admin permission. Granted by membership in: platform-admins.`
+personal access tokens, PATs) and answers 403 to a caller without the
+permission in the second column, with a detail that names the
+groups granting it, for example
+`This action requires the platform:usage:read permission. Granted by membership in: platform-admins.`
 
-| Route | Purpose |
-| --- | --- |
-| `GET /v1/usage?subject=<subject>` | Another user's usage. Without `subject`, every caller sees only their own usage. |
-| `GET /v1/admin/users` | Search the users the platform has seen; see [User search](#user-search). |
-| `GET /v1/admin/tokens`, `DELETE /v1/admin/tokens`, `DELETE /v1/admin/tokens/{lookup_id}` | List and revoke another user's PATs; see [Admin token revocation](#admin-token-revocation). |
-| `GET /v1/admin/usage/summary` | Distinct active accounts and calls per service over trailing windows, with no per-user data. Fields: [Platform-wide usage summary](observability.md#platform-wide-usage-summary). |
-| `POST /v1/admin/maintenance` | Turn maintenance mode on or off; see [Maintenance mode](#maintenance-mode). `GET /v1/admin/maintenance` needs no credential. |
-| `GET /v1/admin/annotation-mismatches` | Tools whose declared [`readOnlyHint` annotation](mcp-design.md#a1-declare-annotations-on-every-tool) disagrees with the action type that `policy.yaml` resolves. |
-| `GET /v1/admin/tool-mapping-drift` | Tools where a service's dict-form `required_permission` and the tools its backend advertises disagree, and resources or prompts more than one service serves; see [Tool-mapping drift](adding-a-service.md#tool-mapping-drift). |
-| `GET /v1/admin/credmon`, `POST /v1/admin/credmon/sync` | HTCondor credmon sync status, and a sync run on demand; see [HTCondor Credmon](credmon.md#operating-it). |
+| Route | Permission | Purpose |
+| --- | --- | --- |
+| `GET /v1/usage?subject=<subject>` | `platform:usage:read` | Another user's usage. Without `subject`, every caller sees only their own usage. |
+| `GET /v1/admin/users` | `platform:users:read` | Search the users the platform has seen; see [User search](#user-search). |
+| `GET /v1/admin/tokens` | `platform:users:read` | List another user's PATs; see [Admin token revocation](#admin-token-revocation). |
+| `DELETE /v1/admin/tokens`, `DELETE /v1/admin/tokens/{lookup_id}` | `platform:tokens:revoke` | Revoke another user's PATs; see [Admin token revocation](#admin-token-revocation). |
+| `GET /v1/admin/usage/summary` | `platform:usage:read` | Distinct active accounts and calls per service over trailing windows, with no per-user data. Fields: [Platform-wide usage summary](observability.md#platform-wide-usage-summary). |
+| `POST /v1/admin/maintenance` | `platform:maintenance:write` | Turn maintenance mode on or off; see [Maintenance mode](#maintenance-mode). `GET /v1/admin/maintenance` needs no credential and names who enabled it only to a holder of this permission. |
+| `GET /v1/admin/annotation-mismatches` | `platform:diagnostics:read` | Tools whose declared [`readOnlyHint` annotation](mcp-design.md#a1-declare-annotations-on-every-tool) disagrees with the action type that `policy.yaml` resolves. |
+| `GET /v1/admin/tool-mapping-drift` | `platform:diagnostics:read` | Tools where a service's dict-form `required_permission` and the tools its backend advertises disagree, and resources or prompts more than one service serves; see [Tool-mapping drift](adding-a-service.md#tool-mapping-drift). |
+| `GET /v1/admin/credmon` | `platform:diagnostics:read` | HTCondor credmon sync status; see [HTCondor Credmon](credmon.md#operating-it). |
+| `POST /v1/admin/credmon/sync` | `platform:credmon:write` | A credmon sync run on demand. |
 
 The portal's Admin page (`/admin/`) calls these routes. Its panels are
 **Usage across users**, **User tokens**, **Maintenance mode**, **Annotation
 mismatches**, **Tool mapping drift** and **HTCondor credmon sync**. The portal
-is a static site, so hiding the **Admin** link from non-admins protects
-nothing; the broker checks the `admin` permission on every API call the page makes.
+is a static site, so hiding the **Admin** link and the panels protects
+nothing; the broker checks the permission on every API call the page makes.
 
 ### User search
 

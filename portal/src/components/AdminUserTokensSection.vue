@@ -7,7 +7,8 @@
  * behind a ConfirmDialog. Revoking sets `revoked_at` on the broker, so the list
  * is fetched again afterwards rather than patched. An admin cannot delete
  * another user's rows (the broker has no such route), so the table offers no
- * Delete.
+ * Delete. Revoke buttons show only when the page says the caller may revoke
+ * (`canRevoke`); a caller who may only list tokens sees the table alone.
  */
 import { computed, ref, watch } from 'vue';
 import { listUserTokens, revokeAllUserTokens, revokeUserToken } from '../lib/api';
@@ -20,6 +21,10 @@ import AsyncState from './ui/AsyncState.vue';
 import ConfirmDialog from './ui/ConfirmDialog.vue';
 import TokenList from './TokenList.vue';
 import UserPicker from './UserPicker.vue';
+
+defineProps<{
+  canRevoke: boolean;
+}>();
 
 const selectedUser = ref<AdminUser | null>(null);
 const tokens = ref<TokenSummary[]>([]);
@@ -129,9 +134,10 @@ async function handleRevokeAll(): Promise<void> {
           :deleting-lookup-id="null"
           :label="`Tokens of ${userName}`"
           :deletable="false"
+          :revocable="canRevoke"
           @revoke="openRevokeConfirm"
         />
-        <div v-if="activeTokens.length > 0" class="aut__bar">
+        <div v-if="canRevoke && activeTokens.length > 0" class="aut__bar">
           <button
             type="button"
             class="btn af-danger"

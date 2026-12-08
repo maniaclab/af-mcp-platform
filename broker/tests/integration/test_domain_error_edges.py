@@ -137,7 +137,7 @@ def test_v1_edge_sends_403_to_a_non_admin_on_an_admin_route(
 
     assert resp.status_code == 403
     assert resp.json() == {
-        "detail": "This action requires the admin permission. Granted by membership in: af-admins."
+        "detail": "This action requires the platform:maintenance:write permission. Granted by membership in: af-admins."
     }
 
 

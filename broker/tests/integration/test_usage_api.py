@@ -207,7 +207,7 @@ def test_usage_subject_override_requires_admin(
     app_client_factory: Callable[..., object],
     make_principal: Callable[..., object],
 ) -> None:
-    """A non-admin caller passing ?subject= is rejected -- it never silently
+    """A caller without platform:usage:read passing ?subject= is rejected -- it never silently
     falls back to serving their own usage instead."""
 
     with app_client_factory() as (client, state):
@@ -215,7 +215,7 @@ def test_usage_subject_override_requires_admin(
         resp = client.get("/v1/usage", params={"subject": "sub-other"})
 
     assert resp.status_code == 403, resp.text
-    assert "admin" in resp.json()["detail"].lower()
+    assert "platform:usage:read" in resp.json()["detail"]
 
 
 def test_usage_subject_override_for_admin_returns_that_subjects_usage(

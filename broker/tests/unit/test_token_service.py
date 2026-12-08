@@ -15,7 +15,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from af_mcp_broker.authorization import ADMIN_PERMISSION, EntitlementPolicy
+from af_mcp_broker.authorization import (
+    PLATFORM_TOKENS_REVOKE,
+    PLATFORM_USERS_READ,
+    EntitlementPolicy,
+)
 from af_mcp_broker.pat import PAT_PREFIX
 from af_mcp_broker.shared_state import InMemorySharedState
 from af_mcp_broker.token_registry import (
@@ -56,7 +60,7 @@ def registry() -> TokenRegistry:
 def service(registry: TokenRegistry) -> TokenService:
     policy = EntitlementPolicy(
         group_permissions={
-            ADMIN_GROUP: [ADMIN_PERMISSION],
+            ADMIN_GROUP: [PLATFORM_USERS_READ, PLATFORM_TOKENS_REVOKE],
             USER_GROUP: ["read_data"],
         }
     )
@@ -465,7 +469,7 @@ class TestAdminViews:
         with pytest.raises(TokenPermissionRequiredError) as excinfo:
             await service.list_tokens_of(other, user.subject)
 
-        assert excinfo.value.permission == ADMIN_PERMISSION
+        assert excinfo.value.permission == PLATFORM_USERS_READ
 
     async def test_an_admin_revokes_anyones_token_and_names_the_owner(
         self,

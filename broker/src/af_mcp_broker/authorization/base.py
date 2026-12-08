@@ -61,9 +61,29 @@ class Permission:
     description: str
 
 
-# Platform administration: the /v1/admin/* routes and the maintenance bypass.
-# Granted in policy.yaml like every other permission.
+# Platform administration: the maintenance bypass. It implies no other
+# permission, the platform permissions below included. Granted in policy.yaml
+# like every other permission.
 ADMIN_PERMISSION = "admin"
+
+# The finer-grained platform permissions, each gating a group of /v1/admin/*
+# routes (api/auth.py's ADMIN_ROUTE_PERMISSIONS is the route table).
+PLATFORM_USAGE_READ = "platform:usage:read"
+PLATFORM_DIAGNOSTICS_READ = "platform:diagnostics:read"
+PLATFORM_USERS_READ = "platform:users:read"
+PLATFORM_TOKENS_REVOKE = "platform:tokens:revoke"
+PLATFORM_MAINTENANCE_WRITE = "platform:maintenance:write"
+PLATFORM_CREDMON_WRITE = "platform:credmon:write"
+PLATFORM_PERMISSIONS: frozenset[str] = frozenset(
+    {
+        PLATFORM_USAGE_READ,
+        PLATFORM_DIAGNOSTICS_READ,
+        PLATFORM_USERS_READ,
+        PLATFORM_TOKENS_REVOKE,
+        PLATFORM_MAINTENANCE_WRITE,
+        PLATFORM_CREDMON_WRITE,
+    }
+)
 
 PERMISSIONS: dict[str, Permission] = {
     "read_data": Permission("read_data", "read", "Read datasets from data stores"),
@@ -95,6 +115,36 @@ PERMISSIONS: dict[str, Permission] = {
     ),
     ADMIN_PERMISSION: Permission(
         ADMIN_PERMISSION, "state_change", "Platform administration"
+    ),
+    PLATFORM_USAGE_READ: Permission(
+        PLATFORM_USAGE_READ,
+        "read",
+        "Read platform-wide usage and any user's usage",
+    ),
+    PLATFORM_DIAGNOSTICS_READ: Permission(
+        PLATFORM_DIAGNOSTICS_READ,
+        "read",
+        "Read annotation mismatches, tool-mapping drift and credmon status",
+    ),
+    PLATFORM_USERS_READ: Permission(
+        PLATFORM_USERS_READ,
+        "read",
+        "Search users and list their tokens",
+    ),
+    PLATFORM_TOKENS_REVOKE: Permission(
+        PLATFORM_TOKENS_REVOKE,
+        "state_change",
+        "Revoke other users' personal access tokens",
+    ),
+    PLATFORM_MAINTENANCE_WRITE: Permission(
+        PLATFORM_MAINTENANCE_WRITE,
+        "state_change",
+        "Toggle maintenance mode",
+    ),
+    PLATFORM_CREDMON_WRITE: Permission(
+        PLATFORM_CREDMON_WRITE,
+        "state_change",
+        "Run an HTCondor credmon sync on demand",
     ),
     # The gateway's feedback tools (issue #587): report_feedback for a
     # caller's own reports, manage_feedback to read and triage everyone's.

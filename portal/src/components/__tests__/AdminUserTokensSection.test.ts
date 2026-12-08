@@ -75,7 +75,10 @@ function unstubDialogApi() {
 async function mountWithAda(tokens: TokenSummary[]): Promise<VueWrapper> {
   vi.mocked(searchAdminUsers).mockResolvedValue({ users: [ADA], more: false, partial: false });
   vi.mocked(listUserTokens).mockResolvedValue(tokens);
-  const wrapper = mount(AdminUserTokensSection, { attachTo: document.body });
+  const wrapper = mount(AdminUserTokensSection, {
+    attachTo: document.body,
+    props: { canRevoke: true },
+  });
   await wrapper.get('input[role="combobox"]').setValue('ada');
   await vi.advanceTimersByTimeAsync(250);
   await flushPromises();
@@ -105,7 +108,7 @@ afterEach(() => {
 
 describe('AdminUserTokensSection', () => {
   it('asks for a user first and fetches no tokens', () => {
-    const wrapper = mount(AdminUserTokensSection);
+    const wrapper = mount(AdminUserTokensSection, { props: { canRevoke: true } });
 
     expect(wrapper.find('input[role="combobox"]').exists()).toBe(true);
     expect(wrapper.find('table').exists()).toBe(false);
@@ -123,6 +126,24 @@ describe('AdminUserTokensSection', () => {
     expect(names).toEqual(['laptop', 'old']);
     expect(wrapper.find('button[aria-label="Revoke laptop"]').exists()).toBe(true);
     expect(wrapper.find('button[aria-label="Delete old"]').exists()).toBe(false);
+  });
+
+  it('offers no Revoke button, per row or for all, without canRevoke', async () => {
+    vi.mocked(searchAdminUsers).mockResolvedValue({ users: [ADA], more: false, partial: false });
+    vi.mocked(listUserTokens).mockResolvedValue([token({ lookup_id: 'A', name: 'laptop' })]);
+    const wrapper = mount(AdminUserTokensSection, {
+      attachTo: document.body,
+      props: { canRevoke: false },
+    });
+    await wrapper.get('input[role="combobox"]').setValue('ada');
+    await vi.advanceTimersByTimeAsync(250);
+    await flushPromises();
+    await wrapper.get('[role="option"]').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.findAll('tbody tr')).toHaveLength(1);
+    expect(wrapper.find('button[aria-label="Revoke laptop"]').exists()).toBe(false);
+    expect(wrapper.find('[data-af-revoke-all]').exists()).toBe(false);
   });
 
   it('says so when the user has no tokens', async () => {
@@ -207,7 +228,10 @@ describe('AdminUserTokensSection', () => {
   it('shows a failure to load the tokens', async () => {
     vi.mocked(searchAdminUsers).mockResolvedValue({ users: [ADA], more: false, partial: false });
     vi.mocked(listUserTokens).mockRejectedValue(new Error('nope'));
-    const wrapper = mount(AdminUserTokensSection, { attachTo: document.body });
+    const wrapper = mount(AdminUserTokensSection, {
+      attachTo: document.body,
+      props: { canRevoke: true },
+    });
     await wrapper.get('input[role="combobox"]').setValue('ada');
     await vi.advanceTimersByTimeAsync(250);
     await flushPromises();

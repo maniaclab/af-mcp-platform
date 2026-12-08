@@ -5,9 +5,9 @@ portal can show a maintenance banner to every visitor, including whoever is
 currently blocked by it -- it must stay reachable precisely when everything
 else is refusing traffic. Who enabled it (``enabled_by`` and the unixname and
 email resolved from it) is personal data, so GET returns those fields only to
-a caller whose optional bearer resolves to an admin (``optional_admin``); for
-everyone else they are null. POST requires the admin permission
-(require_admin); enabled_by/enabled_at are stamped server-side, never taken
+a caller whose optional bearer holds ``platform:maintenance:write``
+(``optional_admin_route``); for everyone else they are null. POST requires
+that permission (require_admin_route); enabled_by/enabled_at are stamped server-side, never taken
 from the request body, so an admin can't misattribute a toggle to someone
 else.
 
@@ -33,7 +33,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from af_mcp_broker import metrics
-from af_mcp_broker.api.auth import optional_admin, require_admin
+from af_mcp_broker.api.auth import optional_admin_route, require_admin_route
 from af_mcp_broker.audit import AuditRecord, write_audit
 from af_mcp_broker.broker_state import get_broker_state
 from af_mcp_broker.logging import current_request_id
@@ -128,8 +128,8 @@ async def _resolve_enabled_by(
         "returned to every caller. enabled_by, enabled_by_unixname, "
         "enabled_by_email and enabled_by_display_name identify the admin who enabled it, so they are "
         "returned only when the request carries a valid bearer that holds "
-        "the admin permission, and are null otherwise; a missing, invalid or "
-        "non-admin bearer is never refused. Fails open (reports disabled) "
+        "the platform:maintenance:write permission, and are null otherwise; a "
+        "missing, invalid or unprivileged bearer is never refused. Fails open (reports disabled) "
         "rather than 500ing if the backing store itself is unreachable, "
         "consistent with the rest of the maintenance-mode subsystem's "
         "fail-open behavior -- this route's whole point is to stay reachable "
@@ -138,7 +138,7 @@ async def _resolve_enabled_by(
 )
 async def get_maintenance_status(
     request: Request,
-    admin: Annotated[Principal | None, Depends(optional_admin)],
+    admin: Annotated[Principal | None, Depends(optional_admin_route)],
 ) -> MaintenanceStatusResponse:
     store = get_broker_state(request).maintenance_mode_store
     try:
@@ -182,7 +182,7 @@ async def get_maintenance_status(
     response_model=MaintenanceStatusResponse,
     summary="Toggle maintenance mode (admin only)",
     description=(
-        "Requires the admin permission (403 otherwise). "
+        "Requires the platform:maintenance:write permission (403 otherwise). "
         "reason/enabled_by/enabled_at are all cleared to null when disabling "
         "-- enabled_by/enabled_at are stamped server-side from the caller's "
         "own principal and the current time, never taken from the request "
@@ -195,7 +195,7 @@ async def get_maintenance_status(
 async def set_maintenance_status(
     body: SetMaintenanceRequest,
     request: Request,
-    principal: Annotated[Principal, Depends(require_admin)],
+    principal: Annotated[Principal, Depends(require_admin_route)],
 ) -> MaintenanceStatusResponse:
     store = get_broker_state(request).maintenance_mode_store
     state = MaintenanceState(
@@ -344,7 +344,7 @@ def _lint_service_statuses(
 )
 async def get_annotation_mismatches(
     request: Request,
-    _principal: Annotated[Principal, Depends(require_admin)],
+    _principal: Annotated[Principal, Depends(require_admin_route)],
 ) -> AnnotationMismatchesResponse:
     observations = await _lint_observations(request)
     store: LintObservationStore = get_broker_state(request).lint_observations
@@ -453,7 +453,7 @@ class ToolMappingDriftReport(BaseModel):
 )
 async def get_tool_mapping_drift(
     request: Request,
-    _principal: Annotated[Principal, Depends(require_admin)],
+    _principal: Annotated[Principal, Depends(require_admin_route)],
 ) -> ToolMappingDriftReport:
     observations = await _lint_observations(request)
     store: LintObservationStore = get_broker_state(request).lint_observations
@@ -554,7 +554,7 @@ def _credmon_sync(request: Request) -> CredmonSyncService | None:
 )
 async def get_credmon_status(
     request: Request,
-    _principal: Annotated[Principal, Depends(require_admin)],
+    _principal: Annotated[Principal, Depends(require_admin_route)],
 ) -> CredmonStatusResponse:
     settings = get_broker_state(request).settings
     sync = _credmon_sync(request)
@@ -591,7 +591,7 @@ async def get_credmon_status(
 )
 async def run_credmon_sync(
     request: Request,
-    principal: Annotated[Principal, Depends(require_admin)],
+    principal: Annotated[Principal, Depends(require_admin_route)],
 ) -> CredmonRunResponse:
     sync = _credmon_sync(request)
     if sync is None:

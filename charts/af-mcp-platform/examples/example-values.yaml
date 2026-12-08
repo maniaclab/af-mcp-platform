@@ -37,7 +37,7 @@ grafanaDashboard:
 entitlements:
   group_permissions:
     users: [read_data, read_metadata, read_monitoring, submit_jobs, manage_jobs, launch_compute, read_files]
-    admins: [read_data, read_metadata, read_monitoring, submit_jobs, manage_jobs, launch_compute, manage_jupyter, manage_data, admin, read_files]
+    admins: [read_data, read_metadata, read_monitoring, submit_jobs, manage_jobs, launch_compute, manage_jupyter, manage_data, admin, platform:usage:read, platform:diagnostics:read, platform:users:read, platform:tokens:revoke, platform:maintenance:write, platform:credmon:write, read_files]
     # Any authenticated user, no group membership required.
     __authenticated__: [read_metadata, read_monitoring]
 
