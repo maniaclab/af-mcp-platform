@@ -1157,6 +1157,11 @@ entitlements:
     platform-admins: [admin]
 ```
 
+An upgrade that also crosses
+[The admin routes need platform permissions](#the-admin-routes-need-platform-permissions)
+grants that group the `platform:*` permissions too; `admin` alone no longer
+opens the admin routes or the Admin page.
+
 - The schema rejects `broker.adminGroup`, and the broker refuses to start while
   `ADMIN_GROUP` is set, so an old value cannot silently leave the deployment
   without admins.
