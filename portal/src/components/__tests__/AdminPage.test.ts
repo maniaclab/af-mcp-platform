@@ -48,6 +48,7 @@ vi.mock('../../lib/api', () => ({
   fetchAnnotationMismatches: vi.fn(),
   fetchToolMappingDrift: vi.fn(),
   fetchCredmonStatus: vi.fn(),
+  listUserTokens: vi.fn(),
   runCredmonSync: vi.fn(),
   SessionExpiredError: class SessionExpiredError extends Error {},
   AccessDeniedError: class AccessDeniedError extends Error {},
@@ -72,6 +73,7 @@ import {
   fetchPermissions,
   fetchToolMappingDrift,
   fetchUsage,
+  listUserTokens,
   runCredmonSync,
   searchAdminUsers,
   SessionExpiredError,
@@ -184,7 +186,7 @@ beforeEach(() => {
   vi.mocked(fetchAnnotationMismatches).mockResolvedValue(mismatchReport([]));
   vi.mocked(fetchToolMappingDrift).mockResolvedValue(driftReport([]));
   vi.mocked(fetchCredmonStatus).mockResolvedValue(CREDMON_DISABLED);
-  // Admin holds every platform permission unless a test narrows the grants.
+  // The admin group holds every platform permission unless a test narrows the grants.
   grantPermissions(ADMIN_GRANTS);
 });
 
@@ -195,6 +197,7 @@ const ADMIN_GRANTS = [
   'platform:users:read',
   'platform:tokens:revoke',
   'platform:maintenance:write',
+  'platform:credmon:write',
 ];
 
 function grantPermissions(permissions: string[]): void {
@@ -300,6 +303,35 @@ describe('AdminPage', () => {
     expect(fetchUsage).toHaveBeenCalledWith(30, 'sub-2');
     expect(wrapper.text()).toContain('9,999');
     expect(wrapper.text()).not.toContain('1,111');
+  });
+
+  it('offers the per-row revoke buttons only to a holder of platform:tokens:revoke', async () => {
+    vi.mocked(listUserTokens).mockResolvedValue([
+      {
+        lookup_id: 'LOOKUP0001',
+        name: 'laptop',
+        note: null,
+        created_at: '2026-01-01T00:00:00Z',
+        expires_at: null,
+        revoked_at: null,
+        last_used_at: null,
+        permission_grant: null,
+      },
+    ]);
+    grantPermissions(['platform:users:read']);
+    const reader = mount(AdminPage);
+    await flushPromises();
+    await pickUser(reader, 0);
+    expect(reader.findAll('tbody tr')).toHaveLength(1);
+    expect(reader.find('button[aria-label="Revoke laptop"]').exists()).toBe(false);
+    expect(reader.find('[data-af-revoke-all]').exists()).toBe(false);
+
+    grantPermissions(['platform:users:read', 'platform:tokens:revoke']);
+    const revoker = mount(AdminPage);
+    await flushPromises();
+    await pickUser(revoker, 0);
+    expect(revoker.find('button[aria-label="Revoke laptop"]').exists()).toBe(true);
+    expect(revoker.find('[data-af-revoke-all]').exists()).toBe(true);
   });
 });
 
@@ -976,6 +1008,28 @@ describe('AdminPage credmon', () => {
         'The HTCondor credmon integration is not enabled on this broker.',
       );
     });
+  });
+
+  it('offers Run sync now only to a holder of platform:credmon:write', async () => {
+    vi.mocked(fetchCredmonStatus).mockResolvedValue(ENABLED_CREDMON);
+    grantPermissions(['platform:diagnostics:read']);
+    const reader = mount(AdminPage);
+    await flushPromises();
+    expect(reader.find('#ap-credmon-title').exists()).toBe(true);
+    expect(reader.find('[data-af-credmon-sync]').exists()).toBe(false);
+
+    grantPermissions(['platform:diagnostics:read', 'platform:credmon:write']);
+    const writer = mount(AdminPage);
+    await flushPromises();
+    expect(writer.find('[data-af-credmon-sync]').exists()).toBe(true);
+  });
+
+  it('shows no section to a holder of admin alone', async () => {
+    grantPermissions(['admin']);
+    const wrapper = mount(AdminPage);
+    await flushPromises();
+
+    expect(wrapper.findAll('section')).toHaveLength(0);
   });
 });
 

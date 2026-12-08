@@ -33,8 +33,10 @@ withDefaults(
     label?: string;
     /** Whether a revoked or expired row offers Delete (a user's own list does; an admin's view of another user's does not). */
     deletable?: boolean;
+    /** Whether an active row offers Revoke (an admin's view of another user's list needs platform:tokens:revoke for it). */
+    revocable?: boolean;
   }>(),
-  { label: 'Your issued tokens', deletable: true },
+  { label: 'Your issued tokens', deletable: true, revocable: true },
 );
 
 const emit = defineEmits<{
@@ -166,7 +168,7 @@ const statusLabel: Record<ReturnType<typeof tokenStatus>, string> = {
           </td>
           <td class="af-act af-sticky tp__actcell">
             <button
-              v-if="tokenStatus(row) === 'active'"
+              v-if="tokenStatus(row) === 'active' && revocable"
               type="button"
               class="btn af-danger"
               data-variant="outline"
@@ -178,7 +180,7 @@ const statusLabel: Record<ReturnType<typeof tokenStatus>, string> = {
               {{ revokingLookupId === row.lookup_id ? 'Revoking…' : 'Revoke' }}
             </button>
             <button
-              v-else-if="deletable"
+              v-else-if="deletable && tokenStatus(row) !== 'active'"
               type="button"
               class="btn"
               data-variant="outline"

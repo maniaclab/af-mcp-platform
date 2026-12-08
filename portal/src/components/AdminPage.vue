@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * AdminPage.vue -- body of the /admin page, reachable only once GET
- * /v1/permissions lists `admin` or a platform permission (gated client-side
+ * /v1/permissions lists a platform permission (gated client-side
  * in Base.astro's nav script -- this is a static build with no per-request
  * server auth state).
  *
@@ -17,8 +17,10 @@
 import { computed, onMounted, ref } from 'vue';
 import { fetchPermissions } from '../lib/api';
 import {
+  PLATFORM_CREDMON_WRITE,
   PLATFORM_DIAGNOSTICS_READ,
   PLATFORM_MAINTENANCE_WRITE,
+  PLATFORM_TOKENS_REVOKE,
   PLATFORM_USAGE_READ,
   PLATFORM_USERS_READ,
   hasPermission,
@@ -45,6 +47,8 @@ const canSearchUsers = computed(() => hasPermission(grants.value, PLATFORM_USERS
 const canReadUsage = computed(
   () => canSearchUsers.value && hasPermission(grants.value, PLATFORM_USAGE_READ),
 );
+const canRevokeTokens = computed(() => hasPermission(grants.value, PLATFORM_TOKENS_REVOKE));
+const canSyncCredmon = computed(() => hasPermission(grants.value, PLATFORM_CREDMON_WRITE));
 const canToggleMaintenance = computed(() =>
   hasPermission(grants.value, PLATFORM_MAINTENANCE_WRITE),
 );
@@ -103,7 +107,7 @@ const driftBannerText = computed(() => {
     </div>
 
     <AdminUsageSection v-if="canReadUsage" />
-    <AdminUserTokensSection v-if="canSearchUsers" />
+    <AdminUserTokensSection v-if="canSearchUsers" :can-revoke="canRevokeTokens" />
     <AdminMaintenanceSection v-if="canToggleMaintenance" />
     <AdminMismatchesSection v-if="canReadDiagnostics" @count="mismatchCount = $event" />
     <AdminDriftSection
@@ -111,6 +115,6 @@ const driftBannerText = computed(() => {
       @count="driftCount = $event"
       @conflicts="conflictCount = $event"
     />
-    <AdminCredmonSection v-if="canReadDiagnostics" />
+    <AdminCredmonSection v-if="canReadDiagnostics" :can-sync="canSyncCredmon" />
   </div>
 </template>

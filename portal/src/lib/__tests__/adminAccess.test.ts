@@ -20,13 +20,14 @@ describe('hasPermission()', () => {
 });
 
 describe('hasAdminAccess()', () => {
-  it('is true for admin or any single platform permission', () => {
-    expect(hasAdminAccess([grant('read_data'), grant('admin')])).toBe(true);
+  it('is true for any single platform permission', () => {
     expect(hasAdminAccess([grant('platform:diagnostics:read')])).toBe(true);
+    expect(hasAdminAccess([grant('platform:credmon:write')])).toBe(true);
   });
 
-  it('is false without either', () => {
+  it('is false without one, admin included', () => {
     expect(hasAdminAccess([grant('read_data'), grant('manage_feedback')])).toBe(false);
+    expect(hasAdminAccess([grant('admin')])).toBe(false);
     expect(hasAdminAccess([])).toBe(false);
   });
 });
@@ -38,9 +39,9 @@ describe('revealAdminNav()', () => {
     return root;
   }
 
-  it('unhides the Admin entry for an admin and leaves everything else alone', () => {
+  it('unhides the Admin entry for a platform permission and leaves everything else alone', () => {
     const root = nav();
-    revealAdminNav(root, [grant('admin')]);
+    revealAdminNav(root, [grant('platform:users:read')]);
     const [admin, other] = root.querySelectorAll('li');
     expect(admin.hidden).toBe(false);
     expect(other.hidden).toBe(true);
@@ -52,9 +53,9 @@ describe('revealAdminNav()', () => {
     expect(root.querySelector<HTMLElement>('[data-af-admin-nav]')!.hidden).toBe(false);
   });
 
-  it('keeps the Admin entry hidden for anyone else', () => {
+  it('keeps the Admin entry hidden for anyone else, a holder of admin alone included', () => {
     const root = nav();
-    revealAdminNav(root, [grant('read_data')]);
+    revealAdminNav(root, [grant('read_data'), grant('admin')]);
     expect(root.querySelector<HTMLElement>('[data-af-admin-nav]')!.hidden).toBe(true);
   });
 });
