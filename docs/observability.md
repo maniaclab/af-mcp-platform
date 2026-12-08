@@ -396,6 +396,18 @@ A `token.minted` record's `args_summary` is
 `api` for `POST /v1/tokens` and `oauth_bootstrap` for a PAT minted by the MCP
 OAuth sign-in (`POST /v1/oauth/token`), whose record has no `uid`.
 
+The feedback inbox writes one record per state change, on `/v1` and `/mcp`
+alike, with `action_type` `state_change`; reads write none. `action` is
+`feedback.submitted`, `feedback.followup_added` or `feedback.triage_updated`,
+and `subject` is the reporter or the feedback manager. The `args_summary` is
+`report_id=<id>` plus `category=` and `service=` for a submission, or
+`changed=<fields> status=<status> service=<name>` for a triage update (the
+fields among `status`, `classification`, `service`, `link`, `note`, `reply`;
+`service=none` when a manager clears it), then `via=agent` for a call through
+`/mcp` or `via=human` for the portal. It never holds text a reporter or
+manager wrote, so the `audit_id` a record carries can be followed without
+exposing a report. A refused or repeated request writes none.
+
 A `tools/call` record's `action` is the tool name. A `resources/read` or
 `prompts/get` record's `action` is that method name, with `action_type` `read`:
 the resource URI is never recorded, because a templated URI carries argument
