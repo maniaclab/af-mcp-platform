@@ -345,7 +345,7 @@ ORDER BY service
 # The earliest day with any record, over raw rows and rollup rows alike.
 _FIRST_ACTIVITY_DAY_QUERY = """
 SELECT least(
-    (SELECT min(ts AT TIME ZONE 'UTC')::date FROM af_mcp_usage_events),
+    (SELECT (min(ts) AT TIME ZONE 'UTC')::date FROM af_mcp_usage_events),
     (SELECT min(day) FROM af_mcp_usage_daily)
 )
 """
