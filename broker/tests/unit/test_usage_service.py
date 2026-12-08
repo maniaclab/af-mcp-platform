@@ -16,8 +16,8 @@ import pytest
 
 from af_mcp_broker.audit import AuditRecord
 from af_mcp_broker.authorization import (
-    ADMIN_PERMISSION,
     PLATFORM_USAGE_READ,
+    PLATFORM_USERS_READ,
     EntitlementPolicy,
 )
 from af_mcp_broker.usage import InMemoryUsageStore
@@ -63,7 +63,9 @@ async def store() -> InMemoryUsageStore:
 
 @pytest.fixture
 def service(store: InMemoryUsageStore) -> UsageService:
-    policy = EntitlementPolicy(group_permissions={ADMIN_GROUP: [ADMIN_PERMISSION]})
+    policy = EntitlementPolicy(
+        group_permissions={ADMIN_GROUP: [PLATFORM_USAGE_READ, PLATFORM_USERS_READ]}
+    )
     return UsageService(store, policy)
 
 

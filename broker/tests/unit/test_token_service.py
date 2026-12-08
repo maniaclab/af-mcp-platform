@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from af_mcp_broker.authorization import (
-    ADMIN_PERMISSION,
+    PLATFORM_TOKENS_REVOKE,
     PLATFORM_USERS_READ,
     EntitlementPolicy,
 )
@@ -60,7 +60,7 @@ def registry() -> TokenRegistry:
 def service(registry: TokenRegistry) -> TokenService:
     policy = EntitlementPolicy(
         group_permissions={
-            ADMIN_GROUP: [ADMIN_PERMISSION],
+            ADMIN_GROUP: [PLATFORM_USERS_READ, PLATFORM_TOKENS_REVOKE],
             USER_GROUP: ["read_data"],
         }
     )

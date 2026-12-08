@@ -61,8 +61,9 @@ class Permission:
     description: str
 
 
-# Platform administration: the maintenance bypass, and shorthand for every
-# platform permission below. Granted in policy.yaml like every other permission.
+# Platform administration: the maintenance bypass. It implies no other
+# permission, the platform permissions below included. Granted in policy.yaml
+# like every other permission.
 ADMIN_PERMISSION = "admin"
 
 # The finer-grained platform permissions, each gating a group of /v1/admin/*
@@ -72,6 +73,7 @@ PLATFORM_DIAGNOSTICS_READ = "platform:diagnostics:read"
 PLATFORM_USERS_READ = "platform:users:read"
 PLATFORM_TOKENS_REVOKE = "platform:tokens:revoke"
 PLATFORM_MAINTENANCE_WRITE = "platform:maintenance:write"
+PLATFORM_CREDMON_WRITE = "platform:credmon:write"
 PLATFORM_PERMISSIONS: frozenset[str] = frozenset(
     {
         PLATFORM_USAGE_READ,
@@ -79,6 +81,7 @@ PLATFORM_PERMISSIONS: frozenset[str] = frozenset(
         PLATFORM_USERS_READ,
         PLATFORM_TOKENS_REVOKE,
         PLATFORM_MAINTENANCE_WRITE,
+        PLATFORM_CREDMON_WRITE,
     }
 )
 
@@ -137,6 +140,11 @@ PERMISSIONS: dict[str, Permission] = {
         PLATFORM_MAINTENANCE_WRITE,
         "state_change",
         "Toggle maintenance mode",
+    ),
+    PLATFORM_CREDMON_WRITE: Permission(
+        PLATFORM_CREDMON_WRITE,
+        "state_change",
+        "Run an HTCondor credmon sync on demand",
     ),
     # The gateway's feedback tools (issue #587): report_feedback for a
     # caller's own reports, manage_feedback to read and triage everyone's.
@@ -285,21 +293,8 @@ def get_principal_permissions(
     for group in principal.groups:
         for cap in policy.group_permissions.get(group, []):
             caps.add(cap)
-    caps = _expand_admin(caps)
     if principal.permission_grant is not None:
-        caps &= _expand_admin(set(principal.permission_grant))
-    return caps
-
-
-def _expand_admin(caps: set[str]) -> set[str]:
-    """Return *caps* with every platform permission added when it holds ``admin``.
-
-    Applied to the grant as well as to the group-derived set, so a PAT
-    granted ``admin`` carries the platform permissions while one granted only
-    ``platform:usage:read`` keeps just that.
-    """
-    if ADMIN_PERMISSION in caps:
-        return caps | PLATFORM_PERMISSIONS
+        caps &= principal.permission_grant
     return caps
 
 
@@ -324,9 +319,8 @@ def is_admin(principal: Principal, policy: EntitlementPolicy) -> bool:
     The one admin predicate: the ``/v1/admin/*`` routes, the maintenance
     bypass on ``/v1`` and ``/mcp``, and ``/v1/usage?subject=`` all ask it.
     It is the plain permission check, so a PAT whose ``permission_grant``
-    leaves ``admin`` out is not an admin. ``admin`` is shorthand for every
-    platform permission (``get_principal_permissions`` adds them), and for
-    nothing else.
+    leaves ``admin`` out is not an admin, and ``admin`` implies no other
+    permission.
     """
     return ADMIN_PERMISSION in get_principal_permissions(principal, policy)
 

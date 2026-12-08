@@ -110,12 +110,14 @@ def test_every_other_platform_permission_does_not(
     assert _call(client, method, path).status_code == 403
 
 
-@pytest.mark.parametrize(("method", "path"), _ADMIN_ROUTES)
-def test_admin_opens_every_route(platform_client, method, path) -> None:
+@pytest.mark.parametrize(
+    ("method", "path"), [r for r in _ADMIN_ROUTES if r != _PUBLIC_ROUTE]
+)
+def test_admin_opens_no_route(platform_client, method, path) -> None:
     client, as_holder = platform_client
     as_holder(ADMIN_PERMISSION)
 
-    assert _call(client, method, path).status_code != 403
+    assert _call(client, method, path).status_code == 403
 
 
 def test_a_usage_reader_gets_the_summary_but_cannot_toggle_maintenance(
@@ -139,3 +141,20 @@ def test_naming_another_subjects_usage_needs_the_usage_permission(
     assert client.get("/v1/usage", params={"subject": "sub-x"}).status_code == 403
     as_holder("platform:usage:read")
     assert client.get("/v1/usage", params={"subject": "sub-x"}).status_code == 200
+
+
+def test_a_maintenance_writer_is_still_blocked_by_maintenance_mode(
+    platform_client,
+) -> None:
+    client, as_holder = platform_client
+    as_holder("platform:maintenance:write")
+
+    toggled = client.post("/v1/admin/maintenance", json={"enabled": True})
+    assert toggled.status_code == 200
+    # The bypass is the admin permission alone.
+    assert client.get("/v1/identities").status_code == 503
+    # The admin router stays reachable, so the holder can switch it off again.
+    assert (
+        client.post("/v1/admin/maintenance", json={"enabled": False}).status_code == 200
+    )
+    assert client.get("/v1/identities").status_code == 200

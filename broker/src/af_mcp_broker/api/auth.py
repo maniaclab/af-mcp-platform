@@ -9,10 +9,9 @@ from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from af_mcp_broker.authorization import (
-    ADMIN_PERMISSION,
+    PLATFORM_CREDMON_WRITE,
     PLATFORM_DIAGNOSTICS_READ,
     PLATFORM_MAINTENANCE_WRITE,
-    PLATFORM_PERMISSIONS,
     PLATFORM_TOKENS_REVOKE,
     PLATFORM_USAGE_READ,
     PLATFORM_USERS_READ,
@@ -130,11 +129,7 @@ def require_permission(
 def permission_required_detail(permission: str, policy: EntitlementPolicy) -> str:
     """Return the 403 detail for a caller without *permission*: what is missing, and the groups that grant it."""
     detail = f"This action requires the {permission} permission."
-    # admin is shorthand for every platform permission, so its groups grant it too.
-    granting = {permission}
-    if permission in PLATFORM_PERMISSIONS:
-        granting.add(ADMIN_PERMISSION)
-    groups = groups_granting_any(policy, granting)
+    groups = groups_granting_any(policy, {permission})
     if groups:
         detail = f"{detail} Granted by membership in: {', '.join(groups)}."
     return detail
@@ -143,16 +138,14 @@ def permission_required_detail(permission: str, policy: EntitlementPolicy) -> st
 # The permission each /v1/admin/* route requires, keyed by (method, path
 # below the /v1 prefix, as the route declares it). The
 # one table: ``require_admin_route`` reads it on every request, and a test
-# asserts every admin route is listed. Running a credmon sync cycle fits no
-# platform permission (it changes state, and ``platform:diagnostics:read``
-# only reads), so it stays with ``admin``.
+# asserts every admin route is listed.
 ADMIN_ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("GET", "/admin/maintenance"): PLATFORM_MAINTENANCE_WRITE,
     ("POST", "/admin/maintenance"): PLATFORM_MAINTENANCE_WRITE,
     ("GET", "/admin/annotation-mismatches"): PLATFORM_DIAGNOSTICS_READ,
     ("GET", "/admin/tool-mapping-drift"): PLATFORM_DIAGNOSTICS_READ,
     ("GET", "/admin/credmon"): PLATFORM_DIAGNOSTICS_READ,
-    ("POST", "/admin/credmon/sync"): ADMIN_PERMISSION,
+    ("POST", "/admin/credmon/sync"): PLATFORM_CREDMON_WRITE,
     ("GET", "/admin/tokens"): PLATFORM_USERS_READ,
     ("DELETE", "/admin/tokens/{lookup_id}"): PLATFORM_TOKENS_REVOKE,
     ("DELETE", "/admin/tokens"): PLATFORM_TOKENS_REVOKE,
@@ -173,7 +166,7 @@ async def require_admin_route(
     """FastAPI dependency for every /v1/admin/* route: 403 unless the caller holds the permission the route's table entry names.
 
     Identity resolution and the permission check in one dependency, used in
-    place of keycloak_dependency; ``admin`` holds every platform permission.
+    place of keycloak_dependency.
     """
     permission = _route_permission(request)
     policy = get_broker_state(request).entitlement_policy
