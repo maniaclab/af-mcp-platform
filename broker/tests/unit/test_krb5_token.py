@@ -640,6 +640,50 @@ async def test_renew_or_remint_bad_keytab_raises_needs_unlock_with_rejected_reas
     assert vault_store.deleted == [principal.subject]
 
 
+async def test_renew_or_remint_unlink_wins_over_a_tier3_infra_failure():
+    """A keytab rejected in tier 4 unlinks the identity, which is what the
+    caller must be told even when tier 3's renew() failed first for an
+    infrastructure reason (issue #644)."""
+    vault_store = FakeKrb5VaultStore()
+    principal = make_principal()
+    await _store_expired_renewable_ticket(vault_store, principal.subject)
+    await vault_store.store_link(
+        principal.subject, username="alice", keytab_b64=SecretStr("a2V5dGFi")
+    )
+    client = _FakeClient(
+        renew_error=Krb5TokenMintError("krb5-token-service unreachable"),
+        error=Krb5TokenBadCredentialError(),
+    )
+    provider, _, vault_store = provider_factory(client, vault_store=vault_store)
+
+    with pytest.raises(NeedsUnlockError) as exc_info:
+        await provider.renew_or_remint(principal.subject, "krb5-target")
+
+    assert exc_info.value.reason == "stored_keytab_rejected"
+    assert vault_store.deleted == [principal.subject]
+
+
+async def test_issue_unlink_wins_over_a_tier3_infra_failure():
+    """issue() reports the unlink (NeedsUnlockError, so the caller can ask for
+    a password) rather than the tier-3 infrastructure failure (issue #644)."""
+    vault_store = FakeKrb5VaultStore()
+    principal = make_principal()
+    await _store_expired_renewable_ticket(vault_store, principal.subject)
+    await vault_store.store_link(
+        principal.subject, username="alice", keytab_b64=SecretStr("a2V5dGFi")
+    )
+    client = _FakeClient(
+        renew_error=Krb5TokenMintError("krb5-token-service unreachable"),
+        error=Krb5TokenBadCredentialError(),
+    )
+    provider, _, vault_store = provider_factory(client, vault_store=vault_store)
+
+    with pytest.raises(NeedsUnlockError):
+        await provider.issue(principal, "krb5-target")
+
+    assert vault_store.deleted == [principal.subject]
+
+
 # ------------------------------------------------------------------
 # Tier 5: fresh password mint
 # ------------------------------------------------------------------

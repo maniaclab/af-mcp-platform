@@ -397,6 +397,9 @@ class KrbTokenProvider(CredentialProvider):
                 renew() hiccup must not block a perfectly good keytab remint
                 -- unlike tier 4's OWN mint() failures, which still propagate
                 uncaught same as before).
+                When that keytab is then rejected and the identity unlinked,
+                ``NeedsUnlockError`` (``stored_keytab_rejected``) is raised
+                instead: the unlink is what the caller must be told.
 
         """
         # Tier 3: renew a ticket that's past not_after but still within its
@@ -496,8 +499,9 @@ class KrbTokenProvider(CredentialProvider):
         # Nothing usable without a password. A hard renew() infra failure
         # with no keytab to fall through to must surface AS that failure,
         # not be downgraded to the less specific NeedsUnlockError -- see the
-        # Krb5TokenMintError docstring note above.
-        if renew_infra_error is not None:
+        # Krb5TokenMintError docstring note above. A rejected keytab wins
+        # over it: the identity is unlinked now, which the caller must hear.
+        if renew_infra_error is not None and not keytab_rejected:
             raise renew_infra_error
         raise NeedsUnlockError(
             target,
