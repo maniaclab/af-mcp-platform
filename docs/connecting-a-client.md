@@ -11,6 +11,8 @@ Go directly to the part you need:
   under [Connect your client](#connect-your-client).
 - A tool is missing or a call failed:
   [Diagnose a failed call](#diagnose-a-failed-call).
+- A problem that troubleshooting did not fix:
+  [Report a problem with the platform](#report-a-problem-with-the-platform).
 - A token for a script or a CI job:
   [Personal access tokens](#personal-access-tokens).
 - An agent that runs with no one to answer its questions:
