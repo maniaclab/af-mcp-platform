@@ -8,12 +8,9 @@ from typing import Any
 from broker_state_helpers import set_broker_state
 from prometheus_client import REGISTRY
 
-from af_mcp_broker import maintenance as maintenance_module
-from af_mcp_broker.maintenance import (
-    InMemoryMaintenanceModeStore,
-    MaintenanceModeStore,
-    MaintenanceState,
-)
+from af_mcp_broker.maintenance import MaintenanceModeStore, MaintenanceState
+from af_mcp_broker.maintenance import service as maintenance_module
+from af_mcp_broker.maintenance.store import InMemoryMaintenanceModeStore
 
 _STORE_UNAVAILABLE_COUNTER = "af_mcp_maintenance_store_unavailable_total"
 

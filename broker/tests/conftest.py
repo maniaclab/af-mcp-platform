@@ -51,7 +51,7 @@ from af_mcp_broker.credentials import stores as credential_stores_module
 from af_mcp_broker.credmon.state import CredmonSyncState
 from af_mcp_broker.errors import require
 from af_mcp_broker.logging import AUDIT_LOGGER_NAME, configure_logging
-from af_mcp_broker.maintenance import InMemoryMaintenanceModeStore
+from af_mcp_broker.maintenance.store import InMemoryMaintenanceModeStore
 from af_mcp_broker.mcp.aggregator import build_asgi_middleware
 from af_mcp_broker.postgres import open_pool
 from af_mcp_broker.principal import Principal

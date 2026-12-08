@@ -284,6 +284,17 @@ layers = [
   "errors | constants | principal | logging | metrics | _version | pat | retry_after | vault_config",
 ]
 
+# The edges see the maintenance store only as the ``MaintenanceModeStore``
+# contract the package exports, never as a backend: choosing and building one
+# is the wiring's job. Indirect imports are allowed because the package's
+# ``__init__`` imports the store module to export that contract.
+[[tool.importlinter.contracts]]
+name = "api and mcp do not import the maintenance store backends"
+type = "forbidden"
+source_modules = ["af_mcp_broker.api", "af_mcp_broker.mcp"]
+forbidden_modules = ["af_mcp_broker.maintenance.store"]
+allow_indirect_imports = true
+
 [[tool.importlinter.contracts]]
 name = "api and mcp are independent edges"
 type = "independence"

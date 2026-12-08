@@ -5,10 +5,10 @@ from __future__ import annotations
 import pytest
 
 from af_mcp_broker.config import Settings
-from af_mcp_broker.maintenance import (
+from af_mcp_broker.maintenance import MaintenanceState
+from af_mcp_broker.maintenance.store import (
     CachingMaintenanceModeStore,
     InMemoryMaintenanceModeStore,
-    MaintenanceState,
 )
 
 _ON = MaintenanceState(enabled=True, reason="r", enabled_by="x", enabled_at=1.0)

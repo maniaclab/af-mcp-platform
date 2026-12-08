@@ -20,11 +20,8 @@ from mcp_middleware_identity_support import (
 from prometheus_client import REGISTRY
 
 from af_mcp_broker.authorization import EntitlementPolicy
-from af_mcp_broker.maintenance import (
-    InMemoryMaintenanceModeStore,
-    MaintenanceModeStore,
-    MaintenanceState,
-)
+from af_mcp_broker.maintenance import MaintenanceModeStore, MaintenanceState
+from af_mcp_broker.maintenance.store import InMemoryMaintenanceModeStore
 from af_mcp_broker.mcp.middleware import identity_mw
 from af_mcp_broker.mcp.middleware.identity_mw import (
     AsgiAuthMiddleware,

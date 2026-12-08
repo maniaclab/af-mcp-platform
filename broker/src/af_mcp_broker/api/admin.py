@@ -37,10 +37,7 @@ from af_mcp_broker.api.auth import optional_admin, require_admin
 from af_mcp_broker.audit import AuditRecord, write_audit
 from af_mcp_broker.broker_state import get_broker_state
 from af_mcp_broker.logging import current_request_id
-from af_mcp_broker.maintenance import (
-    MaintenanceState,
-    MaintenanceStateConflictError,
-)
+from af_mcp_broker.maintenance import MaintenanceState, MaintenanceStateConflictError
 from af_mcp_broker.principal import Principal
 from af_mcp_broker.principal_cache import PrincipalUnavailableError
 from af_mcp_broker.service_registry import namespaced_tool_name

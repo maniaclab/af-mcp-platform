@@ -799,7 +799,7 @@ class Settings(BaseSettings):
     # broker.usage.rollupSchedule.
     usage_retention_days: int = Field(default=365, ge=0)
 
-    # Which MaintenanceModeStore implementation (maintenance.py) holds the
+    # Which MaintenanceModeStore implementation (maintenance/store.py) holds the
     # broker's maintenance-mode flag -- must be visible to every replica
     # consistently. Mirrors the in_memory/vault/postgres selection shape
     # used elsewhere in this file for token_registry_backend and others.

@@ -1,15 +1,12 @@
-"""Broker-wide maintenance mode.
+"""Durable storage for the broker's maintenance-mode record: the store contract and its in-memory, Vault and Postgres backends.
 
 Toggling maintenance mode must be visible to every broker replica
 consistently -- a flag flipped on one pod is useless if the others keep
 admitting requests. The store contract follows the same
 ABC-plus-selectable-backend shape as
 ``token_registry.TokenRegistryBackend``/``usage.UsageStore`` in anticipation
-of that shared-visibility requirement. ``check_not_maintenance`` is the
-request-path enforcement gate that reads a store; it is wired into /v1 (see
-``api.maintenance_gate.require_not_in_maintenance``) and /mcp (see
-``mcp.middleware.maintenance_mw.AsgiMaintenanceMiddleware``). The admin-facing
-endpoint to toggle the state is ``api/admin.py``'s ``POST /v1/admin/maintenance``.
+of that shared-visibility requirement. Storage only: the rules that decide who
+is blocked live in ``service.py``.
 
 ``MaintenanceModeStore`` has a ``start()`` (not the simpler get/put-only
 shape of ``PrincipalCacheBackend``/``TokenRegistryBackend``) because the
@@ -23,19 +20,16 @@ from __future__ import annotations
 
 import abc
 import time
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, assert_never
 
-import structlog
-
-from af_mcp_broker import metrics
-from af_mcp_broker.authorization import is_admin
 from af_mcp_broker.config import (
     InMemoryMaintenanceStoreConfig,
     PostgresMaintenanceStoreConfig,
     VaultMaintenanceStoreConfig,
 )
-from af_mcp_broker.errors import BrokerError, require
+from af_mcp_broker.errors import require
+from af_mcp_broker.maintenance.errors import MaintenanceStateConflictError
+from af_mcp_broker.maintenance.models import MaintenanceState
 from af_mcp_broker.vault_kv import CasConflictError, VaultConnections, VaultKV
 
 if TYPE_CHECKING:
@@ -43,36 +37,7 @@ if TYPE_CHECKING:
 
     import asyncpg
 
-    from af_mcp_broker.authorization import EntitlementPolicy
     from af_mcp_broker.config import Settings
-    from af_mcp_broker.principal import Principal
-
-logger = structlog.get_logger(__name__)
-
-
-class MaintenanceStateConflictError(BrokerError):
-    """Raised by ``MaintenanceModeStore.set`` when a concurrent writer already changed the state."""
-
-
-class MaintenanceModeError(BrokerError):
-    """Raised by ``check_not_maintenance`` when maintenance mode blocks the caller.
-
-    *detail* is the client-visible message, including the operator's reason.
-    """
-
-    def __init__(self, detail: str) -> None:
-        super().__init__(detail)
-        self.detail = detail
-
-
-@dataclass(frozen=True)
-class MaintenanceState:
-    """The broker's maintenance-mode flag and who set it."""
-
-    enabled: bool
-    reason: str | None
-    enabled_by: str | None  # admin subject
-    enabled_at: float | None  # time.time()
 
 
 _DISABLED = MaintenanceState(
@@ -305,87 +270,6 @@ class CachingMaintenanceModeStore(MaintenanceModeStore):
             # Invalidate even when the write raised: a CAS conflict means the
             # stored state changed under us, so the cached value is suspect.
             self._cached = None
-
-
-async def check_not_maintenance(
-    principal: Principal,
-    policy: EntitlementPolicy,
-    store: MaintenanceModeStore,
-) -> None:
-    """Raise ``MaintenanceModeError`` when maintenance mode is on and *principal* is not an admin.
-
-    Called from /v1 (``api.maintenance_gate.require_not_in_maintenance``) and
-    /mcp (``mcp.middleware.maintenance_mw.AsgiMaintenanceMiddleware``) right
-    after a Principal is resolved (JWT or PAT) -- one gate, two call sites, so both
-    credential types and both surfaces are covered uniformly.
-    ``state.reason`` is echoed verbatim to every blocked caller across both
-    /v1 and /mcp -- treat it like a public status-page message; never put
-    secrets or internal details in it.
-
-    Store-unavailability limitation: this function has no error handling
-    around ``store.get()`` -- an outage there surfaces as an unclassified
-    exception, not a clean 503 (see the admin-check comment below). Every
-    caller of this function fails OPEN on that exception rather than
-    treating it as "blocked": ``api.maintenance_gate.require_not_in_maintenance``'s
-    docstring has the full reasoning and, importantly, the resulting
-    limitation -- maintenance mode is a planned-maintenance convenience
-    feature, not an incident-containment control, precisely because a
-    store outage lets non-admins straight through rather than blocking
-    them.
-    """
-    # Admin check runs before store.get() as a fail-safe, not just an
-    # optimization: if the store backend itself is unreachable (a Vault or
-    # Postgres outage), an admin must still be able to get through to fix
-    # things. This function has no error handling around store.get() -- an
-    # outage there surfaces as an unclassified exception, not a clean 503.
-    if is_admin(principal, policy):
-        return
-    state = await store.get()
-    if not state.enabled:
-        return
-    detail = "The broker is in maintenance mode."
-    if state.reason:
-        detail = f"{detail} Reason: {state.reason}"
-    raise MaintenanceModeError(detail)
-
-
-async def check_not_maintenance_or_fail_open(
-    principal: Principal,
-    policy: EntitlementPolicy,
-    store: MaintenanceModeStore,
-) -> MaintenanceModeError | None:
-    """Run ``check_not_maintenance``, converting its store-unavailability fail-open behavior into a return value instead of a raise.
-
-    Both call sites (/v1's ``api.maintenance_gate.require_not_in_maintenance``, a FastAPI
-    dependency that raises to reject a request, and /mcp's
-    ``AsgiMaintenanceMiddleware``, an ASGI middleware that builds its own error
-    response) need the exact same "what to do when the store itself is
-    unreachable" observability -- log at ERROR with a traceback and increment
-    ``metrics.maintenance_store_unavailable_total`` -- but differ in how they
-    actually deliver a block to the caller, which is why this returns the
-    ``MaintenanceModeError`` to raise/send rather than raising or sending it
-    directly. Returns ``None`` when the caller is not blocked, whether
-    because maintenance mode is off, the caller is an admin, or the store
-    was unreachable (fail open -- see ``check_not_maintenance``'s docstring
-    for the full reasoning and the resulting limitation).
-    """
-    try:
-        await check_not_maintenance(principal, policy, store)
-    except MaintenanceModeError as exc:
-        return exc
-    except Exception:
-        # .exception(), not .warning(): this is silently overriding an
-        # admin's explicit security-relevant lockdown action for every
-        # non-admin caller, not merely serving stale group data (contrast
-        # principal_cache.py's refresh_failed_serving_stale, which stays at
-        # .warning()) -- ERROR level with a full traceback, same idiom
-        # identity.py already uses for _fetch_jwks's jwks_fetch_failed.
-        logger.exception(
-            "maintenance.store_unavailable",
-            subject=principal.subject,
-        )
-        metrics.maintenance_store_unavailable_total.inc()
-    return None
 
 
 def build_maintenance_store(
