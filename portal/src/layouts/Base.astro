@@ -7,8 +7,10 @@
  * XSS-exfiltration risk). Instead, on mount the inline script below checks
  * for a valid OIDC session (see ../lib/auth) — initiating the Authorization
  * Code + PKCE redirect if there isn't one — and once authenticated fills the
- * sidebar username (and any element tagged `data-af-identity`) from
- * GET /v1/identities, sent with the session's Bearer token (see ../lib/api).
+ * sidebar username (and any element tagged `data-af-identity`) first from the
+ * OIDC ID token's claims, then from GET /v1/identities, sent with the
+ * session's Bearer token (see ../lib/api). A caller the broker refuses as
+ * not_a_platform_member sees the no-access screen instead (../lib/noAccess).
  *
  * Shell structure (#166): fixed left sidebar with grouped nav + count badges
  * and the theme toggle under the brand at its top, the account controls at
@@ -497,7 +499,12 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
 
         <main id="main-content" class="af-main af-wrap">
           <MaintenanceBanner />
-          <slot />
+          <div data-af-app-content>
+            <slot />
+          </div>
+          <!-- Filled by the mount script for a user the broker refuses as
+               not a platform member (see ../lib/noAccess). -->
+          <div data-af-no-access hidden></div>
         </main>
 
         <Footer />
@@ -507,16 +514,16 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
     <!--
     On mount: ensure an OIDC session exists (redirecting to Keycloak if not),
     then populate every [data-af-identity] element (sidebar username, hero
-    greeting) from the broker, and pin the nav badges from the dashboard
-    summary. This is the only identity source in a static build.
+    greeting) from the ID token's claims and then the broker, and pin the nav
+    badges from the dashboard summary. The session is the only identity source
+    in a static build.
   -->
     <script>
       import {
-        clearIdentitiesCache,
         fetchDashboardSummary,
         fetchIdentities,
         fetchPermissions,
-        revokeAllCredentials,
+        AccessDeniedError,
       } from '../lib/api';
       import {
         getBranding,
@@ -524,8 +531,13 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
         isFeedbackEnabled,
         isOidcConfigured,
         login,
-        logout,
       } from '../lib/auth';
+      import {
+        revealSignOut,
+        setSignedInLabel,
+        showNoAccess,
+        signedInLabel,
+      } from '../lib/noAccess';
       import { revealAdminNav } from '../lib/adminAccess';
       import { feedbackAccess, revealFeedbackNav } from '../lib/feedback';
       import { applyBranding } from '../lib/branding';
@@ -578,9 +590,10 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
 
       (async () => {
         const splash = document.getElementById('af-auth-splash');
+        let user;
 
         try {
-          const user = await getUser();
+          user = await getUser();
           if (!user) {
             // Don't redirect while /callback's own exchange is in flight —
             // that page runs the OIDC handshake itself and lands the user back
@@ -615,6 +628,12 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
           return;
         }
 
+        // The sign-out control and the token's own account label depend on the
+        // session alone, so they appear even when every broker call fails.
+        const tokenLabel = signedInLabel(user);
+        if (tokenLabel) setSignedInLabel(document, tokenLabel);
+        await revealSignOut(document);
+
         try {
           const id = await fetchIdentities();
 
@@ -632,34 +651,16 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
             .catch(() => {});
 
           const label = id.email || id.unixname;
-          if (!label) return;
-          document.querySelectorAll<HTMLElement>('[data-af-identity]').forEach((el) => {
-            el.textContent = label;
-            const holder = el.closest<HTMLElement>('[data-af-user-holder]');
-            if (holder) holder.hidden = false;
-            else el.hidden = false;
-          });
-
-          // Sign-out control is OIDC-only — dev-bypass mode
-          // has no Keycloak session to end, so it stays hidden there.
-          if (await isOidcConfigured()) {
-            const signOutBtn = document.querySelector<HTMLButtonElement>('[data-af-signout]');
-            if (signOutBtn) {
-              signOutBtn.hidden = false;
-              signOutBtn.addEventListener('click', async () => {
-                try {
-                  await revokeAllCredentials();
-                } catch {
-                  // Best-effort purge — a failed revoke must not block sign-out.
-                }
-                clearIdentitiesCache();
-                await logout();
-              });
-            }
+          if (label) setSignedInLabel(document, label);
+        } catch (err) {
+          // A user the broker refuses as not a platform member gets every
+          // route answered the same way: one screen replaces the page.
+          if (err instanceof AccessDeniedError) {
+            showNoAccess(document, err.message, tokenLabel);
+            return;
           }
-        } catch {
           // Session expired mid-page (broker 401'd after silent renew also
-          // failed) — leave the identity slot hidden rather than looping.
+          // failed) — keep the token's label rather than looping.
         }
 
         // Sidebar badges are decorative — fill them best-effort and never
