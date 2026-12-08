@@ -40,6 +40,7 @@ vi.mock('basecoat-css/chart', () => ({}));
 vi.mock('../../lib/api', () => ({
   fetchUsage: vi.fn(),
   fetchCatalog: vi.fn(async () => ({ servers: [] })),
+  fetchPermissions: vi.fn(),
   searchAdminUsers: vi.fn(),
   fetchMaintenanceStatus: vi.fn(),
   fetchAdminMaintenanceStatus: vi.fn(),
@@ -68,6 +69,7 @@ import {
   fetchAnnotationMismatches,
   fetchCredmonStatus,
   fetchMaintenanceStatus,
+  fetchPermissions,
   fetchToolMappingDrift,
   fetchUsage,
   runCredmonSync,
@@ -182,7 +184,30 @@ beforeEach(() => {
   vi.mocked(fetchAnnotationMismatches).mockResolvedValue(mismatchReport([]));
   vi.mocked(fetchToolMappingDrift).mockResolvedValue(driftReport([]));
   vi.mocked(fetchCredmonStatus).mockResolvedValue(CREDMON_DISABLED);
+  // Admin holds every platform permission unless a test narrows the grants.
+  grantPermissions(ADMIN_GRANTS);
 });
+
+const ADMIN_GRANTS = [
+  'admin',
+  'platform:usage:read',
+  'platform:diagnostics:read',
+  'platform:users:read',
+  'platform:tokens:revoke',
+  'platform:maintenance:write',
+];
+
+function grantPermissions(permissions: string[]): void {
+  vi.mocked(fetchPermissions).mockResolvedValue({
+    subject: 'sub-admin',
+    groups: [],
+    grants: permissions.map((permission) => ({
+      permission,
+      targets: [],
+      action_types: ['state_change'],
+    })),
+  });
+}
 
 /** Click Enable, then the dialog's confirm button (enabling affects every user). */
 async function enableAndConfirm(wrapper: VueWrapper): Promise<void> {
@@ -1035,5 +1060,41 @@ describe('AdminPage lint observation status (issue #332)', () => {
     await flushPromises();
 
     expect(wrapper.findAll('#ap-drift [data-af-observed] li')).toHaveLength(2);
+  });
+
+  it('shows only the sections the caller holds a permission for', async () => {
+    grantPermissions(['platform:diagnostics:read']);
+    const wrapper = mount(AdminPage);
+    await flushPromises();
+
+    expect(wrapper.find('#ap-mismatches').exists()).toBe(true);
+    expect(wrapper.find('#ap-drift').exists()).toBe(true);
+    expect(wrapper.find('input[role="combobox"]').exists()).toBe(false);
+    expect(wrapper.find('[data-af-maintenance-enable]').exists()).toBe(false);
+    expect(fetchMaintenanceStatus).not.toHaveBeenCalled();
+    expect(fetchAdminMaintenanceStatus).not.toHaveBeenCalled();
+  });
+
+  it('offers the usage view only to a caller who can both search users and read usage', async () => {
+    grantPermissions(['platform:users:read']);
+    const searchOnly = mount(AdminPage);
+    await flushPromises();
+    const usageHeading = (w: VueWrapper) => w.find('#ap-usage-title').exists();
+    // The token section's picker is there; the usage section is not.
+    expect(searchOnly.find('input[role="combobox"]').exists()).toBe(true);
+    expect(usageHeading(searchOnly)).toBe(false);
+
+    grantPermissions(['platform:users:read', 'platform:usage:read']);
+    const both = mount(AdminPage);
+    await flushPromises();
+    expect(usageHeading(both)).toBe(true);
+  });
+
+  it('shows no section when the permissions request fails', async () => {
+    vi.mocked(fetchPermissions).mockRejectedValue(new Error('boom'));
+    const wrapper = mount(AdminPage);
+    await flushPromises();
+
+    expect(wrapper.findAll('section')).toHaveLength(0);
   });
 });

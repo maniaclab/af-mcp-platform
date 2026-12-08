@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from conftest import SHIPPED_POLICY, TEST_SERVICES
 
+from af_mcp_broker.authorization import PLATFORM_PERMISSIONS
 from af_mcp_broker.config import (
     KeycloakBrokeredProviderConfig,
     KrbTokenProviderConfig,
@@ -189,6 +190,26 @@ class TestBuildServiceCatalog:
 
         with pytest.raises(RuntimeError, match="no group in group_permissions grants"):
             build_service_catalog(settings)
+
+    def test_refuses_an_unknown_platform_permission(self, tmp_path: Path) -> None:
+        settings = _settings(tmp_path, _service("rucio", "bearer"))
+        (tmp_path / "policy.yaml").write_text(
+            "group_permissions:\n  atlas: [read_data]\n  ops: [platform:usage:reed]\n"
+        )
+
+        with pytest.raises(RuntimeError, match=r"platform:usage:reed"):
+            build_service_catalog(settings)
+
+    def test_accepts_every_known_platform_permission(self, tmp_path: Path) -> None:
+        settings = _settings(tmp_path, _service("rucio", "bearer"))
+        known = sorted(PLATFORM_PERMISSIONS)
+        (tmp_path / "policy.yaml").write_text(
+            f"group_permissions:\n  atlas: [read_data]\n  ops: {known}\n"
+        )
+
+        catalog = build_service_catalog(settings)
+
+        assert catalog.entitlement_policy.group_permissions["ops"] == known
 
     @pytest.mark.parametrize("key", ["__default__", "__resource__", "__prompt__"])
     @pytest.mark.parametrize(

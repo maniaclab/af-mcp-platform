@@ -230,7 +230,7 @@ the routes that the maintenance gate does not apply to.
 | `POST /v1/krb5/keytab`, `POST /v1/krb5/ticket` | Store a Kerberos keytab; mint a ticket | [Identity Providers](identity-providers.md) |
 | `POST /v1/servicex/link` | Link a ServiceX token | [Identity Providers](identity-providers.md) |
 | `/v1/tokens` | Mint, list, revoke and delete PATs | [Connecting a Client](connecting-a-client.md) |
-| `/v1/admin/…` | Admin API; `admin` permission only. Not maintenance-gated | [Admin](admin.md) |
+| `/v1/admin/…` | Admin API; a platform permission or `admin`. Not maintenance-gated | [Admin](admin.md) |
 | `GET /v1/oauth/authorize`, `GET /v1/oauth/keycloak-login/callback`, `POST /v1/oauth/token` | MCP OAuth discovery: how an MCP client obtains a PAT. The callback is the redirect URI registered on the Keycloak login client. No bearer; not maintenance-gated | [Authentication](auth.md#getting-a-pat-through-mcp-oauth-discovery) |
 | `GET /v1/oauth/authorize/{alias}` | Start linking an `oauth21-direct` identity (browser redirect) | [Identity Providers](identity-providers.md) |
 | `GET /v1/oauth/callback/{alias}` | The backend's redirect back after an `oauth21-direct` link. No bearer; not maintenance-gated | [Identity Providers](identity-providers.md) |

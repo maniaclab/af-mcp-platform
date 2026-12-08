@@ -67,7 +67,7 @@ def test_get_requires_admin(credmon_client, make_principal) -> None:
     assert resp.status_code == 403
     assert (
         resp.json()["detail"]
-        == "This action requires the admin permission. Granted by membership in: af-admins."
+        == "This action requires the platform:diagnostics:read permission. Granted by membership in: af-admins."
     )
 
 

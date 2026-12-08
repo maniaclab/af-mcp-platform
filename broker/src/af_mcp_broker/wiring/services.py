@@ -13,6 +13,7 @@ from af_mcp_broker.service_registry import ServiceRegistry
 from af_mcp_broker.wiring.checks import (
     build_target_to_alias,
     validate_identity_token_auth_type_coverage,
+    validate_platform_permissions,
     validate_service_permissions,
     validate_x509_provider_targets,
 )
@@ -102,6 +103,7 @@ def build_service_catalog(settings: Settings) -> ServiceCatalog:
     )
     services = [spec for spec in service_registry.all_services() if not spec.builtin]
 
+    validate_platform_permissions(entitlement_policy)
     validate_service_permissions(services, entitlement_policy)
     return ServiceCatalog(
         entitlement_policy=entitlement_policy,

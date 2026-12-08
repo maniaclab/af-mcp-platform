@@ -2,8 +2,8 @@
 
 Serves the calling user their own tool-call usage -- the subject comes from
 the authenticated principal by default, never a parameter, unless the caller
-holds the ``admin`` permission, in which case ``?subject=`` overrides which
-subject's usage is returned (see ``is_admin()``) -- aggregated by the
+holds ``platform:usage:read``, in which case ``?subject=`` overrides which
+subject's usage is returned -- aggregated by the
 UsageStore (``usage/``).
 
 Honesty caveats (also in the route's OpenAPI description): the token
@@ -48,7 +48,7 @@ router = APIRouter(prefix="/usage", tags=["usage"])
         "Per-service, per-day and per-content-type aggregates of the caller's "
         "tool calls over a trailing window. "
         f"{TOKEN_ESTIMATE_CAVEAT} A caller "
-        "with the admin permission may pass ``subject`` to view another "
+        "with the platform:usage:read permission may pass ``subject`` to view another "
         "subject's usage instead of their own; anyone else passing it is "
         "rejected."
     ),
@@ -62,19 +62,19 @@ async def get_usage(
         Query(
             description=(
                 "View this subject's usage instead of the caller's own. "
-                "Requires the admin permission."
+                "Requires the platform:usage:read permission."
             )
         ),
     ] = None,
 ) -> UsageResponse:
-    """Return the caller's own usage, or an admin's chosen subject's.
+    """Return the caller's own usage, or the chosen subject's for a ``platform:usage:read`` holder.
 
-    Scoped strictly to ``principal.subject`` unless an admin passes
-    ``subject=`` to view another user's usage (see ``is_admin()``).
+    Scoped strictly to ``principal.subject`` unless a holder of ``platform:usage:read`` passes
+    ``subject=`` to view another user's usage.
 
     Token counts are ESTIMATES of tool-result context injection only (see
     the module docstring's honesty caveats).
     """
-    # A non-admin's `subject` is refused inside the service; the app maps
+    # An unprivileged caller's `subject` is refused inside the service; the app maps
     # its UsageForbiddenError onto the 403 every missing permission gets.
     return await get_broker_state(request).usage.summary(principal, subject, days)

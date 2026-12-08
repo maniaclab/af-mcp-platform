@@ -1,6 +1,6 @@
 """GET /v1/admin/usage/summary -- how many people use the platform.
 
-Gated by ``require_admin``. Aggregate counts only: the number of distinct
+Gated by ``require_admin_route`` (``platform:usage:read``). Aggregate counts only: the number of distinct
 subjects with recorded usage and the calls per service, over a few trailing
 windows. No subject, name or per-user figure is returned, so the response is
 safe to copy into a report. Prometheus cannot answer this (its metrics carry
@@ -15,7 +15,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict
 
-from af_mcp_broker.api.auth import require_admin
+from af_mcp_broker.api.auth import require_admin_route
 from af_mcp_broker.broker_state import get_broker_state
 from af_mcp_broker.principal import Principal
 
@@ -68,7 +68,7 @@ def summary_windows(retention_days: int) -> list[int]:
 )
 async def get_usage_summary(
     request: Request,
-    admin: Annotated[Principal, Depends(require_admin)],
+    admin: Annotated[Principal, Depends(require_admin_route)],
 ) -> UsageSummaryResponse:
     state = get_broker_state(request)
     windows = []

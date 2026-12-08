@@ -15,7 +15,11 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from af_mcp_broker.audit import AuditRecord
-from af_mcp_broker.authorization import ADMIN_PERMISSION, EntitlementPolicy
+from af_mcp_broker.authorization import (
+    ADMIN_PERMISSION,
+    PLATFORM_USAGE_READ,
+    EntitlementPolicy,
+)
 from af_mcp_broker.usage import InMemoryUsageStore
 from af_mcp_broker.usage.errors import UsageForbiddenError
 from af_mcp_broker.usage.service import UsageService
@@ -89,7 +93,7 @@ class TestSummaryScoping:
         with pytest.raises(UsageForbiddenError) as excinfo:
             await service.summary(user, "sub-other", 30)
 
-        assert excinfo.value.permission == ADMIN_PERMISSION
+        assert excinfo.value.permission == PLATFORM_USAGE_READ
 
     async def test_naming_ones_own_subject_still_needs_admin(
         self, service: UsageService, user: Principal

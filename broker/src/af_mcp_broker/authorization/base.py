@@ -61,9 +61,26 @@ class Permission:
     description: str
 
 
-# Platform administration: the /v1/admin/* routes and the maintenance bypass.
-# Granted in policy.yaml like every other permission.
+# Platform administration: the maintenance bypass, and shorthand for every
+# platform permission below. Granted in policy.yaml like every other permission.
 ADMIN_PERMISSION = "admin"
+
+# The finer-grained platform permissions, each gating a group of /v1/admin/*
+# routes (api/auth.py's ADMIN_ROUTE_PERMISSIONS is the route table).
+PLATFORM_USAGE_READ = "platform:usage:read"
+PLATFORM_DIAGNOSTICS_READ = "platform:diagnostics:read"
+PLATFORM_USERS_READ = "platform:users:read"
+PLATFORM_TOKENS_REVOKE = "platform:tokens:revoke"
+PLATFORM_MAINTENANCE_WRITE = "platform:maintenance:write"
+PLATFORM_PERMISSIONS: frozenset[str] = frozenset(
+    {
+        PLATFORM_USAGE_READ,
+        PLATFORM_DIAGNOSTICS_READ,
+        PLATFORM_USERS_READ,
+        PLATFORM_TOKENS_REVOKE,
+        PLATFORM_MAINTENANCE_WRITE,
+    }
+)
 
 PERMISSIONS: dict[str, Permission] = {
     "read_data": Permission("read_data", "read", "Read datasets from data stores"),
@@ -95,6 +112,31 @@ PERMISSIONS: dict[str, Permission] = {
     ),
     ADMIN_PERMISSION: Permission(
         ADMIN_PERMISSION, "state_change", "Platform administration"
+    ),
+    PLATFORM_USAGE_READ: Permission(
+        PLATFORM_USAGE_READ,
+        "read",
+        "Read platform-wide usage and any user's usage",
+    ),
+    PLATFORM_DIAGNOSTICS_READ: Permission(
+        PLATFORM_DIAGNOSTICS_READ,
+        "read",
+        "Read annotation mismatches, tool-mapping drift and credmon status",
+    ),
+    PLATFORM_USERS_READ: Permission(
+        PLATFORM_USERS_READ,
+        "read",
+        "Search users and list their tokens",
+    ),
+    PLATFORM_TOKENS_REVOKE: Permission(
+        PLATFORM_TOKENS_REVOKE,
+        "state_change",
+        "Revoke other users' personal access tokens",
+    ),
+    PLATFORM_MAINTENANCE_WRITE: Permission(
+        PLATFORM_MAINTENANCE_WRITE,
+        "state_change",
+        "Toggle maintenance mode",
     ),
     # The gateway's feedback tools (issue #587): report_feedback for a
     # caller's own reports, manage_feedback to read and triage everyone's.
@@ -243,8 +285,21 @@ def get_principal_permissions(
     for group in principal.groups:
         for cap in policy.group_permissions.get(group, []):
             caps.add(cap)
+    caps = _expand_admin(caps)
     if principal.permission_grant is not None:
-        caps &= principal.permission_grant
+        caps &= _expand_admin(set(principal.permission_grant))
+    return caps
+
+
+def _expand_admin(caps: set[str]) -> set[str]:
+    """Return *caps* with every platform permission added when it holds ``admin``.
+
+    Applied to the grant as well as to the group-derived set, so a PAT
+    granted ``admin`` carries the platform permissions while one granted only
+    ``platform:usage:read`` keeps just that.
+    """
+    if ADMIN_PERMISSION in caps:
+        return caps | PLATFORM_PERMISSIONS
     return caps
 
 
@@ -269,8 +324,9 @@ def is_admin(principal: Principal, policy: EntitlementPolicy) -> bool:
     The one admin predicate: the ``/v1/admin/*`` routes, the maintenance
     bypass on ``/v1`` and ``/mcp``, and ``/v1/usage?subject=`` all ask it.
     It is the plain permission check, so a PAT whose ``permission_grant``
-    leaves ``admin`` out is not an admin, and ``admin`` implies no other
-    permission.
+    leaves ``admin`` out is not an admin. ``admin`` is shorthand for every
+    platform permission (``get_principal_permissions`` adds them), and for
+    nothing else.
     """
     return ADMIN_PERMISSION in get_principal_permissions(principal, policy)
 

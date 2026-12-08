@@ -4,8 +4,8 @@ The ``/v1/tokens`` routes, the admin routes (``/v1/admin/tokens``,
 ``/v1/admin/users``) and the MCP OAuth bootstrap (``/v1/oauth/token``) all
 mint, list, revoke and delete PATs through this class, so each rule and its
 audit record exists once. An owner manages only their own tokens; the admin
-views check the ``admin`` permission themselves (``is_admin``),
-independently of any route dependency.
+views check their platform permission themselves, independently of any
+route dependency.
 
 Two mint methods keep two naming rules on purpose: ``mint`` is the
 portal's ``POST /v1/tokens`` (a duplicate name is a conflict), and
@@ -27,9 +27,9 @@ import structlog
 
 from af_mcp_broker.audit import AuditRecord, write_audit
 from af_mcp_broker.authorization import (
-    ADMIN_PERMISSION,
+    PLATFORM_TOKENS_REVOKE,
+    PLATFORM_USERS_READ,
     get_principal_permissions,
-    is_admin,
 )
 from af_mcp_broker.logging import current_request_id
 from af_mcp_broker.pat import mint_pat
@@ -321,16 +321,16 @@ class TokenService:
     async def list_tokens_of(
         self, principal: Principal, subject: str
     ) -> list[TokenSummary]:
-        """List *subject*'s PATs (admin)."""
-        self._require_admin(principal)
+        """List *subject*'s PATs (``platform:users:read``)."""
+        self._require(principal, PLATFORM_USERS_READ)
         rows = await self._registry.list_for_principal(subject)
         return [to_summary(r) for r in rows]
 
     async def revoke_token_of_anyone(
         self, principal: Principal, lookup_id: str
     ) -> RevokeTokenResponse:
-        """Revoke PAT *lookup_id* whoever owns it (admin); the audit record names the owner."""
-        self._require_admin(principal)
+        """Revoke PAT *lookup_id* whoever owns it (``platform:tokens:revoke``); the audit record names the owner."""
+        self._require(principal, PLATFORM_TOKENS_REVOKE)
 
         # The owner is resolved from the lookup index rather than taken from the
         # caller, which is what lets an admin revoke a token they do not own.
@@ -348,8 +348,8 @@ class TokenService:
     async def revoke_all_tokens_of(
         self, principal: Principal, subject: str
     ) -> RevokeAllTokensResponse:
-        """Revoke every active PAT of *subject* in one write (admin)."""
-        self._require_admin(principal)
+        """Revoke every active PAT of *subject* in one write (``platform:tokens:revoke``)."""
+        self._require(principal, PLATFORM_TOKENS_REVOKE)
 
         records = await self._registry.revoke_all(subject)
         for record in records:
@@ -361,8 +361,8 @@ class TokenService:
     async def active_token_counts(
         self, principal: Principal, subjects: Sequence[str]
     ) -> list[int]:
-        """Return how many neither revoked nor expired PATs each of *subjects* holds, in order (admin)."""
-        self._require_admin(principal)
+        """Return how many neither revoked nor expired PATs each of *subjects* holds, in order (``platform:users:read``)."""
+        self._require(principal, PLATFORM_USERS_READ)
         # One registry read per subject.
         token_lists = await asyncio.gather(
             *(self._registry.list_for_principal(subject) for subject in subjects)
@@ -385,10 +385,10 @@ class TokenService:
         if owner_principal_id != principal.subject:
             raise TokenNotOwnedError
 
-    def _require_admin(self, principal: Principal) -> None:
-        """Refuse *principal* unless it holds the admin permission."""
-        if not is_admin(principal, self._policy):
-            raise TokenPermissionRequiredError(ADMIN_PERMISSION)
+    def _require(self, principal: Principal, permission: str) -> None:
+        """Refuse *principal* unless it holds *permission*."""
+        if permission not in get_principal_permissions(principal, self._policy):
+            raise TokenPermissionRequiredError(permission)
 
     async def _audit_admin_revocation(
         self, admin: Principal, lookup_id: str, owner_subject: str

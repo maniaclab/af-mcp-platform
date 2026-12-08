@@ -1,23 +1,54 @@
 <script setup lang="ts">
 /**
  * AdminPage.vue -- body of the /admin page, reachable only once GET
- * /v1/permissions lists the `admin` permission (gated client-side in
- * Base.astro's nav script -- this is a static build with no per-request
+ * /v1/permissions lists `admin` or a platform permission (gated client-side
+ * in Base.astro's nav script -- this is a static build with no per-request
  * server auth state).
  *
  * A column of independent admin panels (usage across users, user tokens,
  * maintenance mode, annotation mismatches, tool mapping drift, credmon sync), each its
  * own component with its own fetch so one failing endpoint leaves the others
- * usable. The page itself only owns the banner, which needs the lint
+ * usable. Each panel shows only to a caller holding the permission its
+ * endpoints need (the broker checks again on every request); the usage panel
+ * needs two, since it searches users and then reads the chosen user's usage.
+ * The page itself only owns the banner, which needs the lint
  * counts the mismatch and drift panels report.
  */
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
+import { fetchPermissions } from '../lib/api';
+import {
+  PLATFORM_DIAGNOSTICS_READ,
+  PLATFORM_MAINTENANCE_WRITE,
+  PLATFORM_USAGE_READ,
+  PLATFORM_USERS_READ,
+  hasPermission,
+} from '../lib/adminAccess';
+import type { PermissionGrant } from '../lib/api';
 import AdminCredmonSection from './AdminCredmonSection.vue';
 import AdminDriftSection from './AdminDriftSection.vue';
 import AdminMaintenanceSection from './AdminMaintenanceSection.vue';
 import AdminMismatchesSection from './AdminMismatchesSection.vue';
 import AdminUsageSection from './AdminUsageSection.vue';
 import AdminUserTokensSection from './AdminUserTokensSection.vue';
+
+// Nothing renders until the grants arrive, and a failed request leaves the page
+// empty: the safe side, as in the nav reveal.
+const grants = ref<PermissionGrant[]>([]);
+onMounted(async () => {
+  try {
+    grants.value = (await fetchPermissions()).grants;
+  } catch {
+    grants.value = [];
+  }
+});
+const canSearchUsers = computed(() => hasPermission(grants.value, PLATFORM_USERS_READ));
+const canReadUsage = computed(
+  () => canSearchUsers.value && hasPermission(grants.value, PLATFORM_USAGE_READ),
+);
+const canToggleMaintenance = computed(() =>
+  hasPermission(grants.value, PLATFORM_MAINTENANCE_WRITE),
+);
+const canReadDiagnostics = computed(() => hasPermission(grants.value, PLATFORM_DIAGNOSTICS_READ));
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -71,11 +102,15 @@ const driftBannerText = computed(() => {
       >
     </div>
 
-    <AdminUsageSection />
-    <AdminUserTokensSection />
-    <AdminMaintenanceSection />
-    <AdminMismatchesSection @count="mismatchCount = $event" />
-    <AdminDriftSection @count="driftCount = $event" @conflicts="conflictCount = $event" />
-    <AdminCredmonSection />
+    <AdminUsageSection v-if="canReadUsage" />
+    <AdminUserTokensSection v-if="canSearchUsers" />
+    <AdminMaintenanceSection v-if="canToggleMaintenance" />
+    <AdminMismatchesSection v-if="canReadDiagnostics" @count="mismatchCount = $event" />
+    <AdminDriftSection
+      v-if="canReadDiagnostics"
+      @count="driftCount = $event"
+      @conflicts="conflictCount = $event"
+    />
+    <AdminCredmonSection v-if="canReadDiagnostics" />
   </div>
 </template>

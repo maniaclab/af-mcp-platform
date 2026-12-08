@@ -1,4 +1,4 @@
-"""Tests for api.auth.require_admin -- the admin permission's dependency on every /v1/admin/* route."""
+"""Tests for api.auth.require_permission applied to the admin permission."""
 
 from __future__ import annotations
 
@@ -9,11 +9,13 @@ from broker_state_helpers import make_broker_state
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from af_mcp_broker.api.auth import keycloak_dependency, require_admin
+from af_mcp_broker.api.auth import keycloak_dependency, require_permission
 from af_mcp_broker.app import _identity_error_handler
 from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.identity import IdentityError
 from af_mcp_broker.principal import Principal
+
+require_admin = require_permission("admin")
 
 
 @pytest.fixture

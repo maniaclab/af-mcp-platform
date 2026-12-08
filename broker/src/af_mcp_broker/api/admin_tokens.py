@@ -1,6 +1,7 @@
 """GET/DELETE /v1/admin/tokens -- admin listing and revocation of another principal's PATs (issue #336).
 
-Gated by ``require_admin``. Without these, cutting off one user during an
+Gated by ``require_admin_route``: ``platform:users:read`` to list,
+``platform:tokens:revoke`` to revoke. Without these, cutting off one user during an
 incident meant hand-editing Vault; here an admin lists a principal's PATs,
 revokes one, or revokes all of a principal's active PATs in one CAS write.
 
@@ -23,7 +24,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from af_mcp_broker.api.auth import require_admin
+from af_mcp_broker.api.auth import require_admin_route
 from af_mcp_broker.broker_state import get_broker_state
 from af_mcp_broker.principal import Principal
 from af_mcp_broker.tokens.views import (
@@ -42,7 +43,7 @@ router = APIRouter(prefix="/admin/tokens", tags=["admin"])
 )
 async def list_principal_tokens(
     request: Request,
-    admin: Annotated[Principal, Depends(require_admin)],
+    admin: Annotated[Principal, Depends(require_admin_route)],
     subject: Annotated[str, Query(min_length=1)],
 ) -> list[TokenSummary]:
     return await get_broker_state(request).tokens.list_tokens_of(admin, subject)
@@ -56,7 +57,7 @@ async def list_principal_tokens(
 async def revoke_principal_token(
     lookup_id: str,
     request: Request,
-    admin: Annotated[Principal, Depends(require_admin)],
+    admin: Annotated[Principal, Depends(require_admin_route)],
 ) -> RevokeTokenResponse:
     return await get_broker_state(request).tokens.revoke_token_of_anyone(
         admin, lookup_id
@@ -70,7 +71,7 @@ async def revoke_principal_token(
 )
 async def revoke_all_principal_tokens(
     request: Request,
-    admin: Annotated[Principal, Depends(require_admin)],
+    admin: Annotated[Principal, Depends(require_admin_route)],
     subject: Annotated[str, Query(min_length=1)],
 ) -> RevokeAllTokensResponse:
     return await get_broker_state(request).tokens.revoke_all_tokens_of(admin, subject)

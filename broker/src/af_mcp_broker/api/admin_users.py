@@ -1,6 +1,6 @@
 """GET /v1/admin/users -- admin search over the users the platform has seen.
 
-Gated by ``require_admin``. The population is the users with recorded usage
+Gated by ``require_admin_route`` (``platform:users:read``). The population is the users with recorded usage
 (never the whole Keycloak realm) and matching is server-side, so the portal
 never loads a user list: it sends what the admin typed and renders the few
 rows that come back. The cost model (bounded Keycloak lookups, cached
@@ -17,7 +17,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict
 
-from af_mcp_broker.api.auth import require_admin
+from af_mcp_broker.api.auth import require_admin_route
 from af_mcp_broker.broker_state import get_broker_state
 from af_mcp_broker.principal import Principal
 from af_mcp_broker.usage import MAX_USAGE_WINDOW_DAYS
@@ -66,7 +66,7 @@ class AdminUserSearchResponse(BaseModel):
 )
 async def search_users(
     request: Request,
-    admin: Annotated[Principal, Depends(require_admin)],
+    admin: Annotated[Principal, Depends(require_admin_route)],
     search: Annotated[str, Query(max_length=200)] = "",
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
 ) -> AdminUserSearchResponse:

@@ -12,7 +12,11 @@ import pytest
 from broker_state_helpers import set_broker_state
 
 from af_mcp_broker.api.auth import keycloak_dependency
-from af_mcp_broker.authorization import PERMISSIONS, EntitlementPolicy
+from af_mcp_broker.authorization import (
+    PERMISSIONS,
+    PLATFORM_PERMISSIONS,
+    EntitlementPolicy,
+)
 from af_mcp_broker.service_registry import ServiceSpec
 
 
@@ -46,7 +50,7 @@ def test_permissions_groups_empty_for_no_group_membership(
 def test_permissions_lists_admin_for_a_group_that_grants_it(
     app_client, make_principal
 ) -> None:
-    """The portal reveals its Admin page from this listing."""
+    """The portal reveals its Admin page and each section from this listing; admin carries every platform permission."""
     client, state = app_client
     set_broker_state(
         client.app,
@@ -60,7 +64,10 @@ def test_permissions_lists_admin_for_a_group_that_grants_it(
     )
     narrowed = client.get("/v1/permissions").json()
 
-    assert [g["permission"] for g in admin["grants"]] == ["admin"]
+    assert {g["permission"] for g in admin["grants"]} == {
+        "admin",
+        *PLATFORM_PERMISSIONS,
+    }
     assert narrowed["grants"] == []
 
 
