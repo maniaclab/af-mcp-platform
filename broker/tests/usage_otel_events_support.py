@@ -10,9 +10,7 @@ from opentelemetry.sdk._logs.export import (
 )
 from usage_postgres_support import _record
 
-from af_mcp_broker.usage import (
-    OtelUsageEventEmitter,
-)
+from af_mcp_broker.usage.otel_events import OtelUsageEventEmitter
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

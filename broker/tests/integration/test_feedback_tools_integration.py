@@ -26,8 +26,9 @@ from af_mcp_broker.audit import AuditRecord
 from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.config import Settings
 from af_mcp_broker.credentials import CredentialRegistry
-from af_mcp_broker.feedback import FeedbackService, PostgresFeedbackStore
+from af_mcp_broker.feedback import FeedbackService
 from af_mcp_broker.feedback import service as feedback_service
+from af_mcp_broker.feedback.store import PostgresFeedbackStore
 from af_mcp_broker.mcp.aggregator import build_aggregator
 from af_mcp_broker.mcp.middleware import authorization_mw
 from af_mcp_broker.pat import mint_pat

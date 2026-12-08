@@ -19,11 +19,12 @@ import structlog.testing
 from usage_postgres_support import _record
 
 from af_mcp_broker.config import Settings
-from af_mcp_broker.feedback import PostgresFeedbackStore
+from af_mcp_broker.feedback.store import PostgresFeedbackStore
 from af_mcp_broker.notifications.outbox import OutboxMessage
 from af_mcp_broker.notifications.store import PostgresNotificationStore
 from af_mcp_broker.reports.run import run_daily_report
-from af_mcp_broker.usage import PostgresUsageStore, UsageCallCount
+from af_mcp_broker.usage import UsageCallCount
+from af_mcp_broker.usage.postgres import PostgresUsageStore
 from af_mcp_broker.wiring.lifecycle import start_notifications
 
 if TYPE_CHECKING:

@@ -295,6 +295,46 @@ source_modules = ["af_mcp_broker.api", "af_mcp_broker.mcp"]
 forbidden_modules = ["af_mcp_broker.maintenance.store"]
 allow_indirect_imports = true
 
+# Likewise for the usage and feedback stores: the edges reach them through
+# ``UsageService``/``FeedbackService`` and their views, which apply the
+# permission and scoping rules, never through a backend. The packages' ``__init__``
+# export the contract, the service and the views only; the backends, the usage
+# builder (``usage/factory.py``) and the batcher are imported from their own
+# modules by the wiring, metering and reports. Indirect imports are allowed
+# because the services import their stores.
+[[tool.importlinter.contracts]]
+name = "api and mcp do not import the usage and feedback store backends"
+type = "forbidden"
+source_modules = ["af_mcp_broker.api", "af_mcp_broker.mcp"]
+forbidden_modules = [
+  "af_mcp_broker.usage.postgres",
+  "af_mcp_broker.usage.batcher",
+  "af_mcp_broker.usage.otel_events",
+  "af_mcp_broker.usage.rollup",
+  "af_mcp_broker.usage.factory",
+  "af_mcp_broker.feedback.store",
+  "af_mcp_broker.feedback.drafts",
+]
+allow_indirect_imports = true
+
+# The credential stores are Vault-backed link stores the providers use; the
+# edges see credentials through the providers, the views and the redeem
+# service. The ``credentials`` package ``__init__`` still re-exports the Vault
+# store classes, so ``from af_mcp_broker.credentials import VaultX509Store``
+# would pass this contract; no api or mcp module does that today.
+[[tool.importlinter.contracts]]
+name = "api and mcp do not import the credential store backends"
+type = "forbidden"
+source_modules = ["af_mcp_broker.api", "af_mcp_broker.mcp"]
+forbidden_modules = [
+  "af_mcp_broker.credentials.stores",
+  "af_mcp_broker.credentials.vault",
+  "af_mcp_broker.credentials.x509_vault",
+  "af_mcp_broker.credentials.krb5_vault",
+  "af_mcp_broker.credentials.servicex_vault",
+]
+allow_indirect_imports = true
+
 [[tool.importlinter.contracts]]
 name = "api and mcp are independent edges"
 type = "independence"

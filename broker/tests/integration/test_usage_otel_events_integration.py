@@ -19,11 +19,11 @@ from usage_otel_events_support import (  # noqa: F401
     exporter_fixture,
 )
 
-from af_mcp_broker.usage import (
+from af_mcp_broker.usage.otel_events import (
     EventEmittingUsageStore,
     OtelUsageEventEmitter,
-    PostgresUsageStore,
 )
+from af_mcp_broker.usage.postgres import PostgresUsageStore
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Sequence

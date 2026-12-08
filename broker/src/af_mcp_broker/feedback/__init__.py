@@ -1,6 +1,5 @@
 """The feedback inbox (issue #587): reports from users and their agents about problems with the platform, private to the reporter and to feedback managers."""
 
-from af_mcp_broker.feedback.drafts import DRAFT_TTL_SECONDS
 from af_mcp_broker.feedback.errors import (
     FeedbackConflictError,
     FeedbackDraftNotFoundError,
@@ -32,11 +31,9 @@ from af_mcp_broker.feedback.models import (
 )
 from af_mcp_broker.feedback.notify import FeedbackNotify
 from af_mcp_broker.feedback.service import FeedbackService
-from af_mcp_broker.feedback.store import PostgresFeedbackStore
 
 __all__ = [
     "CATEGORIES",
-    "DRAFT_TTL_SECONDS",
     "FINAL_STATUSES",
     "MAX_AUDIT_IDS",
     "MAX_DETAILS_CHARS",
@@ -59,7 +56,6 @@ __all__ = [
     "FeedbackValidationError",
     "Followup",
     "HistoryEntry",
-    "PostgresFeedbackStore",
     "SavedDraft",
     "TriageUpdate",
     "call_context",

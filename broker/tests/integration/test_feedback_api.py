@@ -17,8 +17,9 @@ import pytest
 from broker_state_helpers import set_broker_state
 
 from af_mcp_broker.audit import AuditRecord
-from af_mcp_broker.feedback import DRAFT_TTL_SECONDS, FeedbackDraft
+from af_mcp_broker.feedback import FeedbackDraft
 from af_mcp_broker.feedback import service as feedback_service
+from af_mcp_broker.feedback.drafts import DRAFT_TTL_SECONDS
 from af_mcp_broker.principal_directory import (
     PrincipalNotFoundError,
     UserProfile,

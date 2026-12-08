@@ -13,14 +13,14 @@ import asyncpg
 import pytest
 
 import af_mcp_broker.app as app_module
-from af_mcp_broker.feedback import PostgresFeedbackStore
+from af_mcp_broker.feedback.store import PostgresFeedbackStore
 from af_mcp_broker.maintenance.store import PostgresMaintenanceModeStore
 from af_mcp_broker.mcp.middleware.authorization_mw import AuthorizationMiddleware
 from af_mcp_broker.metering import InProcessMeteringBackend
 from af_mcp_broker.notifications.delivery import NotificationWorker
 from af_mcp_broker.notifications.store import PostgresNotificationStore
 from af_mcp_broker.shared_state import RedisSharedState
-from af_mcp_broker.usage import PostgresUsageStore
+from af_mcp_broker.usage.postgres import PostgresUsageStore
 
 if TYPE_CHECKING:
     from collections.abc import Callable

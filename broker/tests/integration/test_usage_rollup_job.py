@@ -15,8 +15,8 @@ import structlog.testing
 from usage_postgres_support import _record
 
 from af_mcp_broker.config import Settings
-from af_mcp_broker.usage import PostgresUsageStore
 from af_mcp_broker.usage import postgres as usage_postgres
+from af_mcp_broker.usage.postgres import PostgresUsageStore
 from af_mcp_broker.usage.rollup import run_usage_rollup
 
 if TYPE_CHECKING:

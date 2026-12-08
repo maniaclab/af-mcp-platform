@@ -115,7 +115,7 @@ branch:
 | `token_store_backend` | `Settings.token_store`: `InMemoryBackendConfig` or `VaultBackendConfig` (which carries its `VaultConfig`) | `credentials.stores.build_token_store` |
 | `token_registry_backend` | `Settings.token_registry` (same union) | `token_registry.build_token_registry_backend` |
 | `principal_cache_backend` | `Settings.principal_cache` (same union) | `principal_cache.build_principal_cache_backend` |
-| `usage_store_backend` | `Settings.usage_store`; the Postgres variant runs over the process's one pool (below), which the builder receives as an argument | `usage.build_usage_store` |
+| `usage_store_backend` | `Settings.usage_store`; the Postgres variant runs over the process's one pool (below), which the builder receives as an argument | `usage.factory.build_usage_store` |
 | `maintenance_mode_backend` | `Settings.maintenance_store`; the same for its Postgres variant | `maintenance.store.build_maintenance_store` |
 | `metering_backend` | the `Literal` itself | `metering.build_metering_backend` |
 

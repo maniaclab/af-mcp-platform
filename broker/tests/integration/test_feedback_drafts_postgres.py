@@ -14,11 +14,9 @@ from typing import TYPE_CHECKING
 import asyncpg
 import pytest
 
-from af_mcp_broker.feedback import (
-    DRAFT_TTL_SECONDS,
-    FeedbackDraft,
-    PostgresFeedbackStore,
-)
+from af_mcp_broker.feedback import FeedbackDraft
+from af_mcp_broker.feedback.drafts import DRAFT_TTL_SECONDS
+from af_mcp_broker.feedback.store import PostgresFeedbackStore
 
 if TYPE_CHECKING:
     from af_mcp_broker.feedback.drafts import FeedbackDraftStore
