@@ -365,7 +365,12 @@ class TestKrb5Redeem:
 
         assert "/v1/krb5/ticket" in excinfo.value.detail
         assert await kinds.krb5_store.get_link(SUBJECT) is None
-        assert audits == []
+        [audit] = audits
+        assert audit.action == "krb5_ticket_release"
+        assert audit.outcome == "error"
+        assert audit.args_summary == (
+            "hands-free renewal failed: stored keytab rejected; identity unlinked"
+        )
 
     async def test_not_linked_is_the_mint_hint(
         self, kinds: _Kinds, audits: list[AuditRecord]

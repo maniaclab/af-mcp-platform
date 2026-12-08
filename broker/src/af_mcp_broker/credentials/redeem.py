@@ -294,14 +294,27 @@ async def _renew_ticket_hands_free(
             subject, target, min_remaining_seconds=REDEEM_MIN_REMAINING_SECONDS
         )
     except NeedsUnlockError as exc:
+        if exc.reason != "stored_keytab_rejected":
+            raise RedeemNothingToReleaseError(_KRB5_REDEEM_MINT_HINT) from exc
         # The stored keytab was rejected and the identity unlinked: the same
         # 404, marked so the release of a still-valid ticket is logged as such.
-        error_cls = (
-            RedeemIdentityUnlinkedError
-            if exc.reason == "stored_keytab_rejected"
-            else RedeemNothingToReleaseError
+        await write_audit(
+            AuditRecord(
+                subject=subject,
+                uid=uid,
+                permission=None,
+                target=target,
+                action="krb5_ticket_release",
+                action_type="read",
+                args_summary="hands-free renewal failed: stored keytab rejected; identity unlinked",
+                timestamp=time.time(),
+                request_id=current_request_id(),
+                jti=jti,
+                outcome="error",
+                error="stored keytab rejected by krb5-token-service",
+            )
         )
-        raise error_cls(_KRB5_REDEEM_MINT_HINT) from exc
+        raise RedeemIdentityUnlinkedError(_KRB5_REDEEM_MINT_HINT) from exc
     except Krb5TokenMintError as exc:
         await write_audit(
             AuditRecord(
