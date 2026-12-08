@@ -77,11 +77,15 @@ class UsageActivityCounts:
 
     ``active_subjects`` is the number of distinct subjects with at least one
     recorded call; ``calls_by_service`` is the recorded calls (success and
-    error) per service. Services with no calls in the window are absent.
+    error) per service; ``users_by_service`` is the distinct subjects per
+    service (a subject using several services counts once in each, so the
+    values can sum to more than ``active_subjects``). Services with no calls
+    in the window are absent.
     """
 
     active_subjects: int
     calls_by_service: dict[str, int]
+    users_by_service: dict[str, int]
 
 
 @dataclass(frozen=True)
@@ -145,6 +149,14 @@ class UsageStore(abc.ABC):
 
         Backs the admin usage summary: aggregate counts only, so the answer
         carries no subject and its size does not grow with the user count.
+        """
+
+    @abc.abstractmethod
+    async def first_activity_day(self) -> date | None:
+        """Return the earliest UTC day with a recorded call, or None when there is none.
+
+        Reads every record the store still holds, including usage already
+        folded into a daily rollup.
         """
 
 
@@ -273,11 +285,20 @@ class InMemoryUsageStore(UsageStore):
         start = window_start(days)
         subjects: set[str] = set()
         calls: dict[str, int] = {}
+        service_subjects: dict[str, set[str]] = {}
         for (sub, day, service, _m, _o), counters in self._counters.items():
             if day < start:
                 continue
             subjects.add(sub)
             calls[service] = calls.get(service, 0) + counters.calls
+            service_subjects.setdefault(service, set()).add(sub)
         return UsageActivityCounts(
-            active_subjects=len(subjects), calls_by_service=dict(sorted(calls.items()))
+            active_subjects=len(subjects),
+            calls_by_service=dict(sorted(calls.items())),
+            users_by_service={
+                service: len(subs) for service, subs in sorted(service_subjects.items())
+            },
         )
+
+    async def first_activity_day(self) -> date | None:
+        return min((day for (_sub, day, *_rest) in self._counters), default=None)

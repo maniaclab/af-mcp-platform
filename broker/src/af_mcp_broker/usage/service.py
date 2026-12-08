@@ -22,6 +22,8 @@ from af_mcp_broker.usage.errors import UsageForbiddenError
 from af_mcp_broker.usage.summary import build_usage_summary
 
 if TYPE_CHECKING:
+    from datetime import date
+
     from af_mcp_broker.authorization import EntitlementPolicy
     from af_mcp_broker.principal import Principal
     from af_mcp_broker.usage.store import (
@@ -74,6 +76,11 @@ class UsageService:
         """Return the distinct active subjects and calls per service over the trailing *days*-day window (``platform:usage:read``)."""
         self._require(principal, PLATFORM_USAGE_READ)
         return await self._store.count_activity(days)
+
+    async def first_activity_day(self, principal: Principal) -> date | None:
+        """Return the earliest UTC day with any recorded usage, or None when there is none (``platform:usage:read``)."""
+        self._require(principal, PLATFORM_USAGE_READ)
+        return await self._store.first_activity_day()
 
     def _require(self, principal: Principal, permission: str) -> None:
         """Refuse *principal* unless it holds *permission*."""

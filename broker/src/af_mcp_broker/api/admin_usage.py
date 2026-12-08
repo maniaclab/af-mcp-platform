@@ -10,7 +10,8 @@ no subject label, by design), and the admin user search is capped by
 
 from __future__ import annotations
 
-from typing import Annotated
+from datetime import UTC, date, datetime
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict
@@ -18,6 +19,9 @@ from pydantic import BaseModel, ConfigDict
 from af_mcp_broker.api.auth import require_admin_route
 from af_mcp_broker.broker_state import get_broker_state
 from af_mcp_broker.principal import Principal
+
+if TYPE_CHECKING:
+    from af_mcp_broker.usage import UsageService
 
 router = APIRouter(prefix="/admin/usage", tags=["admin"])
 
@@ -33,14 +37,24 @@ class UsageWindowSummary(BaseModel):
     days: int
     # Distinct subjects with at least one recorded call in the window.
     active_subjects: int
+    # Recorded calls (success and error) across every service.
+    total_calls: int
     # Recorded calls (success and error) per service; a service with none is absent.
     calls_by_service: dict[str, int]
+    # Distinct subjects per service; a subject using several services counts in each.
+    users_by_service: dict[str, int]
 
 
 class UsageSummaryResponse(BaseModel):
     model_config = ConfigDict(frozen=True)
 
+    # The earliest UTC day with a recorded call; None while there is none.
+    first_day: date | None
     windows: list[UsageWindowSummary]
+    # The window spanning every record, from first_day through today; None
+    # while there is none. Its length differs from the retention window because
+    # usage folded into the daily rollup is kept past retention.
+    all_records: UsageWindowSummary | None
 
 
 def summary_windows(retention_days: int) -> list[int]:
@@ -60,8 +74,10 @@ def summary_windows(retention_days: int) -> list[int]:
         "calendar days (today inclusive), plus ``usage_retention_days`` when "
         "it is set and differs from those. Each window reports the number of "
         "distinct subjects with at least one recorded tool call, and the "
-        "recorded calls (success and error) per service. No per-user data is "
-        "returned. Counts come from the usage store, so they cover calls "
+        "recorded calls (success and error), in total and per service, with "
+        "the distinct subjects per service. ``first_day`` is the earliest day "
+        "with a record and ``all_records`` the window from it through today. "
+        "No per-user data is returned. Counts come from the usage store, so they cover calls "
         "recorded since the store was created (the in-memory store loses "
         "them on restart); denied calls are not usage and are not counted."
     ),
@@ -71,14 +87,30 @@ async def get_usage_summary(
     admin: Annotated[Principal, Depends(require_admin_route)],
 ) -> UsageSummaryResponse:
     state = get_broker_state(request)
-    windows = []
-    for days in summary_windows(state.settings.usage_retention_days):
-        counts = await state.usage.activity_counts(admin, days)
-        windows.append(
-            UsageWindowSummary(
-                days=days,
-                active_subjects=counts.active_subjects,
-                calls_by_service=counts.calls_by_service,
-            )
+    windows = [
+        await _window_summary(state.usage, admin, days)
+        for days in summary_windows(state.settings.usage_retention_days)
+    ]
+    first_day = await state.usage.first_activity_day(admin)
+    all_records = None
+    if first_day is not None:
+        # Both ends are UTC calendar days, today inclusive (as the windows).
+        all_records = await _window_summary(
+            state.usage, admin, (datetime.now(tz=UTC).date() - first_day).days + 1
         )
-    return UsageSummaryResponse(windows=windows)
+    return UsageSummaryResponse(
+        first_day=first_day, windows=windows, all_records=all_records
+    )
+
+
+async def _window_summary(
+    usage: UsageService, admin: Principal, days: int
+) -> UsageWindowSummary:
+    counts = await usage.activity_counts(admin, days)
+    return UsageWindowSummary(
+        days=days,
+        active_subjects=counts.active_subjects,
+        total_calls=sum(counts.calls_by_service.values()),
+        calls_by_service=counts.calls_by_service,
+        users_by_service=counts.users_by_service,
+    )

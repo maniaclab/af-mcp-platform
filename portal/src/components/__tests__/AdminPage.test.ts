@@ -39,6 +39,7 @@ vi.mock('basecoat-css/chart', () => ({}));
 
 vi.mock('../../lib/api', () => ({
   fetchUsage: vi.fn(),
+  fetchUsageSummary: vi.fn(),
   fetchCatalog: vi.fn(async () => ({ servers: [] })),
   fetchPermissions: vi.fn(),
   searchAdminUsers: vi.fn(),
@@ -74,6 +75,7 @@ import {
   fetchToolMappingDrift,
   fetchUsage,
   listUserTokens,
+  fetchUsageSummary,
   runCredmonSync,
   searchAdminUsers,
   SessionExpiredError,
@@ -188,6 +190,12 @@ beforeEach(() => {
   vi.mocked(fetchCredmonStatus).mockResolvedValue(CREDMON_DISABLED);
   // The admin group holds every platform permission unless a test narrows the grants.
   grantPermissions(ADMIN_GRANTS);
+  // The usage panel's platform-wide overview loads on mount too.
+  vi.mocked(fetchUsageSummary).mockResolvedValue({
+    first_day: null,
+    windows: [],
+    all_records: null,
+  });
 });
 
 const ADMIN_GRANTS = [

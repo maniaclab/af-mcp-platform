@@ -48,6 +48,8 @@ from af_mcp_broker.usage.store import (
 )
 
 if TYPE_CHECKING:
+    from datetime import date
+
     from opentelemetry.sdk._logs.export import LogRecordExporter
 
     from af_mcp_broker.audit.logger import AuditRecord
@@ -189,3 +191,6 @@ class EventEmittingUsageStore(UsageStore):
 
     async def count_activity(self, days: int) -> UsageActivityCounts:
         return await self._store.count_activity(days)
+
+    async def first_activity_day(self) -> date | None:
+        return await self._store.first_activity_day()

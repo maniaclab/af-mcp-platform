@@ -180,3 +180,15 @@ class TestAdminViews:
 
         assert counts.active_subjects == 2
         assert counts.calls_by_service == {"rucio": 2}
+        assert counts.users_by_service == {"rucio": 2}
+
+    async def test_first_activity_day_is_refused_without_admin(
+        self, service: UsageService, user: Principal
+    ) -> None:
+        with pytest.raises(UsageForbiddenError):
+            await service.first_activity_day(user)
+
+    async def test_first_activity_day_is_the_earliest_day_for_an_admin(
+        self, service: UsageService, admin: Principal
+    ) -> None:
+        assert await service.first_activity_day(admin) == datetime.now(tz=UTC).date()

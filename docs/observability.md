@@ -161,21 +161,32 @@ able to create tables in its schema, or startup fails
 ### 📋 Platform-wide usage summary
 
 `GET /v1/admin/usage/summary` returns the number of distinct accounts
-(Keycloak subjects) with recorded tool calls and the calls per service, with no
-per-user data, so the response can be copied into a report. The response
-carries no date and every window ends today (UTC), so record the date of the
-query with a copied figure. The route requires the `platform:usage:read` permission
+(Keycloak subjects) with recorded tool calls, and the calls and distinct
+accounts per service, with no per-user data, so the response can be copied into
+a report. Every window ends today (UTC), so record the date of the query with a
+copied figure. The route requires the `platform:usage:read` permission
 ([Grant the admin permission](admin.md#grant-the-admin-permission)); until a
 group holds it, the route answers 403 to everyone. Prometheus cannot
 answer this question, because no metric carries a subject. The response is
-`{"windows": [...]}`:
+`{"first_day": ..., "windows": [...], "all_records": {...}}`; the admin page's
+**Usage across users** panel shows it above the user picker. Accounts are not
+excluded by kind: test and service accounts count like any other subject.
+
+| Field | Meaning |
+|---|---|
+| `first_day` | The earliest UTC day with a recorded call, as `YYYY-MM-DD`; `null` while there is none. |
+| `all_records` | A window in the shape below that spans every record, from `first_day` through today; `null` while there is none. Usage folded into the daily rollup is kept past `USAGE_RETENTION_DAYS`, so it can be longer than the retention window. |
+
+Each window has these fields:
 
 | Field | Meaning |
 |---|---|
 | `windows` | One entry per trailing window: 7, 30 and 90 UTC calendar days (today included), plus `USAGE_RETENTION_DAYS` when it is not 0 and not one of those. |
 | `days` | The window length. |
 | `active_subjects` | Distinct subjects with at least one recorded tool call in the window. |
+| `total_calls` | Recorded calls (success and error) over all services. |
 | `calls_by_service` | Recorded calls (success and error) per service; a service with no calls is absent. |
+| `users_by_service` | Distinct subjects per service; a subject that used several services counts once in each, so the values can sum to more than `active_subjects`. |
 
 Counts come from the usage store, raw and rollup rows together, so they cover
 calls recorded since the store was created; the `in_memory` store loses them on

@@ -324,23 +324,31 @@ SELECT count(DISTINCT subject)::bigint FROM ({_SUBJECTS_SEEN}) AS merged
 """  # noqa: S608 -- interpolates only the module-level constant _SUBJECTS_SEEN; request values are bound parameters ($1, $2)
 
 _RAW_SERVICE_CALLS_QUERY = """
-SELECT service, count(*)::bigint AS calls
+SELECT subject, service, count(*)::bigint AS calls
 FROM af_mcp_usage_events WHERE ts >= $1
-GROUP BY service
+GROUP BY subject, service
 """
 
 _SERVICE_CALLS_QUERY = f"""
-SELECT service, sum(calls)::bigint AS calls
+SELECT service, count(DISTINCT subject)::bigint AS users, sum(calls)::bigint AS calls
 FROM (
     {_RAW_SERVICE_CALLS_QUERY}
     UNION ALL
-    SELECT service, sum(calls)::bigint AS calls
+    SELECT subject, service, sum(calls)::bigint AS calls
     FROM af_mcp_usage_daily WHERE day >= $2
-    GROUP BY service
+    GROUP BY subject, service
 ) AS merged
 GROUP BY service
 ORDER BY service
 """  # noqa: S608 -- interpolates only the module-level constant _RAW_SERVICE_CALLS_QUERY; request values are bound parameters ($1, $2)
+
+# The earliest day with any record, over raw rows and rollup rows alike.
+_FIRST_ACTIVITY_DAY_QUERY = """
+SELECT least(
+    (SELECT (min(ts) AT TIME ZONE 'UTC')::date FROM af_mcp_usage_events),
+    (SELECT min(day) FROM af_mcp_usage_daily)
+)
+"""
 
 # The daily report's usage section (PostgresUsageStore.calls_since): every
 # call since a moment, per subject, service, method and outcome. A plain range
@@ -527,7 +535,11 @@ class PostgresUsageStore(UsageStore):
         return UsageActivityCounts(
             active_subjects=active,
             calls_by_service={row["service"]: row["calls"] for row in rows},
+            users_by_service={row["service"]: row["users"] for row in rows},
         )
+
+    async def first_activity_day(self) -> date | None:
+        return await self._pool.fetchval(_FIRST_ACTIVITY_DAY_QUERY)
 
     async def calls_since(self, since: datetime) -> list[UsageCallCount]:
         """Return the calls recorded at or after *since*, per subject, service, method and outcome.

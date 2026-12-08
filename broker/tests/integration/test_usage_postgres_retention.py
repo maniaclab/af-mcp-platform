@@ -254,7 +254,9 @@ async def test_count_activity_unions_raw_and_rolled_up_rows(
     after = await store.count_activity(days=365)
     assert after == before
     assert after == UsageActivityCounts(
-        active_subjects=2, calls_by_service={"condor": 1, "rucio": 6}
+        active_subjects=2,
+        calls_by_service={"condor": 1, "rucio": 6},
+        users_by_service={"condor": 1, "rucio": 2},
     )
 
 
@@ -265,15 +267,58 @@ async def test_count_activity_window_excludes_rolled_up_days_outside_it(
     await store.rollup_and_prune(retention_days=90)
 
     assert await store.count_activity(days=30) == UsageActivityCounts(
-        active_subjects=1, calls_by_service={"rucio": 2}
+        active_subjects=1,
+        calls_by_service={"rucio": 2},
+        users_by_service={"rucio": 1},
     )
+
+
+async def test_users_by_service_counts_a_subject_in_both_tables_once(
+    store: PostgresUsageStore,
+) -> None:
+    """sub-abc has rolled-up and raw rows for rucio; "other" only rolled-up."""
+    await _seed_old_and_new(store)
+    await store.rollup_and_prune(retention_days=90)
+
+    counts = await store.count_activity(days=365)
+
+    assert counts.users_by_service == {"rucio": 2}
+    assert counts.calls_by_service == {"rucio": 6}
+
+
+async def test_first_activity_day_reads_rolled_up_and_raw_rows(
+    store: PostgresUsageStore,
+) -> None:
+    await _seed_old_and_new(store)
+    expected = datetime.fromtimestamp(_days_ago(100), tz=UTC).date()
+
+    assert await store.first_activity_day() == expected
+    await store.rollup_and_prune(retention_days=90)
+    assert await store.first_activity_day() == expected
+
+
+async def test_first_activity_day_is_a_raw_row_when_nothing_is_rolled_up(
+    store: PostgresUsageStore,
+) -> None:
+    await store.record(_record(audit_id="only", timestamp=_days_ago(3)))
+
+    assert (
+        await store.first_activity_day()
+        == datetime.fromtimestamp(_days_ago(3), tz=UTC).date()
+    )
+
+
+async def test_first_activity_day_of_an_empty_store_is_none(
+    store: PostgresUsageStore,
+) -> None:
+    assert await store.first_activity_day() is None
 
 
 async def test_count_activity_of_an_empty_store_is_zero(
     store: PostgresUsageStore,
 ) -> None:
     assert await store.count_activity(days=7) == UsageActivityCounts(
-        active_subjects=0, calls_by_service={}
+        active_subjects=0, calls_by_service={}, users_by_service={}
     )
 
 

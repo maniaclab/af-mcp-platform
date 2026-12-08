@@ -205,7 +205,9 @@ async def test_count_activity_counts_distinct_subjects_and_calls_per_service() -
     counts = await store.count_activity(days=7)
 
     assert counts == UsageActivityCounts(
-        active_subjects=2, calls_by_service={"condor": 2, "rucio": 2}
+        active_subjects=2,
+        calls_by_service={"condor": 2, "rucio": 2},
+        users_by_service={"condor": 1, "rucio": 1},
     )
 
 
@@ -218,14 +220,43 @@ async def test_count_activity_excludes_outside_window() -> None:
     )
 
     assert await store.count_activity(days=30) == UsageActivityCounts(
-        active_subjects=1, calls_by_service={"rucio": 1}
+        active_subjects=1,
+        calls_by_service={"rucio": 1},
+        users_by_service={"rucio": 1},
     )
     assert (await store.count_activity(days=90)).active_subjects == 2
 
 
+async def test_count_activity_counts_a_subject_once_per_service() -> None:
+    store = InMemoryUsageStore()
+    for subject in ("alice", "bob"):
+        await store.record(_record(subject=subject, action="rucio_a"))
+        await store.record(_record(subject=subject, action="rucio_b"))
+    await store.record(_record(subject="alice", mcp_service="condor"))
+
+    counts = await store.count_activity(days=7)
+
+    assert counts.calls_by_service == {"condor": 1, "rucio": 4}
+    assert counts.users_by_service == {"condor": 1, "rucio": 2}
+
+
+async def test_first_activity_day_is_the_earliest_recorded_day() -> None:
+    store = InMemoryUsageStore()
+    now = datetime.now(tz=UTC)
+    await store.record(_record())
+    old = now - timedelta(days=40)
+    await store.record(_record(timestamp=old.timestamp()))
+
+    assert await store.first_activity_day() == old.date()
+
+
+async def test_first_activity_day_of_an_empty_store_is_none() -> None:
+    assert await InMemoryUsageStore().first_activity_day() is None
+
+
 async def test_count_activity_of_an_empty_store_is_zero() -> None:
     assert await InMemoryUsageStore().count_activity(days=7) == UsageActivityCounts(
-        active_subjects=0, calls_by_service={}
+        active_subjects=0, calls_by_service={}, users_by_service={}
     )
 
 
