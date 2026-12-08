@@ -21,7 +21,7 @@ from af_mcp_broker.feedback import (
     PostgresFeedbackStore,
 )
 from af_mcp_broker.identity import get_jwks
-from af_mcp_broker.maintenance import build_maintenance_store
+from af_mcp_broker.maintenance.store import build_maintenance_store
 from af_mcp_broker.metering import build_metering_backend
 from af_mcp_broker.notifications.delivery import NotificationWorker, Notifier
 from af_mcp_broker.notifications.store import PostgresNotificationStore
@@ -69,7 +69,7 @@ async def start_maintenance_store(
     vaults: VaultConnections,
     pool: asyncpg.Pool | None,
 ) -> MaintenanceModeStore:
-    """Build and start the process-wide maintenance-mode store (maintenance.py), on the platform database's *pool* when it is the postgres backend.
+    """Build and start the process-wide maintenance-mode store (maintenance/store.py), on the platform database's *pool* when it is the postgres backend.
 
     The store has nothing of its own to close: the postgres backend runs on
     *pool*, which its opener closes after every store.

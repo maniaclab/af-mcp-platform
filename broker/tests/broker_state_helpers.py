@@ -15,7 +15,7 @@ from af_mcp_broker.config import Settings
 from af_mcp_broker.credentials import CredentialCache, CredentialRegistry
 from af_mcp_broker.credentials.redeem import CredentialRedeemService
 from af_mcp_broker.lint_observations import LintObservationStore
-from af_mcp_broker.maintenance import InMemoryMaintenanceModeStore
+from af_mcp_broker.maintenance.store import InMemoryMaintenanceModeStore
 from af_mcp_broker.mcp.middleware.authorization_mw import AuthorizationMiddleware
 from af_mcp_broker.mcp.middleware.entitlement_mw import EntitlementMiddleware
 from af_mcp_broker.mcp.middleware.identity_mw import AsgiAuthMiddleware

@@ -6,7 +6,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from af_mcp_broker.maintenance import MaintenanceState, PostgresMaintenanceModeStore
+from af_mcp_broker.maintenance import MaintenanceState
+from af_mcp_broker.maintenance.store import PostgresMaintenanceModeStore
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator

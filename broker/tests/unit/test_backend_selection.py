@@ -18,7 +18,7 @@ from af_mcp_broker.config import Settings
 from af_mcp_broker.credentials import InMemoryTokenStore, VaultTokenStore
 from af_mcp_broker.credentials.stores import build_token_store
 from af_mcp_broker.errors import require
-from af_mcp_broker.maintenance import (
+from af_mcp_broker.maintenance.store import (
     CachingMaintenanceModeStore,
     InMemoryMaintenanceModeStore,
     PostgresMaintenanceModeStore,

@@ -14,7 +14,7 @@ import pytest
 
 import af_mcp_broker.app as app_module
 from af_mcp_broker.feedback import PostgresFeedbackStore
-from af_mcp_broker.maintenance import PostgresMaintenanceModeStore
+from af_mcp_broker.maintenance.store import PostgresMaintenanceModeStore
 from af_mcp_broker.mcp.middleware.authorization_mw import AuthorizationMiddleware
 from af_mcp_broker.metering import InProcessMeteringBackend
 from af_mcp_broker.notifications.delivery import NotificationWorker

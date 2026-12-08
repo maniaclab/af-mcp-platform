@@ -31,7 +31,7 @@ from af_mcp_broker.credentials import (
     IssuedCredential,
 )
 from af_mcp_broker.credentials.broker_issued import BrokerTokenIssuer
-from af_mcp_broker.maintenance import InMemoryMaintenanceModeStore
+from af_mcp_broker.maintenance.store import InMemoryMaintenanceModeStore
 from af_mcp_broker.mcp import aggregator as aggregator_module
 from af_mcp_broker.mcp.aggregator import build_aggregator, build_asgi_middleware
 from af_mcp_broker.service_registry import ServiceRegistry, ServiceSpec

@@ -8,9 +8,7 @@ from mcp_middleware_identity_support import (
     _run,
 )
 
-from af_mcp_broker.maintenance import (
-    InMemoryMaintenanceModeStore,
-)
+from af_mcp_broker.maintenance.store import InMemoryMaintenanceModeStore
 from af_mcp_broker.mcp.middleware.maintenance_mw import AsgiMaintenanceMiddleware
 
 

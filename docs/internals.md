@@ -69,7 +69,7 @@ includes it:
 
 `app.lifespan` is a sequence of calls, in dependency order, into builders:
 plain functions with explicit, typed inputs and a typed result. A builder that
-needs only one subsystem lives beside it (`maintenance.build_maintenance_store`,
+needs only one subsystem lives beside it (`maintenance.store.build_maintenance_store`,
 `token_registry.build_token_registry_backend`,
 `credentials.stores.build_token_store`); glue that needs several subsystems
 lives in the `wiring` package (`wiring/services.py`, `wiring/credentials.py`,
@@ -116,7 +116,7 @@ branch:
 | `token_registry_backend` | `Settings.token_registry` (same union) | `token_registry.build_token_registry_backend` |
 | `principal_cache_backend` | `Settings.principal_cache` (same union) | `principal_cache.build_principal_cache_backend` |
 | `usage_store_backend` | `Settings.usage_store`; the Postgres variant runs over the process's one pool (below), which the builder receives as an argument | `usage.build_usage_store` |
-| `maintenance_mode_backend` | `Settings.maintenance_store`; the same for its Postgres variant | `maintenance.build_maintenance_store` |
+| `maintenance_mode_backend` | `Settings.maintenance_store`; the same for its Postgres variant | `maintenance.store.build_maintenance_store` |
 | `metering_backend` | the `Literal` itself | `metering.build_metering_backend` |
 
 The shared state store is the exception: `shared_state.build_shared_state`
@@ -293,7 +293,7 @@ VaultKV (Kubernetes auth; get, write_cas, list, delete_metadata)
   ├── VaultServiceXStore          credentials/servicex_vault.py  ServiceX links and tokens
   ├── VaultTokenRegistryBackend   token_registry.py           PAT records
   ├── VaultPrincipalCacheBackend  principal_cache.py          resolved principals
-  ├── VaultMaintenanceModeStore   maintenance.py              maintenance flag
+  ├── VaultMaintenanceModeStore   maintenance/store.py        maintenance flag
   ├── VaultSubjectSource, VaultCredmonSyncState, VaultStoredCredentialLedger  credmon/vault.py  credential monitor
   └── token_sweep.py (its own VaultKV)                            PAT sweep job
 ```

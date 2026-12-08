@@ -24,11 +24,8 @@ from af_mcp_broker import identity
 from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.config import get_settings
 from af_mcp_broker.credentials import CredentialRegistry
-from af_mcp_broker.maintenance import (
-    InMemoryMaintenanceModeStore,
-    MaintenanceModeStore,
-    MaintenanceState,
-)
+from af_mcp_broker.maintenance import MaintenanceModeStore, MaintenanceState
+from af_mcp_broker.maintenance.store import InMemoryMaintenanceModeStore
 from af_mcp_broker.mcp.aggregator import build_aggregator
 from af_mcp_broker.service_registry import ServiceRegistry, ServiceSpec
 

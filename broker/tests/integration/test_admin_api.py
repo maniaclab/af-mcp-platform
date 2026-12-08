@@ -18,11 +18,11 @@ from af_mcp_broker import identity
 from af_mcp_broker.api import admin
 from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.maintenance import (
-    InMemoryMaintenanceModeStore,
     MaintenanceModeStore,
     MaintenanceState,
     MaintenanceStateConflictError,
 )
+from af_mcp_broker.maintenance.store import InMemoryMaintenanceModeStore
 from af_mcp_broker.mcp import aggregator
 from af_mcp_broker.mcp.middleware import entitlement_mw
 from af_mcp_broker.mcp.middleware.entitlement_mw import EntitlementMiddleware
