@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -74,27 +75,63 @@ def test_counts_per_trailing_window_including_retention(summary_client) -> None:
     resp = client.get("/v1/admin/usage/summary")
 
     assert resp.status_code == 200, resp.text
+    first_day = (datetime.now(tz=UTC) - timedelta(days=200)).date()
     assert resp.json() == {
+        "first_day": first_day.isoformat(),
         "windows": [
-            {"days": 7, "active_subjects": 1, "calls_by_service": {"rucio": 2}},
+            {
+                "days": 7,
+                "active_subjects": 1,
+                "total_calls": 2,
+                "calls_by_service": {"rucio": 2},
+                "users_by_service": {"rucio": 1},
+            },
             {
                 "days": 30,
                 "active_subjects": 2,
+                "total_calls": 3,
                 "calls_by_service": {"condor": 1, "rucio": 2},
+                "users_by_service": {"condor": 1, "rucio": 1},
             },
             {
                 "days": 90,
                 "active_subjects": 3,
+                "total_calls": 4,
                 "calls_by_service": {"condor": 1, "rucio": 3},
+                "users_by_service": {"condor": 1, "rucio": 2},
             },
             # usage_retention_days (365 by default)
             {
                 "days": 365,
                 "active_subjects": 4,
+                "total_calls": 5,
                 "calls_by_service": {"condor": 2, "rucio": 3},
+                "users_by_service": {"condor": 2, "rucio": 2},
             },
-        ]
+        ],
+        # Every record, from the first day with one through today.
+        "all_records": {
+            "days": 201,
+            "active_subjects": 4,
+            "total_calls": 5,
+            "calls_by_service": {"condor": 2, "rucio": 3},
+            "users_by_service": {"condor": 2, "rucio": 2},
+        },
     }
+
+
+def test_an_empty_store_has_no_first_day_and_no_all_records_window(
+    app_client_factory, make_principal
+) -> None:
+    with app_client_factory() as (client, state):
+        state["principal"] = make_principal(
+            subject="admin-sub", uid=1000, groups=["atlas", "af-admins"]
+        )
+
+        body = client.get("/v1/admin/usage/summary").json()
+
+    assert body["first_day"] is None
+    assert body["all_records"] is None
 
 
 def test_response_carries_no_subjects(summary_client) -> None:

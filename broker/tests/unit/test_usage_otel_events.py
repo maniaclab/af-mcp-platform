@@ -228,6 +228,7 @@ async def test_count_activity_reads_the_wrapped_store(
     store = EventEmittingUsageStore(inner, emitter)
 
     assert await store.count_activity(days=7) == await inner.count_activity(days=7)
+    assert await store.first_activity_day() == await inner.first_activity_day()
     emitter.shutdown()
 
 
