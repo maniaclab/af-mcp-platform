@@ -18,6 +18,7 @@ from af_mcp_broker.feedback import FeedbackDraft
 from af_mcp_broker.postgres import open_pool
 from af_mcp_broker.service_registry import ServiceRegistry
 from af_mcp_broker.shared_state import InMemorySharedState
+from af_mcp_broker.usage import InMemoryUsageStore
 from af_mcp_broker.wiring.lifecycle import (
     start_feedback_service,
     start_notifications,
@@ -91,6 +92,7 @@ async def test_a_new_report_is_posted_to_every_feedback_channel(
             InMemorySharedState(),
             notifications,
             pool,
+            InMemoryUsageStore(),
         )
         assert feedback is not None
         report = await feedback.submit(
@@ -193,6 +195,7 @@ async def test_a_new_report_is_mailed_through_mailgun(
             InMemorySharedState(),
             notifications,
             pool,
+            InMemoryUsageStore(),
         )
         assert feedback is not None
         report = await feedback.submit(

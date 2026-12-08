@@ -490,7 +490,14 @@ on them through their own agents.
   user's own action, never an agent's.
 - **What a report stores.** The reporter's subject, category, service,
   summary, details and the `audit_id`s the user cited, the broker version,
-  and the client's name when it sent one. Never tool arguments, results,
+  and the client's name when it sent one. For each cited `audit_id` that is
+  one of the reporter's own calls in the usage store, it also copies the
+  tool, service, outcome, `duration_ms` and `request_id` into the report's
+  `context.calls`, so they remain after usage retention removes the call.
+  An id the broker cannot find is listed with no fields. The usage record
+  holds no `status_code`, `upstream_status` or backend version, so these are
+  not attached. The Triage page and `af_triage_get_feedback` show the
+  attached fields. Never tool arguments, results,
   transcripts or tokens. The submission is never edited, except its service
   (see Service correction below); any other correction is a follow-up.
 - **Triage.** Statuses are `submitted`, `acknowledged`, `in_progress`,

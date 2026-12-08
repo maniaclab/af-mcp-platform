@@ -304,6 +304,7 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
             shared_state,
             notifications,
             postgres_pool,
+            usage_store,
         )
         # One profile cache serves the admin user search and the names on
         # the feedback triage views, on /v1 and /mcp alike.

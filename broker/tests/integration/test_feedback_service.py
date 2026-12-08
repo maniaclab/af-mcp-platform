@@ -16,6 +16,7 @@ import pytest
 import structlog.testing
 from shared_state_helpers import DownSharedState
 
+from af_mcp_broker.audit import AuditRecord
 from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.config import NotificationChannelConfig
 from af_mcp_broker.feedback import (
@@ -36,11 +37,11 @@ from af_mcp_broker.notifications.delivery import Notifier
 from af_mcp_broker.notifications.outbox import OutboxMessage
 from af_mcp_broker.notifications.store import PostgresNotificationStore
 from af_mcp_broker.shared_state import InMemorySharedState, SharedState
+from af_mcp_broker.usage import InMemoryUsageStore
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from af_mcp_broker.audit import AuditRecord
     from af_mcp_broker.principal import Principal
 
 
@@ -59,6 +60,7 @@ def _service(
     submit_interval_seconds: int,
     shared_state: SharedState | None = None,
     notify: FeedbackNotify | None = None,
+    usage_store: InMemoryUsageStore | None = None,
 ) -> FeedbackService:
     policy = EntitlementPolicy(
         group_permissions={
@@ -73,14 +75,23 @@ def _service(
         broker_version="9.9.9",
         service_names=frozenset({"servicex_service", "gateway_service"}),
         submit_interval_seconds=submit_interval_seconds,
+        usage_store=usage_store or InMemoryUsageStore(),
         notify=notify,
     )
 
 
 @pytest.fixture
-def service(store: PostgresFeedbackStore) -> FeedbackService:
+def usage_store() -> InMemoryUsageStore:
+    """The usage store the service resolves a report's cited audit_ids in."""
+    return InMemoryUsageStore()
+
+
+@pytest.fixture
+def service(
+    store: PostgresFeedbackStore, usage_store: InMemoryUsageStore
+) -> FeedbackService:
     """No submission limit, so a test may file several reports as one user."""
-    return _service(store, submit_interval_seconds=0)
+    return _service(store, submit_interval_seconds=0, usage_store=usage_store)
 
 
 @pytest.fixture
@@ -128,8 +139,91 @@ async def test_submit_owns_the_report_by_the_callers_subject(service, user) -> N
     assert report.status == "submitted"
     assert report.summary == draft.summary
     assert report.audit_ids == draft.audit_ids
-    assert report.context == {"broker_version": "9.9.9", "client_name": "claude-code"}
+    assert report.context == {
+        "broker_version": "9.9.9",
+        "client_name": "claude-code",
+        "calls": [{"audit_id": draft.audit_ids[0]}],
+    }
     uuid.UUID(report.report_id)
+
+
+def _usage_record(subject: str, **overrides: object) -> AuditRecord:
+    fields: dict[str, object] = {
+        "subject": subject,
+        "uid": None,
+        "permission": "use_servicex",
+        "target": "servicex_service",
+        "action": "servicex_get_structure",
+        "action_type": "read",
+        "args_summary": "dataset=SECRET-ARGUMENT",
+        "timestamp": time.time(),
+        "request_id": "req-1",
+        "mcp_service": "servicex_service",
+        "outcome": "error",
+        "duration_ms": 30000.0,
+        "error": "SECRET-RESULT-TEXT",
+    }
+    fields.update(overrides)
+    return AuditRecord(**fields)  # type: ignore[arg-type]
+
+
+async def test_submit_attaches_what_the_broker_recorded_of_each_cited_call(
+    service, usage_store, user
+) -> None:
+    alice = user()
+    known = _usage_record(alice.subject)
+    await usage_store.record(known)
+    unknown = str(uuid.uuid4())
+
+    report = await service.submit(
+        alice, _draft(audit_ids=(known.audit_id, unknown)), via="agent"
+    )
+
+    assert report.context["calls"] == [
+        {
+            "audit_id": known.audit_id,
+            "tool": "servicex_get_structure",
+            "service": "servicex_service",
+            "outcome": "error",
+            "duration_ms": 30000.0,
+            "request_id": "req-1",
+        },
+        {"audit_id": unknown},
+    ]
+    assert "SECRET" not in json.dumps(report.context)
+    assert report.audit_ids == (known.audit_id, unknown)
+
+
+async def test_submit_does_not_resolve_another_users_call(
+    service, usage_store, user
+) -> None:
+    others = _usage_record(user().subject)
+    await usage_store.record(others)
+
+    report = await service.submit(
+        user(), _draft(audit_ids=(others.audit_id,)), via="human"
+    )
+
+    assert report.context["calls"] == [{"audit_id": others.audit_id}]
+
+
+async def test_a_usage_store_failure_does_not_fail_the_submission(store, user) -> None:
+    class _Broken(InMemoryUsageStore):
+        async def get_event(self, audit_id):  # type: ignore[no-untyped-def]
+            raise OSError("usage store down")
+
+    service = _service(store, submit_interval_seconds=0, usage_store=_Broken())
+    draft = _draft()
+
+    with structlog.testing.capture_logs() as logs:
+        report = await service.submit(user(), draft, via="human")
+
+    assert report.context["calls"] == [{"audit_id": draft.audit_ids[0]}]
+    assert [
+        (log["log_level"], log["error"])
+        for log in logs
+        if log["event"] == "feedback.call_lookup_failed"
+    ] == [("warning", "usage store down")]
 
 
 async def test_resubmitting_with_the_same_idempotency_key_returns_the_first(
@@ -1002,6 +1096,7 @@ async def test_save_draft_refuses_a_caller_without_report_feedback(store, user) 
         broker_version="9.9.9",
         service_names=frozenset(),
         submit_interval_seconds=0,
+        usage_store=InMemoryUsageStore(),
     )
 
     with pytest.raises(FeedbackForbiddenError):
@@ -1181,6 +1276,7 @@ async def test_draft_list_and_discard_require_report_feedback(
         broker_version="9.9.9",
         service_names=frozenset(),
         submit_interval_seconds=0,
+        usage_store=InMemoryUsageStore(),
     )
     args = (user(),) if method == "list_drafts" else (user(), "some-draft")
 

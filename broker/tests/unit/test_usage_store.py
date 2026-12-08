@@ -25,6 +25,7 @@ from af_mcp_broker.audit.measure import ContentMeasure
 from af_mcp_broker.usage import (
     InMemoryUsageStore,
     UsageActivityCounts,
+    UsageEvent,
     UsageStore,
     record_usage,
     record_usage_batch,
@@ -361,3 +362,39 @@ async def test_record_usage_batch_failure_is_logged_and_counts_every_row(
     assert event["error"] == "usage store down"
     assert event["audit_ids"] == ["a", "b", "c"]
     assert event["batch_size"] == 3
+
+
+# ---------------------------------------------------------------------------
+# get_event: the per-call lookup by audit_id
+# ---------------------------------------------------------------------------
+
+
+async def test_get_event_returns_the_recorded_call() -> None:
+    store = InMemoryUsageStore()
+    await store.record(
+        _record(audit_id="a-1", outcome="error", duration_ms=12.5, request_id="req-9")
+    )
+
+    assert await store.get_event("a-1") == UsageEvent(
+        audit_id="a-1",
+        subject="sub-abc",
+        service="rucio",
+        method="rucio_list_dids",
+        outcome="error",
+        request_id="req-9",
+        duration_ms=12.5,
+    )
+
+
+async def test_get_event_of_an_unknown_audit_id_is_none() -> None:
+    assert await InMemoryUsageStore().get_event("never-recorded") is None
+
+
+async def test_get_event_keeps_a_bounded_number_of_calls() -> None:
+    store = InMemoryUsageStore(max_events=2)
+    for audit_id in ("a-1", "a-2", "a-3"):
+        await store.record(_record(audit_id=audit_id))
+
+    assert await store.get_event("a-1") is None
+    assert await store.get_event("a-2") is not None
+    assert await store.get_event("a-3") is not None

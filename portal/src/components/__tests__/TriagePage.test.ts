@@ -65,7 +65,20 @@ const REPORT: TriageReport = {
   notice: 'Fields named reporter_* were written by the reporter or their agent.',
   reporter_details: 'It returns a 500 after 30 s.',
   audit_ids: ['6f1c1b4e-8f63-4c2a-9a39-2b1f5b0c1d2e'],
-  context: { broker_version: '9.9.9', client_name: 'claude-code' },
+  context: {
+    broker_version: '9.9.9',
+    client_name: 'claude-code',
+    calls: [
+      {
+        audit_id: '6f1c1b4e-8f63-4c2a-9a39-2b1f5b0c1d2e',
+        tool: 'servicex_get_structure',
+        service: 'servicex_service',
+        outcome: 'error',
+        duration_ms: 1500,
+        request_id: 'req-674',
+      },
+    ],
+  },
   external_links: [],
   followups: [
     {
@@ -323,11 +336,36 @@ describe('TriagePage', () => {
     expect(terms).toContain('Broker version');
     expect(terms).toContain('Client');
     expect(terms).not.toContain('broker_version');
+    expect(terms).not.toContain('Calls');
     expect(detail.get('[data-af-report-service]').text()).toBe('ServiceX');
     const history = detail.get('[data-af-history]').text();
     expect(history).toContain('Follow-up added');
     expect(history).toContain('Status changed from Submitted to Acknowledged');
     expect(history).not.toContain('1d2c3b4a');
+  });
+
+  it('shows what the broker recorded of each cited call beside its audit id', async () => {
+    setUrl(`?report=${REPORT_ID}`);
+
+    const wrapper = await mountPage();
+
+    const calls = wrapper.get('[data-af-triage-detail] [data-af-audit-ids]').text();
+    expect(calls).toContain('6f1c1b4e-8f63-4c2a-9a39-2b1f5b0c1d2e');
+    expect(calls).toContain(
+      'servicex_get_structure on servicex_service: error, 1500 ms, request req-674',
+    );
+  });
+
+  it('lists a cited audit id without a description when the report recorded no calls', async () => {
+    const { calls: _calls, ...contextWithoutCalls } = REPORT.context;
+    vi.mocked(fetchTriageReport).mockResolvedValue({ ...REPORT, context: contextWithoutCalls });
+    setUrl(`?report=${REPORT_ID}`);
+
+    const wrapper = await mountPage();
+
+    const ids = wrapper.get('[data-af-triage-detail] [data-af-audit-ids]').text();
+    expect(ids).toContain('6f1c1b4e-8f63-4c2a-9a39-2b1f5b0c1d2e');
+    expect(ids).not.toContain('No usage record');
   });
 
   it('corrects the service from the catalog, or to none, and sends it only when changed', async () => {

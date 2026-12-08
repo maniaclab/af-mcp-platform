@@ -14,8 +14,10 @@ from af_mcp_broker.feedback import (
     FeedbackDraft,
     FeedbackValidationError,
     TriageUpdate,
+    call_context,
     validate_followup_body,
 )
+from af_mcp_broker.usage import UsageEvent
 
 
 def _draft(**overrides: object) -> FeedbackDraft:
@@ -117,3 +119,44 @@ def test_a_status_change_with_a_link_and_note_validates() -> None:
 def test_a_service_correction_alone_is_a_change(service: str) -> None:
     """An empty string corrects the report to no particular service."""
     TriageUpdate(service=service).validate()
+
+
+def _event(**overrides: object) -> UsageEvent:
+    fields: dict[str, object] = {
+        "audit_id": "a-1",
+        "subject": "sub-reporter",
+        "service": "servicex_service",
+        "method": "servicex_get_structure",
+        "outcome": "error",
+        "request_id": "req-1",
+        "duration_ms": 30000.0,
+    }
+    fields.update(overrides)
+    return UsageEvent(**fields)  # type: ignore[arg-type]
+
+
+def test_call_context_names_what_the_broker_recorded_of_the_call() -> None:
+    assert call_context("a-1", _event(), "sub-reporter") == {
+        "audit_id": "a-1",
+        "tool": "servicex_get_structure",
+        "service": "servicex_service",
+        "outcome": "error",
+        "duration_ms": 30000.0,
+        "request_id": "req-1",
+    }
+
+
+def test_call_context_of_a_call_never_measured_omits_its_duration() -> None:
+    assert "duration_ms" not in call_context(
+        "a-1", _event(duration_ms=None), "sub-reporter"
+    )
+
+
+def test_call_context_of_an_unresolved_id_lists_it_as_given() -> None:
+    assert call_context("a-1", None, "sub-reporter") == {"audit_id": "a-1"}
+
+
+def test_call_context_of_another_users_call_reveals_nothing() -> None:
+    assert call_context("a-1", _event(subject="sub-other"), "sub-reporter") == {
+        "audit_id": "a-1"
+    }

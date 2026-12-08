@@ -17,6 +17,7 @@ pipeline's own shape.
 from __future__ import annotations
 
 import abc
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -99,6 +100,24 @@ class UsageCallCount:
     calls: int
 
 
+@dataclass(frozen=True)
+class UsageEvent:
+    """One recorded tool call, as ``UsageStore.get_event`` returns it.
+
+    Only what the usage record holds: no arguments and no result text.
+    ``duration_ms`` is None when nothing was measured.
+    """
+
+    audit_id: str
+    subject: str
+    service: str
+    # The method (MCP "tool") name, as in ``UsageAggregate``.
+    method: str
+    outcome: str  # "success" | "error"
+    request_id: str
+    duration_ms: float | None
+
+
 class UsageStore(abc.ABC):
     """Where per-user usage aggregates live.
 
@@ -129,6 +148,15 @@ class UsageStore(abc.ABC):
         """
         for record in records:
             await self.record(record)
+
+    @abc.abstractmethod
+    async def get_event(self, audit_id: str) -> UsageEvent | None:
+        """Return the call recorded under *audit_id*, or None when none is.
+
+        A call outlives retention only in the daily rollup, which keeps no
+        ids, so an old call is not found. The caller scopes the result: an
+        event of any subject is returned.
+        """
 
     @abc.abstractmethod
     async def query(self, subject: str, days: int) -> list[UsageAggregate]:
@@ -185,6 +213,9 @@ def window_start(days: int) -> date:
 
 _NEVER_SEEN = datetime.min.replace(tzinfo=UTC)
 
+# How many recent calls ``InMemoryUsageStore.get_event`` can resolve.
+DEFAULT_MAX_EVENTS = 10_000
+
 
 @dataclass
 class _Counters:
@@ -207,7 +238,12 @@ class InMemoryUsageStore(UsageStore):
     the postgres backend instead.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, max_events: int = DEFAULT_MAX_EVENTS) -> None:
+        # The most recent calls by audit_id, oldest first, for get_event. The
+        # counters below keep no per-call data, so this bound is what keeps
+        # memory independent of call volume.
+        self._events: OrderedDict[str, UsageEvent] = OrderedDict()
+        self._max_events = max_events
         # (subject, day, service, method, outcome) -> counters. Aggregating at
         # write time (rather than keeping raw events) bounds memory by the
         # number of distinct keys, not the call volume.
@@ -224,6 +260,18 @@ class InMemoryUsageStore(UsageStore):
             # Defensive: only tool-call records are usage (the pipeline-side
             # helper already filters these out before they get here).
             return
+        if record.audit_id not in self._events:
+            self._events[record.audit_id] = UsageEvent(
+                audit_id=record.audit_id,
+                subject=record.subject,
+                service=record.mcp_service,
+                method=record.action,
+                outcome=record.outcome,
+                request_id=record.request_id,
+                duration_ms=record.duration_ms,
+            )
+            if len(self._events) > self._max_events:
+                self._events.popitem(last=False)
         day = datetime.fromtimestamp(record.timestamp, tz=UTC).date()
         key = (
             record.subject,
@@ -245,6 +293,9 @@ class InMemoryUsageStore(UsageStore):
             counters.content[content_type] = add_content(
                 counters.content.get(content_type), measure
             )
+
+    async def get_event(self, audit_id: str) -> UsageEvent | None:
+        return self._events.get(audit_id)
 
     async def query(self, subject: str, days: int) -> list[UsageAggregate]:
         start = window_start(days)

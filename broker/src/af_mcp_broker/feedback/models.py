@@ -12,10 +12,13 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal, get_args
 from urllib.parse import urlsplit
 
 from af_mcp_broker.feedback.errors import FeedbackValidationError
+
+if TYPE_CHECKING:
+    from af_mcp_broker.usage import UsageEvent
 
 # Problems with the platform or one of its integrations only. Access,
 # resource and feature requests, account linking and general questions are
@@ -76,6 +79,28 @@ def _require_text(value: str, name: str, limit: int) -> None:
 def validate_followup_body(body: str) -> None:
     """Raise ``FeedbackValidationError`` unless *body* is a non-empty follow-up within the size limit."""
     _require_text(body, "follow-up", MAX_FOLLOWUP_CHARS)
+
+
+def call_context(
+    audit_id: str, event: UsageEvent | None, reporter_subject: str
+) -> dict[str, Any]:
+    """Return the context entry for one audit_id a report cites: what the broker recorded of that call, or the id alone when it has no record of it.
+
+    Only the reporter's own calls resolve, so citing an id never reveals
+    another user's call. No arguments and no result text are recorded.
+    """
+    if event is None or event.subject != reporter_subject:
+        return {"audit_id": audit_id}
+    entry: dict[str, Any] = {
+        "audit_id": audit_id,
+        "tool": event.method,
+        "service": event.service,
+        "outcome": event.outcome,
+    }
+    if event.duration_ms is not None:
+        entry["duration_ms"] = event.duration_ms
+    entry["request_id"] = event.request_id
+    return entry
 
 
 @dataclass(frozen=True)
@@ -234,8 +259,9 @@ class FeedbackReport:
     summary: str
     details: str
     audit_ids: tuple[str, ...]
-    # What the broker attached at submission: broker_version, and
-    # client_name when the client sent one.
+    # What the broker attached at submission: broker_version, client_name
+    # when the client sent one, and calls (one ``call_context`` entry per
+    # cited audit_id) when the report cites any.
     context: dict[str, Any]
     created_at: float
     status: str

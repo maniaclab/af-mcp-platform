@@ -7,6 +7,7 @@ across the session, so every test acts as fresh, random subjects.
 
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 from typing import TYPE_CHECKING, Any
@@ -15,6 +16,7 @@ import asyncpg
 import pytest
 from broker_state_helpers import set_broker_state
 
+from af_mcp_broker.audit import AuditRecord
 from af_mcp_broker.feedback import DRAFT_TTL_SECONDS, FeedbackDraft
 from af_mcp_broker.feedback import service as feedback_service
 from af_mcp_broker.principal_directory import (
@@ -29,7 +31,6 @@ if TYPE_CHECKING:
 
     from fastapi.testclient import TestClient
 
-    from af_mcp_broker.audit import AuditRecord
 
 _REPORT = {
     "category": "broken_tool",
@@ -644,6 +645,50 @@ def test_every_route_is_404_when_the_inbox_is_off(app_client) -> None:
         assert resp.json()["detail"] == (
             "The feedback inbox is not enabled on this deployment."
         )
+
+
+# ---------------------------------------------------------------------------
+# The cited calls (#674)
+# ---------------------------------------------------------------------------
+
+
+def test_a_report_carries_what_the_broker_recorded_of_its_cited_calls(api) -> None:
+    client, act_as = api
+    reporter = act_as()
+    call = AuditRecord(
+        subject=reporter.subject,
+        uid=None,
+        permission="use_servicex",
+        target="servicex_service",
+        action="servicex_get_structure",
+        action_type="read",
+        args_summary="dataset=SECRET-ARGUMENT",
+        timestamp=time.time(),
+        request_id="req-674",
+        mcp_service="servicex_service",
+        outcome="error",
+        duration_ms=1500.0,
+    )
+    asyncio.run(client.app.state.broker.usage_store.record(call))
+    unknown = str(uuid.uuid4())
+
+    report_id = _submit(client, audit_ids=[call.audit_id, unknown])["report_id"]
+    act_as(["af-admins"])
+    triage = client.get(f"/v1/triage/feedback/{report_id}").json()
+
+    assert triage["audit_ids"] == [call.audit_id, unknown]
+    assert triage["context"]["calls"] == [
+        {
+            "audit_id": call.audit_id,
+            "tool": "servicex_get_structure",
+            "service": "servicex_service",
+            "outcome": "error",
+            "duration_ms": 1500.0,
+            "request_id": "req-674",
+        },
+        {"audit_id": unknown},
+    ]
+    assert "SECRET" not in str(triage)
 
 
 # ---------------------------------------------------------------------------
