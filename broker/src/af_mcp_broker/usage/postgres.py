@@ -142,6 +142,13 @@ CREATE TABLE IF NOT EXISTS af_mcp_usage_events (
 -- indexed: nothing reads by them yet, and an index would add write load.
 ALTER TABLE af_mcp_usage_events ADD COLUMN IF NOT EXISTS token_id TEXT;
 ALTER TABLE af_mcp_usage_events ADD COLUMN IF NOT EXISTS trace_id TEXT;
+-- status_code (the status the broker refused the call with), upstream_status
+-- (the backend's failure status) and backend_version (its reported
+-- serverInfo.version) are NULL where the call has none, and on rows that
+-- predate the columns. Not indexed, for the same reason as the two above.
+ALTER TABLE af_mcp_usage_events ADD COLUMN IF NOT EXISTS status_code INTEGER;
+ALTER TABLE af_mcp_usage_events ADD COLUMN IF NOT EXISTS upstream_status INTEGER;
+ALTER TABLE af_mcp_usage_events ADD COLUMN IF NOT EXISTS backend_version TEXT;
 CREATE INDEX IF NOT EXISTS af_mcp_usage_events_principal_ts
     ON af_mcp_usage_events (subject, ts);
 CREATE INDEX IF NOT EXISTS af_mcp_usage_events_ts
@@ -213,8 +220,8 @@ _INSERT = """
 INSERT INTO af_mcp_usage_events (
     audit_id, request_id, subject, service, method, action_type,
     outcome, ts, duration_ms, result_bytes, result_tokens_est,
-    token_id, trace_id
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+    token_id, trace_id, status_code, upstream_status, backend_version
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 ON CONFLICT (audit_id) DO NOTHING
 """
 
@@ -227,7 +234,8 @@ ON CONFLICT (audit_id, content_type) DO NOTHING
 
 # One call by audit_id, over the table's primary key.
 _EVENT_QUERY = """
-SELECT audit_id, subject, service, method, outcome, request_id, duration_ms
+SELECT audit_id, subject, service, method, outcome, request_id, duration_ms,
+       status_code, upstream_status, backend_version
 FROM af_mcp_usage_events WHERE audit_id = $1
 """
 
@@ -452,6 +460,9 @@ class PostgresUsageStore(UsageStore):
             record.result_tokens_est,
             record.token_id,
             record.trace_id,
+            record.status_code,
+            record.upstream_status,
+            record.backend_version,
         )
 
     @staticmethod

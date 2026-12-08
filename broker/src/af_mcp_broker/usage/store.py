@@ -116,6 +116,10 @@ class UsageEvent:
     outcome: str  # "success" | "error"
     request_id: str
     duration_ms: float | None
+    # As on ``AuditRecord``: None when not recorded.
+    status_code: int | None = None
+    upstream_status: int | None = None
+    backend_version: str | None = None
 
 
 class UsageStore(abc.ABC):
@@ -269,6 +273,9 @@ class InMemoryUsageStore(UsageStore):
                 outcome=record.outcome,
                 request_id=record.request_id,
                 duration_ms=record.duration_ms,
+                status_code=record.status_code,
+                upstream_status=record.upstream_status,
+                backend_version=record.backend_version,
             )
             if len(self._events) > self._max_events:
                 self._events.popitem(last=False)

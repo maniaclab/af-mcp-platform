@@ -309,6 +309,19 @@ describe('the cited calls in a report context', () => {
     );
   });
 
+  it('adds the statuses and the backend version the broker recorded', () => {
+    expect(
+      describeCall({
+        ...resolved,
+        status_code: 403,
+        upstream_status: 503,
+        backend_version: '1.4.2',
+      }),
+    ).toBe(
+      'servicex_get_structure on servicex_service: error, 1500 ms, status 403, upstream status 503, backend 1.4.2, request req-674',
+    );
+  });
+
   it('says the broker has no record of an id it could not resolve', () => {
     expect(describeCall({ audit_id: 'a-2' })).toBe('No usage record');
   });

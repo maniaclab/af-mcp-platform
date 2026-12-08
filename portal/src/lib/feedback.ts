@@ -89,6 +89,9 @@ export interface CallContext {
   service?: string;
   outcome?: string;
   duration_ms?: number;
+  status_code?: number;
+  upstream_status?: number;
+  backend_version?: string;
   request_id?: string;
 }
 
@@ -107,6 +110,9 @@ export function describeCall(call: CallContext): string {
   if (call.tool === undefined) return 'No usage record';
   const outcome = [call.outcome];
   if (call.duration_ms !== undefined) outcome.push(`${call.duration_ms} ms`);
+  if (call.status_code !== undefined) outcome.push(`status ${call.status_code}`);
+  if (call.upstream_status !== undefined) outcome.push(`upstream status ${call.upstream_status}`);
+  if (call.backend_version !== undefined) outcome.push(`backend ${call.backend_version}`);
   if (call.request_id !== undefined) outcome.push(`request ${call.request_id}`);
   return `${call.tool} on ${call.service}: ${outcome.join(', ')}`;
 }

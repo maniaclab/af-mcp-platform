@@ -398,3 +398,25 @@ async def test_get_event_keeps_a_bounded_number_of_calls() -> None:
     assert await store.get_event("a-1") is None
     assert await store.get_event("a-2") is not None
     assert await store.get_event("a-3") is not None
+
+
+async def test_get_event_returns_the_call_status_fields() -> None:
+    store = InMemoryUsageStore()
+    await store.record(
+        _record(
+            audit_id="a-1",
+            outcome="error",
+            status_code=None,
+            upstream_status=503,
+            backend_version="1.4.2",
+        )
+    )
+
+    event = await store.get_event("a-1")
+
+    assert event is not None
+    assert (event.status_code, event.upstream_status, event.backend_version) == (
+        None,
+        503,
+        "1.4.2",
+    )

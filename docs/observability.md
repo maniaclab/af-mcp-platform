@@ -44,6 +44,23 @@ A record whose measurement failed, or that was written by the queue-overflow
 fallback, is still written and still counts as a call. Its measurement fields
 are `null` and add 0 to usage sums.
 
+## 📋 What a tool call's record says of the backend
+
+Each tool call's audit record and usage row carry three more fields, each
+`null` when the call has no such value. The fields name no argument and no
+result text.
+
+| Field | What it is |
+|---|---|
+| `status_code` | The status the broker refused the call with: `403` for `denied`, `429` for `rate_limited`, the status the same refusal has on `/v1`. A tool call on `/mcp` has no HTTP status of its own (the answer is a tool result or error inside HTTP 200), so every other outcome leaves it `null`, a backend failure included. |
+| `upstream_status` | The HTTP status (400 or above) the backend answered a failed JSON-RPC request of the call with. `null` when the backend answered none with a failure status: the connection never completed, the tool reports failure in its result (`error_class=tool_reported`), or the call did not fail. |
+| `backend_version` | The `serverInfo.version` the backend reported when the call's connection was initialized. `null` when the service reports none. |
+
+The broker reads the version from the initialize result the call's connection
+already received, and `upstream_status` from the response the connection
+already got, so neither costs a request. The
+[feedback inbox](admin.md) copies all three onto the call a report cites.
+
 ## 📋 How token counts are estimated
 
 Every token figure the broker reports (`result_tokens_est` in usage,
@@ -145,7 +162,7 @@ able to create tables in its schema, or startup fails
 
 | Table | Key | Contents |
 |---|---|---|
-| `af_mcp_usage_events` | `audit_id` | One raw row per call: `request_id`, `subject`, `service`, `method`, `action_type`, `outcome`, `ts`, `duration_ms`, `result_bytes`, `result_tokens_est`, `token_id`, `trace_id`. Indexed on `(subject, ts)` and `ts`. |
+| `af_mcp_usage_events` | `audit_id` | One raw row per call: `request_id`, `subject`, `service`, `method`, `action_type`, `outcome`, `ts`, `duration_ms`, `result_bytes`, `result_tokens_est`, `token_id`, `trace_id`, `status_code`, `upstream_status`, `backend_version`. Indexed on `(subject, ts)` and `ts`. |
 | `af_mcp_usage_event_content` | `(audit_id, content_type)` | One row per content type of a raw row: `blocks`, `bytes`, `tokens_est`. Deleted with its parent (`ON DELETE CASCADE`). |
 | `af_mcp_usage_daily` | `(day, subject, service, method, outcome)` | The daily rollup. |
 | `af_mcp_usage_daily_content` | `(day, subject, service, method, outcome, content_type)` | The per-content-type daily rollup. |
@@ -159,6 +176,10 @@ able to create tables in its schema, or startup fails
 - `token_id` is the calling PAT's `lookup_id` (`NULL` for a session JWT) and
   `trace_id` the OTel trace (`NULL` when the call was not traced). Use them to
   join usage to a token or a trace in SQL. They are not indexed.
+- `status_code`, `upstream_status` and `backend_version` are `NULL` where the
+  call has none (see
+  [What a tool call's record says of the backend](#what-a-tool-calls-record-says-of-the-backend))
+  and on rows written before the columns existed. They are not indexed.
 
 ### 📋 Platform-wide usage summary
 
@@ -402,7 +423,7 @@ shape as every other broker log line. Each is one JSON object with
 | `recorded_at` | ISO 8601 UTC time the record was created; earlier than `timestamp` for a record the metering worker wrote later. |
 | `request_id`, `subject` | The request's id and the caller (for an admin action, the actor). A queued tool-call record carries the request that submitted it, so the audit, `http.request.*` and usage lines of one call share one id. |
 | `outcome` | On a tool call: `success`; `error` (see `error_class`); `denied` (the caller lacks the permission, or the tool is in the service's `exclude_tools`); `rate_limited`; or `input_required`, when the call was answered by asking the user for input (a portal link, or a confirmation such as `af_report_feedback`'s) and did nothing else. An `input_required` call is not metered and has no usage row; the call that carries the user's answer has its own record. |
-| everything else | The `AuditRecord` fields: `audit_id`, `uid`, `permission`, `permission_grant`, `target`, `action`, `action_type`, `args_summary`, `error`, `error_class`, `token_id`, `jti`, `trace_id`, and the measurements in [What gets measured per tool call](#what-gets-measured-per-tool-call). |
+| everything else | The `AuditRecord` fields: `audit_id`, `uid`, `permission`, `permission_grant`, `target`, `action`, `action_type`, `args_summary`, `error`, `error_class`, `status_code`, `upstream_status`, `backend_version`, `token_id`, `jti`, `trace_id`, and the measurements in [What gets measured per tool call](#what-gets-measured-per-tool-call). |
 
 A `token.minted` record's `args_summary` is
 `lookup_id=<id> name=<name> never_expires=<bool> via=<path>`, where `via` is
@@ -470,7 +491,7 @@ error bodies.
 | `reason` | Short machine-readable cause. |
 | `error` | The exception message, `str(exc)`. A `.exception(...)` line carries the traceback, which holds the message, and does not repeat it as `error`. |
 | `detail` | A human-readable explanation. |
-| `status_code`, `upstream_status` | The HTTP status the broker answered, and the status a dependency (token service, backend) answered. |
+| `status_code`, `upstream_status` | The HTTP status the broker answered, and the status a dependency (token service, backend) answered. On a tool call's audit record and usage row, [what each holds](#what-a-tool-calls-record-says-of-the-backend). |
 | `duration_ms`, `exc_type` | Elapsed milliseconds; exception class name. |
 | `request_id` | The request's id; see [Following one call end to end](#following-one-call-end-to-end). |
 | `jti`, `token_id` | A broker identity token's id (RFC 7519 `jti`), and a PAT's `lookup_id`. Never in `request_id`. |

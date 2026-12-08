@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from contextvars import ContextVar
+from dataclasses import dataclass
+
 import anyio
 import httpx2
 from fastmcp.exceptions import ToolError
@@ -72,6 +75,48 @@ _TRANSIENT_CONNECTION_EXC_TYPES: tuple[type[BaseException], ...] = (
     anyio.BrokenResourceError,
     ConnectionError,
 )
+
+
+@dataclass
+class BackendCallObservation:
+    """What the backend client saw of the backend while one tool call ran.
+
+    Filled in by ``BackendClient`` (backend_client.py) from the exchange the
+    call already makes, so reading it costs no extra request. The call's
+    audit record copies it.
+    """
+
+    # The HTTP status of the backend's answer to a failed JSON-RPC POST (>= 400),
+    # or None when the backend answered every request with a success status:
+    # a tool that fails by returning ``isError`` is not an HTTP failure.
+    upstream_status: int | None = None
+    # ``serverInfo.version`` of the connection's initialize result, or None
+    # when the backend reports none (an empty string counts as none).
+    backend_version: str | None = None
+
+
+# The observation of the tool call running in this context. The mutable object
+# is shared with the tasks the client spawns for its transport, which copy the
+# context but not the binding.
+_backend_call: ContextVar[BackendCallObservation | None] = ContextVar(
+    "backend_call", default=None
+)
+
+
+def observe_backend_call() -> BackendCallObservation:
+    """Start observing the tool call running in this context and return its (empty) observation.
+
+    A later call in the same context replaces it, so one is never filled by
+    two calls.
+    """
+    observation = BackendCallObservation()
+    _backend_call.set(observation)
+    return observation
+
+
+def current_backend_call() -> BackendCallObservation | None:
+    """Return the observation of the tool call running in this context, or None outside one (a listing, for example)."""
+    return _backend_call.get()
 
 
 def classify_backend_error(exc: BaseException) -> str:

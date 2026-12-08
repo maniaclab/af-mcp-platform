@@ -146,6 +146,24 @@ def test_call_context_names_what_the_broker_recorded_of_the_call() -> None:
     }
 
 
+def test_call_context_names_the_statuses_and_backend_version_when_recorded() -> None:
+    entry = call_context(
+        "a-1",
+        _event(status_code=403, upstream_status=503, backend_version="1.4.2"),
+        "sub-reporter",
+    )
+
+    assert entry["status_code"] == 403
+    assert entry["upstream_status"] == 503
+    assert entry["backend_version"] == "1.4.2"
+
+
+def test_call_context_omits_the_statuses_and_backend_version_not_recorded() -> None:
+    entry = call_context("a-1", _event(), "sub-reporter")
+
+    assert not {"status_code", "upstream_status", "backend_version"} & entry.keys()
+
+
 def test_call_context_of_a_call_never_measured_omits_its_duration() -> None:
     assert "duration_ms" not in call_context(
         "a-1", _event(duration_ms=None), "sub-reporter"

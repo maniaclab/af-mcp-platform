@@ -310,3 +310,88 @@ async def test_get_event_of_an_unknown_audit_id_is_none(
     store: PostgresUsageStore,
 ) -> None:
     assert await store.get_event("never-recorded") is None
+
+
+async def test_get_event_round_trips_the_call_status_fields(
+    store: PostgresUsageStore,
+) -> None:
+    await store.record(
+        _record(
+            audit_id="a-1",
+            outcome="denied",
+            status_code=403,
+            upstream_status=None,
+            backend_version=None,
+        )
+    )
+    await store.record(
+        _record(
+            audit_id="a-2",
+            outcome="error",
+            upstream_status=503,
+            backend_version="1.4.2",
+        )
+    )
+
+    denied = await store.get_event("a-1")
+    failed = await store.get_event("a-2")
+
+    assert denied is not None
+    assert (denied.status_code, denied.upstream_status, denied.backend_version) == (
+        403,
+        None,
+        None,
+    )
+    assert failed is not None
+    assert (failed.status_code, failed.upstream_status, failed.backend_version) == (
+        None,
+        503,
+        "1.4.2",
+    )
+
+
+async def test_start_adds_the_call_status_columns_to_an_existing_table(
+    postgres_dsn: str, postgres_pool: asyncpg.Pool
+) -> None:
+    """A table created before the columns existed gains them, empty, and its rows read back with None."""
+    conn = await asyncpg.connect(postgres_dsn)
+    try:
+        await conn.execute(
+            "DROP TABLE IF EXISTS af_mcp_usage_event_content, af_mcp_usage_events"
+        )
+        await conn.execute(
+            """
+            CREATE TABLE af_mcp_usage_events (
+                audit_id TEXT PRIMARY KEY,
+                request_id TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                service TEXT NOT NULL,
+                method TEXT NOT NULL,
+                action_type TEXT NOT NULL,
+                outcome TEXT NOT NULL,
+                ts TIMESTAMPTZ NOT NULL,
+                duration_ms DOUBLE PRECISION,
+                result_bytes BIGINT,
+                result_tokens_est BIGINT
+            )
+            """
+        )
+        await conn.execute(
+            "INSERT INTO af_mcp_usage_events VALUES "
+            "('old-1', 'req', 'user-a', 'svc', 'tool_a', 'read', "
+            "'error', now(), 1.0, NULL, NULL)"
+        )
+    finally:
+        await conn.close()
+
+    store = PostgresUsageStore(postgres_pool)
+    await store.start()
+    await store.start()  # idempotent
+
+    old = await store.get_event("old-1")
+    assert old is not None
+    assert (old.status_code, old.upstream_status, old.backend_version) == (
+        None,
+        None,
+        None,
+    )

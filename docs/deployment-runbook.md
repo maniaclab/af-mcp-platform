@@ -1115,6 +1115,28 @@ release starts at step 2.
 
    The constraint names match the ones the broker gives a table it creates.
 
+#### The usage events table gains three columns
+
+Only for a deployment that stores usage in Postgres
+(`broker.usage.backend: postgres`). A tool call's audit record and its row in
+`af_mcp_usage_events` now carry `status_code`, `upstream_status` and
+`backend_version`
+([Observability](observability.md#what-a-tool-calls-record-says-of-the-backend)).
+The broker adds the three nullable columns itself at startup
+(`ADD COLUMN IF NOT EXISTS`), so no step is needed. Rows written before the
+upgrade keep `NULL` in them. During a rolling update, a replica that still runs
+the previous release writes rows without the columns, which is valid. The
+database role must be able to alter the table, as it already must to create it.
+
+To add the columns before the upgrade instead:
+
+```sql
+ALTER TABLE af_mcp_usage_events
+    ADD COLUMN IF NOT EXISTS status_code integer,
+    ADD COLUMN IF NOT EXISTS upstream_status integer,
+    ADD COLUMN IF NOT EXISTS backend_version text;
+```
+
 #### The admin routes need platform permissions
 
 Only for a deployment where a group holds `admin`. The `/v1/admin/*` routes,
