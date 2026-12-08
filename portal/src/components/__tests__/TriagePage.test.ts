@@ -356,6 +356,18 @@ describe('TriagePage', () => {
     );
   });
 
+  it('lists a cited audit id without a description when the report recorded no calls', async () => {
+    const { calls: _calls, ...contextWithoutCalls } = REPORT.context;
+    vi.mocked(fetchTriageReport).mockResolvedValue({ ...REPORT, context: contextWithoutCalls });
+    setUrl(`?report=${REPORT_ID}`);
+
+    const wrapper = await mountPage();
+
+    const ids = wrapper.get('[data-af-triage-detail] [data-af-audit-ids]').text();
+    expect(ids).toContain('6f1c1b4e-8f63-4c2a-9a39-2b1f5b0c1d2e');
+    expect(ids).not.toContain('No usage record');
+  });
+
   it('corrects the service from the catalog, or to none, and sends it only when changed', async () => {
     setUrl(`?report=${REPORT_ID}`);
     const wrapper = await mountPage();

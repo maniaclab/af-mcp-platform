@@ -138,10 +138,15 @@ function changePage(next: number): void {
 // ── One report ───────────────────────────────────────────────────────────
 const selected = ref<TriageReport | null>(null);
 
-/** What the broker recorded of the call a report cites as *id*; the id alone when it has no record. */
+/**
+ * What the broker recorded of the call a report cites as *id*; the id alone
+ * when it has no record. Null when the report stored no calls at all (its
+ * cited ids were never resolved), so nothing is claimed of them.
+ */
 function callFor(id: string) {
-  const calls = contextCalls(selected.value?.context ?? {});
-  return calls.find((call) => call.audit_id === id) ?? { audit_id: id };
+  const context = selected.value?.context ?? {};
+  if (!('calls' in context)) return null;
+  return contextCalls(context).find((call) => call.audit_id === id) ?? { audit_id: id };
 }
 const detailState = useLoadState();
 
@@ -517,7 +522,7 @@ onMounted(async () => {
                 <dd data-af-audit-ids>
                   <div v-for="id in selected.audit_ids" :key="id" class="tr__id">
                     <code>{{ id }}</code>
-                    <div>{{ describeCall(callFor(id)) }}</div>
+                    <div v-if="callFor(id)">{{ describeCall(callFor(id)!) }}</div>
                   </div>
                 </dd>
               </template>
