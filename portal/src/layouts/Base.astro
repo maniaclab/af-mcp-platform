@@ -7,8 +7,10 @@
  * XSS-exfiltration risk). Instead, on mount the inline script below checks
  * for a valid OIDC session (see ../lib/auth) — initiating the Authorization
  * Code + PKCE redirect if there isn't one — and once authenticated fills the
- * sidebar username (and any element tagged `data-af-identity`) from
- * GET /v1/identities, sent with the session's Bearer token (see ../lib/api).
+ * sidebar username (and any element tagged `data-af-identity`) first from the
+ * OIDC ID token's claims, then from GET /v1/identities, sent with the
+ * session's Bearer token (see ../lib/api). A caller the broker refuses as
+ * not_a_platform_member sees the no-access screen instead (../lib/noAccess).
  *
  * Shell structure (#166): fixed left sidebar with grouped nav + count badges
  * and the theme toggle under the brand at its top, the account controls at
@@ -512,8 +514,9 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
     <!--
     On mount: ensure an OIDC session exists (redirecting to Keycloak if not),
     then populate every [data-af-identity] element (sidebar username, hero
-    greeting) from the broker, and pin the nav badges from the dashboard
-    summary. This is the only identity source in a static build.
+    greeting) from the ID token's claims and then the broker, and pin the nav
+    badges from the dashboard summary. The session is the only identity source
+    in a static build.
   -->
     <script>
       import {
