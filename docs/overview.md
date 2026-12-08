@@ -46,7 +46,10 @@ assistant. The platform also keeps a record of every request.
 - **Facility staff** control access to every connected service in one place,
   with the groups they already manage, and keep a record of every request. A
   new service is connected by configuration, without changing the platform's
-  code.
+  code. Where a facility turns it on, researchers can report a problem to
+  facility staff, through their assistant or the facility's web portal. The
+  report identifies each request that failed, and staff reply to it in the
+  same place.
 - **Other facilities** can run the same platform with their own sign-in
   system, access rules and services.
 - **Developers of research tools** can offer a tool to a facility's

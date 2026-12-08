@@ -45,8 +45,9 @@ call its tools.
 
 - [Connecting a Client](connecting-a-client.md) — connecting Claude, Claude
   Code or another MCP client, linking the identities a service needs,
-  diagnosing a failed call and the errors the gateway returns, personal access
-  tokens for scripts, and your rate limits and usage.
+  diagnosing a failed call and the errors the gateway returns, reporting a
+  problem to the facility, personal access tokens for scripts, and your rate
+  limits and usage.
 
 **Deploying and operating.** You run the gateway for a facility.
 
@@ -57,7 +58,7 @@ call its tools.
   connect a backend MCP server to the aggregator, the `services.yaml` field
   reference, and worked examples for a rucio-mcp service and an x509 backend.
 - [Admin Capabilities](admin.md) — the `admin` permission, the admin tools for
-  finding a user and cutting one off, and maintenance mode.
+  finding a user and cutting one off, maintenance mode, and the feedback inbox.
 - [HTCondor Credmon](credmon.md) — delivering a user's linked credentials (an
   x509 proxy, a Kerberos ticket, a ServiceX token) to HTCondor batch jobs on
   worker nodes.
