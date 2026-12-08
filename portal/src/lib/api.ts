@@ -1072,6 +1072,35 @@ export async function fetchUsage(days = 30, subject?: string): Promise<UsageResp
 }
 
 // ---------------------------------------------------------------------------
+// Admin usage overview — GET /v1/admin/usage/summary
+// ---------------------------------------------------------------------------
+
+/** Platform-wide counts over one trailing window; no per-user data. */
+export interface UsageWindowSummary {
+  /** Trailing UTC calendar days, today inclusive. */
+  days: number;
+  /** Distinct users with at least one call in the window. */
+  active_subjects: number;
+  total_calls: number;
+  calls_by_service: Record<string, number>;
+  /** Distinct users per service; a user of several services counts in each. */
+  users_by_service: Record<string, number>;
+}
+
+export interface UsageSummaryResponse {
+  /** The earliest UTC day with a recorded call (YYYY-MM-DD); null while there is none. */
+  first_day: string | null;
+  windows: UsageWindowSummary[];
+  /** The window from `first_day` through today; null while there is no usage. */
+  all_records: UsageWindowSummary | null;
+}
+
+/** Admin-only: aggregate platform usage (api/admin_usage.py). The broker 403s a non-admin caller. */
+export async function fetchUsageSummary(): Promise<UsageSummaryResponse> {
+  return apiFetch<UsageSummaryResponse>('/admin/usage/summary');
+}
+
+// ---------------------------------------------------------------------------
 // Admin user search — GET /v1/admin/users
 // ---------------------------------------------------------------------------
 

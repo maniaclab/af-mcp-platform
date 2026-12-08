@@ -103,7 +103,7 @@ groups granting it, for example
 | `GET /v1/admin/users` | `platform:users:read` | Search the users the platform has seen; see [User search](#user-search). |
 | `GET /v1/admin/tokens` | `platform:users:read` | List another user's PATs; see [Admin token revocation](#admin-token-revocation). |
 | `DELETE /v1/admin/tokens`, `DELETE /v1/admin/tokens/{lookup_id}` | `platform:tokens:revoke` | Revoke another user's PATs; see [Admin token revocation](#admin-token-revocation). |
-| `GET /v1/admin/usage/summary` | `platform:usage:read` | Distinct active accounts and calls per service over trailing windows, with no per-user data. Fields: [Platform-wide usage summary](observability.md#platform-wide-usage-summary). |
+| `GET /v1/admin/usage/summary` | `platform:usage:read` | Distinct active accounts and calls, in total and per service, over trailing windows and over all records, with no per-user data. Fields: [Platform-wide usage summary](observability.md#platform-wide-usage-summary). |
 | `POST /v1/admin/maintenance` | `platform:maintenance:write` | Turn maintenance mode on or off; see [Maintenance mode](#maintenance-mode). `GET /v1/admin/maintenance` needs no credential and names who enabled it only to a holder of this permission. |
 | `GET /v1/admin/annotation-mismatches` | `platform:diagnostics:read` | Tools whose declared [`readOnlyHint` annotation](mcp-design.md#a1-declare-annotations-on-every-tool) disagrees with the action type that `policy.yaml` resolves. |
 | `GET /v1/admin/tool-mapping-drift` | `platform:diagnostics:read` | Tools where a service's dict-form `required_permission` and the tools its backend advertises disagree, and resources or prompts more than one service serves; see [Tool-mapping drift](adding-a-service.md#tool-mapping-drift). |
@@ -115,6 +115,13 @@ The portal's Admin page (`/admin/`) calls these routes. Its panels are
 mismatches**, **Tool mapping drift** and **HTCondor credmon sync**. The portal
 is a static site, so hiding the **Admin** link and the panels protects
 nothing; the broker checks the permission on every API call the page makes.
+
+The **Usage across users** panel opens with the platform-wide counts from
+`GET /v1/admin/usage/summary`: distinct active users and calls for the last 7,
+30 and 90 days and for all records (with the date the records start), then a
+per-service table of users and calls for a window you select, sortable by
+service, users or calls. It lists no individual; the user picker below it shows
+one user's usage.
 
 ### User search
 
