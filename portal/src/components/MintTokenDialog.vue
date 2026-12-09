@@ -270,13 +270,7 @@ const claudeHeaderValue = computed(() =>
                     toggleSelectedPermission(cap, ($event.target as HTMLInputElement).checked)
                   "
                 />
-                <!-- A <wbr> after each colon lets a namespaced label such as
-                     platform:diagnostics:read wrap between its parts. -->
-                <label :for="`tp-perm-${cap}`" :title="cap"
-                  ><template v-for="(part, i) in permissionLabel(cap).split(':')" :key="i"
-                    ><template v-if="i > 0">:<wbr /></template>{{ part }}</template
-                  ></label
-                >
+                <label :for="`tp-perm-${cap}`" :title="cap">{{ permissionLabel(cap) }}</label>
               </div>
             </fieldset>
           </div>
