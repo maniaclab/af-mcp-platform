@@ -128,6 +128,17 @@ describe('MintTokenDialog', () => {
     expect(wrapper.text()).not.toContain('mcp_pat_SECRET');
   });
 
+  it('labels a namespaced permission by namespace, resource and action', async () => {
+    vi.mocked(fetchPermissions).mockResolvedValue({
+      grants: [{ permission: 'platform:diagnostics:read', targets: [], action_types: ['read'] }],
+    } as never);
+    const { wrapper } = await mountOpen();
+    await wrapper.get('#tp-restrict').setValue(true);
+
+    const label = wrapper.get('label[for="tp-perm-platform:diagnostics:read"]');
+    expect(label.text()).toBe('Platform: diagnostics (read)');
+  });
+
   it('returns focus to the trigger on close', async () => {
     const { wrapper, trigger } = await mountOpen();
     const focus = vi.spyOn(trigger, 'focus');

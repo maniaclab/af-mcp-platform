@@ -257,7 +257,7 @@ const claudeHeaderValue = computed(() =>
               <div
                 v-for="cap in group.permissions"
                 :key="cap"
-                class="field"
+                class="field tp__perm"
                 data-orientation="horizontal"
               >
                 <input
@@ -391,6 +391,18 @@ const claudeHeaderValue = computed(() =>
   margin: 0;
   padding: 0;
   border: 0;
+}
+
+/* A flex item's default min-width (auto) stops a label from shrinking below
+   its longest word, so an unbroken identifier would spill into the next grid
+   column; let it shrink, and break inside a word only as a last resort. */
+.tp__perm,
+.tp__perm label {
+  min-width: 0;
+}
+
+.tp__perm label {
+  overflow-wrap: anywhere;
 }
 
 .tp__perms legend {

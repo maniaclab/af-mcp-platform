@@ -15,6 +15,15 @@ describe('permissionLabel', () => {
     expect(permissionLabel('submit_HTCondor_jobs')).toBe('Submit HTCondor jobs');
   });
 
+  it('shows a namespaced name as "Namespace: resource (action)"', () => {
+    expect(permissionLabel('platform:diagnostics:read')).toBe('Platform: diagnostics (read)');
+    expect(permissionLabel('platform:credmon:write')).toBe('Platform: credmon (write)');
+  });
+
+  it('shows a two-part namespaced name as "Namespace: rest"', () => {
+    expect(permissionLabel('platform:read_users')).toBe('Platform: read users');
+  });
+
   it('returns an empty string for an empty name', () => {
     expect(permissionLabel('')).toBe('');
   });
