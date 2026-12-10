@@ -428,7 +428,7 @@ class OAuth21Provider(CredentialProvider):
     async def _rotated_by_another_writer(
         self, principal: Principal, cred: StoredOAuthCredential, version: int
     ) -> StoredOAuthCredential | None:
-        """The credential another writer stored since *cred* (at *version*) was read.
+        """Return the credential another writer stored since *cred* (at *version*) was read.
 
         None when the store is unchanged, or holds a rejected credential or
         the same access token: the refusal was genuine.
