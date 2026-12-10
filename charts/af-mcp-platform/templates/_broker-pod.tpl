@@ -112,17 +112,12 @@ boot when identityProviders has a broker-issued entry and the key is unset.
 Consumers verify the `iss` against the origin that serves the
 broker's JWKS (/.well-known/jwks.json), the MCP host, so that is
 the default; broker.publicOrigin can be the portal origin and is
-not a safe fallback. values.schema.json requires an explicit issuer
-when there is no ingress to derive it from.
+not a safe fallback. hosts.mcp is always set (values.schema.json), so
+the default holds whether or not the Ingress objects render.
 */}}
-{{- $issuer := .Values.broker.identityToken.issuer }}
-{{- if and (not $issuer) .Values.ingress.enabled }}
-{{- $issuer = printf "https://%s" .Values.ingress.mcpHost }}
-{{- end }}
-{{- if $issuer }}
+{{- $issuer := .Values.broker.identityToken.issuer | default (printf "https://%s" .Values.hosts.mcp) }}
 - name: BROKER_TOKEN_ISSUER
   value: {{ $issuer | quote }}
-{{- end }}
 {{- if .Values.broker.identityToken.ttlSeconds }}
 - name: BROKER_TOKEN_TTL_SECONDS
   value: {{ .Values.broker.identityToken.ttlSeconds | quote }}

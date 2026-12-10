@@ -715,8 +715,8 @@ rucio-mcp is one more target of the same entry.
 3. Configure rucio-mcp to accept the broker identity token. In the reference
    deployment, the rucio-mcp chart sets `auth.mode: broker`, a `sites` list,
    `broker.issuer` to the broker's identity-token issuer
-   (`broker.identityToken.issuer`; when that is empty and the ingress is
-   enabled, `https://<ingress.mcpHost>`), and `broker.audience` to the
+   (`broker.identityToken.issuer`; when that is empty,
+   `https://<hosts.mcp>`), and `broker.audience` to the
    service entry's `audience` (`rucio-mcp-<site>` above). The issuer is the
    public origin in the token's `iss` claim, not the broker's in-cluster
    Service URL. Check the key names against rucio-mcp's documentation for

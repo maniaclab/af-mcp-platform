@@ -259,14 +259,19 @@ each entry must set the field.
 | `portal.branding.accentColor` | string | `""` | no | Optional accent colour as "#rrggbb", e.g. "#800000". |
 | `portal.branding.accentColorDark` | string | `""` | no | Optional accent colour for the dark theme, as "#rrggbb". |
 
+## 📋 `hosts`
+
+| Key | Type | Default | Required | Description |
+| --- | --- | --- | --- | --- |
+| `hosts.mcp` | string | `""` | yes | FQDN for the broker (REST + MCP) endpoints. |
+| `hosts.portal` | string | `""` | yes | FQDN for the portal (static site). |
+
 ## 📋 `ingress`
 
 | Key | Type | Default | Required | Description |
 | --- | --- | --- | --- | --- |
 | `ingress.enabled` | boolean | `true` | no | Whether the chart renders the Ingress objects for the broker and portal hosts. |
 | `ingress.className` | string | `"nginx"` | no | IngressClass the Ingress objects use. |
-| `ingress.mcpHost` | string | `""` | when `ingress.enabled` is `true` | FQDN for the broker (REST + MCP) endpoints. |
-| `ingress.portalHost` | string | `""` | when `ingress.enabled` is `true` | FQDN for the portal (static site). REQUIRED while ingress.enabled is true. |
 | `ingress.annotations` | object | `{}` | no | Extra annotations merged onto the Ingress, e.g. the cert-manager ClusterIssuer that issues the TLS certificates |
 | `ingress.tls.enabled` | boolean | `true` | no | Whether the Ingress terminates TLS with the secrets named below. |
 | `ingress.tls.mcpSecretName` | string | `""` | no | Secret name for the broker TLS certificate (e.g. managed by cert-manager); empty derives "<fullname>-mcp-tls". |

@@ -246,7 +246,7 @@ on the API port; they are served on the metrics port (9090, `METRICS_PORT`).
 ### 📋 Reserved paths on the portal host
 
 For operators and portal contributors. The portal host
-(`ingress.portalHost`, for example `mcp-portal.example.org`) serves the static
+(`hosts.portal`, for example `mcp-portal.example.org`) serves the static
 portal build from `ingress-portal.yaml`'s `/` rule. A second Ingress on the
 same host, `ingress-portal-api.yaml`, sends these paths to the broker, and the
 longest prefix wins:

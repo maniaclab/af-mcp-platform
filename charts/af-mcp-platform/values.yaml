@@ -270,7 +270,7 @@ broker:
   # identityProviders has an oauth21-direct entry.
   #
   # Unlike broker.identityToken.issuer below, this value does NOT need to be
-  # mcpHost even though /mcp is served on both Ingress hosts: the RFC 9728
+  # hosts.mcp even though /mcp is served on both public hosts: the RFC 9728
   # protected-resource metadata's `resource` field and the `WWW-Authenticate`
   # resource_metadata pointer both self-derive from the incoming request's
   # own host (api/wellknown.py, mcp/middleware/identity_mw.py) rather than
@@ -384,7 +384,7 @@ broker:
   # consumers — condor-token-service (maniaclab/condor-token-service,
   # verifying aud=condor-token-service) and future AF-native backends like
   # jupyter-mcp — verify these tokens against the broker's own JWKS at
-  # https://<ingress.mcpHost>/.well-known/jwks.json; no Keycloak is in this
+  # https://<hosts.mcp>/.well-known/jwks.json; no Keycloak is in this
   # path. Required (the broker refuses to start otherwise) whenever
   # identityProviders has a broker-issued entry. See docs/mcp-design.md's
   # "What a backend receives and may trust" section for the token format, and
@@ -405,9 +405,8 @@ broker:
     existingAdditionalPublicKeysSecret: ""
     # `iss` claim minted into every token. Consumers verify it against the
     # origin that serves the broker's JWKS, the MCP host. Empty means
-    # "https://<ingress.mcpHost>" when the ingress is enabled; with the
-    # ingress disabled and a signing key set it is required (the render
-    # fails). broker.publicOrigin is not a fallback: it can be the PORTAL
+    # "https://<hosts.mcp>", whether or not the ingress is enabled.
+    # broker.publicOrigin is not a fallback: it can be the PORTAL
     # origin. Set it explicitly when the JWKS is served from another origin
     # (e.g. "https://mcp.af.example.org").
     issuer: ""
@@ -1019,8 +1018,8 @@ portal:
 
   # Origin the SPA calls for the broker's /v1 and /mcp paths, and what the
   # portal's CSP connect-src allows. REQUIRED — e.g. "https://mcp.example.com".
-  # Same-origin (ingress.portalHost) also works if you'd rather not expose
-  # mcpHost to the browser; set this to that origin either way since it's
+  # Same-origin (hosts.portal) also works if you'd rather not expose
+  # hosts.mcp to the browser; set this to that origin either way since it's
   # also used to build the CSP header.
   brokerOrigin: ""
 
@@ -1047,6 +1046,20 @@ portal:
     accentColorDark: ""
 
 # ---------------------------------------------------------------------------
+# Public hostnames
+# ---------------------------------------------------------------------------
+# The FQDNs the broker and the portal are served on. The Ingress objects use
+# them, and so does the broker config (PORTAL_URL, the OAuth 2.1 client id and
+# the identity-token issuer default), also with ingress.enabled false, e.g.
+# when Gateway API routes serve these hosts. Both are REQUIRED
+# (values.schema.json): there is no default host.
+hosts:
+  # FQDN for the broker (REST + MCP) endpoints.
+  mcp: ""
+  # FQDN for the portal (static site).
+  portal: ""
+
+# ---------------------------------------------------------------------------
 # Ingress
 # ---------------------------------------------------------------------------
 ingress:
@@ -1054,11 +1067,6 @@ ingress:
   enabled: true
   # IngressClass the Ingress objects use.
   className: nginx
-  # FQDN for the broker (REST + MCP) endpoints. REQUIRED while
-  # ingress.enabled is true (values.schema.json): there is no default host.
-  mcpHost: ""
-  # FQDN for the portal (static site). REQUIRED while ingress.enabled is true.
-  portalHost: ""
   # Extra annotations merged onto the Ingress, e.g. the cert-manager
   # ClusterIssuer that issues the TLS certificates:
   #   cert-manager.io/cluster-issuer: letsencrypt-prod

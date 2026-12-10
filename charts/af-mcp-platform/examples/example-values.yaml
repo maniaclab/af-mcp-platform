@@ -11,9 +11,12 @@
 oidc:
   issuer: "https://auth.af.example.org/realms/example"
 
+# Public hostnames, used by the Ingress and by the broker config.
+hosts:
+  mcp: mcp.af.example.org
+  portal: mcp-portal.af.example.org
+
 ingress:
-  mcpHost: mcp.af.example.org
-  portalHost: mcp-portal.af.example.org
   annotations:
     # The cluster's cert-manager ClusterIssuer.
     cert-manager.io/cluster-issuer: letsencrypt-prod

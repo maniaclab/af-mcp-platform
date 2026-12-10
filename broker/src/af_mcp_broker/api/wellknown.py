@@ -113,7 +113,7 @@ def _protected_resource_metadata(request: Request) -> ProtectedResourceMetadataR
     authorization_server = _require_public_origin(settings)
     # ``resource`` must self-identify the host this particular request
     # arrived on, not the broker's fixed OAuth-canonical origin -- /mcp is
-    # reachable on more than one Ingress host (mcpHost and portalHost both
+    # reachable on more than one Ingress host (hosts.mcp and hosts.portal both
     # route to it, see docs/architecture.md), and a client validates
     # ``resource`` against the URL it actually queried. Mirrors get_cimd's
     # self-referential client_id above, for the same reason.

@@ -24,6 +24,6 @@ aggregator:
 entitlements:
   group_permissions:
     __authenticated__: [read_metadata]
-ingress:
-  mcpHost: "mcp.example.com"
-  portalHost: "mcp-portal.example.com"
+hosts:
+  mcp: "mcp.example.com"
+  portal: "mcp-portal.example.com"

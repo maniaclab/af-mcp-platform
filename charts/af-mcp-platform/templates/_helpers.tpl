@@ -370,7 +370,7 @@ startup refusal (Settings._validate_replica_state_config) for the chart path.
 {{- end }}
 # Portal base URL for unlock hints and identity-linking redirects
 - name: PORTAL_URL
-  value: {{ printf "https://%s" .Values.ingress.portalHost | quote }}
+  value: {{ printf "https://%s" .Values.hosts.portal | quote }}
 # /mcp aggregator transport mode (issue #128) -- always set, same
 # visibility rationale as TOKEN_STORE_BACKEND below. MCP_REPLICA_COUNT is
 # not a knob of its own; it's this same replicaCount value, passed through
@@ -439,7 +439,7 @@ startup refusal (Settings._validate_replica_state_config) for the chart path.
 # least one identityProviders entry is oauth21-direct.
 {{- if eq (include "af-mcp-platform.hasOAuth21Provider" .) "true" }}
 - name: OAUTH21_CLIENT_ID
-  value: {{ printf "https://%s/.well-known/cimd" .Values.ingress.mcpHost | quote }}
+  value: {{ printf "https://%s/.well-known/cimd" .Values.hosts.mcp | quote }}
 {{- if .Values.broker.oauth21.stateIssuer }}
 - name: OAUTH21_STATE_ISSUER
   value: {{ .Values.broker.oauth21.stateIssuer | quote }}
@@ -607,7 +607,7 @@ failing the render says so before anything is deployed.
 - name: REPORT_DAILY_INCLUDE_USERS
   value: {{ .includeUsers | quote }}
 - name: REPORT_GATEWAY_HOST
-  value: {{ $.Values.ingress.mcpHost | default "" | quote }}
+  value: {{ $.Values.hosts.mcp | default "" | quote }}
 {{- end }}
 {{- end }}
 {{- if .Values.broker.accessGroups }}

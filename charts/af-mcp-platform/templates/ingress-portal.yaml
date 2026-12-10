@@ -1,5 +1,5 @@
 {{- if .Values.ingress.enabled }}
-# This Ingress is the portalHost catch-all: every page route (public landing,
+# This Ingress is the hosts.portal catch-all: every page route (public landing,
 # authenticated app pages, static /_astro and /fonts assets) falls through to
 # the portal Service here — auth for the authenticated pages is enforced
 # client-side by Base.astro's getUser()-or-login() check, not at the ingress.
@@ -26,7 +26,7 @@ spec:
   {{- if .Values.ingress.tls.enabled }}
   tls:
     - hosts:
-        - {{ .Values.ingress.portalHost | quote }}
+        - {{ .Values.hosts.portal | quote }}
       secretName: {{ .Values.ingress.tls.portalSecretName | default (printf "%s-portal-tls" (include "af-mcp-platform.fullname" .)) | quote }}
   {{- end }}
   rules:
@@ -39,7 +39,7 @@ spec:
     # or exactly match one of the broker's /.well-known/* paths (see
     # ingress-portal-api.yaml) — those are reserved for the broker and would
     # be silently shadowed on this host.
-    - host: {{ .Values.ingress.portalHost | quote }}
+    - host: {{ .Values.hosts.portal | quote }}
       http:
         paths:
           - path: /
