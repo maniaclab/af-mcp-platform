@@ -314,6 +314,23 @@ function handleX509Revoked(id: string) {
   clearIdentitiesCache();
 }
 
+// Called on X509IdentityCard's `passphrase-forgotten` event, once DELETE
+// /v1/x509/passphrase has already succeeded. The proxy is untouched, so the
+// link is now until-expiry; with no valid proxy there is nothing left to
+// work, and it reads as unlinked.
+function handleX509PassphraseForgotten(id: string) {
+  const provider = providers.value.find((p) => p.id === id);
+  if (provider) {
+    if (provider.proxy_expires_at) {
+      provider.x509_link_mode = 'until-expiry';
+    } else {
+      provider.linked = false;
+      provider.x509_link_mode = null;
+    }
+  }
+  clearIdentitiesCache();
+}
+
 // Called on Krb5IdentityCard's `revoked` event, once DELETE
 // /v1/identities/link/{alias} has already succeeded -- unlike
 // handleX509Revoked, krb5's "Forget" always deletes the whole Vault record
@@ -442,6 +459,7 @@ function handleServiceXRevoked(id: string) {
                 :x509_link_mode="p.x509_link_mode"
                 @linked="(meta, remember) => handleX509Linked(p.id, meta, remember)"
                 @revoked="handleX509Revoked(p.id)"
+                @passphrase-forgotten="handleX509PassphraseForgotten(p.id)"
               />
               <Krb5IdentityCard
                 v-else-if="p.link_mechanism === 'credential'"

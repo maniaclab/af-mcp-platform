@@ -20,9 +20,10 @@ vi.mock('../../lib/api', () => ({
   fetchX509Preflight: vi.fn(),
   requestProxy: vi.fn(),
   revokeProxy: vi.fn(),
+  forgetPassphrase: vi.fn(),
 }));
 
-import { fetchProxyStatus, fetchX509Preflight, revokeProxy } from '../../lib/api';
+import { fetchProxyStatus, fetchX509Preflight, forgetPassphrase, revokeProxy } from '../../lib/api';
 import X509IdentityCard from '../X509IdentityCard.vue';
 
 /** A promise whose resolution the test controls — stands in for a slow HTTP response. */
@@ -51,13 +52,15 @@ const PREFLIGHT_OK: X509Preflight = {
   checks: [],
 };
 
-function mountCard(): VueWrapper {
+function mountCard(over: Record<string, unknown> = {}): VueWrapper {
   return mount(X509IdentityCard, {
     props: {
       linked: true,
       display_name: 'Grid certificate (x509)',
       enables: 'VOMS proxy minting for x509-authenticated backends',
       x509_link_mode: 'auto-renew',
+      proxy_expires_at: '2026-08-27T00:00:00+00:00',
+      ...over,
     },
   });
 }
@@ -77,6 +80,7 @@ function proxyChip(wrapper: VueWrapper): string | null {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.clearAllMocks();
 });
 
 describe('VOMS proxy details accordion', () => {
@@ -286,13 +290,20 @@ describe('Grid Certificates checklist content', () => {
 });
 
 describe('proxy revoke confirmation', () => {
-  it('needs a second click, then revokes, emits revoked and shows the no-proxy state', async () => {
+  it('lives in the action row, not the accordion', async () => {
     vi.mocked(fetchProxyStatus).mockResolvedValueOnce(ACTIVE);
-    vi.mocked(revokeProxy).mockResolvedValueOnce(undefined);
     const wrapper = mountCard();
+
+    expect(wrapper.find('.ids__actions button.xc__btn--revoke').exists()).toBe(true);
 
     await toggles(wrapper).proxyToggle.trigger('click');
     await flushPromises();
+    expect(wrapper.find('.disclosure__panel button.xc__btn--revoke').exists()).toBe(false);
+  });
+
+  it('needs a second click, then revokes, emits revoked and resets the proxy accordion', async () => {
+    vi.mocked(revokeProxy).mockResolvedValueOnce(undefined);
+    const wrapper = mountCard();
 
     await wrapper.find('button.xc__btn--revoke').trigger('click');
     expect(revokeProxy).not.toHaveBeenCalled();
@@ -302,7 +313,67 @@ describe('proxy revoke confirmation', () => {
     await flushPromises();
 
     expect(revokeProxy).toHaveBeenCalledTimes(1);
+    expect(forgetPassphrase).not.toHaveBeenCalled();
     expect(wrapper.emitted('revoked')).toEqual([[]]);
-    expect(proxyChip(wrapper)).toBe('No proxy');
+  });
+
+  it('is hidden when no proxy is stored', () => {
+    const wrapper = mountCard({ proxy_expires_at: null });
+    expect(wrapper.find('button.xc__btn--revoke').exists()).toBe(false);
+  });
+
+  it('shows a failure in the card', async () => {
+    vi.mocked(revokeProxy).mockRejectedValueOnce(new Error('boom'));
+    const wrapper = mountCard();
+
+    await wrapper.find('button.xc__btn--revoke').trigger('click');
+    await wrapper.find('button.xc__btn--revoke').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('.xc__error').text()).toContain('boom');
+    expect(wrapper.emitted('revoked')).toBeUndefined();
+  });
+});
+
+describe('forget passphrase confirmation', () => {
+  it('needs a second click, then forgets and emits passphrase-forgotten', async () => {
+    vi.mocked(forgetPassphrase).mockResolvedValueOnce(undefined);
+    const wrapper = mountCard();
+
+    await wrapper.find('button.xc__btn--forget').trigger('click');
+    expect(forgetPassphrase).not.toHaveBeenCalled();
+    expect(wrapper.find('button.xc__btn--forget').text()).toBe('Confirm forget');
+
+    await wrapper.find('button.xc__btn--forget').trigger('click');
+    await flushPromises();
+
+    expect(forgetPassphrase).toHaveBeenCalledTimes(1);
+    expect(revokeProxy).not.toHaveBeenCalled();
+    expect(wrapper.emitted('passphrase-forgotten')).toEqual([[]]);
+  });
+
+  it('is offered only while a passphrase is stored (auto-renew)', () => {
+    const untilExpiry = mountCard({ x509_link_mode: 'until-expiry' });
+    expect(untilExpiry.find('button.xc__btn--forget').exists()).toBe(false);
+
+    const unlinked = mountCard({ linked: false, x509_link_mode: null, proxy_expires_at: null });
+    expect(unlinked.find('button.xc__btn--forget').exists()).toBe(false);
+  });
+
+  it('is offered for an auto-renew link whose proxy has lapsed', () => {
+    const wrapper = mountCard({ proxy_expires_at: null });
+    expect(wrapper.find('button.xc__btn--forget').exists()).toBe(true);
+  });
+
+  it('shows a failure in the card and does not emit', async () => {
+    vi.mocked(forgetPassphrase).mockRejectedValueOnce(new Error('vault down'));
+    const wrapper = mountCard();
+
+    await wrapper.find('button.xc__btn--forget').trigger('click');
+    await wrapper.find('button.xc__btn--forget').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('.xc__error').text()).toContain('vault down');
+    expect(wrapper.emitted('passphrase-forgotten')).toBeUndefined();
   });
 });

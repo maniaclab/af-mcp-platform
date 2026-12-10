@@ -484,6 +484,48 @@ class TestRevoke:
         assert await store.get_link("user-123") is None
 
 
+class TestForgetPassphrase:
+    async def test_forget_passphrase_keeps_the_proxy_and_downgrades_to_until_expiry(
+        self,
+    ) -> None:
+        provider, _, store, _ = _make_provider()
+        principal = _principal("auser")
+        await provider.issue(principal, "ami", passphrase=SecretBytes(b"hunter2"))
+
+        with structlog.testing.capture_logs() as logs:
+            await provider.forget_passphrase(principal)
+
+        assert await store.get_link("user-123") is None
+        assert await store.get_proxy("user-123") is not None
+        status = await provider.link_status(principal)
+        assert (status.linked, status.mode) == (True, "until-expiry")
+        forgotten = [e for e in logs if e["event"] == "x509.passphrase_forgotten"]
+        assert len(forgotten) == 1
+        assert forgotten[0]["subject"] == "user-123"
+        assert forgotten[0]["log_level"] == "info"
+        assert "hunter2" not in str(logs)
+
+    async def test_forget_passphrase_without_a_proxy_reads_as_unlinked(self) -> None:
+        provider, _, _, _ = _make_provider()
+        principal = _principal("auser")
+        await provider.issue(principal, "ami", passphrase=SecretBytes(b"hunter2"))
+        await provider.revoke(principal, "ami")
+
+        await provider.forget_passphrase(principal)
+
+        assert (await provider.link_status(principal)).linked is False
+
+    async def test_forget_passphrase_without_a_stored_passphrase_logs_nothing(
+        self,
+    ) -> None:
+        provider, _, _, _ = _make_provider()
+
+        with structlog.testing.capture_logs() as logs:
+            await provider.forget_passphrase(_principal("auser"))
+
+        assert [e for e in logs if e["event"] == "x509.passphrase_forgotten"] == []
+
+
 # ---------------------------------------------------------------------------
 # voms_client exposure (the /v1/x509/preflight route proxies through it)
 # ---------------------------------------------------------------------------

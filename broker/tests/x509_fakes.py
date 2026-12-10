@@ -96,6 +96,12 @@ class FakeX509Store:
             }
         )
 
+    async def clear_passphrase(self, subject: str) -> None:
+        record = self.records.get(subject)
+        if record is None:
+            return
+        self.records[subject] = record.model_copy(update={"passphrase": None})
+
     async def delete(self, subject: str) -> None:
         self.records.pop(subject, None)
         self.deleted.append(subject)

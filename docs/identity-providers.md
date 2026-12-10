@@ -276,7 +276,8 @@ broker:
   side is in
   [Worked example: an x509 backend](adding-a-service.md#worked-example-an-x509-backend-ami-mcp).
 - **Unlink:** 501. `DELETE /v1/x509/proxy` clears the stored proxy and keeps the
-  link.
+  link. `DELETE /v1/x509/passphrase` deletes only the stored passphrase, leaving
+  any valid proxy to expire (the link becomes `until-expiry`).
 
 ### 📋 `broker-issued`: broker-signed identity tokens
 
