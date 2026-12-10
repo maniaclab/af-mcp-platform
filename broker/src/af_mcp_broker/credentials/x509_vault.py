@@ -253,6 +253,22 @@ class VaultX509Store:
 
         await self._write_cas_retry(subject, _clear)
 
+    async def clear_passphrase(self, subject: str) -> None:
+        """Remove *subject*'s stored passphrase while keeping the proxy and POSIX identity.
+
+        Ends hands-free renewal (``get_link`` answers None without a
+        passphrase) but leaves any still-valid proxy to serve until it
+        expires. A subject with no record at all is a no-op.
+        """
+        if await self._read(subject) is None:
+            return
+
+        def _clear(current: StoredX509Credential | None) -> StoredX509Credential:
+            base = current if current is not None else StoredX509Credential()
+            return base.model_copy(update={"passphrase": None})
+
+        await self._write_cas_retry(subject, _clear)
+
     async def delete(self, subject: str) -> None:
         """Unlink *subject*: destroy the record — passphrase, proxy, and all KV-v2 version history."""
         await self._vault_kv.delete_metadata(self._path(subject))

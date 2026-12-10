@@ -578,6 +578,57 @@ class TestUnlockEndpointCustodyConsent:
         assert store.records["sub-abc"].passphrase is not None
 
 
+_FORGET = "/v1/x509/passphrase"
+
+
+class TestForgetPassphraseEndpoint:
+    def test_delete_clears_only_the_passphrase(self, service_app) -> None:
+        client, store, _, _ = service_app
+        asyncio.run(_seed_link(store))
+        asyncio.run(_seed_proxy(store))
+
+        resp = client.delete(_FORGET)
+
+        assert resp.status_code == 204, resp.text
+        record = store.records["sub-abc"]
+        assert record.passphrase is None
+        assert record.proxy_pem is not None
+
+    def test_identities_reports_until_expiry_afterwards(self, service_app) -> None:
+        client, store, _, _ = service_app
+        asyncio.run(_seed_link(store))
+        asyncio.run(_seed_proxy(store))
+
+        client.delete(_FORGET)
+
+        x509 = next(
+            p
+            for p in client.get("/v1/identities").json()["providers"]
+            if p["link_mechanism"] == "passphrase"
+        )
+        assert x509["linked"] is True
+        assert x509["x509_link_mode"] == "until-expiry"
+
+    def test_delete_with_no_proxy_reads_as_unlinked(self, service_app) -> None:
+        client, store, _, _ = service_app
+        asyncio.run(_seed_link(store))
+
+        assert client.delete(_FORGET).status_code == 204
+
+        x509 = next(
+            p
+            for p in client.get("/v1/identities").json()["providers"]
+            if p["link_mechanism"] == "passphrase"
+        )
+        assert x509["linked"] is False
+
+    def test_delete_with_nothing_stored_is_a_noop(self, service_app) -> None:
+        client, store, _, _ = service_app
+
+        assert client.delete(_FORGET).status_code == 204
+        assert store.records == {}
+
+
 # ---------------------------------------------------------------------------
 # GET /v1/x509/proxy/status in service mode: Vault-authoritative
 # ---------------------------------------------------------------------------

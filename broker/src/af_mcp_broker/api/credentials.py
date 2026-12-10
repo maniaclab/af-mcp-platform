@@ -579,6 +579,27 @@ async def delete_proxy(
         await provider.revoke(principal, tgt)
 
 
+@router.delete(
+    "/x509/passphrase",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Forget the stored Globus passphrase",
+)
+async def delete_passphrase(
+    request: Request,
+    principal: Annotated[Principal, Depends(keycloak_dependency)],
+    target: str | None = None,
+) -> None:
+    """Delete the caller's stored Globus passphrase; any valid proxy stays until it expires.
+
+    Ends hands-free renewal (the link becomes "until-expiry"). The proxy is
+    untouched: ``DELETE /v1/x509/proxy`` is the separate act that burns it.
+    """
+    targets = [target] if target is not None else get_broker_state(request).x509_targets
+    for tgt in targets:
+        provider = await _credentials(request).x509_provider(tgt)
+        await provider.forget_passphrase(principal)
+
+
 @backend_router.post(
     "/credentials/x509/redeem",
     response_model=ProxyRedeemResponse,

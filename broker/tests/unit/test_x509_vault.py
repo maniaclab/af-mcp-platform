@@ -216,6 +216,43 @@ class TestClearProxy:
         assert await store.get_link(SUBJECT) is None
 
 
+class TestClearPassphrase:
+    async def test_clear_passphrase_keeps_the_proxy_and_posix_identity(
+        self, store
+    ) -> None:
+        """Forgetting the passphrase must not touch the proxy: a still-valid
+        proxy keeps working until it expires."""
+        await _link(store)
+        not_after = await _store_proxy(store)
+        await store.clear_passphrase(SUBJECT)
+        record = await store.get(SUBJECT)
+        assert record is not None
+        assert record.passphrase is None
+        assert record.unixname == "auser"
+        assert (record.uid, record.gid) == (50123, 5000)
+        proxy = await store.get_proxy(SUBJECT)
+        assert proxy is not None
+        assert proxy.not_after == not_after
+
+    async def test_clear_passphrase_ends_hands_free_renewal(self, store) -> None:
+        """get_link (the renewal path's gate) answers None once the passphrase is gone."""
+        await _link(store)
+        await store.clear_passphrase(SUBJECT)
+        assert await store.get_link(SUBJECT) is None
+
+    async def test_clear_passphrase_removes_it_from_vault(
+        self, store, fake_vault
+    ) -> None:
+        await _link(store)
+        await store.clear_passphrase(SUBJECT)
+        stored = fake_vault.entries[f"{SUBJECT}/x509"]["data"]
+        assert stored["passphrase"] is None
+
+    async def test_clear_passphrase_when_nothing_stored_is_a_noop(self, store) -> None:
+        await store.clear_passphrase(SUBJECT)  # must not raise
+        assert await store.get(SUBJECT) is None
+
+
 # ---------------------------------------------------------------------------
 # delete / unlink
 # ---------------------------------------------------------------------------

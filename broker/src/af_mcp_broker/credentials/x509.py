@@ -250,6 +250,20 @@ class X509Provider(CredentialProvider):
         if had_cached_proxy:
             self._log.info("x509.revoked", subject=principal.subject, target=target)
 
+    async def forget_passphrase(self, principal: Principal) -> None:
+        """Delete the Vault-stored Globus passphrase, leaving the proxy alone.
+
+        The link drops from auto-renew to until-expiry: a still-valid proxy
+        keeps serving until it expires and is never re-minted, and with no
+        valid proxy the identity reads as unlinked (see ``link_status``).
+        Revoking the proxy is the separate ``revoke``.
+        """
+        record = await self._vault_store.get(principal.subject)
+        had_passphrase = record is not None and record.passphrase is not None
+        await self._vault_store.clear_passphrase(principal.subject)
+        if had_passphrase:
+            self._log.info("x509.passphrase_forgotten", subject=principal.subject)
+
     def _posix_identity(self, principal: Principal, target: str) -> PosixPrincipal:
         """Return *principal* with its POSIX identity narrowed, or raise ``PosixIdentityRequiredError`` naming *target* when any field is missing."""
         posix = PosixPrincipal.from_principal(principal)
