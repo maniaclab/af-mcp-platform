@@ -316,11 +316,14 @@ class OAuth21Provider(CredentialProvider):
     def _usable_seconds(cred: StoredOAuthCredential) -> float:
         """Seconds the stored access token can still be handed out for.
 
-        A token with a refresh_token is usable until ``expires_at`` (``issue``
-        refreshes it ahead of that); one without can never be renewed, so it
-        stops being usable ``_NO_REFRESH_EXPIRY_SKEW_SECONDS`` early. A token
-        with no known expiry is usable indefinitely, so it is never inside
-        any refresh window.
+        This is the access token's own clock, which ``issue`` compares with
+        its refresh window: a token with a refresh_token counts down to
+        ``expires_at`` (negative afterwards, which makes ``issue`` refresh
+        it); one without can never be renewed, so it stops being usable
+        ``_NO_REFRESH_EXPIRY_SKEW_SECONDS`` early. A token with no known
+        expiry is usable indefinitely, so it is never inside any refresh
+        window. Whether the credential as a whole is still linked is
+        ``_is_renewable_or_usable``.
         """
         if cred.expires_at is None:
             return math.inf
@@ -329,6 +332,21 @@ class OAuth21Provider(CredentialProvider):
             return remaining - _NO_REFRESH_EXPIRY_SKEW_SECONDS
         return remaining
 
+    @classmethod
+    def _is_renewable_or_usable(cls, cred: StoredOAuthCredential) -> bool:
+        """Whether *cred* can still yield an access token.
+
+        A refresh token that has not expired keeps the credential usable after
+        the access token expires, because ``issue`` refreshes it on demand.
+        Without one, only the access token's own remaining time counts.
+        """
+        if cred.refresh_token is not None and (
+            cred.refresh_expires_at is None
+            or cred.refresh_expires_at > datetime.now(UTC)
+        ):
+            return True
+        return cls._usable_seconds(cred) > 0
+
     async def is_linked(self, principal: Principal) -> bool:
         entry = await self._store.get(principal.subject, self._alias)
         if entry is None:
@@ -336,7 +354,7 @@ class OAuth21Provider(CredentialProvider):
         cred, _version = entry
         if cred.rejected_at is not None:
             return False
-        return self._usable_seconds(cred) > 0
+        return self._is_renewable_or_usable(cred)
 
     async def is_rejected(self, principal: Principal) -> bool:
         entry = await self._store.get(principal.subject, self._alias)
@@ -407,6 +425,26 @@ class OAuth21Provider(CredentialProvider):
             return False
         return True
 
+    async def _rotated_by_another_writer(
+        self, principal: Principal, cred: StoredOAuthCredential, version: int
+    ) -> StoredOAuthCredential | None:
+        """The credential another writer stored since *cred* (at *version*) was read.
+
+        None when the store is unchanged, or holds a rejected credential or
+        the same access token: the refusal was genuine.
+        """
+        entry = await self._store.get(principal.subject, self._alias)
+        if entry is None:
+            return None
+        current, current_version = entry
+        if (
+            current_version == version
+            or current.rejected_at is not None
+            or current.access_token == cred.access_token
+        ):
+            return None
+        return current
+
     async def issue(
         self,
         principal: Principal,
@@ -424,7 +462,8 @@ class OAuth21Provider(CredentialProvider):
             CredentialNotFoundError: if no token is stored yet for this alias.
             CredentialReauthRequiredError: if the stored token cannot be refreshed
                 (expired/missing refresh_token, or the backend AS rejects the
-                refresh attempt) — the user must re-link.
+                refresh attempt, in which case the credential is also marked
+                rejected) — the user must re-link.
 
         """
         entry = await self._store.get(principal.subject, self._alias)
@@ -466,7 +505,22 @@ class OAuth21Provider(CredentialProvider):
         if self._usable_seconds(cred) > threshold:
             return self._to_issued(cred, target)
 
-        refreshed = await self._refresh(cred)
+        try:
+            refreshed = await self._refresh(cred)
+        except CredentialReauthRequiredError:
+            # An AS that rotates refresh tokens refuses the one we sent if
+            # another replica already used it; that replica's write is the
+            # credential to serve, not a reason to ask the user to re-link.
+            winner = await self._rotated_by_another_writer(principal, cred, version)
+            if winner is not None:
+                return self._to_issued(winner, target)
+            # A genuine refusal: stop reporting the link as usable.
+            rejected = cred.model_copy(update={"rejected_at": datetime.now(UTC)})
+            if await self._write_unless_superseded(principal, rejected, version):
+                self._log.warning(
+                    "oauth21.credential_rejected", subject=principal.subject
+                )
+            raise
         try:
             new_version = await self._store.write_cas(
                 principal.subject, self._alias, refreshed, expected_version=version
