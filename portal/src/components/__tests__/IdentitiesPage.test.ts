@@ -336,6 +336,30 @@ describe('IdentitiesPage banner', () => {
     expect(wrapper.findAll('.af-banner')).toHaveLength(1);
     expect(wrapper.find('.af-banner.bad').exists()).toBe(true);
   });
+
+  describe('linked_error landing', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+      window.history.replaceState({}, '', '/');
+    });
+
+    it('keeps the error banner past 5 s and dismisses it only on close', async () => {
+      vi.useFakeTimers();
+      window.history.replaceState(
+        {},
+        '',
+        '/identities?linked_error=server_error&linked_error_alias=atlas-iam',
+      );
+      const wrapper = await mountWith([linkedProvider()]);
+      expect(wrapper.find('.af-banner.bad').text()).toContain('Linking ATLAS IAM failed');
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(wrapper.find('.af-banner.bad').exists()).toBe(true);
+
+      await wrapper.find('.af-banner.bad button[aria-label="Dismiss"]').trigger('click');
+      expect(wrapper.find('.af-banner.bad').exists()).toBe(false);
+    });
+  });
 });
 
 describe('IdentitiesPage deep-link highlight', () => {

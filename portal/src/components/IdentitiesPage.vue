@@ -62,9 +62,9 @@ let linkedBannerTimer: ReturnType<typeof setTimeout> | undefined;
 // Set by a `?linked_error=<code>&linked_error_alias=<id>` landing — the
 // backend AS itself failed (e.g. rucio-mcp's outbound call to Rucio auth
 // 401ing), surfaced as a friendly message instead of the broker's raw 422.
-// Same fade/dismiss behavior as `linkedBanner`.
+// Unlike `linkedBanner` it never fades: it stays until the user closes it or
+// reloads, so the `ref:` request id in the message can be copied.
 const linkedErrorBanner = ref<string | null>(null);
-let linkedErrorBannerTimer: ReturnType<typeof setTimeout> | undefined;
 
 function dismissLinkedBanner() {
   linkedBanner.value = null;
@@ -73,7 +73,6 @@ function dismissLinkedBanner() {
 
 function dismissLinkedErrorBanner() {
   linkedErrorBanner.value = null;
-  clearTimeout(linkedErrorBannerTimer);
 }
 
 // The row a `#identity-card-<id>` hash points at. The rows render after the
@@ -148,9 +147,6 @@ onMounted(async () => {
       linkedBannerTimer = setTimeout(dismissLinkedBanner, 5000);
     }
     linkedErrorBanner.value = resolveLinkedErrorBanner(data.providers, linkedError);
-    if (linkedErrorBanner.value) {
-      linkedErrorBannerTimer = setTimeout(dismissLinkedErrorBanner, 5000);
-    }
   }, 'Could not load identity status.');
 
   try {
@@ -343,7 +339,8 @@ function handleServiceXRevoked(id: string) {
 <template>
   <div class="af-page">
     <!-- Banner slot: one message. A just-finished link attempt outranks the
-         standing state, which returns once it is dismissed or fades. -->
+         standing state, which returns once it is dismissed (an error banner stays
+         until then; the success banner also fades). -->
     <div v-if="linkedErrorBanner" class="alert af-banner bad" role="alert">
       <span class="af-mark bad" aria-hidden="true"></span>
       <div>
