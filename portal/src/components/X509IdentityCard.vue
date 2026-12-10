@@ -12,7 +12,10 @@
  * the passphrase encrypted in the AF vault and renews the proxy hands-free;
  * unchecked, only the proxy is stored and the link lasts exactly its
  * validity window. "Re-link" re-runs the same flow to overwrite a stale
- * link in place (e.g. after a changed Globus password).
+ * link in place (e.g. after a changed Globus password). "Revoke proxy"
+ * burns the stored proxy only; "Forget passphrase" deletes the stored
+ * passphrase only (the link drops to until-expiry). Both sit in the card's
+ * action row, two-step confirmed, like the krb5 card's "Forget".
  *
  * The two accordions fetch on expand, not on page load — the checklist and
  * proxy details are diagnostics, not something every Identities visit
@@ -30,6 +33,7 @@ import { nextTick, ref } from 'vue';
 import {
   fetchProxyStatus,
   fetchX509Preflight,
+  forgetPassphrase,
   requestProxy,
   revokeProxy,
   type ProxyMetadata,
@@ -62,6 +66,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'linked', meta: ProxyMetadata, remember: boolean): void;
   (e: 'revoked'): void;
+  (e: 'passphrase-forgotten'): void;
 }>();
 
 // Form state — passphrase is ref('') and cleared immediately after use.
@@ -94,10 +99,14 @@ const {
   data: proxyStatus,
   loading: proxyLoading,
   error: proxyError,
-  toggle: fetchProxyDetails,
+  toggle: toggleProxyDetails,
 } = useFetchOnExpand(() => fetchProxyStatus(), 'Could not load proxy status.');
-// Two-step revoke confirmation (click "Revoke proxy", then "Confirm revoke").
+// Two-step confirmations (click the action, then its "Confirm ..." twin).
 const revokeArmed = ref(false);
+const forgetArmed = ref(false);
+// Separate from `error` above -- that one only renders inside the link form,
+// but both actions are offered (and can fail) while the form is closed.
+const actionError = ref<string | null>(null);
 
 async function openForm() {
   formOpen.value = true;
@@ -139,21 +148,30 @@ async function handleSubmit() {
   }
 }
 
-function toggleProxyDetails() {
-  revokeArmed.value = false;
-  fetchProxyDetails();
-}
-
 async function handleRevoke() {
   busy.value = true;
-  proxyError.value = null;
+  actionError.value = null;
   try {
     await revokeProxy();
     revokeArmed.value = false;
     proxyStatus.value = { cached: false, voms_attributes: [] };
     emit('revoked');
   } catch (err) {
-    proxyError.value = errorMessage(err, 'Revoke failed.');
+    actionError.value = errorMessage(err, 'Revoke failed.');
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function handleForgetPassphrase() {
+  busy.value = true;
+  actionError.value = null;
+  try {
+    await forgetPassphrase();
+    forgetArmed.value = false;
+    emit('passphrase-forgotten');
+  } catch (err) {
+    actionError.value = errorMessage(err, 'Forgetting the passphrase failed.');
   } finally {
     busy.value = false;
   }
@@ -268,8 +286,8 @@ function remainingText(seconds?: number | null): string {
       </Disclosure>
     </div>
 
-    <!-- VOMS proxy details — DN, attributes, expiry, revoke. Only offered
-         once linked; fetched on expand. -->
+    <!-- VOMS proxy details — DN, attributes, expiry. Only offered once
+         linked; fetched on expand. -->
     <div v-if="linked" class="xc__section">
       <Disclosure :open="proxyOpen" @toggle="toggleProxyDetails">
         <template #label>VOMS proxy details</template>
@@ -308,17 +326,6 @@ function remainingText(seconds?: number | null): string {
                 </dd>
               </template>
             </dl>
-            <ArmedConfirmButton
-              v-model:armed="revokeArmed"
-              label="Revoke proxy"
-              armed-label="Confirm revoke"
-              busy-label="Revoking…"
-              :busy="busy"
-              trigger-class="xc__btn xc__btn--revoke"
-              confirm-class="xc__btn xc__btn--revoke"
-              cancel-class="xc__btn xc__btn--cancel"
-              @confirm="handleRevoke"
-            />
           </template>
           <p v-else class="xc__section-note">
             No proxy is currently stored — link (or re-link) above to create one.
@@ -326,6 +333,8 @@ function remainingText(seconds?: number | null): string {
         </template>
       </Disclosure>
     </div>
+
+    <p v-if="actionError" class="alert af-note bad xc__error" role="alert">{{ actionError }}</p>
 
     <template #actions>
       <button
@@ -353,6 +362,34 @@ function remainingText(seconds?: number | null): string {
       >
         Re-link
       </button>
+
+      <!-- Both delete one half of what the broker holds: the proxy, or the
+           passphrase that re-mints it. Forget is only offered while a
+           passphrase is stored (auto-renew). -->
+      <ArmedConfirmButton
+        v-if="!formOpen && linked && proxy_expires_at"
+        v-model:armed="revokeArmed"
+        label="Revoke proxy"
+        armed-label="Confirm revoke"
+        busy-label="Revoking…"
+        :busy="busy"
+        trigger-class="xc__btn xc__btn--revoke"
+        confirm-class="xc__btn xc__btn--revoke"
+        cancel-class="xc__btn xc__btn--cancel"
+        @confirm="handleRevoke"
+      />
+      <ArmedConfirmButton
+        v-if="!formOpen && linked && x509_link_mode === 'auto-renew'"
+        v-model:armed="forgetArmed"
+        label="Forget passphrase"
+        armed-label="Confirm forget"
+        busy-label="Forgetting…"
+        :busy="busy"
+        trigger-class="xc__btn xc__btn--forget"
+        confirm-class="xc__btn xc__btn--forget"
+        cancel-class="xc__btn xc__btn--cancel"
+        @confirm="handleForgetPassphrase"
+      />
     </template>
 
     <!-- Passphrase form — in-page, never a redirect: the broker needs the

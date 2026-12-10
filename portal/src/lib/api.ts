@@ -656,6 +656,11 @@ export async function revokeProxy(): Promise<void> {
   return apiFetch<void>('/x509/proxy', { method: 'DELETE' });
 }
 
+/** Delete only the stored Globus passphrase; a still-valid proxy stays until it expires. */
+export async function forgetPassphrase(): Promise<void> {
+  return apiFetch<void>('/x509/passphrase', { method: 'DELETE' });
+}
+
 // ---------------------------------------------------------------------------
 // X.509 preflight — GET /v1/x509/preflight (the Grid Certificates checklist)
 // ---------------------------------------------------------------------------

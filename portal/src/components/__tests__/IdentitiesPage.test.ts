@@ -17,6 +17,7 @@ vi.mock('../../lib/api', () => ({
   fetchIdentities: vi.fn(),
   fetchCatalog: vi.fn(),
   clearIdentitiesCache: vi.fn(),
+  forgetPassphrase: vi.fn(),
   SessionExpiredError: class SessionExpiredError extends Error {},
   AccessDeniedError: class AccessDeniedError extends Error {},
 }));
@@ -26,7 +27,7 @@ vi.mock('../../lib/auth', async (importOriginal) => ({
   getSupportContact: vi.fn().mockResolvedValue({ text: "your facility's administrators" }),
 }));
 
-import { fetchCatalog, fetchIdentities } from '../../lib/api';
+import { fetchCatalog, fetchIdentities, forgetPassphrase } from '../../lib/api';
 import { getSupportContact } from '../../lib/auth';
 import IdentitiesPage from '../IdentitiesPage.vue';
 
@@ -406,5 +407,48 @@ describe('IdentitiesPage deep-link highlight', () => {
     expect(marked(wrapper)).toEqual(['identity-card-servicex']);
     expect(wrapper.find('#identity-card-krb5').attributes('aria-current')).toBeUndefined();
     expect(document.activeElement).toBe(wrapper.find('#identity-card-servicex h3').element);
+  });
+});
+
+describe('IdentitiesPage x509 forget passphrase', () => {
+  const x509 = (over: Partial<IdentityProvider> = {}): IdentityProvider => ({
+    id: 'x509',
+    type: 'x509',
+    display_name: 'Grid certificate',
+    enables: 'VOMS proxy minting',
+    linked: true,
+    link_url: null,
+    link_mechanism: 'passphrase',
+    x509_link_mode: 'auto-renew',
+    proxy_expires_at: new Date(Date.now() + 9 * 3600_000).toISOString(),
+    ...over,
+  });
+
+  async function forgetOn(provider: IdentityProvider) {
+    vi.mocked(fetchIdentities).mockResolvedValue({ ...IDENTITIES, providers: [provider] });
+    vi.mocked(forgetPassphrase).mockResolvedValue(undefined);
+    const wrapper = mount(IdentitiesPage);
+    await flushPromises();
+    await wrapper.find('button.xc__btn--forget').trigger('click');
+    await wrapper.find('button.xc__btn--forget').trigger('click');
+    await flushPromises();
+    return wrapper;
+  }
+
+  it('keeps a valid proxy linked as until-expiry, with no forget button left', async () => {
+    const wrapper = await forgetOn(x509());
+
+    expect(forgetPassphrase).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('button.xc__btn--forget').exists()).toBe(false);
+    expect(wrapper.find('.xc').text()).toContain('Linked');
+    expect(wrapper.find('.xc__expiry').exists()).toBe(true);
+    expect(wrapper.find('button.xc__btn--revoke').exists()).toBe(true);
+  });
+
+  it('reads as not linked when no valid proxy was stored', async () => {
+    const wrapper = await forgetOn(x509({ proxy_expires_at: null }));
+
+    expect(wrapper.find('.xc').text()).toContain('Not linked');
+    expect(wrapper.find('button.xc__btn--forget').exists()).toBe(false);
   });
 });
