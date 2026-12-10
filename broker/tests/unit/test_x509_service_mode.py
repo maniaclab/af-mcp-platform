@@ -506,7 +506,7 @@ class TestForgetPassphrase:
         assert "hunter2" not in str(logs)
 
     async def test_forget_passphrase_without_a_proxy_reads_as_unlinked(self) -> None:
-        provider, _, store, _ = _make_provider()
+        provider, _, _, _ = _make_provider()
         principal = _principal("auser")
         await provider.issue(principal, "ami", passphrase=SecretBytes(b"hunter2"))
         await provider.revoke(principal, "ami")
