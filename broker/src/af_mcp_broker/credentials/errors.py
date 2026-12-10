@@ -252,6 +252,14 @@ class CredentialReauthRequiredError(CredentialError):
     """Raised when the stored credential is unusable and the user must re-authenticate or re-link: expired, rejected, or refused by its issuer."""
 
 
+class RefreshTokenRevokedError(CredentialReauthRequiredError):
+    """Raised when an authorization server answers a refresh grant with ``invalid_grant``: the refresh token itself is revoked, expired or already used.
+
+    Any other refusal (``invalid_client`` after a secret rotation, say) is a plain
+    ``CredentialReauthRequiredError``: it says nothing about the user's token.
+    """
+
+
 class CredentialForbiddenError(CredentialError):
     """Raised when the caller is authenticated but not allowed to retrieve this credential."""
 

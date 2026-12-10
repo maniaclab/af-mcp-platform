@@ -20,6 +20,7 @@ from af_mcp_broker.credentials.base import (
 from af_mcp_broker.credentials.errors import (
     CredentialNotFoundError,
     CredentialReauthRequiredError,
+    RefreshTokenRevokedError,
     VersionConflictError,
 )
 
@@ -42,6 +43,9 @@ _MIN_REFRESH_WINDOW_SECONDS = 300
 # absorb clock skew and one downstream round trip -- and then requires a
 # re-link.
 _NO_REFRESH_EXPIRY_SKEW_SECONDS = 60
+
+# RFC 6749 §5.2 error code for a refresh token that is revoked, expired or used.
+_INVALID_GRANT = "invalid_grant"
 
 
 class StoredOAuthCredential(BaseModel):
@@ -386,8 +390,10 @@ class OAuth21Provider(CredentialProvider):
         if cred.refresh_token is not None and not cred.refreshed_after_rejection:
             try:
                 refreshed = await self._refresh(cred)
-            except CredentialReauthRequiredError:
+            except RefreshTokenRevokedError:
                 pass  # the AS refused the refresh token: reject below
+            except CredentialReauthRequiredError:
+                return  # refused for another reason: leave the link as it was
             except httpx2.HTTPError as exc:
                 self._log.warning(
                     "oauth21.mark_rejected.refresh_failed",
@@ -462,8 +468,8 @@ class OAuth21Provider(CredentialProvider):
             CredentialNotFoundError: if no token is stored yet for this alias.
             CredentialReauthRequiredError: if the stored token cannot be refreshed
                 (expired/missing refresh_token, or the backend AS rejects the
-                refresh attempt, in which case the credential is also marked
-                rejected) — the user must re-link.
+                refresh attempt; an ``invalid_grant`` refusal also marks the
+                credential rejected) — the user must re-link.
 
         """
         entry = await self._store.get(principal.subject, self._alias)
@@ -507,7 +513,7 @@ class OAuth21Provider(CredentialProvider):
 
         try:
             refreshed = await self._refresh(cred)
-        except CredentialReauthRequiredError:
+        except RefreshTokenRevokedError:
             # An AS that rotates refresh tokens refuses the one we sent if
             # another replica already used it; that replica's write is the
             # credential to serve, not a reason to ask the user to re-link.
@@ -586,11 +592,22 @@ class OAuth21Provider(CredentialProvider):
         await self._store.delete(principal.subject, self._alias)
         self._log.info("oauth21.revoke.deleted", subject=principal.subject)
 
+    @staticmethod
+    def _oauth_error_code(resp: httpx2.Response) -> str | None:
+        """Return the RFC 6749 §5.2 ``error`` code of a token-endpoint error, if it has one."""
+        try:
+            body = resp.json()
+        except ValueError:
+            return None
+        error = body.get("error") if isinstance(body, dict) else None
+        return error if isinstance(error, str) else None
+
     async def _refresh(self, cred: StoredOAuthCredential) -> StoredOAuthCredential:
         """POST the refresh_token grant to the backend's token endpoint.
 
         Raises CredentialReauthRequiredError when the backend rejects the refresh
-        (400/401 — refresh token invalid, revoked, or expired).
+        (400/401), and its subclass RefreshTokenRevokedError when the refusal
+        is ``invalid_grant`` (refresh token revoked, expired, or already used).
         """
         if cred.refresh_token is None:  # pragma: no cover - guarded by caller
             raise CredentialReauthRequiredError(
@@ -606,18 +623,21 @@ class OAuth21Provider(CredentialProvider):
             timeout=10.0,
         )
         if resp.status_code in (400, 401):
+            error_code = self._oauth_error_code(resp)
             self._log.warning(
                 "oauth21.refresh_rejected",
                 subject=cred.subject,
                 status_code=resp.status_code,
+                reason=error_code,
             )
-            raise CredentialReauthRequiredError(
-                detail=(
-                    f"OAuth 2.1 token for alias {self._alias!r} could not be "
-                    "refreshed; please re-link this account from the "
-                    "portal's Identities page."
-                ),
+            detail = (
+                f"OAuth 2.1 token for alias {self._alias!r} could not be "
+                "refreshed; please re-link this account from the "
+                "portal's Identities page."
             )
+            if error_code == _INVALID_GRANT:
+                raise RefreshTokenRevokedError(detail=detail)
+            raise CredentialReauthRequiredError(detail=detail)
         resp.raise_for_status()
         return normalize_token_response(
             resp.json(),

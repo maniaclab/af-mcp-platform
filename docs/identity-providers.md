@@ -582,8 +582,12 @@ background task removes expired entries every 60 seconds, and the next request
 mints a fresh one.
 
 A link lasts as long as the refresh token, not the access token. If the
-authorization server refuses a refresh (`oauth21.refresh_rejected`), the broker
-marks the credential rejected and the user re-links. When two replicas refresh
+authorization server refuses a refresh (`oauth21.refresh_rejected`, with the
+OAuth error code in `reason`) with `invalid_grant`, the broker marks the
+credential rejected and the user re-links. Any other refusal, such as
+`invalid_client` after a client secret change, fails that call without
+changing the link, so the operator can fix the cause without every user
+re-linking. When two replicas refresh
 the same credential at once and the server revokes the used refresh token (a
 rotating server), the replica that is refused serves the credential the other
 replica stored instead of asking the user to re-link.
