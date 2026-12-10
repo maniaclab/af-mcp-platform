@@ -38,6 +38,7 @@ from af_mcp_broker.credentials.errors import (
     RedeemNothingToReleaseError,
     RedeemRejectedError,
     RedeemUnavailableError,
+    RefreshTokenRevokedError,
     UnlockRateLimitError,
 )
 from af_mcp_broker.feedback import (
@@ -658,6 +659,7 @@ _IDENTITY_ERROR_RESPONSES: dict[
 _CREDENTIAL_ERROR_STATUS: dict[type[CredentialError], int] = {
     CredentialNotFoundError: status.HTTP_404_NOT_FOUND,
     CredentialReauthRequiredError: status.HTTP_401_UNAUTHORIZED,
+    RefreshTokenRevokedError: status.HTTP_401_UNAUTHORIZED,
     CredentialForbiddenError: status.HTTP_403_FORBIDDEN,
     # /v1 is JWT-only, so a PAT never reaches it there; mapped for completeness.
     CredentialSessionRequiredError: status.HTTP_403_FORBIDDEN,
