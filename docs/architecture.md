@@ -226,7 +226,7 @@ the routes that the maintenance gate does not apply to.
 | `/v1/feedback` | Report a problem; list, read and add to the caller's own reports. Needs `report_feedback`; 404 while the feedback inbox is off | [Admin](admin.md#feedback-inbox) |
 | `/v1/triage/feedback` | List, read and triage every report. Needs `manage_feedback`; 404 while the feedback inbox is off | [Admin](admin.md#feedback-inbox) |
 | `DELETE /v1/credential` | Discard the caller's cached credentials | |
-| `POST /v1/x509/proxy`, `GET /v1/x509/proxy/status`, `DELETE /v1/x509/proxy`, `GET /v1/x509/preflight` | Link and unlock an x509 identity, check it, revoke it, check readiness | [Authentication](auth.md#x509-proxies-link-renewal-and-re-link) |
+| `POST /v1/x509/proxy`, `GET /v1/x509/proxy/status`, `DELETE /v1/x509/proxy`, `DELETE /v1/x509/passphrase`, `GET /v1/x509/preflight` | Link and unlock an x509 identity, check it, revoke the proxy, forget the stored passphrase, check readiness | [Authentication](auth.md#x509-proxies-link-renewal-and-re-link) |
 | `POST /v1/krb5/keytab`, `POST /v1/krb5/ticket` | Store a Kerberos keytab; mint a ticket | [Identity Providers](identity-providers.md) |
 | `POST /v1/servicex/link` | Link a ServiceX token | [Identity Providers](identity-providers.md) |
 | `/v1/tokens` | Mint, list, revoke and delete PATs | [Connecting a Client](connecting-a-client.md) |

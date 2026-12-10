@@ -494,6 +494,13 @@ does, and runs `voms-proxy-init` for the broker.
   deletes the link and the portal asks the user to link again.
 - **Revoke** (`DELETE /v1/x509/proxy`) clears the stored proxy but keeps the
   link; the next use renews it.
+- **Forget passphrase** (`DELETE /v1/x509/passphrase`) deletes only the stored
+  passphrase and ends hands-free renewal. A proxy that is still valid keeps
+  working until it expires, so the link becomes `until-expiry`; with no valid
+  proxy the identity reads as unlinked. The broker logs `x509.passphrase_forgotten`.
+  The portal offers both Revoke proxy and Forget passphrase in the x509 card's
+  action row, each behind a second click; Forget passphrase appears only while
+  a passphrase is stored.
 
 The backend obtains the proxy itself. The broker calls it with a broker-signed
 identity token whose audience is that backend, and the backend redeems the
