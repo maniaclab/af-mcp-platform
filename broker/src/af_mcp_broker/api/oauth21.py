@@ -27,6 +27,7 @@ from af_mcp_broker.credentials.oauth21 import (
     TokenStore,
     normalize_token_response,
 )
+from af_mcp_broker.logging import current_request_id
 from af_mcp_broker.oauth_state import (
     NONCE_COOKIE_NAME,
     NONCE_COOKIE_PATH,
@@ -43,6 +44,7 @@ from af_mcp_broker.oauth_state import (
 from af_mcp_broker.principal import Principal
 
 if TYPE_CHECKING:
+    import httpx2
     from cryptography.fernet import Fernet
 
 log = structlog.get_logger(__name__)
@@ -152,6 +154,65 @@ def _prefers_json(accept: str) -> bool:
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
+
+
+_TOKEN_ERROR_LOG_MAX_CHARS = 200
+
+
+def _token_error_fields(resp: httpx2.Response) -> dict[str, str]:
+    """Pull the RFC 6749 §5.2 ``error``/``error_description`` out of a failed token response, truncated for logging.
+
+    An error response carries no tokens, but the raw body is never logged: a
+    non-conforming server (or an interposed challenge page) can put anything
+    in it. A body that is not a JSON object, or a field that is not a string,
+    yields no field.
+    """
+    try:
+        body = resp.json()
+    except ValueError:
+        return {}
+    if not isinstance(body, dict):
+        return {}
+    return {
+        field: value[:_TOKEN_ERROR_LOG_MAX_CHARS]
+        for field in ("error", "error_description")
+        if isinstance(value := body.get(field), str)
+    }
+
+
+def _link_error_redirect(
+    return_url: str,
+    alias: str,
+    error: str,
+    *,
+    error_description: str | None = None,
+    error_uri: str | None = None,
+) -> RedirectResponse:
+    """Send the browser back to the portal with the link failure, and drop the nonce cookie."""
+    response = RedirectResponse(
+        url=append_linked_error_params(
+            return_url,
+            alias,
+            error,
+            error_description=error_description,
+            error_uri=error_uri,
+        ),
+        status_code=status.HTTP_302_FOUND,
+    )
+    response.delete_cookie(NONCE_COOKIE_NAME, path=NONCE_COOKIE_PATH)
+    return response
+
+
+def _server_error_redirect(return_url: str, alias: str) -> RedirectResponse:
+    """Redirect a failure of the broker's own link step, quoting the request id so the user can report it."""
+    return _link_error_redirect(
+        return_url,
+        alias,
+        "server_error",
+        error_description=(
+            f"The broker could not complete the link (ref: {current_request_id()})."
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -352,16 +413,13 @@ async def callback(
             error=outcome.error,
             error_description=outcome.error_description,
         )
-        redirect_url = append_linked_error_params(
+        return _link_error_redirect(
             payload.return_url,
             alias,
             outcome.error,
             error_description=outcome.error_description,
             error_uri=outcome.error_uri,
         )
-        response = RedirectResponse(url=redirect_url, status_code=status.HTTP_302_FOUND)
-        response.delete_cookie(NONCE_COOKIE_NAME, path=NONCE_COOKIE_PATH)
-        return response
 
     redirect_uri = _callback_url(settings, alias)
     resp = await get_broker_state(request).http_client.post(
@@ -379,32 +437,42 @@ async def callback(
         log.warning(
             "oauth21.callback.token_exchange_failed",
             alias=alias,
-            status_code=resp.status_code,
+            subject=payload.sub,
+            upstream_status=resp.status_code,
+            **_token_error_fields(resp),
         )
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Backend authorization server rejected the token exchange",
-        )
+        return _server_error_redirect(payload.return_url, alias)
 
-    cred = normalize_token_response(
-        resp.json(),
-        alias=alias,
-        subject=payload.sub,
-        issuer=provider.issuer,
-        token_endpoint=provider.token_endpoint,
-    )
-
-    store = _token_store(request)
     try:
-        await store.write_cas(payload.sub, alias, cred, expected_version=None)
-    except VersionConflictError:
-        # User already had an entry for this alias (re-linking). Treat it as
-        # an in-place update against whatever version is currently stored.
-        existing = await store.get(payload.sub, alias)
-        expected_version = existing[1] if existing is not None else None
-        await store.write_cas(
-            payload.sub, alias, cred, expected_version=expected_version
+        cred = normalize_token_response(
+            resp.json(),
+            alias=alias,
+            subject=payload.sub,
+            issuer=provider.issuer,
+            token_endpoint=provider.token_endpoint,
         )
+
+        store = _token_store(request)
+        try:
+            await store.write_cas(payload.sub, alias, cred, expected_version=None)
+        except VersionConflictError:
+            # User already had an entry for this alias (re-linking). Treat it as
+            # an in-place update against whatever version is currently stored.
+            existing = await store.get(payload.sub, alias)
+            expected_version = existing[1] if existing is not None else None
+            await store.write_cas(
+                payload.sub, alias, cred, expected_version=expected_version
+            )
+    except Exception as exc:  # noqa: BLE001 -- any failure here redirects to the portal
+        # Only the exception type is logged: a validation error's text can echo
+        # the token response it rejected.
+        log.error(  # noqa: TRY400 -- exc_info would log the exception text
+            "oauth21.callback.link_failed",
+            alias=alias,
+            subject=payload.sub,
+            exc_type=type(exc).__name__,
+        )
+        return _server_error_redirect(payload.return_url, alias)
 
     log.info("oauth21.callback.linked", alias=alias, subject=payload.sub)
     broker = get_broker_state(request)
