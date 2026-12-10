@@ -463,10 +463,12 @@ async def callback(
             await store.write_cas(
                 payload.sub, alias, cred, expected_version=expected_version
             )
-    except Exception as exc:  # noqa: BLE001 -- any failure here redirects to the portal
-        # Only the exception type is logged: a validation error's text can echo
-        # the token response it rejected.
-        log.error(  # noqa: TRY400 -- exc_info would log the exception text
+    except Exception as exc:
+        # The traceback, which holds the exception message, is logged in full
+        # so a failure from outside the application is never hidden. The
+        # message is not repeated as `error` (one report per exception, see
+        # test_logging_conventions.py); the provider's response is not logged.
+        log.exception(
             "oauth21.callback.link_failed",
             alias=alias,
             subject=payload.sub,

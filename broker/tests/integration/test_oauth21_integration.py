@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx2
 import pytest
+import structlog.contextvars
 import structlog.testing
 from conftest import TEST_SERVICES
 from cryptography.fernet import Fernet
@@ -933,7 +934,11 @@ def _failed_link_redirect(
     )
     with (
         app_client_factory() as (client, _state),
-        structlog.testing.capture_logs() as logs,
+        # capture_logs drops the processors, merge_contextvars included, and
+        # request_id is a bound contextvar.
+        structlog.testing.capture_logs(
+            processors=[structlog.contextvars.merge_contextvars]
+        ) as logs,
     ):
         resp = _link_through_callback(client)
     return resp, logs
@@ -943,6 +948,15 @@ def _linked_error_query(resp: Any) -> dict[str, list[str]]:
     location = resp.headers["location"]
     assert location.startswith("/"), location
     return parse_qs(urlparse(location).query)
+
+
+def _ref(resp: Any) -> str:
+    """The request id the user is told to quote, from the redirect's description."""
+    match = re.search(
+        r"ref: ([0-9a-f]{32})", _linked_error_query(resp)["linked_error_description"][0]
+    )
+    assert match is not None
+    return match.group(1)
 
 
 def _events(logs: list[dict[str, Any]], event: str) -> list[dict[str, Any]]:
@@ -969,7 +983,7 @@ def test_callback_token_exchange_rejected_redirects_to_portal_and_logs_provider_
     assert query["linked_error_alias"] == [ALIAS]
     assert query["linked_error"] == ["server_error"]
     # The user can quote the request id back to the operator.
-    assert re.search(r"ref: [0-9a-f]{32}", query["linked_error_description"][0])
+    ref = _ref(resp)
     deletion_header = resp.headers["set-cookie"]
     assert f'{NONCE_COOKIE_NAME}=""' in deletion_header
     assert "Max-Age=0" in deletion_header
@@ -977,6 +991,7 @@ def test_callback_token_exchange_rejected_redirects_to_portal_and_logs_provider_
     (event,) = _events(logs, "oauth21.callback.token_exchange_failed")
     assert event["log_level"] == "warning"
     assert event["alias"] == ALIAS
+    assert event["request_id"] == ref
     assert event["upstream_status"] == 401
     assert "status_code" not in event
     assert event["error"] == "invalid_client"
@@ -1036,12 +1051,14 @@ def test_callback_unusable_token_response_redirects_to_portal_and_logs_error(
     assert resp.status_code == 302, resp.text
     query = _linked_error_query(resp)
     assert query["linked_error"] == ["server_error"]
-    assert re.search(r"ref: [0-9a-f]{32}", query["linked_error_description"][0])
+    ref = _ref(resp)
     assert f'{NONCE_COOKIE_NAME}=""' in resp.headers["set-cookie"]
     (event,) = _events(logs, "oauth21.callback.link_failed")
     assert event["log_level"] == "error"
     assert event["alias"] == ALIAS
+    assert event["request_id"] == ref
     assert event["exc_type"]
+    assert event["exc_info"] is True
 
 
 def test_callback_token_store_failure_redirects_to_portal_and_logs_error(
@@ -1064,3 +1081,4 @@ def test_callback_token_store_failure_redirects_to_portal_and_logs_error(
     (event,) = _events(logs, "oauth21.callback.link_failed")
     assert event["log_level"] == "error"
     assert event["exc_type"] == "RuntimeError"
+    assert event["request_id"] == _ref(resp)
