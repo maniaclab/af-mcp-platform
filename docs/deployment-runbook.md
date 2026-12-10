@@ -1505,6 +1505,16 @@ start logs `credmon_sync.failed`:
 | --- | --- |
 | `credmon_sync.tick_failed` | `credmon_sync.publish_failed` (a replica) or `credmon_sync.failed` (the credmon-sync job) |
 
+The OAuth 2.1 link callback's `oauth21.callback.token_exchange_failed` event
+now carries the provider's HTTP status as `upstream_status`, because
+`status_code` is the broker's own response. The event also carries the
+provider's `error` and `error_description` when its reply is a JSON error
+object:
+
+| Event | Old field | New field |
+| --- | --- | --- |
+| `oauth21.callback.token_exchange_failed` | `status_code` | `upstream_status` |
+
 ### 🔧 Failure modes
 
 #### Missing required value

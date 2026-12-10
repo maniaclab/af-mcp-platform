@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+import httpx2
 import pytest
+import structlog.contextvars
+import structlog.testing
 from conftest import TEST_SERVICES
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
@@ -900,3 +904,181 @@ def test_config_raises_when_state_key_missing_but_providers_configured(
     app = _fresh_app()
     with pytest.raises(ValueError, match="broker_state_key"), TestClient(app):
         pass
+
+
+class _RawBodyTokenClient(_FakeTokenClient):
+    """Token-endpoint fake that answers with a raw (possibly non-JSON) body."""
+
+    def __init__(self, status_code: int, content: bytes):
+        super().__init__(status_code=status_code)
+        self.content = content
+
+    async def post(
+        self, url: str, data: dict[str, Any], **kwargs: Any
+    ) -> httpx2.Response:
+        self.calls.append({"url": url, "data": data})
+        return httpx2.Response(
+            self.status_code, content=self.content, request=httpx2.Request("POST", url)
+        )
+
+
+def _failed_link_redirect(
+    monkeypatch: pytest.MonkeyPatch,
+    app_client_factory: Any,
+    token_client: _FakeTokenClient,
+) -> tuple[Any, list[dict[str, Any]]]:
+    """Run authorize -> callback against *token_client*; return the response and the captured log events."""
+    _configure_oauth21_env(monkeypatch, Fernet.generate_key().decode())
+    monkeypatch.setattr(
+        "af_mcp_broker.app.build_http_client", lambda _stack: token_client
+    )
+    with (
+        app_client_factory() as (client, _state),
+        # capture_logs drops the processors, merge_contextvars included, and
+        # request_id is a bound contextvar.
+        structlog.testing.capture_logs(
+            processors=[structlog.contextvars.merge_contextvars]
+        ) as logs,
+    ):
+        resp = _link_through_callback(client)
+    return resp, logs
+
+
+def _linked_error_query(resp: Any) -> dict[str, list[str]]:
+    location = resp.headers["location"]
+    assert location.startswith("/"), location
+    return parse_qs(urlparse(location).query)
+
+
+def _ref(resp: Any) -> str:
+    """The request id the user is told to quote, from the redirect's description."""
+    match = re.search(
+        r"ref: ([0-9a-f]{32})", _linked_error_query(resp)["linked_error_description"][0]
+    )
+    assert match is not None
+    return match.group(1)
+
+
+def _events(logs: list[dict[str, Any]], event: str) -> list[dict[str, Any]]:
+    return [e for e in logs if e["event"] == event]
+
+
+def test_callback_token_exchange_rejected_redirects_to_portal_and_logs_provider_error(
+    monkeypatch: pytest.MonkeyPatch, app_client_factory: Any
+) -> None:
+    resp, logs = _failed_link_redirect(
+        monkeypatch,
+        app_client_factory,
+        _FakeTokenClient(
+            status_code=401,
+            json_body={
+                "error": "invalid_client",
+                "error_description": "Client authentication failed",
+            },
+        ),
+    )
+
+    assert resp.status_code == 302, resp.text
+    query = _linked_error_query(resp)
+    assert query["linked_error_alias"] == [ALIAS]
+    assert query["linked_error"] == ["server_error"]
+    # The user can quote the request id back to the operator.
+    ref = _ref(resp)
+    deletion_header = resp.headers["set-cookie"]
+    assert f'{NONCE_COOKIE_NAME}=""' in deletion_header
+    assert "Max-Age=0" in deletion_header
+
+    (event,) = _events(logs, "oauth21.callback.token_exchange_failed")
+    assert event["log_level"] == "warning"
+    assert event["alias"] == ALIAS
+    assert event["request_id"] == ref
+    assert event["upstream_status"] == 401
+    assert "status_code" not in event
+    assert event["error"] == "invalid_client"
+    assert event["error_description"] == "Client authentication failed"
+
+
+def test_callback_token_exchange_log_truncates_provider_error_fields(
+    monkeypatch: pytest.MonkeyPatch, app_client_factory: Any
+) -> None:
+    _, logs = _failed_link_redirect(
+        monkeypatch,
+        app_client_factory,
+        _FakeTokenClient(
+            status_code=400,
+            json_body={"error": "e" * 1000, "error_description": "d" * 1000},
+        ),
+    )
+
+    (event,) = _events(logs, "oauth21.callback.token_exchange_failed")
+    assert len(event["error"]) <= 200
+    assert len(event["error_description"]) <= 200
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(b"<html>Anubis challenge access_token=SECRET</html>", id="html"),
+        pytest.param(b'["access_token", "SECRET"]', id="json-not-an-object"),
+        pytest.param(b'{"error": 42, "access_token": "SECRET"}', id="non-str-error"),
+    ],
+)
+def test_callback_token_exchange_unparseable_body_redirects_without_logging_body(
+    monkeypatch: pytest.MonkeyPatch, app_client_factory: Any, content: bytes
+) -> None:
+    resp, logs = _failed_link_redirect(
+        monkeypatch, app_client_factory, _RawBodyTokenClient(403, content)
+    )
+
+    assert resp.status_code == 302, resp.text
+    assert _linked_error_query(resp)["linked_error"] == ["server_error"]
+    (event,) = _events(logs, "oauth21.callback.token_exchange_failed")
+    assert event["upstream_status"] == 403
+    assert "error" not in event
+    assert "SECRET" not in repr(logs)
+
+
+def test_callback_unusable_token_response_redirects_to_portal_and_logs_error(
+    monkeypatch: pytest.MonkeyPatch, app_client_factory: Any
+) -> None:
+    # A 200 with no access_token: normalize_token_response raises.
+    resp, logs = _failed_link_redirect(
+        monkeypatch,
+        app_client_factory,
+        _FakeTokenClient(status_code=200, json_body={"token_type": "bearer"}),
+    )
+
+    assert resp.status_code == 302, resp.text
+    query = _linked_error_query(resp)
+    assert query["linked_error"] == ["server_error"]
+    ref = _ref(resp)
+    assert f'{NONCE_COOKIE_NAME}=""' in resp.headers["set-cookie"]
+    (event,) = _events(logs, "oauth21.callback.link_failed")
+    assert event["log_level"] == "error"
+    assert event["alias"] == ALIAS
+    assert event["request_id"] == ref
+    assert event["exc_type"]
+    assert event["exc_info"] is True
+
+
+def test_callback_token_store_failure_redirects_to_portal_and_logs_error(
+    monkeypatch: pytest.MonkeyPatch, app_client_factory: Any
+) -> None:
+    async def _boom(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("store down")
+
+    monkeypatch.setattr(
+        "af_mcp_broker.credentials.oauth21.InMemoryTokenStore.write_cas", _boom
+    )
+    resp, logs = _failed_link_redirect(
+        monkeypatch,
+        app_client_factory,
+        _FakeTokenClient(status_code=200, json_body={"access_token": "tok"}),
+    )
+
+    assert resp.status_code == 302, resp.text
+    assert _linked_error_query(resp)["linked_error"] == ["server_error"]
+    (event,) = _events(logs, "oauth21.callback.link_failed")
+    assert event["log_level"] == "error"
+    assert event["exc_type"] == "RuntimeError"
+    assert event["request_id"] == _ref(resp)
