@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated
 from urllib.parse import urlencode
 
+import httpx2
 import structlog
 from fastapi import (
     APIRouter,
@@ -44,7 +45,6 @@ from af_mcp_broker.oauth_state import (
 from af_mcp_broker.principal import Principal
 
 if TYPE_CHECKING:
-    import httpx2
     from cryptography.fernet import Fernet
 
 log = structlog.get_logger(__name__)
@@ -422,17 +422,28 @@ async def callback(
         )
 
     redirect_uri = _callback_url(settings, alias)
-    resp = await get_broker_state(request).http_client.post(
-        provider.token_endpoint,
-        data={
-            "grant_type": "authorization_code",
-            "code": outcome.code,
-            "redirect_uri": redirect_uri,
-            "code_verifier": payload.pkce_verifier,
-            **provider.client_auth_params(),
-        },
-        timeout=10.0,
-    )
+    try:
+        resp = await get_broker_state(request).http_client.post(
+            provider.token_endpoint,
+            data={
+                "grant_type": "authorization_code",
+                "code": outcome.code,
+                "redirect_uri": redirect_uri,
+                "code_verifier": payload.pkce_verifier,
+                **provider.client_auth_params(),
+            },
+            timeout=10.0,
+        )
+    except httpx2.TransportError as exc:
+        # Connection failures and timeouts: no response, so no upstream_status.
+        log.warning(
+            "oauth21.callback.token_endpoint_unreachable",
+            alias=alias,
+            subject=payload.sub,
+            error=str(exc),
+            exc_type=type(exc).__name__,
+        )
+        return _server_error_redirect(payload.return_url, alias)
     if resp.status_code >= status.HTTP_400_BAD_REQUEST:
         log.warning(
             "oauth21.callback.token_exchange_failed",

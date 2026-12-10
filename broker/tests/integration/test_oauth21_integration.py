@@ -1082,3 +1082,49 @@ def test_callback_token_store_failure_redirects_to_portal_and_logs_error(
     assert event["log_level"] == "error"
     assert event["exc_type"] == "RuntimeError"
     assert event["request_id"] == _ref(resp)
+
+
+class _RaisingTokenClient(_FakeTokenClient):
+    """Token-endpoint fake whose POST fails before any response arrives."""
+
+    def __init__(self, exc: Exception):
+        super().__init__()
+        self.exc = exc
+
+    async def post(
+        self, url: str, data: dict[str, Any], **kwargs: Any
+    ) -> httpx2.Response:
+        self.calls.append({"url": url, "data": data})
+        raise self.exc
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        pytest.param(httpx2.ConnectError("connection refused"), id="connect-error"),
+        pytest.param(httpx2.ReadTimeout("read timed out"), id="read-timeout"),
+    ],
+)
+def test_callback_token_endpoint_unreachable_redirects_to_portal_and_logs_warning(
+    monkeypatch: pytest.MonkeyPatch, app_client_factory: Any, exc: Exception
+) -> None:
+    resp, logs = _failed_link_redirect(
+        monkeypatch, app_client_factory, _RaisingTokenClient(exc)
+    )
+
+    assert resp.status_code == 302, resp.text
+    query = _linked_error_query(resp)
+    assert query["linked_error_alias"] == [ALIAS]
+    assert query["linked_error"] == ["server_error"]
+    ref = _ref(resp)
+    deletion_header = resp.headers["set-cookie"]
+    assert f'{NONCE_COOKIE_NAME}=""' in deletion_header
+    assert "Max-Age=0" in deletion_header
+
+    (event,) = _events(logs, "oauth21.callback.token_endpoint_unreachable")
+    assert event["log_level"] == "warning"
+    assert event["alias"] == ALIAS
+    assert event["subject"] == "sub-abc"
+    assert event["error"] == str(exc)
+    assert event["exc_type"] == type(exc).__name__
+    assert event["request_id"] == ref
