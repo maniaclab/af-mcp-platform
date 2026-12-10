@@ -572,7 +572,7 @@ that it matches what the backend has registered.
 | Portal access token | Keycloak realm setting (5 minutes at the reference deployment) | Silent renewal in the portal ([Authentication](auth.md#portal-sign-in-an-oidc-public-client)) |
 | Personal access token | 90 days by default, or no expiry by explicit choice | Not refreshed: revoke and create a new one ([Authentication](auth.md#personal-access-tokens)) |
 | `keycloak-brokered` upstream token | Upstream provider setting (1 hour for the reference deployment's IAM tokens) | Fetched from Keycloak again when the cached copy is missing or expired |
-| `oauth21-direct` token | The backend's `expires_in` (14 days by default for JupyterHub); no expiry when the backend omits `expires_in` | With a refresh token: a `refresh_token` grant once under 5 minutes, or the caller's requested minimum, remain. Without one: served until 60 seconds before expiry, then the user re-links. A token with no expiry is never refreshed |
+| `oauth21-direct` token | The backend's `expires_in` (14 days by default for JupyterHub); no expiry when the backend omits `expires_in` | With a refresh token: the identity stays linked after the access token expires, for as long as the refresh token is usable, and the next call sends a `refresh_token` grant once under 5 minutes, or the caller's requested minimum, remain. Without one: served until 60 seconds before expiry, then the user re-links. A token with no expiry is never refreshed |
 | `x509` proxy | `valid` (default `192:00`) | Minted again with the stored passphrase when it expires |
 | Broker identity token | `broker.identityToken.ttlSeconds` (default 600 seconds) | Minted again when under 300 seconds remain |
 | `krb5-token` ticket | Set by krb5-token-service and the Kerberos realm | Renewed, or minted from the keytab, without user input |
@@ -580,6 +580,13 @@ that it matches what the backend has registered.
 Issued credentials are cached in the broker's process with their expiry. A
 background task removes expired entries every 60 seconds, and the next request
 mints a fresh one.
+
+A link lasts as long as the refresh token, not the access token. If the
+authorization server refuses a refresh (`oauth21.refresh_rejected`), the broker
+marks the credential rejected and the user re-links. When two replicas refresh
+the same credential at once and the server revokes the used refresh token (a
+rotating server), the replica that is refused serves the credential the other
+replica stored instead of asking the user to re-link.
 
 ### Rejected `oauth21-direct` tokens
 

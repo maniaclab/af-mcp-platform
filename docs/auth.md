@@ -383,6 +383,9 @@ Backends fall into two classes:
   (VOMS) proxy (`x509`), or a token from an OAuth 2.1 authorization server
   that the broker is a direct client of (`oauth21-direct`). Rucio uses the
   brokered IAM token or an x509 proxy.
+  An `oauth21-direct` link lasts as long as its refresh token; the access
+  token's lifetime only decides when the broker refreshes it ([Token Lifetime
+  and Refresh](identity-providers.md#token-lifetime-and-refresh)).
 - **Facility-native backends** (AF-native in the code: native to the analysis
   facility) trust the facility itself. The broker is the authority: it signs a
   short-lived identity token for the backend (`broker-issued`, and the
