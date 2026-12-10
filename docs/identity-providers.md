@@ -151,8 +151,8 @@ broker:
   [Deployment Runbook](deployment-runbook.md#6-kubernetes-secrets)) are
   required. An entry without `clientId` also needs `OAUTH21_CLIENT_ID`, the
   broker's CIMD URL. Whenever an `oauth21-direct` entry exists, the chart sets
-  it to `https://<ingress.mcpHost>/.well-known/cimd`, so set
-  `ingress.mcpHost` even if every entry has a `clientId`. On failure the
+  it to `https://<hosts.mcp>/.well-known/cimd`, so set
+  `hosts.mcp` even if every entry has a `clientId`. On failure the
   broker logs `config.oauth21_invalid` and does not start.
 - **Public origin:** `broker.publicOrigin` is the origin of the portal host
   (scheme and host, no trailing slash, for example
@@ -529,7 +529,7 @@ The broker refuses to start, naming the problem, when:
 | Condition | Fix |
 | --- | --- |
 | An `oauth21-direct` entry exists and `BROKER_PUBLIC_ORIGIN` or `BROKER_STATE_KEY` is empty | Set `broker.publicOrigin` and `broker.oauth21.existingStateKeySecret` |
-| An `oauth21-direct` entry has no `clientId` and `OAUTH21_CLIENT_ID` is empty | Outside the chart only; the chart always sets it from `ingress.mcpHost` |
+| An `oauth21-direct` entry has no `clientId` and `OAUTH21_CLIENT_ID` is empty | Outside the chart only; the chart always sets it from `hosts.mcp` |
 | A confidential `oauth21-direct` entry has no `clientId` or an empty secret, or two confidential aliases map to the same `OAUTH21_CLIENT_SECRET_<ALIAS>` | Fix the entry, or rename an alias |
 | An `x509`, `krb5-token` or `servicex-token` entry exists and `VAULT_ADDR`, `VAULT_AUTH_ROLE` or `VAULT_KV_ROOT` is empty | Set `broker.oauth21.tokenStore.vault.addr`, `broker.oauth21.tokenStore.vault.authRole` and `broker.vault.kvRoot` ([Deployment Runbook](deployment-runbook.md#3-vault-or-openbao)) |
 | A `broker-issued`, `condor-token`, `krb5-token`, `servicex-token` or `x509` entry exists and `BROKER_SIGNING_KEY_FILE` is not set | [Configuring broker-issued identity tokens](#configuring-broker-issued-identity-tokens) |

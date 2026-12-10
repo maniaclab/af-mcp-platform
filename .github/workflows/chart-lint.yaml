@@ -29,7 +29,7 @@ jobs:
 
       - uses: helm/chart-testing-action@720270857a28afd41e2426521a7801db09e9b510 # v2.9.0
 
-      # oidc.issuer, portal.oidc.*, portal.brokerOrigin and the ingress hosts
+      # oidc.issuer, portal.oidc.*, portal.brokerOrigin and hosts.mcp and hosts.portal
       # are `required` (no safe cross-institution default, see values.yaml) —
       # ci/test-values.yaml supplies placeholder values so lint/template can
       # render.
@@ -133,14 +133,14 @@ jobs:
             }
           done
 
-      # Regression guard: portalHost is where the broker actually tells MCP
+      # Regression guard: hosts.portal is where the broker actually tells MCP
       # clients to fetch OAuth discovery documents (broker.publicOrigin is
-      # deliberately the portal origin at AF, not mcpHost -- see
+      # deliberately the portal origin at AF, not hosts.mcp -- see
       # ingress-portal-api.yaml's comment). Without these rules that request
       # silently falls through to ingress-portal.yaml's `/` catch-all and
       # gets the portal's landing-page HTML instead of JSON, breaking OAuth
       # autodiscovery for every MCP client.
-      - name: Verify portalHost routes the broker's well-known discovery documents
+      - name: Verify hosts.portal routes the broker's well-known discovery documents
         run: |
           rendered=$(helm template af-mcp-platform charts/af-mcp-platform \
             -f charts/af-mcp-platform/ci/test-values.yaml \
@@ -154,7 +154,7 @@ jobs:
             /.well-known/oauth-authorization-server \
             /.well-known/jwks.json; do
             echo "$rendered" | grep -qF "path: $path" || {
-              echo "Missing portalHost ingress rule for $path" >&2
+              echo "Missing hosts.portal ingress rule for $path" >&2
               exit 1
             }
           done

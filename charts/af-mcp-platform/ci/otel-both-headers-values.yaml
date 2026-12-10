@@ -45,10 +45,10 @@ entitlements:
   group_permissions:
     __authenticated__: [read_metadata]
 
-# An enabled Ingress needs both hostnames (values.schema.json).
-ingress:
-  mcpHost: "mcp.example.com"
-  portalHost: "mcp-portal.example.com"
+# The public hostnames are required (values.schema.json).
+hosts:
+  mcp: "mcp.example.com"
+  portal: "mcp-portal.example.com"
 
 # Every in-cluster URL needs the pods behind it (networkPolicy.endpoints).
 networkPolicy:

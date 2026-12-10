@@ -75,7 +75,7 @@ jobs:
           hits=$(find . -mindepth 1 \( -name 'v1' -o -name 'mcp' -o -name 'v1.*' -o -name 'mcp.*' \) \
                  -o -path './v1/*' -o -path './mcp/*' 2>/dev/null || true)
           if [ -n "$hits" ]; then
-            echo "::error::Portal page routes must not start with /v1/ or /mcp/ (reserved for broker on portalHost)."
+            echo "::error::Portal page routes must not start with /v1/ or /mcp/ (reserved for broker on hosts.portal)."
             echo "$hits"
             exit 1
           fi

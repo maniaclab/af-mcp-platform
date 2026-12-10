@@ -66,7 +66,8 @@ def _helm_template(
         ("service-typo", ["requried_permission"]),
         ("x509-without-service-url", ["serviceUrl"]),
         ("x509-without-voms", ["voms"]),
-        ("ingress-without-hosts", ["mcpHost", "portalHost"]),
+        ("hosts-empty", ["hosts", "mcp", "portal"]),
+        ("removed-ingress-hosts", ["mcpHost", "portalHost"]),
         ("missing-required", ["issuer", "clientId", "brokerOrigin"]),
         (
             "keycloak-admin-unset",
@@ -207,17 +208,24 @@ def test_base_values_pass_the_schema() -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_ingress_disabled_needs_no_hosts() -> None:
-    result = _helm_template(
-        sets=(
-            "ingress.enabled=false",
-            "ingress.mcpHost=",
-            "ingress.portalHost=",
-            "broker.identityToken.issuer=https://mcp.example.com",
-        )
-    )
+def test_ingress_disabled_still_renders_from_the_hosts() -> None:
+    result = _helm_template(sets=("ingress.enabled=false",))
 
     assert result.returncode == 0, result.stderr
+    assert "kind: Ingress" not in result.stdout
+
+
+@pytest.mark.parametrize("key", ["mcp", "portal"])
+def test_hosts_are_required(key: str) -> None:
+    result = _render_minimal(f"hosts.{key}=")
+
+    _assert_rejected_naming(result, ["hosts", key])
+
+
+def test_missing_hosts_are_rejected() -> None:
+    result = _render_minimal("hosts=null")
+
+    _assert_rejected_naming(result, ["hosts"])
 
 
 def test_default_render_carries_no_facility_content() -> None:
@@ -789,28 +797,64 @@ def test_explicit_token_issuer_wins_over_the_mcp_origin() -> None:
     assert _token_issuer(result) == "https://issuer.example.org"
 
 
-def test_unset_token_issuer_without_ingress_is_rejected() -> None:
-    result = _render_minimal(
-        *_SIGNING_KEY,
-        "ingress.enabled=false",
-        "ingress.mcpHost=",
-        "ingress.portalHost=",
-    )
-
-    _assert_rejected_naming(result, ["identityToken", "issuer"])
-
-
-def test_token_issuer_without_ingress_renders_when_set() -> None:
-    result = _render_minimal(
-        *_SIGNING_KEY,
-        "ingress.enabled=false",
-        "ingress.mcpHost=",
-        "ingress.portalHost=",
-        "broker.identityToken.issuer=https://mcp.example.com",
-    )
+def test_unset_token_issuer_without_ingress_defaults_to_the_mcp_origin() -> None:
+    result = _render_minimal(*_SIGNING_KEY, "ingress.enabled=false")
 
     assert result.returncode == 0, result.stderr
     assert _token_issuer(result) == "https://mcp.example.com"
+
+
+def test_explicit_token_issuer_wins_without_ingress() -> None:
+    result = _render_minimal(
+        *_SIGNING_KEY,
+        "ingress.enabled=false",
+        "broker.identityToken.issuer=https://issuer.example.org",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert _token_issuer(result) == "https://issuer.example.org"
+
+
+def _env_value(result: subprocess.CompletedProcess[str], name: str) -> str | None:
+    """The first env value named *name* in the render, or None when it is not set."""
+    lines = result.stdout.splitlines()
+    for index, line in enumerate(lines):
+        if line.strip() == f"- name: {name}":
+            return lines[index + 1].split("value:", 1)[1].strip().strip('"')
+    return None
+
+
+def test_gateway_deployment_takes_every_public_url_from_the_hosts() -> None:
+    result = _render_minimal(
+        *_SIGNING_KEY,
+        *_STATE_KEY,
+        *_VAULT_CONNECTION,
+        *_PUBLIC_ORIGIN,
+        "ingress.enabled=false",
+        "hosts.mcp=gateway-mcp.example.org",
+        "hosts.portal=gateway-portal.example.org",
+        set_jsons=(f"broker.identityProviders={_OAUTH21_PROVIDER}",),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "kind: Ingress" not in result.stdout
+    assert _token_issuer(result) == "https://gateway-mcp.example.org"
+    assert _env_value(result, "PORTAL_URL") == "https://gateway-portal.example.org"
+    assert (
+        _env_value(result, "OAUTH21_CLIENT_ID")
+        == "https://gateway-mcp.example.org/.well-known/cimd"
+    )
+
+
+def test_ingress_hosts_come_from_the_hosts() -> None:
+    result = _render_minimal(
+        "hosts.mcp=gateway-mcp.example.org",
+        "hosts.portal=gateway-portal.example.org",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert 'host: "gateway-mcp.example.org"' in result.stdout
+    assert 'host: "gateway-portal.example.org"' in result.stdout
 
 
 @pytest.mark.parametrize(

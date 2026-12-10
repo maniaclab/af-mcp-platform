@@ -937,7 +937,7 @@ status report; a CronJob sends it to [notification channels](#notification-chann
   logged at `warning` as `report.daily.section_failed` with `section`,
   `exc_type` and `error`.
 - **Format.** The subject is `Daily status report for <host> (<YYYY-MM-DD>)`,
-  where `<host>` is `ingress.mcpHost` and the date is the UTC date of the
+  where `<host>` is `hosts.mcp` and the date is the UTC date of the
   run. A `mailgun` channel receives the subject, the plain text and a simple
   HTML version: tables with inline styles, every value HTML-escaped, and no
   images, charts or scripts. A `slack` or `mattermost` channel receives the

@@ -127,7 +127,7 @@ def test_protected_resource_metadata_root_names_broker_as_as(
         # Single-origin deployment: the request's own host matches
         # BROKER_PUBLIC_ORIGIN. See
         # test_protected_resource_metadata_resource_is_request_host_not_public_origin
-        # for the split-host (mcpHost != portalHost) case this must NOT do.
+        # for the split-host (hosts.mcp != hosts.portal) case this must NOT do.
         resp: Any = client.get(
             "/.well-known/oauth-protected-resource",
             headers={"Host": "mcp.af.example.org", "X-Forwarded-Proto": "https"},
@@ -156,13 +156,13 @@ def test_protected_resource_metadata_resource_is_request_host_not_public_origin(
     monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., Any]
 ) -> None:
     """Regression: AF's real deployment serves /mcp on two Ingress hosts
-    (mcpHost and portalHost, see docs/architecture.md) behind a single
+    (hosts.mcp and hosts.portal, see docs/architecture.md) behind a single
     BROKER_PUBLIC_ORIGIN pointed at the portal (values.yaml's
     broker.publicOrigin comment -- it must be the portal SPA's own origin for
     the OAuth nonce cookie). RFC 9728's ``resource`` must identify the host
     the client actually queried, not the broker's fixed OAuth-canonical
-    origin: a client that connected to mcpHost and validates ``resource``
-    against that URL must not get portalHost back, or discovery fails
+    origin: a client that connected to hosts.mcp and validates ``resource``
+    against that URL must not get hosts.portal back, or discovery fails
     closed -- exactly the mismatch reported against the live deployment.
     """
     portal_origin = "https://mcp-portal.af.example.org"

@@ -1,13 +1,13 @@
-# portalHost API paths carry no auth gate of their own — the portal SPA
+# hosts.portal API paths carry no auth gate of their own — the portal SPA
 # obtains its own `aud=mcp-gateway` Bearer via OIDC Code+PKCE against the
 # `connect` realm; broker validates directly. See #42.
 #
 # Also routes the broker's well-known discovery documents on THIS host: at
 # AF, broker.publicOrigin (identityToken.issuer's fallback, values.yaml's
-# comment on that key) is deliberately the PORTAL origin, not mcpHost — so
+# comment on that key) is deliberately the PORTAL origin, not hosts.mcp — so
 # the /mcp 401 WWW-Authenticate header's resource_metadata pointer
 # (mcp/middleware/identity_mw.py's _www_authenticate_header) sends every MCP
-# client here, to portalHost, to fetch it. Without these rules that request
+# client here, to hosts.portal, to fetch it. Without these rules that request
 # falls through to ingress-portal.yaml's `/` catch-all — the portal's static
 # site has no server-side route for it either, so its own SPA fallback
 # (nginx.conf.template's `try_files ... /index.html`) serves the landing
@@ -32,12 +32,12 @@ spec:
   {{- end }}
   # No `tls:` block here — nginx-ingress consolidates certs per host across
   # Ingress objects sharing that host, and ingress-portal.yaml already
-  # declares the TLS secret for portalHost.
+  # declares the TLS secret for hosts.portal.
   rules:
-    # Same host as ingress-portal.yaml (portalHost), routing /v1 and /mcp to
+    # Same host as ingress-portal.yaml (hosts.portal), routing /v1 and /mcp to
     # the broker Service ahead of that Ingress's `/` catch-all via nginx's
     # longest-prefix matching.
-    - host: {{ .Values.ingress.portalHost | quote }}
+    - host: {{ .Values.hosts.portal | quote }}
       http:
         paths:
           - path: /v1

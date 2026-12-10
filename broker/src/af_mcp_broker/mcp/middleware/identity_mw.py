@@ -124,7 +124,7 @@ def _www_authenticate_header(scope: Scope, settings: Settings) -> str:
     header still falls back to the well-known root path per spec.
 
     Pointed at *this request's own* origin, not ``broker_public_origin`` --
-    /mcp is reachable on more than one Ingress host (mcpHost and portalHost
+    /mcp is reachable on more than one Ingress host (hosts.mcp and hosts.portal
     both route to it, see docs/architecture.md), and
     ``_protected_resource_metadata`` (api/wellknown.py) reports whichever
     host actually served *that* request as ``resource``. Pointing this at a

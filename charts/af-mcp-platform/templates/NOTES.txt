@@ -2,8 +2,8 @@ AF MCP Platform has been deployed.
 
 MCP Broker endpoint:
 {{- if .Values.ingress.enabled }}
-  https://{{ .Values.ingress.mcpHost }}/v1    (REST API)
-  https://{{ .Values.ingress.mcpHost }}/mcp   (FastMCP aggregator)
+  https://{{ .Values.hosts.mcp }}/v1    (REST API)
+  https://{{ .Values.hosts.mcp }}/mcp   (FastMCP aggregator)
 {{- else }}
   kubectl port-forward svc/{{ include "af-mcp-platform.broker.fullname" . }} 8080:8080
   http://127.0.0.1:8080/v1
@@ -12,7 +12,7 @@ MCP Broker endpoint:
 
 Portal:
 {{- if .Values.ingress.enabled }}
-  https://{{ .Values.ingress.portalHost }}
+  https://{{ .Values.hosts.portal }}
 {{- else }}
   kubectl port-forward svc/{{ include "af-mcp-platform.portal.fullname" . }} 8081:8081
   http://127.0.0.1:8081
@@ -24,7 +24,7 @@ Next steps:
    Users must complete the identity-linking flow before the broker can mint
    credentials for services that need a linked identity. Direct them to the portal (which calls
    POST /v1/identities/link on the broker):
-   https://{{ .Values.ingress.portalHost }}/identities
+   https://{{ .Values.hosts.portal }}/identities
 
 {{- if and (not .Values.broker.mcpStatelessHttp) (gt (.Values.broker.replicaCount | int) 1) }}
 

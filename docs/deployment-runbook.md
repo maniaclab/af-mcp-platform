@@ -139,7 +139,7 @@ Create things in this order; each step needs the output of the ones before it.
 
 | Step | What | Produces |
 | --- | --- | --- |
-| 1 | Pick names | namespace, release name, `mcpHost`, `portalHost` |
+| 1 | Pick names | namespace, release name, `hosts.mcp`, `hosts.portal` |
 | 2 | Keycloak | `oidc.issuer`, portal client id, audience, admin client id and secret, group names |
 | 3 | Vault/OpenBao (for more than one replica, PATs that survive a restart, an `x509`, `krb5-token` or `servicex-token` provider, or credmon) | `vault.addr`, auth role, `kvRoot` |
 | 4 | Postgres (optional) | data source name (DSN) Secret |
@@ -154,9 +154,9 @@ Create things in this order; each step needs the output of the ones before it.
 
 - **Namespace**: for example `af-mcp`. Everything the chart renders lands in the release namespace.
 - **Release name**: the chart's resource names are `<release>-af-mcp-platform-broker`, `<release>-af-mcp-platform-portal` and so on. When the release name already contains `af-mcp-platform`, the chart name is not repeated. Set `fullnameOverride` only if you need an exact prefix.
-- **Two hostnames**: `ingress.mcpHost` (the broker: `/v1`, `/mcp`, the `/.well-known/` documents) and `ingress.portalHost` (the portal; it also routes the broker paths, so a browser can call the API same-origin). Both need DNS and a TLS certificate. Set `ingress.className` (default `nginx`) to your ingress controller's class. With cert-manager, put the `cert-manager.io/cluster-issuer` annotation under `ingress.annotations`; the chart sets none because the issuer is a fact about your cluster.
+- **Two hostnames**: `hosts.mcp` (the broker: `/v1`, `/mcp`, the `/.well-known/` documents) and `hosts.portal` (the portal; it also routes the broker paths, so a browser can call the API same-origin). Both need DNS and a TLS certificate. Set `ingress.className` (default `nginx`) to your ingress controller's class. With cert-manager, put the `cert-manager.io/cluster-issuer` annotation under `ingress.annotations`; the chart sets none because the issuer is a fact about your cluster.
 
-If your cluster has no ingress controller the chart manages, set `ingress.enabled: false`; the two hosts are then not required.
+If your cluster has no ingress controller the chart manages, set `ingress.enabled: false`; `hosts.mcp` and `hosts.portal` are still required, because the broker's own configuration reads them.
 
 ### 🔧 2. Keycloak
 
@@ -185,8 +185,8 @@ A public client for the portal's browser login:
 
 - Client authentication **Off**, Standard flow **On**, Proof Key for Code
   Exchange (PKCE) method `S256`.
-- Valid redirect URI `https://<portalHost>/callback`, valid post-logout
-  redirect URI `https://<portalHost>/`, web origin `https://<portalHost>`.
+- Valid redirect URI `https://<hosts.portal>/callback`, valid post-logout
+  redirect URI `https://<hosts.portal>/`, web origin `https://<hosts.portal>`.
 - The audience scope attached as a **Default** scope.
 
 Its client id is `portal.oidc.clientId`. Set `portal.oidc.scope` to
@@ -622,11 +622,10 @@ permission that no group grants, and names the service and the permission.
 
 - **`broker.identityToken.issuer`.** Backends check a broker-signed token's
   `iss` against the origin that serves the JSON Web Key Set (JWKS)
-  ([MCP Design, U2](mcp-design.md#u2-validate-signature-issuer-audience-and-expiry)), which is the `mcpHost` origin.
-  When the value is empty and the ingress is enabled, the chart uses
-  `https://<ingress.mcpHost>`; it never uses `broker.publicOrigin`, which can be
-  the portal origin. With the ingress disabled and a signing key set, the value
-  is required. Set it when the JWKS is served from another origin.
+  ([MCP Design, U2](mcp-design.md#u2-validate-signature-issuer-audience-and-expiry)), which is the `hosts.mcp` origin.
+  When the value is empty, the chart uses `https://<hosts.mcp>`, whether or
+  not the ingress is enabled; it never uses `broker.publicOrigin`, which can
+  be the portal origin. Set it when the JWKS is served from another origin.
 - **`broker.accessGroups`.** Empty admits every authenticated Keycloak user,
   including a first-time social login with no groups, to the gateway's own tools
   and to PAT creation. List the groups that make someone a member of the
@@ -791,11 +790,11 @@ before step 8.
 | --- | --- |
 | `oidc.issuer` | The realm URL, shared by the broker and the portal. |
 | `portal.oidc.clientId` | The portal's public client. |
-| `portal.brokerOrigin` | Usually `https://<mcpHost>`; also the portal's Content Security Policy (CSP) `connect-src`. |
+| `portal.brokerOrigin` | Usually `https://<hosts.mcp>`; also the portal's Content Security Policy (CSP) `connect-src`. |
 | `broker.keycloakAdmin.clientId`, `broker.keycloakAdmin.existingClientSecretSecret` | The admin service account from step 2; the broker refuses to start without it. |
 | `aggregator.services` | At least one service entry. |
 | `entitlements.group_permissions` | At least one group. |
-| `ingress.mcpHost`, `ingress.portalHost` | While `ingress.enabled` is true. |
+| `hosts.mcp`, `hosts.portal` | Always, whether or not `ingress.enabled` is true. |
 
 #### Values the chart or broker requires in combination
 
@@ -1468,6 +1467,7 @@ Values the schema now rejects, and what replaces them:
 | `broker.oauth21.providers` | `oauth21-direct` entries in `broker.identityProviders` (same fields, still camelCase) |
 | `broker.cimd.idpAliases` | nothing; derived from the `oauth21-direct` entries |
 | `broker.identitiesLinkClientId` | nothing; the portal links `keycloak-brokered` providers with its own client |
+| `ingress.mcpHost`, `ingress.portalHost` | `hosts.mcp`, `hosts.portal`, with no fallback to the old keys. Set both even with `ingress.enabled: false` (Gateway API): the broker's `PORTAL_URL`, OAuth 2.1 client id and identity-token issuer default read them. The issuer default is `https://<hosts.mcp>` whether or not the ingress is enabled, so `broker.identityToken.issuer` is no longer required when `ingress.enabled` is false; an explicit value still wins. |
 | `broker.adminGroup` | `admin` in that group's `entitlements.group_permissions` list; see [`broker.adminGroup` is replaced by the `admin` permission](#brokeradmingroup-is-replaced-by-the-admin-permission) |
 | `broker.admin.userDisplayName.attributes` | `broker.displayNameAttributes`, the same list; see [`broker.admin.userDisplayName.attributes` is `broker.displayNameAttributes`](#brokeradminuserdisplaynameattributes-is-brokerdisplaynameattributes) |
 | `broker.existingServiceTokenSecret` | nothing; the broker never read it. Delete the Secret it named. |
@@ -1526,10 +1526,9 @@ reports every required value at once:
 ```text
 Error: values don't meet the specifications of the schema(s) in the following chart(s):
 af-mcp-platform:
-- at '/ingress': 'allOf' failed
-  - at '/ingress': validation failed
-    - at '/ingress/mcpHost': minLength: got 0, want 1
-    - at '/ingress/portalHost': minLength: got 0, want 1
+- at '/hosts': validation failed
+  - at '/hosts/mcp': minLength: got 0, want 1
+  - at '/hosts/portal': minLength: got 0, want 1
 - at '/portal': validation failed
   - at '/portal/brokerOrigin': minLength: got 0, want 1
   - at '/portal/oidc/clientId': minLength: got 0, want 1

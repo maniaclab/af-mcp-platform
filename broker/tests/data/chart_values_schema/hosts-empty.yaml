@@ -1,0 +1,4 @@
+# Both public hostnames are always required; there is no default host.
+hosts:
+  mcp: ""
+  portal: ""

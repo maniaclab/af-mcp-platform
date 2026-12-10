@@ -1,0 +1,5 @@
+# ingress.mcpHost and ingress.portalHost moved to hosts.mcp and hosts.portal;
+# a leftover value fails the install instead of being ignored.
+ingress:
+  mcpHost: "mcp.example.com"
+  portalHost: "mcp-portal.example.com"
