@@ -311,17 +311,47 @@ async def test_is_linked_false_when_missing() -> None:
     assert await provider.is_linked(_principal()) is False
 
 
-async def test_is_linked_false_when_expired() -> None:
+async def _is_linked_with(**cred_overrides: Any) -> bool:
     store = InMemoryTokenStore()
     await store.write_cas(
-        SUBJECT,
-        ALIAS,
-        _make_cred(expires_at=datetime.now(UTC) - timedelta(seconds=10)),
-        expected_version=None,
+        SUBJECT, ALIAS, _make_cred(**cred_overrides), expected_version=None
     )
-    provider = _make_provider(store)
+    return await _make_provider(store).is_linked(_principal())
 
-    assert await provider.is_linked(_principal()) is False
+
+async def test_is_linked_true_when_access_expired_and_refresh_token_valid() -> None:
+    assert await _is_linked_with(
+        expires_at=datetime.now(UTC) - timedelta(seconds=10),
+        refresh_expires_at=datetime.now(UTC) + timedelta(days=1),
+    )
+
+
+async def test_is_linked_true_when_access_expired_and_refresh_token_never_expires() -> (
+    None
+):
+    assert await _is_linked_with(
+        expires_at=datetime.now(UTC) - timedelta(seconds=10),
+        refresh_expires_at=None,
+    )
+
+
+async def test_is_linked_false_when_access_and_refresh_token_both_expired() -> None:
+    assert not await _is_linked_with(
+        expires_at=datetime.now(UTC) - timedelta(hours=2),
+        refresh_expires_at=datetime.now(UTC) - timedelta(seconds=10),
+    )
+
+
+async def test_is_linked_false_when_access_expired_and_no_refresh_token() -> None:
+    assert not await _is_linked_with(
+        expires_at=datetime.now(UTC) - timedelta(seconds=10),
+        refresh_token=None,
+        refresh_expires_at=None,
+    )
+
+
+async def test_is_linked_false_when_rejected_despite_valid_refresh_token() -> None:
+    assert not await _is_linked_with(rejected_at=datetime.now(UTC))
 
 
 async def test_is_linked_true_when_future() -> None:
@@ -951,6 +981,196 @@ async def test_issue_handles_version_conflict_during_refresh(
     issued = await provider.issue(_principal(), ALIAS)
 
     assert issued.payload["access_token"] == "winning-racer-token"
+
+
+async def test_issue_refreshes_an_expired_access_token() -> None:
+    store = InMemoryTokenStore()
+    await store.write_cas(
+        SUBJECT,
+        ALIAS,
+        _make_cred(expires_at=datetime.now(UTC) - timedelta(hours=9)),
+        expected_version=None,
+    )
+    fake_client = _FakeTokenClient(
+        status_code=200,
+        json_body={
+            "access_token": "access-token-2",
+            "refresh_token": "refresh-token-2",
+            "expires_in": 7200,
+        },
+    )
+    provider = _make_provider(store, http_client=fake_client)
+
+    issued = await provider.issue(_principal(), ALIAS)
+
+    assert issued.payload["access_token"] == "access-token-2"
+    assert [c["data"]["grant_type"] for c in fake_client.calls] == ["refresh_token"]
+    stored = await store.get(SUBJECT, ALIAS)
+    assert stored is not None
+    assert stored[0].refresh_token is not None
+    assert stored[0].refresh_token.get_secret_value() == "refresh-token-2"
+
+
+async def test_issue_rejects_the_credential_when_the_as_refuses_the_refresh() -> None:
+    store = InMemoryTokenStore()
+    await store.write_cas(
+        SUBJECT,
+        ALIAS,
+        _make_cred(expires_at=datetime.now(UTC) - timedelta(hours=9)),
+        expected_version=None,
+    )
+    fake_client = _FakeTokenClient(
+        status_code=400, json_body={"error": "invalid_grant"}
+    )
+    provider = _make_provider(store, http_client=fake_client)
+
+    with pytest.raises(CredentialReauthRequiredError):
+        await provider.issue(_principal(), ALIAS)
+
+    assert await provider.is_rejected(_principal()) is True
+    assert await provider.is_linked(_principal()) is False
+
+
+# A refusal that does not say ``invalid_grant`` (a wrong client secret, a
+# non-JSON error page) says nothing about this user's refresh token, so it
+# must not persist a rejection that every caller would then need to re-link.
+_NON_REVOKING_REFUSALS = [
+    pytest.param(400, {"error": "invalid_client"}, id="400-invalid_client"),
+    pytest.param(401, {"error": "invalid_client"}, id="401-invalid_client"),
+    pytest.param(400, None, id="400-no-error-code"),
+]
+
+
+class _NonJsonErrorClient(_FakeTokenClient):
+    """Answers the token endpoint with an HTML error page, not JSON."""
+
+    async def post(
+        self, url: str, data: dict[str, Any], **kwargs: Any
+    ) -> httpx2.Response:
+        self.calls.append({"url": url, "data": data})
+        return httpx2.Response(
+            400, text="<html>bad gateway</html>", request=httpx2.Request("POST", url)
+        )
+
+
+def _refusing_client(status_code: int, body: dict[str, Any] | None) -> Any:
+    if body is None:
+        return _NonJsonErrorClient()
+    return _FakeTokenClient(status_code=status_code, json_body=body)
+
+
+@pytest.mark.parametrize(("status_code", "body"), _NON_REVOKING_REFUSALS)
+async def test_issue_keeps_the_link_when_the_refusal_is_not_invalid_grant(
+    status_code: int, body: dict[str, Any] | None
+) -> None:
+    store = InMemoryTokenStore()
+    await store.write_cas(
+        SUBJECT,
+        ALIAS,
+        _make_cred(expires_at=datetime.now(UTC) - timedelta(hours=9)),
+        expected_version=None,
+    )
+    provider = _make_provider(store, http_client=_refusing_client(status_code, body))
+
+    with pytest.raises(CredentialReauthRequiredError):
+        await provider.issue(_principal(), ALIAS)
+
+    assert await provider.is_rejected(_principal()) is False
+    assert await provider.is_linked(_principal()) is True
+
+
+@pytest.mark.parametrize(("status_code", "body"), _NON_REVOKING_REFUSALS)
+async def test_mark_rejected_keeps_the_link_when_the_refusal_is_not_invalid_grant(
+    status_code: int, body: dict[str, Any] | None
+) -> None:
+    store = InMemoryTokenStore()
+    await store.write_cas(SUBJECT, ALIAS, _make_cred(), expected_version=None)
+    provider = _make_provider(store, http_client=_refusing_client(status_code, body))
+
+    await provider.mark_rejected(_principal(), "access-token-1")
+
+    assert await provider.is_rejected(_principal()) is False
+    assert await provider.is_linked(_principal()) is True
+
+
+async def test_refused_refresh_logs_the_oauth_error_code_as_reason() -> None:
+    store = InMemoryTokenStore()
+    await store.write_cas(
+        SUBJECT,
+        ALIAS,
+        _make_cred(expires_at=datetime.now(UTC) - timedelta(hours=9)),
+        expected_version=None,
+    )
+    fake_client = _FakeTokenClient(
+        status_code=400,
+        json_body={"error": "invalid_client", "error_description": "secret-ish"},
+    )
+    provider = _make_provider(store, http_client=fake_client)
+
+    with (
+        structlog.testing.capture_logs() as logs,
+        pytest.raises(CredentialReauthRequiredError),
+    ):
+        await provider.issue(_principal(), ALIAS)
+
+    refused = [e for e in logs if e["event"] == "oauth21.refresh_rejected"]
+    assert len(refused) == 1
+    assert refused[0]["reason"] == "invalid_client"
+    assert "secret-ish" not in str(logs)
+
+
+class _RotationRaceClient(_FakeTokenClient):
+    """Refuses the refresh grant (400) after another replica rotated the token.
+
+    Authorization servers that rotate refresh tokens revoke the one used, so
+    the replica that loses the race is answered ``invalid_grant`` while the
+    winner has already written the rotated credential to the store.
+    """
+
+    def __init__(self, store: InMemoryTokenStore, winner: StoredOAuthCredential):
+        super().__init__(status_code=400, json_body={"error": "invalid_grant"})
+        self._store = store
+        self._winner = winner
+
+    async def post(
+        self, url: str, data: dict[str, Any], **kwargs: Any
+    ) -> httpx2.Response:
+        await self._store.write_cas(SUBJECT, ALIAS, self._winner, expected_version=1)
+        return await super().post(url, data, **kwargs)
+
+
+async def test_issue_uses_the_winner_when_a_rotated_refresh_token_is_refused() -> None:
+    store = InMemoryTokenStore()
+    await store.write_cas(
+        SUBJECT,
+        ALIAS,
+        _make_cred(expires_at=datetime.now(UTC) - timedelta(seconds=10)),
+        expected_version=None,
+    )  # version 1
+    winner = _make_cred(access_token=SecretStr("winning-racer-token"))
+    provider = _make_provider(store, http_client=_RotationRaceClient(store, winner))
+
+    issued = await provider.issue(_principal(), ALIAS)
+
+    assert issued.payload["access_token"] == "winning-racer-token"
+    assert await provider.is_linked(_principal()) is True
+
+
+async def test_mark_rejected_leaves_the_winner_when_a_rotated_refresh_token_is_refused() -> (
+    None
+):
+    store = InMemoryTokenStore()
+    await store.write_cas(SUBJECT, ALIAS, _make_cred(), expected_version=None)
+    winner = _make_cred(access_token=SecretStr("winning-racer-token"))
+    provider = _make_provider(store, http_client=_RotationRaceClient(store, winner))
+
+    await provider.mark_rejected(_principal(), "access-token-1")
+
+    assert await provider.is_linked(_principal()) is True
+    stored = await store.get(SUBJECT, ALIAS)
+    assert stored is not None
+    assert stored[0].access_token.get_secret_value() == "winning-racer-token"
+    assert stored[0].rejected_at is None
 
 
 def test_provider_exposes_client_id() -> None:

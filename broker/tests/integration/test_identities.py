@@ -271,6 +271,37 @@ def test_oauth21_provider_linked_reflects_token_store_state(
     assert entry["linked"] is True
 
 
+def test_oauth21_provider_linked_after_access_token_expiry_while_refresh_token_valid(
+    monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., object]
+) -> None:
+    """The link lasts as long as the refresh token, not the access token."""
+
+    _configure_oauth21_env(monkeypatch)
+
+    with app_client_factory() as (client, state):
+        subject = state["principal"].subject
+        store = broker_app.state.broker.oauth21_token_store
+        cred = StoredOAuthCredential(
+            alias=ALIAS,
+            subject=subject,
+            access_token=SecretStr("access-token"),
+            refresh_token=SecretStr("refresh-token"),
+            expires_at=datetime.now(UTC) - timedelta(hours=9),
+            refresh_expires_at=None,
+            scope=["openid"],
+            issuer=PROVIDER_ISSUER,
+            token_endpoint=TOKEN_ENDPOINT,
+        )
+        asyncio.run(store.write_cas(subject, ALIAS, cred, expected_version=None))
+
+        resp = client.get("/v1/identities", headers=_AUTH)
+
+    assert resp.status_code == 200, resp.text
+    entry = _by_id(resp.json())[ALIAS]
+    assert entry["linked"] is True
+    assert entry["rejected"] is False
+
+
 def test_oauth21_provider_rejected_credential_is_unlinked_and_flagged_rejected(
     monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., object]
 ) -> None:
