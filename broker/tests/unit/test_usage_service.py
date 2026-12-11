@@ -21,8 +21,8 @@ from af_mcp_broker.authorization import (
     EntitlementPolicy,
 )
 from af_mcp_broker.usage import InMemoryUsageStore
-from af_mcp_broker.usage.errors import UsageForbiddenError
-from af_mcp_broker.usage.service import UsageService
+from af_mcp_broker.usage.errors import UsageForbiddenError, UsageWindowError
+from af_mcp_broker.usage.service import MAX_OUTCOMES_WINDOW, UsageService
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -192,3 +192,98 @@ class TestAdminViews:
         self, service: UsageService, admin: Principal
     ) -> None:
         assert await service.first_activity_day(admin) == datetime.now(tz=UTC).date()
+
+
+class TestOutcomes:
+    async def test_refused_without_admin(
+        self, service: UsageService, user: Principal
+    ) -> None:
+        with pytest.raises(UsageForbiddenError) as excinfo:
+            await service.outcomes(user)
+
+        assert excinfo.value.permission == PLATFORM_USAGE_READ
+
+    async def test_defaults_to_the_last_24_hours_of_every_subject(
+        self, service: UsageService, store: InMemoryUsageStore, admin: Principal
+    ) -> None:
+        two_days_ago = datetime.now(UTC) - timedelta(days=2)
+        await store.record(_record(timestamp=two_days_ago.timestamp()))
+        await store.record(
+            _record(outcome="error", error_class="backend_timeout", error="slow")
+        )
+
+        result = await service.outcomes(admin)
+
+        assert result.until - result.since == timedelta(hours=24)
+        assert result.group_by == "method"
+        assert (result.totals.calls, result.totals.errors) == (3, 1)
+        (group,) = result.groups
+        assert (group.key, group.calls, group.errors, group.subjects) == (
+            "rucio_list_dids",
+            3,
+            1,
+            2,
+        )
+        assert group.error_rate == pytest.approx(1 / 3)
+        (failure,) = result.top_errors
+        assert (failure.error_class, failure.error, failure.calls) == (
+            "backend_timeout",
+            "slow",
+            1,
+        )
+
+    async def test_passes_the_window_grouping_and_filters_through(
+        self, service: UsageService, store: InMemoryUsageStore, admin: Principal
+    ) -> None:
+        until = datetime.now(UTC) + timedelta(minutes=1)
+        since = until - timedelta(hours=2)
+        await store.record(_record(subject="sub-other", mcp_service="condor"))
+
+        result = await service.outcomes(
+            admin,
+            since=since,
+            until=until,
+            group_by="subject",
+            service="rucio",
+            error_limit=5,
+        )
+
+        assert (result.since, result.until, result.service) == (since, until, "rucio")
+        assert {g.key: g.calls for g in result.groups} == {
+            "sub-abc": 1,
+            "sub-other": 1,
+        }
+
+    async def test_a_naive_datetime_is_read_as_utc(
+        self, service: UsageService, admin: Principal
+    ) -> None:
+        until = datetime(2026, 12, 10, 18, 0)  # noqa: DTZ001 -- the case under test
+
+        result = await service.outcomes(admin, until=until)
+
+        assert result.until == until.replace(tzinfo=UTC)
+        assert result.since == datetime(2026, 12, 9, 18, 0, tzinfo=UTC)
+
+    @pytest.mark.parametrize(
+        ("since_offset", "until_offset"),
+        [
+            # Empty or backwards.
+            (timedelta(0), timedelta(0)),
+            (timedelta(hours=1), timedelta(0)),
+            # Longer than the widest window.
+            (-MAX_OUTCOMES_WINDOW - timedelta(seconds=1), timedelta(0)),
+        ],
+    )
+    async def test_an_invalid_window_is_refused(
+        self,
+        service: UsageService,
+        admin: Principal,
+        since_offset: timedelta,
+        until_offset: timedelta,
+    ) -> None:
+        now = datetime.now(UTC)
+
+        with pytest.raises(UsageWindowError):
+            await service.outcomes(
+                admin, since=now + since_offset, until=now + until_offset
+            )

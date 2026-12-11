@@ -18,3 +18,7 @@ class UsageForbiddenError(UsageError):
     def __init__(self, permission: str) -> None:
         super().__init__(f"This requires the {permission} permission.")
         self.permission = permission
+
+
+class UsageWindowError(UsageError):
+    """The time window asked for is empty, backwards, or wider than the read allows."""

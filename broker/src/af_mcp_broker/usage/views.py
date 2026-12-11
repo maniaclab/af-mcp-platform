@@ -1,16 +1,21 @@
-"""Usage response models, shared by ``GET /v1/usage`` and the ``af_usage`` MCP tool.
+"""Usage response models, shared by the ``/v1`` usage routes and the MCP usage tools.
 
-``summary.py`` builds them from the store's aggregates; ``service.py``
-returns them to both surfaces.
+``summary.py`` builds the per-user summary from the store's aggregates and
+``outcomes_response`` the admin outcome breakdown; ``service.py`` returns
+them to both surfaces.
 """
 
 from __future__ import annotations
 
-# Runtime import (not TYPE_CHECKING): pydantic must resolve UsageByDay.date's
-# annotation when the model class is built.
-from datetime import date  # noqa: TC003
+# Runtime imports (not TYPE_CHECKING): pydantic must resolve UsageByDay.date's
+# and the outcome views' datetime annotations when the model classes are built.
+from datetime import date, datetime  # noqa: TC003
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict
+
+if TYPE_CHECKING:
+    from af_mcp_broker.usage.store import UsageOutcomeQuery, UsageOutcomes
 
 
 class UsageTotals(BaseModel):
@@ -67,3 +72,103 @@ class UsageResponse(BaseModel):
     by_service: list[UsageByService]
     by_day: list[UsageByDay]
     by_content_type: list[UsageByContentType]
+
+
+class OutcomeTotals(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    calls: int
+    errors: int
+
+
+class OutcomeGroupView(BaseModel):
+    """One group of calls. Durations are over the calls that measured one; null when none did."""
+
+    model_config = ConfigDict(frozen=True)
+
+    key: str
+    calls: int
+    errors: int
+    # errors / calls.
+    error_rate: float
+    # Distinct callers.
+    subjects: int
+    p50_duration_ms: float | None
+    p95_duration_ms: float | None
+    max_duration_ms: float | None
+
+
+class ErrorGroupView(BaseModel):
+    """Identical failures: error calls sharing service, method, error class and error text (truncated)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    service: str
+    method: str
+    error_class: str | None
+    error: str | None
+    calls: int
+    subjects: int
+    first_seen: datetime
+    last_seen: datetime
+
+
+class UsageOutcomesResponse(BaseModel):
+    """Tool-call outcomes over ``[since, until)``, shared by ``GET /v1/admin/usage/outcomes`` and ``af_admin_tool_outcomes``."""
+
+    model_config = ConfigDict(frozen=True)
+
+    since: datetime
+    until: datetime
+    group_by: str
+    # The filters applied; null when not narrowed.
+    service: str | None
+    method: str | None
+    subject: str | None
+    totals: OutcomeTotals
+    groups: list[OutcomeGroupView]
+    top_errors: list[ErrorGroupView]
+
+
+def outcomes_response(
+    query: UsageOutcomeQuery, outcomes: UsageOutcomes
+) -> UsageOutcomesResponse:
+    """The response for *outcomes*, read with *query*."""
+    return UsageOutcomesResponse(
+        since=query.since,
+        until=query.until,
+        group_by=query.group_by,
+        service=query.service,
+        method=query.method,
+        subject=query.subject,
+        totals=OutcomeTotals(
+            calls=sum(g.calls for g in outcomes.groups),
+            errors=sum(g.errors for g in outcomes.groups),
+        ),
+        groups=[
+            OutcomeGroupView(
+                key=g.key,
+                calls=g.calls,
+                errors=g.errors,
+                error_rate=g.errors / g.calls,
+                subjects=g.subjects,
+                p50_duration_ms=g.p50_duration_ms,
+                p95_duration_ms=g.p95_duration_ms,
+                max_duration_ms=g.max_duration_ms,
+            )
+            for g in outcomes.groups
+        ],
+        top_errors=[
+            ErrorGroupView(
+                service=e.service,
+                method=e.method,
+                error_class=e.error_class,
+                error=e.error,
+                calls=e.calls,
+                subjects=e.subjects,
+                first_seen=e.first_seen,
+                last_seen=e.last_seen,
+            )
+            for e in outcomes.top_errors
+        ],
+    )
