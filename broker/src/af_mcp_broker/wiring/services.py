@@ -15,6 +15,7 @@ from af_mcp_broker.wiring.checks import (
     validate_identity_token_auth_type_coverage,
     validate_platform_permissions,
     validate_service_permissions,
+    validate_unique_provider_targets,
     validate_x509_provider_targets,
 )
 
@@ -204,6 +205,7 @@ def build_identity_targets(
         ):
             if targets:
                 audiences[f"{prefix}{kind}"] = targets[0]
+    validate_unique_provider_targets(settings.identity_providers)
     validate_x509_provider_targets(settings.identity_providers, set(x509_targets))
     validate_identity_token_auth_type_coverage(settings.identity_providers, services)
     return IdentityTargets(

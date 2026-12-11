@@ -218,6 +218,24 @@ class TestBootValidation:
         with pytest.raises(RuntimeError, match="not-a-backend"), app_client_factory():
             pass  # pragma: no cover - boot must fail before yielding
 
+    def test_two_entries_targeting_one_service_refuse_to_start(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        app_client_factory: Callable[..., Any],
+    ) -> None:
+        _set_backends(monkeypatch, tmp_path)
+        _set_identity_providers(
+            monkeypatch,
+            [_x509_entry(), _x509_entry(alias="x509-other")],
+        )
+
+        with (
+            pytest.raises(RuntimeError, match=r"'ami'.*\['x509', 'x509-other'\]"),
+            app_client_factory(),
+        ):
+            pass  # pragma: no cover - boot must fail before yielding
+
     def test_explicit_service_entry_without_signing_key_refuses_to_start(
         self,
         monkeypatch: pytest.MonkeyPatch,

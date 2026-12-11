@@ -288,6 +288,8 @@ broker:
   # broker.cimd.idpAliases / broker.identitiesLinkClientId — see
   # docs/deployment-runbook.md ("Removed values") for the replacements.
   identityProviders: []
+  # A service may appear in only one entry's targets; the broker refuses to
+  # boot otherwise.
   # - type: keycloak-brokered
   #   alias: examplevo-oidc
   #   displayName: "ExampleVO IAM"

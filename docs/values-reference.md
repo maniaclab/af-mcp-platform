@@ -107,7 +107,7 @@ each entry must set the field.
 | `broker.identityProviders` | array | `[]` | no | Identity providers — one entry per identity provider the broker can link a user's account to, either Keycloak's stored-broker-token pattern (type: keycloak-brokered, e.g. a VO IAM) or the broker acting as a direct OAuth 2.1 client (type: oauth21-direct, e.g. JupyterHub). |
 | `broker.identityProviders[].type` | `keycloak-brokered`, `oauth21-direct`, `broker-issued`, `condor-token`, `krb5-token`, `x509`, `servicex-token` |  | yes | Kind of provider; it decides which of the other fields apply and which are required. |
 | `broker.identityProviders[].alias` | string |  | yes | The entry's id, also its id on `GET /v1/identities`; for `keycloak-brokered` it must equal the IdP alias in the Keycloak realm. |
-| `broker.identityProviders[].targets` | array |  | no | Names of the `aggregator.services` entries whose calls use the credential this entry supplies. |
+| `broker.identityProviders[].targets` | array |  | no | Names of the `aggregator.services` entries whose calls use the credential this entry supplies. A service may be in only one entry's `targets`; the broker refuses to boot otherwise. |
 | `broker.identityProviders[].displayName` | string |  | no | Label of the identity on the portal's Identities page. |
 | `broker.identityProviders[].enables` | string |  | no | One line on the Identities page saying what linking this identity enables. |
 | `broker.identityProviders[].authorizationEndpoint` | string |  | when `type` is `"oauth21-direct"` | Authorization endpoint of the backend's OAuth 2.1 server (`oauth21-direct`). |
