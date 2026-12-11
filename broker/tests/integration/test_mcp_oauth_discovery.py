@@ -903,6 +903,92 @@ def test_token_rejects_binding_mismatch(
     assert resp.json() == {"error": "invalid_grant"}
 
 
+@pytest.mark.parametrize(
+    "grant_type",
+    [
+        "refresh_token",
+        "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        "urn:ietf:params:oauth:grant-type:token-exchange",
+    ],
+)
+def test_token_unsupported_grant_is_rfc6749_400_not_422(
+    monkeypatch: pytest.MonkeyPatch,
+    app_client_factory: Callable[..., Any],
+    grant_type: str,
+) -> None:
+    """A grant the endpoint does not serve answers 400 unsupported_grant_type even when the grant's own fields are absent, and logs the rejection without secrets."""
+    _configure_env(monkeypatch, Fernet.generate_key().decode())
+    # See test_token_refuses_redemption_when_shared_state_is_down.
+    monkeypatch.setattr(mcp_oauth, "log", structlog.get_logger(mcp_oauth.__name__))
+
+    with app_client_factory() as (client, _), capture_logs() as logs:
+        resp = client.post(
+            "/v1/oauth/token",
+            data={
+                "grant_type": grant_type,
+                "client_id": MCP_CLIENT_ID,
+                "assertion": "secret-assertion",
+                "refresh_token": "secret-refresh",
+            },
+        )
+
+    assert resp.status_code == 400
+    assert resp.json() == {"error": "unsupported_grant_type"}
+    rejected = [e for e in logs if e["event"] == "mcp_oauth.token.rejected"]
+    assert len(rejected) == 1
+    assert rejected[0]["log_level"] == "info"
+    assert rejected[0]["grant_type"] == grant_type
+    assert rejected[0]["client_id"] == MCP_CLIENT_ID
+    assert rejected[0]["reason"] == "unsupported_grant_type"
+    assert "secret" not in str(logs)
+
+
+def test_token_missing_grant_type_is_invalid_request(
+    monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., Any]
+) -> None:
+    _configure_env(monkeypatch, Fernet.generate_key().decode())
+
+    with app_client_factory() as (client, _):
+        resp = client.post("/v1/oauth/token", data={"client_id": MCP_CLIENT_ID})
+
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "invalid_request"
+    assert "grant_type" in resp.json()["error_description"]
+
+
+@pytest.mark.parametrize(
+    "missing", ["code", "redirect_uri", "client_id", "code_verifier"]
+)
+def test_token_authorization_code_missing_field_is_invalid_request(
+    monkeypatch: pytest.MonkeyPatch,
+    app_client_factory: Callable[..., Any],
+    missing: str,
+) -> None:
+    _configure_env(monkeypatch, Fernet.generate_key().decode())
+    monkeypatch.setattr(mcp_oauth, "log", structlog.get_logger(mcp_oauth.__name__))
+    data = {
+        "grant_type": "authorization_code",
+        "code": "some-code",
+        "redirect_uri": MCP_REDIRECT_URI,
+        "client_id": MCP_CLIENT_ID,
+        "code_verifier": MCP_VERIFIER,
+    }
+    del data[missing]
+
+    with app_client_factory() as (client, _), capture_logs() as logs:
+        resp = client.post("/v1/oauth/token", data=data)
+
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "invalid_request"
+    assert missing in resp.json()["error_description"]
+    rejected = [e for e in logs if e["event"] == "mcp_oauth.token.rejected"]
+    assert len(rejected) == 1
+    assert rejected[0]["reason"] == "invalid_request"
+    assert rejected[0]["grant_type"] == "authorization_code"
+    assert "some-code" not in str(logs)
+    assert MCP_VERIFIER not in str(logs)
+
+
 def test_token_rejects_garbage_and_tampered_codes_identically(
     monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., Any]
 ) -> None:
