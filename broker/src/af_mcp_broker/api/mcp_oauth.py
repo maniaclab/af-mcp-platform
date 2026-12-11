@@ -51,7 +51,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 from urllib.parse import urlencode
 
 import httpx2
@@ -474,6 +474,52 @@ async def keycloak_login_callback(
     return response
 
 
+_UNVERIFIED_ISS_MAX = 256
+_UNVERIFIED_NAME_MAX = 64
+_UNVERIFIED_CLAIMS_MAX = 32
+
+
+def _unverified_assertion_fields(token: str | None) -> dict[str, Any]:
+    """Describe an assertion's issuer, header and claim names for the rejection log.
+
+    Diagnoses which issuer an assertion grant comes from (#710). Every value
+    is read from a token whose signature, expiry and audience are NOT checked,
+    so it is attacker-controlled: it is for the log line only and must never
+    feed any decision. Only the issuer, ``typ``, ``alg`` and the claim names
+    are returned, truncated; no other claim value and never the token.
+    Never raises: an absent or undecodable token yields ``unverified_parse_error``.
+    """
+    if token is None:
+        return {"unverified_parse_error": "missing"}
+    try:
+        header = jwt.get_unverified_header(token)
+        payload = jwt.decode(
+            token,
+            options={
+                "verify_signature": False,
+                "verify_exp": False,
+                "verify_nbf": False,
+                "verify_iat": False,
+                "verify_aud": False,
+                "verify_iss": False,
+            },
+        )
+    except Exception as exc:  # noqa: BLE001 - diagnostics must never fail the request
+        return {"unverified_parse_error": type(exc).__name__}
+    fields: dict[str, Any] = {}
+    iss = payload.get("iss")
+    if isinstance(iss, str):
+        fields["unverified_iss"] = iss[:_UNVERIFIED_ISS_MAX]
+    for key in ("typ", "alg"):
+        value = header.get(key)
+        if isinstance(value, str):
+            fields[f"unverified_{key}"] = value[:_UNVERIFIED_NAME_MAX]
+    fields["unverified_claims"] = [
+        name[:_UNVERIFIED_NAME_MAX] for name in sorted(payload)[:_UNVERIFIED_CLAIMS_MAX]
+    ]
+    return fields
+
+
 def _token_request_rejected(
     error: str,
     grant_type: str | None,
@@ -481,6 +527,7 @@ def _token_request_rejected(
     detail: str,
     *,
     tell_client: bool = False,
+    extra_log_fields: dict[str, Any] | None = None,
 ) -> JSONResponse:
     """Answer a rejected token request with an RFC 6749 section 5.2 error and log it.
 
@@ -492,6 +539,8 @@ def _token_request_rejected(
     ``tell_client`` is set: a client is told which parameter it left out, but
     not which part of an ``invalid_grant`` check failed, since that would
     tell a caller holding a stolen code what to change next.
+    ``extra_log_fields`` adds log-only fields; the caller vouches they hold
+    no secret.
     """
     log.info(
         "mcp_oauth.token.rejected",
@@ -499,6 +548,7 @@ def _token_request_rejected(
         client_id=client_id,
         reason=error,
         detail=detail,
+        **(extra_log_fields or {}),
     )
     body = {"error": error}
     if tell_client:
@@ -531,6 +581,8 @@ async def token(
     redirect_uri: Annotated[str | None, Form()] = None,
     client_id: Annotated[str | None, Form()] = None,
     code_verifier: Annotated[str | None, Form()] = None,
+    assertion: Annotated[str | None, Form()] = None,
+    subject_token: Annotated[str | None, Form()] = None,
 ) -> Response:
     """Validate the redeemed code, PKCE verifier, and client/redirect_uri match, then mint and return a PAT as ``access_token``.
 
@@ -547,11 +599,17 @@ async def token(
     if grant_type is None:
         return _missing_token_parameter("grant_type", grant_type, client_id)
     if grant_type != "authorization_code":
+        extra: dict[str, Any] = {}
+        if grant_type == "urn:ietf:params:oauth:grant-type:jwt-bearer":
+            extra = _unverified_assertion_fields(assertion)
+        elif grant_type == "urn:ietf:params:oauth:grant-type:token-exchange":
+            extra = _unverified_assertion_fields(subject_token)
         return _token_request_rejected(
             "unsupported_grant_type",
             grant_type,
             client_id,
             "grant type is not supported; only authorization_code is",
+            extra_log_fields=extra,
         )
     # One explicit check per field so mypy narrows each to str below.
     if code is None:

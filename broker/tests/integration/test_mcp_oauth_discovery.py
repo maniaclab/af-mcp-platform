@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlparse
 
 import httpx2
+import jwt
 import pytest
 import structlog
 from conftest import configure_keyless_env
@@ -996,6 +997,156 @@ def test_token_unsupported_grant_is_rfc6749_400_not_422(
         "grant type is not supported; only authorization_code is"
     )
     assert "secret" not in str(logs)
+
+
+JWT_BEARER = "urn:ietf:params:oauth:grant-type:jwt-bearer"
+TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
+UNVERIFIED_JWT_FIELDS = (
+    "unverified_iss",
+    "unverified_typ",
+    "unverified_alg",
+    "unverified_claims",
+)
+
+
+def _post_rejected_token(
+    monkeypatch: pytest.MonkeyPatch,
+    app_client_factory: Callable[..., Any],
+    data: dict[str, str],
+) -> tuple[Any, dict[str, Any], list[Any]]:
+    """POST a token request the endpoint rejects; return the response, its one rejection log line and all captured logs."""
+    _configure_env(monkeypatch, Fernet.generate_key().decode())
+    # See test_token_refuses_redemption_when_shared_state_is_down.
+    monkeypatch.setattr(mcp_oauth, "log", structlog.get_logger(mcp_oauth.__name__))
+    with app_client_factory() as (client, _), capture_logs() as logs:
+        resp = client.post("/v1/oauth/token", data=data)
+    rejected = [e for e in logs if e["event"] == "mcp_oauth.token.rejected"]
+    assert len(rejected) == 1
+    return resp, rejected[0], logs
+
+
+def _unverified_jwt(claims: dict[str, Any]) -> str:
+    return jwt.encode(
+        claims,
+        "arbitrary-hs256-key-of-sufficient-length-0123456789",
+        algorithm="HS256",
+        headers={"typ": "oauth-id-jag+jwt"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("grant_type", "field"),
+    [(JWT_BEARER, "assertion"), (TOKEN_EXCHANGE, "subject_token")],
+)
+def test_token_assertion_grant_logs_unverified_issuer_without_values(
+    monkeypatch: pytest.MonkeyPatch,
+    app_client_factory: Callable[..., Any],
+    grant_type: str,
+    field: str,
+) -> None:
+    """A rejected assertion grant logs the issuer, header and claim names of its token, never a claim value or the token."""
+    token = _unverified_jwt(
+        {
+            "iss": "https://idp.example.org",
+            "sub": "secret-sub-value",
+            "email": "secret@example.org",
+            "aud": "https://mcp.example.org",
+            "client_id": MCP_CLIENT_ID,
+            "jti": "abc",
+            "exp": 1,
+            "iat": 1,
+        }
+    )
+    resp, rejected, logs = _post_rejected_token(
+        monkeypatch,
+        app_client_factory,
+        {"grant_type": grant_type, "client_id": MCP_CLIENT_ID, field: token},
+    )
+
+    assert resp.status_code == 400
+    assert resp.json() == {"error": "unsupported_grant_type"}
+    assert rejected["log_level"] == "info"
+    assert rejected["unverified_iss"] == "https://idp.example.org"
+    assert rejected["unverified_typ"] == "oauth-id-jag+jwt"
+    assert rejected["unverified_alg"] == "HS256"
+    assert rejected["unverified_claims"] == [
+        "aud",
+        "client_id",
+        "email",
+        "exp",
+        "iat",
+        "iss",
+        "jti",
+        "sub",
+    ]
+    assert "unverified_parse_error" not in rejected
+    for secret in ("secret-sub-value", "secret@example.org", token):
+        assert secret not in str(logs)
+
+
+@pytest.mark.parametrize("grant_type", [JWT_BEARER, TOKEN_EXCHANGE])
+@pytest.mark.parametrize(
+    ("data", "parse_error"),
+    [
+        ({"assertion": "not-a-jwt", "subject_token": "not-a-jwt"}, "DecodeError"),
+        ({}, "missing"),
+    ],
+)
+def test_token_assertion_grant_unparseable_token_logs_parse_error(
+    monkeypatch: pytest.MonkeyPatch,
+    app_client_factory: Callable[..., Any],
+    grant_type: str,
+    data: dict[str, str],
+    parse_error: str,
+) -> None:
+    resp, rejected, _ = _post_rejected_token(
+        monkeypatch,
+        app_client_factory,
+        {"grant_type": grant_type, "client_id": MCP_CLIENT_ID, **data},
+    )
+
+    assert resp.status_code == 400
+    assert resp.json() == {"error": "unsupported_grant_type"}
+    assert rejected["unverified_parse_error"] == parse_error
+    for field in UNVERIFIED_JWT_FIELDS:
+        assert field not in rejected
+
+
+def test_token_assertion_grant_caps_claim_names_and_issuer_length(
+    monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., Any]
+) -> None:
+    claims = {f"claim_{i:03d}_" + "x" * 100: i for i in range(40)}
+    claims["iss"] = "https://" + "a" * 400
+    _, rejected, _ = _post_rejected_token(
+        monkeypatch,
+        app_client_factory,
+        {"grant_type": JWT_BEARER, "assertion": _unverified_jwt(claims)},
+    )
+
+    assert rejected["unverified_iss"] == ("https://" + "a" * 400)[:256]
+    names = rejected["unverified_claims"]
+    assert len(names) == 32
+    assert names == sorted(names)
+    assert all(len(name) <= 64 for name in names)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"grant_type": "refresh_token", "refresh_token": "secret-refresh"},
+        {"grant_type": "authorization_code"},
+        {"grant_type": "authorization_code", "code": "c"},
+    ],
+)
+def test_token_other_rejections_carry_no_unverified_fields(
+    monkeypatch: pytest.MonkeyPatch,
+    app_client_factory: Callable[..., Any],
+    data: dict[str, str],
+) -> None:
+    data = {**data, "assertion": _unverified_jwt({"iss": "https://x.example.org"})}
+    _, rejected, _ = _post_rejected_token(monkeypatch, app_client_factory, data)
+
+    assert not [key for key in rejected if key.startswith("unverified_")]
 
 
 def test_token_missing_grant_type_is_invalid_request(
