@@ -480,7 +480,7 @@ def _token_request_rejected(
     client_id: str | None,
     description: str | None = None,
 ) -> JSONResponse:
-    """Answer a malformed token request with an RFC 6749 section 5.2 error and log it.
+    """Answer a rejected token request with an RFC 6749 section 5.2 error and log it.
 
     Only the grant type, client id and error code are logged: the form carries
     codes, verifiers and assertions that must never reach the log.
@@ -563,17 +563,11 @@ async def token(
             status_code=status.HTTP_400_BAD_REQUEST,
         )
     if record is None:
-        return JSONResponse(
-            {"error": "invalid_grant"}, status_code=status.HTTP_400_BAD_REQUEST
-        )
+        return _token_request_rejected("invalid_grant", grant_type, client_id)
     if record.client_id != client_id or record.redirect_uri != redirect_uri:
-        return JSONResponse(
-            {"error": "invalid_grant"}, status_code=status.HTTP_400_BAD_REQUEST
-        )
+        return _token_request_rejected("invalid_grant", grant_type, client_id)
     if not _pkce_challenge_matches(code_verifier, record.code_challenge):
-        return JSONResponse(
-            {"error": "invalid_grant"}, status_code=status.HTTP_400_BAD_REQUEST
-        )
+        return _token_request_rejected("invalid_grant", grant_type, client_id)
 
     # Always a new PAT, named after the client (see
     # TokenService.mint_for_client), with the bootstrap's own naming rules
