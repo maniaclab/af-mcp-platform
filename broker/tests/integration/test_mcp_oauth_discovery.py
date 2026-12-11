@@ -904,20 +904,34 @@ def test_token_rejects_binding_mismatch(
 
 
 @pytest.mark.parametrize(
-    "override",
+    ("override", "detail"),
     [
-        {"code": "unknown-code"},
-        {"client_id": "https://other.example/.well-known/cimd"},
-        {"code_verifier": "wrong-verifier-wrong-verifier-wrong-verifier-123"},
+        (
+            {"code": "unknown-code"},
+            "authorization code is unknown, expired, or already redeemed",
+        ),
+        (
+            {"client_id": "https://other.example/.well-known/cimd"},
+            "client_id or redirect_uri differs from the authorization request",
+        ),
+        (
+            {"redirect_uri": "http://localhost:1/other"},
+            "client_id or redirect_uri differs from the authorization request",
+        ),
+        (
+            {"code_verifier": "wrong-verifier-wrong-verifier-wrong-verifier-123"},
+            "code_verifier does not match the code_challenge",
+        ),
     ],
-    ids=["unknown_code", "client_mismatch", "pkce_mismatch"],
+    ids=["unknown_code", "client_mismatch", "redirect_mismatch", "pkce_mismatch"],
 )
 def test_token_invalid_grant_is_logged_without_secrets(
     monkeypatch: pytest.MonkeyPatch,
     app_client_factory: Callable[..., Any],
     override: dict[str, str],
+    detail: str,
 ) -> None:
-    """Every invalid_grant answer logs the rejection with grant_type and client_id, never the code or verifier."""
+    """Every invalid_grant answer logs its cause as detail with grant_type and client_id, never the code or verifier, and keeps the cause out of the response."""
     _configure_env(monkeypatch, Fernet.generate_key().decode())
     # See test_token_refuses_redemption_when_shared_state_is_down.
     monkeypatch.setattr(mcp_oauth, "log", structlog.get_logger(mcp_oauth.__name__))
@@ -935,6 +949,7 @@ def test_token_invalid_grant_is_logged_without_secrets(
     assert rejected[0]["grant_type"] == "authorization_code"
     assert rejected[0]["client_id"] == override.get("client_id", MCP_CLIENT_ID)
     assert rejected[0]["reason"] == "invalid_grant"
+    assert rejected[0]["detail"] == detail
     sent_verifier = override.get("code_verifier", MCP_VERIFIER)
     for secret in (code, override.get("code", code), sent_verifier):
         assert secret not in str(logs)
@@ -977,6 +992,9 @@ def test_token_unsupported_grant_is_rfc6749_400_not_422(
     assert rejected[0]["grant_type"] == grant_type
     assert rejected[0]["client_id"] == MCP_CLIENT_ID
     assert rejected[0]["reason"] == "unsupported_grant_type"
+    assert rejected[0]["detail"] == (
+        "grant type is not supported; only authorization_code is"
+    )
     assert "secret" not in str(logs)
 
 
@@ -1017,10 +1035,11 @@ def test_token_authorization_code_missing_field_is_invalid_request(
 
     assert resp.status_code == 400
     assert resp.json()["error"] == "invalid_request"
-    assert missing in resp.json()["error_description"]
+    assert resp.json()["error_description"] == f"missing parameter: {missing}"
     rejected = [e for e in logs if e["event"] == "mcp_oauth.token.rejected"]
     assert len(rejected) == 1
     assert rejected[0]["reason"] == "invalid_request"
+    assert rejected[0]["detail"] == f"missing parameter: {missing}"
     assert rejected[0]["grant_type"] == "authorization_code"
     assert "some-code" not in str(logs)
     assert MCP_VERIFIER not in str(logs)
