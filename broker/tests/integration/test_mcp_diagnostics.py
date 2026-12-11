@@ -13,7 +13,7 @@ from fastmcp.exceptions import ToolError
 from pydantic import SecretStr
 
 from af_mcp_broker.audit import AuditRecord
-from af_mcp_broker.authorization import EntitlementPolicy
+from af_mcp_broker.authorization import PLATFORM_USAGE_READ, EntitlementPolicy
 from af_mcp_broker.config import KeycloakBrokeredProviderConfig, KrbTokenProviderConfig
 from af_mcp_broker.constants import BUILTIN_SERVICE_NAME
 from af_mcp_broker.credentials import (
@@ -29,6 +29,7 @@ from af_mcp_broker.credentials.oauth21 import (
 from af_mcp_broker.credmon.guidance import JobCredentialGuide
 from af_mcp_broker.mcp.aggregator import build_aggregator
 from af_mcp_broker.service_registry import (
+    ADMIN_TOOL_OUTCOMES_TOOL_NAME,
     LINK_IDENTITY_TOOL_NAME,
     LIST_IDENTITIES_TOOL_NAME,
     LIST_MCP_SERVERS_TOOL_NAME,
@@ -1233,3 +1234,113 @@ async def test_af_usage_tool_description_carries_the_token_estimate_caveat(
     description = {t.name: t for t in tools}[USAGE_TOOL_NAME].description
     assert description is not None
     assert TOKEN_ESTIMATE_CAVEAT in description
+
+
+async def _call_admin_tool_outcomes(
+    settings: Any,
+    principal_cache: Any,
+    token: str,
+    args: dict[str, Any],
+    usage_store: UsageStore,
+) -> tuple[set[str], Any]:
+    """List the tools and call af_admin_tool_outcomes once, through a real aggregator whose "usage-admins" group holds platform:usage:read."""
+    mcp = build_aggregator(
+        ServiceRegistry(),
+        settings,
+        EntitlementPolicy(group_permissions={"usage-admins": [PLATFORM_USAGE_READ]}),
+        CredentialRegistry(),
+        **aggregator_inputs(usage_store=usage_store),
+    )
+    async with (
+        run_aggregator_async(
+            mcp, path="/mcp", settings=settings, principal_cache=principal_cache
+        ) as server,
+        server.client(headers={"Authorization": f"Bearer {token}"}) as client,
+    ):
+        names = {t.name for t in await client.list_tools()}
+        return names, await client.call_tool(
+            ADMIN_TOOL_OUTCOMES_TOOL_NAME, args, raise_on_error=False
+        )
+
+
+async def test_af_admin_tool_outcomes_breaks_down_every_users_calls_for_an_admin(
+    settings: Any,
+    sig_key: Any,
+    prime_jwks: Any,
+    static_principal_cache: Any,
+    usage_store: UsageStore,
+) -> None:
+    principal_cache, directory = static_principal_cache
+    directory.groups_by_subject["user-123"] = ["usage-admins"]
+    prime_jwks([sig_key.jwk])
+    token = sig_key.sign(make_claims())
+    await usage_store.record(_usage_record(subject="someone-else"))
+    await usage_store.record(
+        _usage_record(
+            subject="someone-else",
+            outcome="error",
+            error_class="backend_timeout",
+            error="timed out after 30s",
+        )
+    )
+
+    names, result = await _call_admin_tool_outcomes(
+        settings, principal_cache, token, {"group_by": "subject"}, usage_store
+    )
+
+    assert ADMIN_TOOL_OUTCOMES_TOOL_NAME in names
+    assert not result.is_error
+    body = result.structured_content
+    assert body["group_by"] == "subject"
+    assert {g["key"]: (g["calls"], g["errors"]) for g in body["groups"]} == {
+        "someone-else": (2, 1),
+    }
+    (failure,) = body["top_errors"]
+    assert (failure["error_class"], failure["error"]) == (
+        "backend_timeout",
+        "timed out after 30s",
+    )
+
+
+async def test_af_admin_tool_outcomes_is_hidden_and_refused_without_platform_usage_read(
+    settings: Any,
+    sig_key: Any,
+    prime_jwks: Any,
+    static_principal_cache: Any,
+    usage_store: UsageStore,
+) -> None:
+    principal_cache, directory = static_principal_cache
+    directory.groups_by_subject["user-123"] = []
+    prime_jwks([sig_key.jwk])
+    token = sig_key.sign(make_claims())
+
+    names, result = await _call_admin_tool_outcomes(
+        settings, principal_cache, token, {}, usage_store
+    )
+
+    assert ADMIN_TOOL_OUTCOMES_TOOL_NAME not in names
+    assert result.is_error
+
+
+async def test_af_admin_tool_outcomes_reports_an_invalid_window_as_a_tool_error(
+    settings: Any,
+    sig_key: Any,
+    prime_jwks: Any,
+    static_principal_cache: Any,
+    usage_store: UsageStore,
+) -> None:
+    principal_cache, directory = static_principal_cache
+    directory.groups_by_subject["user-123"] = ["usage-admins"]
+    prime_jwks([sig_key.jwk])
+    token = sig_key.sign(make_claims())
+
+    _names, result = await _call_admin_tool_outcomes(
+        settings,
+        principal_cache,
+        token,
+        {"since": "2026-12-10T18:00:00Z", "until": "2026-12-10T17:00:00Z"},
+        usage_store,
+    )
+
+    assert result.is_error
+    assert "must be before" in result.content[0].text
