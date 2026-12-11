@@ -136,7 +136,7 @@ USAGE_ERROR_MAX_CHARS = 500
 
 
 def stored_error(record: AuditRecord) -> str | None:
-    """The ``error`` text a usage row keeps for *record*: truncated to ``USAGE_ERROR_MAX_CHARS``."""
+    """Return the ``error`` text a usage row keeps for *record*, truncated to ``USAGE_ERROR_MAX_CHARS``."""
     return None if record.error is None else record.error[:USAGE_ERROR_MAX_CHARS]
 
 
@@ -221,7 +221,7 @@ class UsageOutcomes:
 
 
 def percentile_cont(values: list[float], fraction: float) -> float | None:
-    """The *fraction* percentile of *values* by linear interpolation, as postgres's ``percentile_cont``; None when empty."""
+    """Return the *fraction* percentile of *values* by linear interpolation, as postgres's ``percentile_cont``; None when empty."""
     if not values:
         return None
     ordered = sorted(values)
@@ -235,7 +235,7 @@ def percentile_cont(values: list[float], fraction: float) -> float | None:
 def order_outcome_groups(
     groups: list[UsageOutcomeGroup], group_by: OutcomeGroupBy
 ) -> list[UsageOutcomeGroup]:
-    """*groups* in ``UsageOutcomes.groups`` order for *group_by*."""
+    """Sort *groups* into ``UsageOutcomes.groups`` order for *group_by*."""
     if group_by == "hour":
         return sorted(groups, key=lambda g: g.key)
     return sorted(groups, key=lambda g: (-g.errors, -g.calls, g.key))

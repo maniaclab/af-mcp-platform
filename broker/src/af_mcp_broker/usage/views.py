@@ -133,7 +133,7 @@ class UsageOutcomesResponse(BaseModel):
 def outcomes_response(
     query: UsageOutcomeQuery, outcomes: UsageOutcomes
 ) -> UsageOutcomesResponse:
-    """The response for *outcomes*, read with *query*."""
+    """Build the response for *outcomes*, read with *query*."""
     return UsageOutcomesResponse(
         since=query.since,
         until=query.until,
