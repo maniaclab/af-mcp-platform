@@ -45,8 +45,14 @@ from af_mcp_broker.usage.store import (
     UsageActivityCounts,
     UsageAggregate,
     UsageCallCount,
+    UsageErrorGroup,
     UsageEvent,
+    UsageOutcomeGroup,
+    UsageOutcomeQuery,
+    UsageOutcomes,
     UsageStore,
+    order_outcome_groups,
+    stored_error,
     window_start,
 )
 
@@ -149,6 +155,12 @@ ALTER TABLE af_mcp_usage_events ADD COLUMN IF NOT EXISTS trace_id TEXT;
 ALTER TABLE af_mcp_usage_events ADD COLUMN IF NOT EXISTS status_code INTEGER;
 ALTER TABLE af_mcp_usage_events ADD COLUMN IF NOT EXISTS upstream_status INTEGER;
 ALTER TABLE af_mcp_usage_events ADD COLUMN IF NOT EXISTS backend_version TEXT;
+-- error_class and error (truncated to USAGE_ERROR_MAX_CHARS) say why an error
+-- call failed once its audit line is gone; NULL on a success and on rows
+-- that predate the columns. Read only by the admin outcome breakdown, over a
+-- ts range, so not indexed either.
+ALTER TABLE af_mcp_usage_events ADD COLUMN IF NOT EXISTS error_class TEXT;
+ALTER TABLE af_mcp_usage_events ADD COLUMN IF NOT EXISTS error TEXT;
 CREATE INDEX IF NOT EXISTS af_mcp_usage_events_principal_ts
     ON af_mcp_usage_events (subject, ts);
 CREATE INDEX IF NOT EXISTS af_mcp_usage_events_ts
@@ -220,8 +232,12 @@ _INSERT = """
 INSERT INTO af_mcp_usage_events (
     audit_id, request_id, subject, service, method, action_type,
     outcome, ts, duration_ms, result_bytes, result_tokens_est,
-    token_id, trace_id, status_code, upstream_status, backend_version
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+    token_id, trace_id, status_code, upstream_status, backend_version,
+    error_class, error
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
+    $17, $18
+)
 ON CONFLICT (audit_id) DO NOTHING
 """
 
@@ -235,9 +251,61 @@ ON CONFLICT (audit_id, content_type) DO NOTHING
 # One call by audit_id, over the table's primary key.
 _EVENT_QUERY = """
 SELECT audit_id, subject, service, method, outcome, request_id, duration_ms,
-       status_code, upstream_status, backend_version
+       status_code, upstream_status, backend_version, ts, error_class, error
 FROM af_mcp_usage_events WHERE audit_id = $1
 """
+
+# The admin outcome breakdown (PostgresUsageStore.outcomes) reads raw rows
+# over a half-open ts range ($1, $2), optionally narrowed to one service ($3),
+# method ($4) and subject ($5); a NULL filter matches every row. The plain
+# range on ``ts`` keeps the ts index usable.
+_OUTCOME_FILTER = """
+WHERE ts >= $1 AND ts < $2
+  AND ($3::text IS NULL OR service = $3)
+  AND ($4::text IS NULL OR method = $4)
+  AND ($5::text IS NULL OR subject = $5)
+"""
+
+# The SQL key of each UsageOutcomeQuery.group_by, matching store.py's
+# _outcome_key. Only these fixed strings are ever interpolated into
+# _OUTCOME_GROUPS_QUERY; UsageOutcomeQuery refuses any other group_by.
+_OUTCOME_KEYS: dict[str, str] = {
+    "service": "service",
+    "method": "method",
+    "subject": "subject",
+    # store.py's HOUR_KEY_FORMAT, in to_char's syntax.
+    "hour": """to_char(date_trunc('hour', ts AT TIME ZONE 'UTC'), 'YYYY-MM-DD"T"HH24:00:00"Z"')""",
+    "error_class": "coalesce(error_class, outcome)",
+}
+
+# percentile_cont ignores NULL durations, as store.py's percentile_cont is
+# only handed the measured ones.
+_OUTCOME_GROUPS_QUERY = f"""
+SELECT {{key}} AS key,
+       count(*)::bigint AS calls,
+       count(*) FILTER (WHERE outcome = 'error')::bigint AS errors,
+       count(DISTINCT subject)::bigint AS subjects,
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms) AS p50_duration_ms,
+       percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95_duration_ms,
+       max(duration_ms) AS max_duration_ms
+FROM af_mcp_usage_events
+{_OUTCOME_FILTER}
+GROUP BY 1
+"""  # noqa: S608 -- interpolates only the module-level constant _OUTCOME_FILTER (and later an _OUTCOME_KEYS value); request values are bound parameters ($1..$5)
+
+_TOP_ERRORS_QUERY = f"""
+SELECT service, method, error_class, error,
+       count(*)::bigint AS calls,
+       count(DISTINCT subject)::bigint AS subjects,
+       min(ts) AS first_seen,
+       max(ts) AS last_seen
+FROM af_mcp_usage_events
+{_OUTCOME_FILTER}
+  AND outcome = 'error'
+GROUP BY service, method, error_class, error
+ORDER BY calls DESC, last_seen DESC
+LIMIT $6
+"""  # noqa: S608 -- interpolates only the module-level constant _OUTCOME_FILTER; request values are bound parameters ($1..$6)
 
 # Advisory lock key serializing runs of the rollup job (see
 # rollup_and_prune). Arbitrary but fixed: ASCII "afmcusg" + 1.
@@ -463,6 +531,8 @@ class PostgresUsageStore(UsageStore):
             record.status_code,
             record.upstream_status,
             record.backend_version,
+            record.error_class,
+            stored_error(record),
         )
 
     @staticmethod
@@ -506,6 +576,20 @@ class PostgresUsageStore(UsageStore):
     async def get_event(self, audit_id: str) -> UsageEvent | None:
         row = await self._pool.fetchrow(_EVENT_QUERY, audit_id)
         return None if row is None else UsageEvent(**row)
+
+    async def outcomes(self, query: UsageOutcomeQuery) -> UsageOutcomes:
+        filters = (query.since, query.until, query.service, query.method, query.subject)
+        group_rows = await self._pool.fetch(
+            _OUTCOME_GROUPS_QUERY.format(key=_OUTCOME_KEYS[query.group_by]), *filters
+        )
+        error_rows = await self._pool.fetch(
+            _TOP_ERRORS_QUERY, *filters, query.error_limit
+        )
+        groups = [UsageOutcomeGroup(**row) for row in group_rows]
+        return UsageOutcomes(
+            groups=order_outcome_groups(groups, query.group_by),
+            top_errors=[UsageErrorGroup(**row) for row in error_rows],
+        )
 
     async def query(self, subject: str, days: int) -> list[UsageAggregate]:
         start = window_start(days)

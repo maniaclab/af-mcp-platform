@@ -404,6 +404,11 @@ builtin service, `gateway_service`, with the prefix `af` and
 metered like any other while staying available to a caller with no
 permissions: they are what an unlinked new user needs first. The aggregator
 serves them itself, so no credential is minted and nothing is forwarded.
+The gateway's other methods are gated by a permission instead, and a caller
+without it does not see them: the [feedback inbox](admin.md#feedback-inbox)
+tools (`report_feedback`, `manage_feedback`) and `af_admin_tool_outcomes`
+(`platform:usage:read`, see
+[Tool-call outcomes](observability.md#tool-call-outcomes)).
 `gateway_service` appears in `/v1/catalog` like any other service;
 `services.yaml` can neither define nor remove it.
 

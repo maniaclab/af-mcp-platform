@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from af_mcp_broker.authorization import DISABLED_PERMISSION
+from af_mcp_broker.authorization import DISABLED_PERMISSION, PLATFORM_USAGE_READ
 from af_mcp_broker.constants import BUILTIN_SERVICE_NAME
 
 if TYPE_CHECKING:
@@ -47,6 +47,9 @@ LINK_IDENTITY_TOOL_NAME = f"{RESERVED_PREFIX}_link_identity"
 USAGE_TOOL_NAME = f"{RESERVED_PREFIX}_usage"
 SEARCH_TOOLS_TOOL_NAME = f"{RESERVED_PREFIX}_search_tools"
 RATE_LIMITS_TOOL_NAME = f"{RESERVED_PREFIX}_rate_limits"
+# Every user's tool-call outcomes (GET /v1/admin/usage/outcomes's MCP
+# surface); needs platform:usage:read (see _builtin_service_spec).
+ADMIN_TOOL_OUTCOMES_TOOL_NAME = f"{RESERVED_PREFIX}_admin_tool_outcomes"
 # The feedback inbox (issue #587). The user tools act only on the caller's own
 # reports and need report_feedback; the triage tools act on every report and
 # need manage_feedback (see _builtin_service_spec).
@@ -402,8 +405,9 @@ def _builtin_service_spec(name: str = BUILTIN_SERVICE_NAME) -> ServiceSpec:
         # Open to any authenticated principal: af_whoami/af_link_identity are
         # exactly the bootstrap methods a caller with zero permissions needs.
         # The feedback tools are the exception, so a deployment chooses which
-        # groups may report and which may triage, in policy.yaml. Keys are
-        # native names (the af_ prefix is applied by namespacing, like any
+        # groups may report and which may triage, in policy.yaml, and so is
+        # the admin outcome breakdown, which reads every user's calls. Keys
+        # are native names (the af_ prefix is applied by namespacing, like any
         # service's dict-form map).
         required_permission={
             "__default__": "__none__",
@@ -415,6 +419,9 @@ def _builtin_service_spec(name: str = BUILTIN_SERVICE_NAME) -> ServiceSpec:
                 name.removeprefix(f"{RESERVED_PREFIX}_"): "manage_feedback"
                 for name in TRIAGE_FEEDBACK_TOOL_NAMES
             },
+            ADMIN_TOOL_OUTCOMES_TOOL_NAME.removeprefix(
+                f"{RESERVED_PREFIX}_"
+            ): PLATFORM_USAGE_READ,
         },
         tool_action_types={
             REPORT_FEEDBACK_TOOL_NAME: "state_change",
@@ -424,6 +431,7 @@ def _builtin_service_spec(name: str = BUILTIN_SERVICE_NAME) -> ServiceSpec:
             LIST_FEEDBACK_TOOL_NAME: "read",
             TRIAGE_GET_FEEDBACK_TOOL_NAME: "read",
             TRIAGE_LIST_FEEDBACK_TOOL_NAME: "read",
+            ADMIN_TOOL_OUTCOMES_TOOL_NAME: "read",
         },
         # No per-user credential concept at all -- which also makes
         # service_status.py's service_status report it "available"

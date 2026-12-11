@@ -16,10 +16,16 @@ from mcp_middleware_authorization_support import (  # noqa: F401
     captured_audits_fixture,
 )
 
-from af_mcp_broker.authorization import PERMISSIONS, EntitlementPolicy, get_action_type
+from af_mcp_broker.authorization import (
+    PERMISSIONS,
+    PLATFORM_USAGE_READ,
+    EntitlementPolicy,
+    get_action_type,
+)
 from af_mcp_broker.constants import BUILTIN_SERVICE_NAME
 from af_mcp_broker.service_registry import (
     ADD_FEEDBACK_FOLLOWUP_TOOL_NAME,
+    ADMIN_TOOL_OUTCOMES_TOOL_NAME,
     GET_FEEDBACK_TOOL_NAME,
     LIST_FEEDBACK_TOOL_NAME,
     REPORT_FEEDBACK_TOOL_NAME,
@@ -238,3 +244,28 @@ async def test_a_reporter_with_a_pat_reports_as_a_state_change(
 
     assert call_next.called is True
     assert captured_audits[-1].action_type == "state_change"
+
+
+# ---------------------------------------------------------------------------
+# The admin outcome breakdown shares the builtin service's per-tool map
+# ---------------------------------------------------------------------------
+
+
+def test_the_admin_outcomes_tool_requires_platform_usage_read(
+    registry: ServiceRegistry, policy: EntitlementPolicy
+) -> None:
+    spec = _builtin(registry)
+    permission = registry.required_permission_for(ADMIN_TOOL_OUTCOMES_TOOL_NAME, spec)
+
+    assert permission == PLATFORM_USAGE_READ
+    declared = spec.tool_action_types.get(ADMIN_TOOL_OUTCOMES_TOOL_NAME)
+    assert (
+        get_action_type(
+            spec.name,
+            ADMIN_TOOL_OUTCOMES_TOOL_NAME,
+            permission,
+            policy,
+            declared=declared,
+        )
+        == "read"
+    )

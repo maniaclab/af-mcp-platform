@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import contextlib
 import re
+from datetime import (
+    datetime,  # noqa: TC003 -- FastMCP resolves the tool parameter annotations at runtime
+)
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastmcp.exceptions import ToolError
@@ -18,6 +21,7 @@ from af_mcp_broker.authorization.rate_limit import (
     read_rate_limit_usage,
 )
 from af_mcp_broker.service_registry import (
+    ADMIN_TOOL_OUTCOMES_TOOL_NAME,
     LINK_IDENTITY_TOOL_NAME,
     LIST_IDENTITIES_TOOL_NAME,
     LIST_MCP_SERVERS_TOOL_NAME,
@@ -36,9 +40,17 @@ from af_mcp_broker.service_status import (
     service_status,
     visible_excluded_tools,
 )
-from af_mcp_broker.usage import MAX_USAGE_WINDOW_DAYS, UsageService
+from af_mcp_broker.usage import MAX_USAGE_WINDOW_DAYS, UsageService, UsageWindowError
+from af_mcp_broker.usage.service import (
+    MAX_OUTCOMES_ERROR_LIMIT,
+    OUTCOMES_DESCRIPTION,
+)
+from af_mcp_broker.usage.store import (
+    OutcomeGroupBy,  # noqa: TC001 -- FastMCP resolves the tool parameter annotations at runtime
+)
 from af_mcp_broker.usage.summary import TOKEN_ESTIMATE_CAVEAT
 from af_mcp_broker.usage.views import (
+    UsageOutcomesResponse,  # noqa: TC001 -- FastMCP resolves the tool return annotation at runtime
     UsageResponse,  # noqa: TC001 -- FastMCP resolves the tool return annotation at runtime
 )
 
@@ -422,6 +434,7 @@ def register_diagnostic_tools(
         LIST_MCP_SERVERS_TOOL_NAME,
         LINK_IDENTITY_TOOL_NAME,
         USAGE_TOOL_NAME,
+        ADMIN_TOOL_OUTCOMES_TOOL_NAME,
         SEARCH_TOOLS_TOOL_NAME,
         RATE_LIMITS_TOOL_NAME,
     ):
@@ -581,6 +594,45 @@ def register_diagnostic_tools(
         principal = await _require_principal()
         # No subject: af_usage reads only the caller's own usage.
         return await usage.summary(principal, None, days)
+
+    @mcp.tool(
+        name=ADMIN_TOOL_OUTCOMES_TOOL_NAME,
+        description=(
+            f"{OUTCOMES_DESCRIPTION} The same data GET /v1/admin/usage/outcomes "
+            "serves. Use it to find which services and tools are failing, for "
+            "whom, since when, and why. Never contacts a service."
+        ),
+        annotations=ToolAnnotations(
+            title="Tool-call outcomes (admin)",
+            read_only_hint=True,
+            open_world_hint=False,
+        ),
+    )
+    async def _admin_tool_outcomes(
+        since: datetime | None = None,
+        until: datetime | None = None,
+        group_by: OutcomeGroupBy = "method",
+        service: str | None = None,
+        method: str | None = None,
+        subject: str | None = None,
+        error_limit: Annotated[int, Field(ge=1, le=MAX_OUTCOMES_ERROR_LIMIT)] = 20,
+    ) -> UsageOutcomesResponse:
+        principal = await _require_principal()
+        # The builtin service's per-tool map already refused a caller without
+        # platform:usage:read; the service checks it again itself.
+        try:
+            return await usage.outcomes(
+                principal,
+                since=since,
+                until=until,
+                group_by=group_by,
+                service=service,
+                method=method,
+                subject=subject,
+                error_limit=error_limit,
+            )
+        except UsageWindowError as exc:
+            raise ToolError(str(exc)) from exc
 
     @mcp.tool(
         name=LIST_MCP_SERVERS_TOOL_NAME,

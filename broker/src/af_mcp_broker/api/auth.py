@@ -150,6 +150,7 @@ ADMIN_ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("DELETE", "/admin/tokens/{lookup_id}"): PLATFORM_TOKENS_REVOKE,
     ("DELETE", "/admin/tokens"): PLATFORM_TOKENS_REVOKE,
     ("GET", "/admin/usage/summary"): PLATFORM_USAGE_READ,
+    ("GET", "/admin/usage/outcomes"): PLATFORM_USAGE_READ,
     ("GET", "/admin/users"): PLATFORM_USERS_READ,
 }
 

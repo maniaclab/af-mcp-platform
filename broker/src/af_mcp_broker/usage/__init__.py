@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 import structlog
 
 from af_mcp_broker import metrics
-from af_mcp_broker.usage.errors import UsageError, UsageForbiddenError
+from af_mcp_broker.usage.errors import UsageError, UsageForbiddenError, UsageWindowError
 from af_mcp_broker.usage.service import MAX_USAGE_WINDOW_DAYS, UsageService
 from af_mcp_broker.usage.store import (
     InMemoryUsageStore,
@@ -23,7 +23,11 @@ from af_mcp_broker.usage.store import (
     UsageActivityCounts,
     UsageAggregate,
     UsageCallCount,
+    UsageErrorGroup,
     UsageEvent,
+    UsageOutcomeGroup,
+    UsageOutcomeQuery,
+    UsageOutcomes,
     UsageStore,
 )
 
@@ -38,10 +42,15 @@ __all__ = [
     "UsageAggregate",
     "UsageCallCount",
     "UsageError",
+    "UsageErrorGroup",
     "UsageEvent",
     "UsageForbiddenError",
+    "UsageOutcomeGroup",
+    "UsageOutcomeQuery",
+    "UsageOutcomes",
     "UsageService",
     "UsageStore",
+    "UsageWindowError",
     "counts_as_usage",
     "record_usage",
     "record_usage_batch",

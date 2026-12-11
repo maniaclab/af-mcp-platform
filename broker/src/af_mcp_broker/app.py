@@ -90,7 +90,7 @@ from af_mcp_broker.tokens import (
     TokenStillActiveError,
 )
 from af_mcp_broker.tracing import init_tracing, instrument_fastapi, shutdown_tracing
-from af_mcp_broker.usage import UsageForbiddenError
+from af_mcp_broker.usage import UsageForbiddenError, UsageWindowError
 from af_mcp_broker.wiring.aggregator import (
     build_job_credential_guide,
     build_mcp_aggregator,
@@ -754,6 +754,18 @@ async def _usage_forbidden_error_handler(
         HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=permission_required_detail(exc.permission, policy),
+        ),
+    )
+
+
+@app.exception_handler(UsageWindowError)
+async def _usage_window_error_handler(
+    request: Request, exc: UsageWindowError
+) -> Response:
+    return await _http_exception_handler(
+        request,
+        HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
         ),
     )
 

@@ -162,7 +162,7 @@ able to create tables in its schema, or startup fails
 
 | Table | Key | Contents |
 |---|---|---|
-| `af_mcp_usage_events` | `audit_id` | One raw row per call: `request_id`, `subject`, `service`, `method`, `action_type`, `outcome`, `ts`, `duration_ms`, `result_bytes`, `result_tokens_est`, `token_id`, `trace_id`, `status_code`, `upstream_status`, `backend_version`. Indexed on `(subject, ts)` and `ts`. |
+| `af_mcp_usage_events` | `audit_id` | One raw row per call: `request_id`, `subject`, `service`, `method`, `action_type`, `outcome`, `ts`, `duration_ms`, `result_bytes`, `result_tokens_est`, `token_id`, `trace_id`, `status_code`, `upstream_status`, `backend_version`, `error_class`, `error`. Indexed on `(subject, ts)` and `ts`. |
 | `af_mcp_usage_event_content` | `(audit_id, content_type)` | One row per content type of a raw row: `blocks`, `bytes`, `tokens_est`. Deleted with its parent (`ON DELETE CASCADE`). |
 | `af_mcp_usage_daily` | `(day, subject, service, method, outcome)` | The daily rollup. |
 | `af_mcp_usage_daily_content` | `(day, subject, service, method, outcome, content_type)` | The per-content-type daily rollup. |
@@ -180,6 +180,11 @@ able to create tables in its schema, or startup fails
   call has none (see
   [What a tool call's record says of the backend](#what-a-tool-calls-record-says-of-the-backend))
   and on rows written before the columns existed. They are not indexed.
+- `error_class` and `error` are the audit record's, with `error` cut to its
+  first 500 characters; both are `NULL` on a success and on rows written
+  before the columns existed. They keep a failure's reason after its audit
+  line is gone (a broker restart, with no log store), for
+  [Tool-call outcomes](#tool-call-outcomes). Not indexed.
 
 ### 📋 Platform-wide usage summary
 
@@ -214,6 +219,35 @@ Each window has these fields:
 Counts come from the usage store, raw and rollup rows together, so they cover
 calls recorded since the store was created; the `in_memory` store loses them on
 restart. Denied calls are not usage and are not counted.
+
+### 📋 Tool-call outcomes
+
+`GET /v1/admin/usage/outcomes`, and the gateway tool `af_admin_tool_outcomes`
+with the same parameters and response, break down every user's tool calls
+over a window: which services and tools fail, for whom, since when, and why.
+Both require `platform:usage:read`; a caller without it does not see the tool.
+Grouped by subject, the answer names users, so it is not for a report.
+
+| Parameter | Meaning |
+|---|---|
+| `since`, `until` | The half-open window `[since, until)`, ISO 8601; a time without a zone is UTC. `until` defaults to now, `since` to 24 hours before `until`. At most 31 days; a backwards or wider window is a 422 (a tool error over MCP). |
+| `group_by` | `service`, `method` (default), `subject`, `hour` (the UTC hour, as `YYYY-MM-DDTHH:00:00Z`) or `error_class` (a success groups under `success`, an error recorded without a class under `error`). |
+| `service`, `method`, `subject` | Narrow the window to exact matches. |
+| `error_limit` | The most `top_errors` entries, 1 to 100 (default 20). |
+
+The response echoes the window and filters, with `totals` (`calls`, `errors`)
+and:
+
+| Field | Meaning |
+|---|---|
+| `groups` | One entry per group: `key`, `calls`, `errors`, `error_rate`, `subjects` (distinct callers) and `p50_duration_ms`, `p95_duration_ms`, `max_duration_ms` over the calls that measured a duration (`null` when none did). Ordered by most errors, then most calls; `hour` groups are chronological. |
+| `top_errors` | The most frequent identical failures: error calls sharing `service`, `method`, `error_class` and `error`, with `calls`, `subjects`, `first_seen` and `last_seen`. Most calls first, ties most recent first. |
+
+Only raw rows are read: calls older than `USAGE_RETENTION_DAYS` are folded into
+the daily rollup, which keeps no times or errors, and the `in_memory` store
+answers from its most recent 10,000 calls. Durations are the broker's, from
+the call's start to the backend's answer, so a backend that queues calls shows
+here as long durations even when its own logs show short ones.
 
 ## 📋 Prometheus metrics
 

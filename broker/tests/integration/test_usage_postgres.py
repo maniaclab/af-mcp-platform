@@ -291,8 +291,15 @@ async def test_record_many_is_all_or_nothing_when_one_row_is_rejected(
 
 
 async def test_get_event_returns_the_recorded_call(store: PostgresUsageStore) -> None:
+    at = datetime(2026, 12, 10, 17, 25, tzinfo=UTC)
     await store.record(
-        _record(audit_id="a-1", outcome="error", duration_ms=12.5, request_id="req-9")
+        _record(
+            audit_id="a-1",
+            outcome="error",
+            duration_ms=12.5,
+            request_id="req-9",
+            timestamp=at.timestamp(),
+        )
     )
 
     assert await store.get_event("a-1") == UsageEvent(
@@ -303,6 +310,7 @@ async def test_get_event_returns_the_recorded_call(store: PostgresUsageStore) ->
         outcome="error",
         request_id="req-9",
         duration_ms=12.5,
+        ts=at,
     )
 
 
