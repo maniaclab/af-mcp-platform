@@ -36,6 +36,38 @@ def build_target_to_alias(
     return target_to_alias
 
 
+def validate_unique_provider_targets(
+    identity_providers_cfgs: Iterable[IdentityProviderConfig],
+) -> None:
+    """Refuse to boot when two ``identity_providers`` entries list the same target.
+
+    A service has exactly one credential provider. Left alone, the later entry
+    would silently rebind a live service (``CredentialRegistry.register`` only
+    warns) and users would be asked to link, or get credentials from, an
+    identity they did not expect.
+    """
+    aliases_by_target: dict[str, set[str]] = {}
+    for cfg in identity_providers_cfgs:
+        for target in cfg.targets:
+            aliases_by_target.setdefault(target, set()).add(cfg.alias)
+    duplicated = {
+        target: sorted(aliases)
+        for target, aliases in sorted(aliases_by_target.items())
+        if len(aliases) > 1
+    }
+    if duplicated:
+        claims = "; ".join(
+            f"{target!r} is claimed by entries {aliases}"
+            for target, aliases in duplicated.items()
+        )
+        msg = (
+            "Each service has exactly one identity provider, but these "
+            f"targets appear in more than one identity_providers entry: {claims}. "
+            "Remove each target from all but one entry."
+        )
+        raise RuntimeError(msg)
+
+
 def validate_x509_provider_targets(
     identity_providers_cfgs: Iterable[IdentityProviderConfig],
     x509_service_names: set[str],

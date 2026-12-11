@@ -68,7 +68,7 @@ selects one of the seven types. An empty list is valid.
 | --- | --- | --- |
 | `type` | required | The provider type |
 | `alias` | required | The entry's id, also `id` on `GET /v1/identities` |
-| `targets` | `[]` | Names of the `aggregator.services` entries that use the credential |
+| `targets` | `[]` | Names of the `aggregator.services` entries that use the credential; a service may be in only one entry's `targets` |
 | `displayName` | `""` | Label on the portal's Identities page |
 | `enables` | `""` | One line saying what linking enables |
 
@@ -535,6 +535,7 @@ The broker refuses to start, naming the problem, when:
 | A `broker-issued`, `condor-token`, `krb5-token`, `servicex-token` or `x509` entry exists and `BROKER_SIGNING_KEY_FILE` is not set | [Configuring broker-issued identity tokens](#configuring-broker-issued-identity-tokens) |
 | An `auth_type: x509` service is in no `x509` entry's `targets`, or an `x509` entry targets a service that is not `auth_type: x509` | Make `targets` and `auth_type` agree |
 | An `auth_type: krb5` or `auth_type: servicex` service is in no `krb5-token` or `servicex-token` entry's `targets` | Add the service to an entry of the matching type |
+| A service is in more than one entry's `targets` | Remove it from all but one entry |
 
 The `oauth21-direct` checks log `config.oauth21_invalid` and the Vault checks
 log `config.vault_invalid`. The chart itself refuses to render an `x509` entry

@@ -270,7 +270,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Names of the `aggregator.services` entries whose calls use the credential this entry supplies."
+                "description": "Names of the `aggregator.services` entries whose calls use the credential this entry supplies. A service may be in only one entry's `targets`; the broker refuses to boot otherwise."
               },
               "displayName": {
                 "type": "string",
