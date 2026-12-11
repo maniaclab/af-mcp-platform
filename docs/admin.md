@@ -18,7 +18,7 @@ operations agent, can hold only the views it needs:
 
 | Permission | Gates |
 | --- | --- |
-| `platform:usage:read` | The platform-wide usage summary, and another user's usage. |
+| `platform:usage:read` | The platform-wide usage summary, every user's tool-call outcomes, and another user's usage. |
 | `platform:diagnostics:read` | Annotation mismatches, tool-mapping drift and credmon status. |
 | `platform:users:read` | User search, and listing another user's PATs. |
 | `platform:tokens:revoke` | Revoking another user's PATs. |
@@ -104,6 +104,7 @@ groups granting it, for example
 | `GET /v1/admin/tokens` | `platform:users:read` | List another user's PATs; see [Admin token revocation](#admin-token-revocation). |
 | `DELETE /v1/admin/tokens`, `DELETE /v1/admin/tokens/{lookup_id}` | `platform:tokens:revoke` | Revoke another user's PATs; see [Admin token revocation](#admin-token-revocation). |
 | `GET /v1/admin/usage/summary` | `platform:usage:read` | Distinct active accounts and calls, in total and per service, over trailing windows and over all records, with no per-user data. Fields: [Platform-wide usage summary](observability.md#platform-wide-usage-summary). |
+| `GET /v1/admin/usage/outcomes` | `platform:usage:read` | Every user's tool calls over a window, grouped by service, method, subject, hour or error class, with the most frequent identical failures. The gateway tool `af_admin_tool_outcomes` returns the same. Fields: [Tool-call outcomes](observability.md#tool-call-outcomes). |
 | `POST /v1/admin/maintenance` | `platform:maintenance:write` | Turn maintenance mode on or off; see [Maintenance mode](#maintenance-mode). `GET /v1/admin/maintenance` needs no credential and names who enabled it only to a holder of this permission. |
 | `GET /v1/admin/annotation-mismatches` | `platform:diagnostics:read` | Tools whose declared [`readOnlyHint` annotation](mcp-design.md#a1-declare-annotations-on-every-tool) disagrees with the action type that `policy.yaml` resolves. |
 | `GET /v1/admin/tool-mapping-drift` | `platform:diagnostics:read` | Tools where a service's dict-form `required_permission` and the tools its backend advertises disagree, and resources or prompts more than one service serves; see [Tool-mapping drift](adding-a-service.md#tool-mapping-drift). |
