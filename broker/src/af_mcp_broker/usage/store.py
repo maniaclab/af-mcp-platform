@@ -20,7 +20,7 @@ import abc
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, get_args
 
 from af_mcp_broker.audit.measure import ContentMeasure
 
@@ -120,6 +120,125 @@ class UsageEvent:
     status_code: int | None = None
     upstream_status: int | None = None
     backend_version: str | None = None
+    # When the call was made (the audit record's timestamp, in UTC).
+    ts: datetime | None = None
+    # Why an error call failed: the audit record's ``error_class`` and its
+    # ``error`` truncated to ``USAGE_ERROR_MAX_CHARS``. None on a success, and
+    # on rows recorded before the usage store kept them.
+    error_class: str | None = None
+    error: str | None = None
+
+
+# The longest ``error`` text a usage row keeps. The audit log keeps the whole
+# message; the usage row keeps enough to group and recognise a failure after
+# the log lines are gone, at a bounded cost per row.
+USAGE_ERROR_MAX_CHARS = 500
+
+
+def stored_error(record: AuditRecord) -> str | None:
+    """The ``error`` text a usage row keeps for *record*: truncated to ``USAGE_ERROR_MAX_CHARS``."""
+    return None if record.error is None else record.error[:USAGE_ERROR_MAX_CHARS]
+
+
+# The dimensions ``UsageStore.outcomes`` can group calls by. "hour" is the
+# UTC hour the call was made in; "error_class" is the failure's class, or
+# the outcome ("success", or "error" for an error recorded without a class).
+OutcomeGroupBy = Literal["service", "method", "subject", "hour", "error_class"]
+OUTCOME_GROUP_BYS: tuple[str, ...] = get_args(OutcomeGroupBy)
+
+# The key of an "hour" group: the start of the UTC hour, ISO 8601.
+HOUR_KEY_FORMAT = "%Y-%m-%dT%H:00:00Z"
+
+
+@dataclass(frozen=True)
+class UsageOutcomeQuery:
+    """Which calls ``UsageStore.outcomes`` reads and how it groups them.
+
+    The window is half-open, ``since <= ts < until``. ``service``,
+    ``method`` and ``subject`` each narrow it to an exact match when set.
+    ``error_limit`` caps ``UsageOutcomes.top_errors``.
+    """
+
+    since: datetime
+    until: datetime
+    group_by: OutcomeGroupBy = "method"
+    service: str | None = None
+    method: str | None = None
+    subject: str | None = None
+    error_limit: int = 20
+
+    def __post_init__(self) -> None:
+        # The postgres backend turns group_by into SQL through a fixed table,
+        # so an unknown value must never get that far.
+        if self.group_by not in OUTCOME_GROUP_BYS:
+            msg = f"group_by must be one of {OUTCOME_GROUP_BYS}, not {self.group_by!r}"
+            raise ValueError(msg)
+
+
+@dataclass(frozen=True)
+class UsageOutcomeGroup:
+    """The calls of one group in ``UsageOutcomes.groups``.
+
+    ``subjects`` is the distinct callers. The duration figures are over the
+    calls that measured one (``percentile_cont``, as postgres computes it);
+    all three are None when none did.
+    """
+
+    key: str
+    calls: int
+    errors: int
+    subjects: int
+    p50_duration_ms: float | None
+    p95_duration_ms: float | None
+    max_duration_ms: float | None
+
+
+@dataclass(frozen=True)
+class UsageErrorGroup:
+    """Identical failures: error calls sharing service, method, error class and (truncated) error text."""
+
+    service: str
+    method: str
+    error_class: str | None
+    error: str | None
+    calls: int
+    subjects: int
+    first_seen: datetime
+    last_seen: datetime
+
+
+@dataclass(frozen=True)
+class UsageOutcomes:
+    """``UsageStore.outcomes``'s answer.
+
+    ``groups`` is ordered by most errors, then most calls, then key, except
+    for "hour", which is chronological. ``top_errors`` is the most frequent
+    identical failures, most calls first, ties most recent first.
+    """
+
+    groups: list[UsageOutcomeGroup]
+    top_errors: list[UsageErrorGroup]
+
+
+def percentile_cont(values: list[float], fraction: float) -> float | None:
+    """The *fraction* percentile of *values* by linear interpolation, as postgres's ``percentile_cont``; None when empty."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    # Position on a 0..n-1 scale, interpolated between its two neighbours.
+    position = fraction * (len(ordered) - 1)
+    lower = int(position)
+    upper = min(lower + 1, len(ordered) - 1)
+    return ordered[lower] + (ordered[upper] - ordered[lower]) * (position - lower)
+
+
+def order_outcome_groups(
+    groups: list[UsageOutcomeGroup], group_by: OutcomeGroupBy
+) -> list[UsageOutcomeGroup]:
+    """*groups* in ``UsageOutcomes.groups`` order for *group_by*."""
+    if group_by == "hour":
+        return sorted(groups, key=lambda g: g.key)
+    return sorted(groups, key=lambda g: (-g.errors, -g.calls, g.key))
 
 
 class UsageStore(abc.ABC):
@@ -160,6 +279,16 @@ class UsageStore(abc.ABC):
         A call outlives retention only in the daily rollup, which keeps no
         ids, so an old call is not found. The caller scopes the result: an
         event of any subject is returned.
+        """
+
+    @abc.abstractmethod
+    async def outcomes(self, query: UsageOutcomeQuery) -> UsageOutcomes:
+        """Return every subject's calls in *query*'s window, grouped, with the most frequent identical failures.
+
+        Reads per-call rows only: calls already folded into the daily
+        rollup (older than the retention window) are not in the answer, nor,
+        for the in-memory store, calls past its bound on recent calls. The
+        caller scopes access: every subject's calls are read.
         """
 
     @abc.abstractmethod
@@ -233,6 +362,30 @@ class _Counters:
     last_seen: datetime = _NEVER_SEEN
 
 
+def _outcome_key(event: UsageEvent, ts: datetime, group_by: OutcomeGroupBy) -> str:
+    """*event*'s (made at *ts*) group under *group_by*, as the postgres backend's ``_OUTCOME_KEYS`` computes it."""
+    if group_by == "hour":
+        return ts.astimezone(UTC).strftime(HOUR_KEY_FORMAT)
+    if group_by == "error_class":
+        return event.error_class or event.outcome
+    return {"service": event.service, "method": event.method, "subject": event.subject}[
+        group_by
+    ]
+
+
+def _outcome_group(key: str, members: list[UsageEvent]) -> UsageOutcomeGroup:
+    durations = [e.duration_ms for e in members if e.duration_ms is not None]
+    return UsageOutcomeGroup(
+        key=key,
+        calls=len(members),
+        errors=sum(1 for e in members if e.outcome == "error"),
+        subjects=len({e.subject for e in members}),
+        p50_duration_ms=percentile_cont(durations, 0.5),
+        p95_duration_ms=percentile_cont(durations, 0.95),
+        max_duration_ms=max(durations, default=None),
+    )
+
+
 class InMemoryUsageStore(UsageStore):
     """Dict-of-counters usage store -- lost on restart.
 
@@ -276,6 +429,9 @@ class InMemoryUsageStore(UsageStore):
                 status_code=record.status_code,
                 upstream_status=record.upstream_status,
                 backend_version=record.backend_version,
+                ts=datetime.fromtimestamp(record.timestamp, tz=UTC),
+                error_class=record.error_class,
+                error=stored_error(record),
             )
             if len(self._events) > self._max_events:
                 self._events.popitem(last=False)
@@ -303,6 +459,50 @@ class InMemoryUsageStore(UsageStore):
 
     async def get_event(self, audit_id: str) -> UsageEvent | None:
         return self._events.get(audit_id)
+
+    async def outcomes(self, query: UsageOutcomeQuery) -> UsageOutcomes:
+        # (ts, event) pairs: every event this store records has a ts.
+        timed = [
+            (e.ts, e)
+            for e in self._events.values()
+            if e.ts is not None
+            and query.since <= e.ts < query.until
+            and query.service in (None, e.service)
+            and query.method in (None, e.method)
+            and query.subject in (None, e.subject)
+        ]
+        by_key: dict[str, list[UsageEvent]] = {}
+        for ts, event in timed:
+            key = _outcome_key(event, ts, query.group_by)
+            by_key.setdefault(key, []).append(event)
+        groups = [_outcome_group(key, members) for key, members in by_key.items()]
+        failures: dict[
+            tuple[str, str, str | None, str | None], list[tuple[datetime, str]]
+        ] = {}
+        for ts, event in timed:
+            if event.outcome == "error":
+                failure = (event.service, event.method, event.error_class, event.error)
+                failures.setdefault(failure, []).append((ts, event.subject))
+        top_errors = sorted(
+            (
+                UsageErrorGroup(
+                    service=service,
+                    method=method,
+                    error_class=error_class,
+                    error=error,
+                    calls=len(calls),
+                    subjects=len({subject for _, subject in calls}),
+                    first_seen=min(ts for ts, _ in calls),
+                    last_seen=max(ts for ts, _ in calls),
+                )
+                for (service, method, error_class, error), calls in failures.items()
+            ),
+            key=lambda g: (-g.calls, -g.last_seen.timestamp()),
+        )
+        return UsageOutcomes(
+            groups=order_outcome_groups(groups, query.group_by),
+            top_errors=top_errors[: query.error_limit],
+        )
 
     async def query(self, subject: str, days: int) -> list[UsageAggregate]:
         start = window_start(days)

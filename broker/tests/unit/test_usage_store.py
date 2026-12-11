@@ -26,10 +26,12 @@ from af_mcp_broker.usage import (
     InMemoryUsageStore,
     UsageActivityCounts,
     UsageEvent,
+    UsageOutcomeQuery,
     UsageStore,
     record_usage,
     record_usage_batch,
 )
+from af_mcp_broker.usage.store import percentile_cont
 
 
 def _sample(name: str) -> float:
@@ -371,8 +373,15 @@ async def test_record_usage_batch_failure_is_logged_and_counts_every_row(
 
 async def test_get_event_returns_the_recorded_call() -> None:
     store = InMemoryUsageStore()
+    at = datetime(2026, 12, 10, 17, 25, tzinfo=UTC)
     await store.record(
-        _record(audit_id="a-1", outcome="error", duration_ms=12.5, request_id="req-9")
+        _record(
+            audit_id="a-1",
+            outcome="error",
+            duration_ms=12.5,
+            request_id="req-9",
+            timestamp=at.timestamp(),
+        )
     )
 
     assert await store.get_event("a-1") == UsageEvent(
@@ -383,6 +392,7 @@ async def test_get_event_returns_the_recorded_call() -> None:
         outcome="error",
         request_id="req-9",
         duration_ms=12.5,
+        ts=at,
     )
 
 
@@ -420,3 +430,47 @@ async def test_get_event_returns_the_call_status_fields() -> None:
         503,
         "1.4.2",
     )
+
+
+# ---------------------------------------------------------------------------
+# Outcome breakdown helpers (the backend contract is test_usage_outcomes.py)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("values", "fraction", "expected"),
+    [
+        ([10.0, 20.0, 30.0, 40.0], 0.5, 25.0),
+        ([10.0, 20.0, 30.0, 40.0], 0.95, 38.5),
+        ([7.0], 0.95, 7.0),
+        ([], 0.5, None),
+    ],
+)
+def test_percentile_cont_interpolates_like_postgres(
+    values: list[float], fraction: float, expected: float | None
+) -> None:
+    assert percentile_cont(values, fraction) == (
+        None if expected is None else pytest.approx(expected)
+    )
+
+
+async def test_outcomes_read_only_the_calls_the_store_still_holds() -> None:
+    """The in-memory store answers from its bounded recent calls, like get_event."""
+    store = InMemoryUsageStore(max_events=2)
+    now = datetime.now(tz=UTC)
+    for audit_id in ("a-1", "a-2", "a-3"):
+        await store.record(_record(audit_id=audit_id, timestamp=now.timestamp()))
+
+    result = await store.outcomes(
+        UsageOutcomeQuery(
+            since=now - timedelta(hours=1), until=now + timedelta(hours=1)
+        )
+    )
+
+    assert [g.calls for g in result.groups] == [2]
+
+
+def test_outcome_query_rejects_an_unknown_group_by() -> None:
+    now = datetime.now(tz=UTC)
+    with pytest.raises(ValueError, match="group_by"):
+        UsageOutcomeQuery(since=now, until=now, group_by="token")  # type: ignore[arg-type]
