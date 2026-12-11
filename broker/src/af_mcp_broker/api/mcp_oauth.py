@@ -474,6 +474,51 @@ async def keycloak_login_callback(
     return response
 
 
+def _token_request_rejected(
+    error: str,
+    grant_type: str | None,
+    client_id: str | None,
+    detail: str,
+    *,
+    tell_client: bool = False,
+) -> JSONResponse:
+    """Answer a rejected token request with an RFC 6749 section 5.2 error and log it.
+
+    ``detail`` names the specific cause, so someone reading the log can tell
+    the rejections that share one ``error`` code apart without the source.
+    Only the grant type, client id, error code and detail are logged: the
+    form carries codes, verifiers and assertions that must never reach the
+    log. ``detail`` goes to the client as ``error_description`` only when
+    ``tell_client`` is set: a client is told which parameter it left out, but
+    not which part of an ``invalid_grant`` check failed, since that would
+    tell a caller holding a stolen code what to change next.
+    """
+    log.info(
+        "mcp_oauth.token.rejected",
+        grant_type=grant_type,
+        client_id=client_id,
+        reason=error,
+        detail=detail,
+    )
+    body = {"error": error}
+    if tell_client:
+        body["error_description"] = detail
+    return JSONResponse(body, status_code=status.HTTP_400_BAD_REQUEST)
+
+
+def _missing_token_parameter(
+    name: str, grant_type: str | None, client_id: str | None
+) -> JSONResponse:
+    """Answer a token request that omits a required parameter with ``invalid_request``."""
+    return _token_request_rejected(
+        "invalid_request",
+        grant_type,
+        client_id,
+        f"missing parameter: {name}",
+        tell_client=True,
+    )
+
+
 @router.post(
     "/oauth/token",
     summary="Redeem an MCP OAuth bootstrap authorization code for a PAT",
@@ -481,11 +526,11 @@ async def keycloak_login_callback(
 async def token(
     request: Request,
     settings: Annotated[Settings, Depends(get_state_settings)],
-    grant_type: Annotated[str, Form()],
-    code: Annotated[str, Form()],
-    redirect_uri: Annotated[str, Form()],
-    client_id: Annotated[str, Form()],
-    code_verifier: Annotated[str, Form()],
+    grant_type: Annotated[str | None, Form()] = None,
+    code: Annotated[str | None, Form()] = None,
+    redirect_uri: Annotated[str | None, Form()] = None,
+    client_id: Annotated[str | None, Form()] = None,
+    code_verifier: Annotated[str | None, Form()] = None,
 ) -> Response:
     """Validate the redeemed code, PKCE verifier, and client/redirect_uri match, then mint and return a PAT as ``access_token``.
 
@@ -494,11 +539,29 @@ async def token(
     failure) never produces an unclaimed credential. The mint shares
     ``POST /v1/tokens``'s rate limit; past it the answer is a 429 and the
     code is already spent, so the client restarts the flow after the wait.
+
+    Every parameter is optional at the FastAPI layer so a malformed request
+    reaches the RFC 6749 section 5.2 error answers below instead of FastAPI's
+    422 validation body, which OAuth clients cannot interpret.
     """
+    if grant_type is None:
+        return _missing_token_parameter("grant_type", grant_type, client_id)
     if grant_type != "authorization_code":
-        return JSONResponse(
-            {"error": "unsupported_grant_type"}, status_code=status.HTTP_400_BAD_REQUEST
+        return _token_request_rejected(
+            "unsupported_grant_type",
+            grant_type,
+            client_id,
+            "grant type is not supported; only authorization_code is",
         )
+    # One explicit check per field so mypy narrows each to str below.
+    if code is None:
+        return _missing_token_parameter("code", grant_type, client_id)
+    if redirect_uri is None:
+        return _missing_token_parameter("redirect_uri", grant_type, client_id)
+    if client_id is None:
+        return _missing_token_parameter("client_id", grant_type, client_id)
+    if code_verifier is None:
+        return _missing_token_parameter("code_verifier", grant_type, client_id)
 
     try:
         record = await _auth_code_store(request).consume(code)
@@ -517,16 +580,25 @@ async def token(
             status_code=status.HTTP_400_BAD_REQUEST,
         )
     if record is None:
-        return JSONResponse(
-            {"error": "invalid_grant"}, status_code=status.HTTP_400_BAD_REQUEST
+        return _token_request_rejected(
+            "invalid_grant",
+            grant_type,
+            client_id,
+            "authorization code is unknown, expired, or already redeemed",
         )
     if record.client_id != client_id or record.redirect_uri != redirect_uri:
-        return JSONResponse(
-            {"error": "invalid_grant"}, status_code=status.HTTP_400_BAD_REQUEST
+        return _token_request_rejected(
+            "invalid_grant",
+            grant_type,
+            client_id,
+            "client_id or redirect_uri differs from the authorization request",
         )
     if not _pkce_challenge_matches(code_verifier, record.code_challenge):
-        return JSONResponse(
-            {"error": "invalid_grant"}, status_code=status.HTTP_400_BAD_REQUEST
+        return _token_request_rejected(
+            "invalid_grant",
+            grant_type,
+            client_id,
+            "code_verifier does not match the code_challenge",
         )
 
     # Always a new PAT, named after the client (see
