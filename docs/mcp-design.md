@@ -1588,7 +1588,10 @@ Distributed tracing is never a deployment requirement for a backend.
 - **In this repo.** [Observability](observability.md), "Following one call end
   to end", lists where the id appears and how to follow a call. The broker sets
   the header in `broker/src/af_mcp_broker/backend_client.py`.
-  `RequestLogMiddleware` in the skill's reference server binds it.
+  `RequestLogMiddleware` in the skill's reference server binds it. It wraps
+  the whole ASGI app, outside fastmcp's auth middleware, so the id is bound
+  before the token check; passing it through `http_app(middleware=...)` runs it
+  inside auth, and the verifier's lines and the 401 access line lack the id.
 
 ### L2: Write structured JSON logs with the standard fields
 

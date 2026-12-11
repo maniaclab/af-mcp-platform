@@ -61,7 +61,7 @@ Run it with `SHELF_JWKS_URI`, `SHELF_ISSUER` and `SHELF_AUDIENCE` set, then
 | Only `sub` is read from the token, no groups or permissions | U5 |
 | No `user` or `owner` argument; `subject` comes from the token | U6 |
 | `JwksCache`: TTL, early refetch only on an unknown `kid`, rate limited | U7 |
-| `RequestLogMiddleware` binds `X-Request-ID`, `JsonFormatter` writes `request_id` | L1 |
+| `RequestLogMiddleware` wraps the app outside fastmcp's auth, binds `X-Request-ID`; `JsonFormatter` writes `request_id` | L1 |
 | `JsonFormatter` and `ToolCallMiddleware` fields | L2 |
 | No `http.request` line for a successful `/healthz`; failures logged | L3 |
 | `configure_tracing`, `ToolCallMiddleware` span, off unless `OTEL_*` is set | L4 |

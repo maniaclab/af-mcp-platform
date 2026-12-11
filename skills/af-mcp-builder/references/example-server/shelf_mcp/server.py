@@ -11,7 +11,6 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
-from starlette.middleware import Middleware as ASGIMiddleware
 from starlette.responses import PlainTextResponse, Response
 
 from shelf_mcp.auth import BrokerTokenVerifier, JwksCache
@@ -25,8 +24,8 @@ from shelf_mcp.observability import (
 )
 
 if TYPE_CHECKING:
-    from starlette.applications import Starlette
     from starlette.requests import Request
+    from starlette.types import ASGIApp
 
 MAX_ROWS = 100
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -138,14 +137,16 @@ def create_app(
     issuer: str,
     audience: str,
     http: httpx2.AsyncClient | None = None,
-) -> Starlette:
+) -> ASGIApp:
     """Build the stateless streamable-HTTP app (X1) behind broker-token auth (X2)."""
     http = http or httpx2.AsyncClient(timeout=5.0)  # explicit timeout (X5)
     verifier = BrokerTokenVerifier(JwksCache(jwks_uri, http), issuer, audience)
     mcp = build_server(verifier, ShelfClient())
-    return mcp.http_app(
-        stateless_http=True, middleware=[ASGIMiddleware(RequestLogMiddleware)]
-    )
+    # Wrap the whole app rather than passing middleware= to http_app: fastmcp
+    # runs that list inside its auth middleware, so the request id would be bound
+    # only after the token check and the verifier's lines would lack it (L1).
+    # Lifespan scopes pass through RequestLogMiddleware to fastmcp's app.
+    return RequestLogMiddleware(mcp.http_app(stateless_http=True))
 
 
 def main() -> None:
