@@ -69,7 +69,7 @@ This document provides examples of well-written and poorly-written changelog ent
 |------------|---------------|----------------|
 | `Fixed bug` | No description of what was fixed | `Fix duplicate orders created on retry` |
 | `Bug fix` | Even less information | `Fix search returning stale results` |
-| `Fixed issue #123` | Requires looking up issue | `Fix CSV export missing header row (#123)` |
+| `Fixed issue #123` | Requires looking up issue | `Fix CSV export missing header row (!124)`, linking the PR that fixed it |
 | `Fixed null pointer exception in UserService.java:42` | Too technical | `Fix crash when viewing deleted user profile` |
 
 ---

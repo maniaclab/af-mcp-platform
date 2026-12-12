@@ -110,6 +110,48 @@ Use parenthetical context for clarity:
 - Change rate limit (100 → 500 requests/minute)
 ```
 
+### Link the Pull Request
+
+End each entry with a link to the pull request that made the change. A PR
+almost always references the issue it resolves, so the PR link reaches the
+issue too; do not also link the issue. Link an issue directly only when no PR
+exists for the change, and link the commit when the change landed without a
+PR. An entry that rolls up several PRs lists each one.
+
+```markdown
+- Add CSV export for transaction history (!412)
+- Fix duplicate orders created on retry (!398, !401)
+```
+
+### Reference Syntax
+
+How a link is written depends on where the changelog is rendered.
+
+**Documentation built with [MagicLink](https://facelessuser.github.io/pymdown-extensions/extensions/magiclink/)**
+(`pymdownx.magiclink` with `repo_url_shorthand` and a default `user`/`repo`,
+as MkDocs and Zensical sites commonly configure it): use the shorthand
+references, which MagicLink turns into links for GitHub, GitLab and Bitbucket
+alike. Its syntax is GitLab's, so each kind of reference has its own symbol:
+
+| Reference | Shorthand | Other repository |
+|-----------|-----------|------------------|
+| Pull/merge request | `!13` | `owner/repo!13` |
+| Issue | `#1` | `owner/repo#1` |
+| GitHub Discussion | `?1173` | `owner/repo?1173` |
+| Commit | `7d1b190` | `owner/repo@7d1b190` |
+| Compare | `e2ed7e0...90b6fb8` | `owner/repo@e2ed7e0...90b6fb8` |
+| Repository | | `owner/repo` |
+| User | `@user` | |
+
+Use `!` for pull requests, never `#`: MagicLink renders `#13` as an issue
+link, which GitHub redirects but GitLab and Bitbucket do not. Credit an
+outside contributor with `@user`, and name a related project as `owner/repo`.
+
+**Plain Markdown** (a `CHANGELOG.md` read on the forge, release notes, or a
+site without MagicLink): the shorthands render as literal text in a
+repository file, so write full links, for example
+`([#13](https://github.com/owner/repo/pull/13))`.
+
 ## Changelog Structure
 
 ```markdown
