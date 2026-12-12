@@ -20,6 +20,260 @@ Changed, Deprecated, Removed, Fixed and Security.
 
 <!-- releases -->
 
+### [0.0.40](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.39...v0.0.40) - 2026-08-24
+
+#### Fixed
+
+- Fix a backend's `tools/list` failure reason staying visible after the
+  backend recovers (!222)
+
+### [0.0.39](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.38...v0.0.39) - 2026-08-24
+
+#### Fixed
+
+- Fix the portal showing a stale-session message when the broker rejects a
+  token for the wrong audience; the two cases now show different messages
+  (!221)
+
+### [0.0.38](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.37...v0.0.38) - 2026-08-22
+
+#### Fixed
+
+- Fix the public landing page being blocked by `oauth2-proxy`; it is now
+  reachable without logging in (!220)
+
+### [0.0.37](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.36...v0.0.37) - 2026-08-22
+
+#### Added
+
+- Add a public portal landing page with an animated gateway diagram. The
+  signed-in dashboard moves to `/overview` (!217, !219)
+- Add an ecosystem page to the docs that lists the components behind the
+  reference deployment (!210)
+- Add an MIT `LICENSE` file and a copyright footer to the portal (!209)
+
+#### Changed
+
+- Rewrite the portal Overview page for readers who do not know the auth
+  model, and show what each identity powers inside its own card (!215, !213)
+- Use plain-language text, consistent PAT wording, and a tighter table on the
+  portal Tokens page. The note on the automatically created PAT is now
+  readable (!212, !211, !218)
+- Show each backend name once on the MCP Servers page, restructure tool
+  descriptions, and cap the tool list height (!214)
+- Replace reference-deployment branding in the broker and portal with generic
+  text, and reorganize `docs/auth.md` for readability (!205, !204, !203)
+
+#### Fixed
+
+- Fix stale claims in the broker and portal text that named one facility as
+  the default (!205)
+
+### [0.0.36](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.35...v0.0.36) - 2026-08-20
+
+#### Changed
+
+- **BREAKING**: Rename the `jupyterlab` backend tool prefix to `jlab`, for
+  example `jupyterlab_create_jupyter_server` becomes
+  `jlab_create_jupyter_server`. Update any saved tool names, allow lists, or
+  policy entries that use the old prefix (!202)
+
+### [0.0.35](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.34...v0.0.35) - 2026-08-20
+
+#### Added
+
+- Add the `af-jupyterlab-mcp` and `af-filesystem-mcp` backends. The
+  filesystem backend is gated by a new `read_files` capability, granted by
+  default to the groups that already hold `read_data`. The JupyterLab backend
+  replaces the `jupyter-control` placeholder (!200)
+
+#### Fixed
+
+- Fix a stale hint in `scripts/verify-mcp-flow.py` that said x509 backends are
+  unsupported (!198)
+
+### [0.0.34](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.33...v0.0.34) - 2026-08-19
+
+#### Changed
+
+- Show the resolved VOMS nickname on the portal and remove the unparsed
+  `voms_attributes` row (!197)
+
+### [0.0.33](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.32...v0.0.33) - 2026-08-19
+
+#### Added
+
+- Add the `af_link_identity` tool. It returns the portal link, and the current
+  linked status, for one identity provider alias. Not-linked errors now point
+  to this tool, and each identity card on the portal has a stable anchor for
+  deep links (!192)
+- Ask the user to link an identity from inside the MCP client when a call
+  needs an identity that is not linked. This works when the client supports
+  form elicitation. Other clients get the plain not-linked error (!195)
+- Pass the VOMS nickname through the x509 proxy redeem path (!193)
+
+#### Changed
+
+- Check that an identity is linked before an x509 tool call, so an unlinked
+  user gets a clear not-linked error instead of a generic backend error
+  (!192)
+
+### [0.0.32](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.31...v0.0.32) - 2026-08-19
+
+#### Added
+
+- List each backend's tools on the portal MCP Servers page (!187)
+
+### [0.0.31](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.30...v0.0.31) - 2026-08-19
+
+#### Fixed
+
+- Fix the VOMS proxy details accordion on the portal changing the proxy status
+  each time it was opened or closed (!185)
+
+### [0.0.30](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.29...v0.0.30) - 2026-08-19
+
+#### Changed
+
+- Improve the portal x509 credential flow with a preflight checklist, a
+  consent step about custody of the passphrase, and clearer naming (!183)
+
+#### Fixed
+
+- Fix the broker identity token issuer not reaching the aggregator, so
+  `BROKER_TOKEN_ISSUER` is now honored for backend tokens (!184)
+
+### [0.0.29](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.28...v0.0.29) - 2026-08-18
+
+#### Added
+
+- Add `x509` as an ordinary `identity_providers` type. Each entry has its own
+  `service_url`, VO, validity, and audience, so several x509 services can be
+  configured at once. The `/v1` unlock, revoke, and redeem endpoints now pick
+  the provider by the requested target (!182)
+
+#### Changed
+
+- **BREAKING**: Boot now fails when `identity_providers` x509 entries and
+  `auth_type: x509` backends do not match in either direction. Add or remove
+  entries so that they agree (!182)
+
+#### Deprecated
+
+- Deprecate the global `VOMS_TOKEN_SERVICE_URL` environment variable. A
+  deployment that sets only this variable still works and logs a deprecation
+  warning. Use an `x509` entry in `identity_providers` instead (!182)
+
+### [0.0.28](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.27...v0.0.28) - 2026-08-18
+
+#### Added
+
+- Add Vault-backed x509 linking. The broker stores the user's link and VOMS
+  proxy in Vault and renews the proxy without user action, using
+  `voms-token-service` (!178)
+- Add `POST /v1/credentials/x509/redeem`. An x509 backend presents the broker
+  identity token and receives the caller's cached VOMS proxy. The aggregator
+  now injects broker identity tokens for `auth_type: x509` backends (!177)
+- Show the x509 linked state on the portal Identities page (!181)
+
+### [0.0.27](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.26...v0.0.27) - 2026-08-07
+
+#### Added
+
+- Add the `OIDC_INTERNAL_URL` setting and the `broker.oidc.internalUrl` chart
+  value. When set, all server-to-server Keycloak calls (JWKS, token endpoint,
+  Admin REST API, brokered-token fetch, MCP OAuth code exchange) use this URL.
+  `oidc.issuer` is used only for `iss` validation and browser redirects (!175)
+
+#### Removed
+
+- **BREAKING**: Remove the `broker.oidc.jwksUri` override added in the
+  previous release. Use `broker.oidc.internalUrl` instead (!175)
+
+### [0.0.26](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.25...v0.0.26) - 2026-08-06
+
+#### Added
+
+- Add a JWKS fetch URL override separate from `oidc.issuer`, so a broker in
+  the same cluster as Keycloak can fetch keys without going through the public
+  ingress (!174)
+
+### [0.0.25](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.24...v0.0.25) - 2026-08-05
+
+#### Added
+
+- Add an HTCondor IDTOKEN provider (`condor-token` identity provider type).
+  The broker exchanges a broker identity token with `condor-token-service` and
+  caches the result. Each entry needs `service_url`, and boot requires the
+  signing key. The provider is always linked and needs POSIX identity (!171)
+
+### [0.0.24](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.23...v0.0.24) - 2026-08-05
+
+#### Changed
+
+- Redesign the portal shell with a sidebar, navigation groups, and badges
+  (!167)
+
+#### Fixed
+
+- Document that the `identityToken.issuer` fallback origin may not serve the
+  JWKS (9c035be)
+
+### [0.0.23](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.22...v0.0.23) - 2026-08-05
+
+#### Added
+
+- Add the AF Broker Identity Token: a broker-signed JWT for AF-native
+  backends. A `broker-issued` identity provider type sets the audience and
+  optional POSIX claims per target. New settings are `BROKER_SIGNING_KEY_FILE`,
+  `BROKER_ADDITIONAL_PUBLIC_KEYS_DIR` (key rotation overlap),
+  `BROKER_TOKEN_ISSUER`, and `BROKER_TOKEN_TTL_SECONDS` (default 600). Boot
+  fails without the signing key (!170)
+- Add accessibility lint for portal `.vue` templates, and fix onboarding,
+  token revoke safety, and low-contrast text on the portal (!161,
+  5339ce4)
+
+### [0.0.22](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.21...v0.0.22) - 2026-08-05
+
+#### Added
+
+- Add capability PATs. A PAT can carry a set of capabilities that limits what
+  it may do. The limit is intersected with the owner's current capabilities
+  on every request, so removing the owner from a group also removes the
+  access. `POST /v1/tokens` accepts an optional `capabilities` field, and the
+  portal mint dialog and token list show the scope (!157)
+- Add OAuth discovery for MCP clients. A client with no credential can find
+  `/v1/oauth/authorize` and `/v1/oauth/token` through the
+  `/.well-known/oauth-protected-resource` and
+  `/.well-known/oauth-authorization-server` metadata, log in through Keycloak,
+  and receive a PAT. The `/mcp` 401 response now includes a
+  `WWW-Authenticate` header with `resource_metadata`. The existing
+  `TOKEN_MINT_CLIENT_ID` and `TOKEN_MINT_CLIENT_SECRET` settings now configure
+  the broker's own Keycloak login (!158)
+- Add the `af_whoami`, `af_list_identities`, and `af_list_mcp_servers` tools,
+  so a model can explain why a backend's tools are missing or a call failed.
+  The `af` backend prefix is now reserved (!156)
+
+#### Changed
+
+- Show centered dialogs, a narrower note column, and a `claude mcp add`
+  snippet on the portal Tokens page (!155)
+
+#### Fixed
+
+- Fix the aggregator dropping locally registered tools when it rebuilt its
+  backend list (!156)
+
+### [0.0.21](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.20...v0.0.21) - 2026-08-05
+
+#### Changed
+
+- **BREAKING**: Read POSIX identity (uid, gid, unixname) only from the
+  principal directory, for JWT and PAT callers alike. The broker no longer
+  reads a `posix` claim from tokens, so the Keycloak POSIX attribute mappers
+  can be removed. A Keycloak outage can now block authentication for a user
+  the broker has not resolved before (!154)
+
 ### [0.0.20](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.19...v0.0.20) - 2026-08-05
 
 #### Added
