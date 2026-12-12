@@ -20,6 +20,290 @@ Changed, Deprecated, Removed, Fixed and Security.
 
 <!-- releases -->
 
+### [0.5.6](https://github.com/maniaclab/af-mcp-platform/compare/v0.5.5...v0.5.6) - 2026-11-14
+
+#### Added
+
+- Show the configured rate limits and the caller's usage of each window on the
+  Entitlements page, through `GET /v1/rate-limits`, and through the new
+  `af_rate_limits` tool (!410)
+- Link each service's description and name the groups that grant access to it
+  in the portal. A service can declare `access_url` and `docs_url` in
+  `services.yaml`, and `ACCESS_REQUEST_URL` sets a facility-wide fallback for
+  where to request access (!403)
+
+### [0.5.5](https://github.com/maniaclab/af-mcp-platform/compare/v0.5.4...v0.5.5) - 2026-11-14
+
+#### Added
+
+- Add the `af_search_tools` tool, a keyword search over the tools the caller is
+  entitled to, so an agent does not need to load every tool schema (!399)
+- Add opt-in OpenTelemetry metrics for tool calls (`OTEL_METRICS_ENABLED`) and
+  opt-in per-call usage records as OpenTelemetry log events
+  (`USAGE_EVENTS_OTLP_ENABLED`, chart key `broker.usageEvents.otlp.enabled`).
+  The chart key `broker.otlp.headers` sets the exporter headers (!402, !407)
+- Record `token_id` and `trace_id` on usage events. Add `USAGE_RETENTION_DAYS`
+  (default 90, `0` keeps rows forever) and `USAGE_ROLLUP_INTERVAL_SECONDS`
+  (default 3600) to move old raw usage rows into a daily rollup, so the usage
+  table no longer grows without bound (!400)
+
+#### Changed
+
+- **BREAKING**: Require `TRACING_ENABLED=true` to turn tracing on. Setting
+  `OTEL_EXPORTER_OTLP_ENDPOINT` alone no longer enables it. An enabled signal
+  with no endpoint now stops the broker at startup (!407)
+- Share the PAT mint rate window, the admin lint tables, and the listing
+  cache invalidation after a link or revoke across broker replicas through
+  `SHARED_STATE_URL` (!398, !405, !408)
+
+### [0.5.4](https://github.com/maniaclab/af-mcp-platform/compare/v0.5.3...v0.5.4) - 2026-11-13
+
+#### Changed
+
+- Improve the portal: show the three connect steps first on Overview, show
+  permissions as readable labels, set the default content width to 960 px,
+  keep the layout stable while a section loads, and move the theme toggle
+  under the brand (!396)
+
+### [0.5.3](https://github.com/maniaclab/af-mcp-platform/compare/v0.5.2...v0.5.3) - 2026-11-13
+
+#### Added
+
+- Add optional `rate_limits` rules to `policy.yaml` (chart key
+  `entitlements.rate_limits`). A rule caps calls per user in a fixed window,
+  matched by action type and/or tool glob. A refused call returns a tool error
+  with the retry time and is counted in
+  `af_mcp_tool_invocations_rate_limited_total` (!388)
+
+#### Fixed
+
+- Fix MCP authorization codes failing when the redeem request reached a
+  different replica than the one that issued the code. Codes are now
+  single-use across replicas through shared state (!392)
+- Stop a warning for each caller who has not linked a credential for a service
+  during tool listing. The expected case is still logged at `info` (!394)
+
+### [0.5.2](https://github.com/maniaclab/af-mcp-platform/compare/v0.5.1...v0.5.2) - 2026-11-13
+
+#### Added
+
+- Add `SHARED_STATE_URL` (`redis://` or `rediss://`), a store that keeps state
+  consistent across broker replicas. The x509 unlock failure limit now uses
+  it (!384)
+- Let admins list and revoke any user's PATs with `GET /v1/admin/tokens`,
+  `DELETE /v1/admin/tokens/{lookup_id}` and `DELETE /v1/admin/tokens`. Let
+  owners delete their revoked and expired token rows with
+  `DELETE /v1/tokens/{lookup_id}/record` and `DELETE /v1/tokens?inactive=true`
+  (!381)
+- Add the MCP design guide and an installable `af-mcp-builder` skill for
+  people who write backend MCP servers (!385)
+
+#### Changed
+
+- **BREAKING**: Refuse to start with `MCP_REPLICA_COUNT` above 1 and no
+  `SHARED_STATE_URL`. Set `SHARED_STATE_URL`, or set `ALLOW_PER_REPLICA_STATE`
+  to accept per-replica state on purpose (!384)
+- Speed up metering and maintenance checks: batch usage inserts and cache the
+  maintenance-mode flag for a short time in each process (!380, !379)
+
+#### Removed
+
+- Remove the SSE transport for backend MCP servers. Use streamable HTTP (!390)
+- Remove the JWT `jti` revocation denylist and the
+  `revoked_jti_cache_refresh_seconds` setting. Nothing wrote to the denylist.
+  PAT revocation is unchanged and takes effect at once (!381, !391)
+
+#### Fixed
+
+- Fix a hung backend holding a tool call or listing far past the service
+  `timeout_seconds`. The initialize step and SSE reads now use the same limit
+  (!387)
+- Fix a failed `auth_type: none` service showing as available in
+  `/v1/catalog` and `af_list_mcp_servers` (!370)
+
+### [0.5.1](https://github.com/maniaclab/af-mcp-platform/compare/v0.5.0...v0.5.1) - 2026-11-12
+
+#### Added
+
+- Show a rejected OAuth 2.1 credential. `GET /v1/identities` and
+  `af_list_identities` return a `rejected` flag, the Identities page shows it,
+  and a tool call refused for this reason tells the user to link again (!363)
+- Serve the portal design language reference at `/design/` (!360)
+
+#### Changed
+
+- Bound each backend's `tools/list` with a broker-wide deadline,
+  `MCP_LIST_TIMEOUT_SECONDS` (default 10 seconds), so one slow backend no
+  longer hides the tools of every service (!361)
+
+#### Fixed
+
+- Fix OAuth 2.1 servers that issue non-expiring tokens without `expires_in`
+  (for example Indico). The broker no longer assumes a short expiry and asks
+  the user to link again every few minutes (!345)
+- Fix a user disabled or deleted in Keycloak keeping access with a PAT or JWT
+  for up to six hours (!359)
+- Fix a caller seeing no tools for up to 30 seconds after linking an identity
+  (!358)
+- Fix a service that needs a linked credential listing its tools for callers
+  who have not linked it (!364)
+- Fix ServiceX link rejections giving no way to trace them. The 400 response
+  now carries a correlation ID, and the broker sends it to the token services
+  as `X-Request-ID` (!357)
+- Name and log a backend reply that cannot be parsed, without logging its body
+  (!362)
+- Show the required x509 file modes in the portal checklist (!368)
+
+### [0.5.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.4.4...v0.5.0) - 2026-11-11
+
+#### Added
+
+- Rebuild the portal on a documented design contract and Basecoat. Pages use
+  one shared layout, the usage page names services, the unlinked and rejected
+  states are shown separately, and a deployment can set an optional accent
+  colour. `GET /v1/entitlements` also returns the permission catalog, and
+  catalog entries gain `link_state` (!350)
+- Tell agents how to use linked credentials in HTCondor jobs. Each identity
+  returned by `af_list_identities` carries a `job_credential` entry with the
+  file format and the environment variable to set (!349)
+
+#### Fixed
+
+- Fix every caller's catalog showing "Your linked credential was rejected" for
+  a service where only one user's credential had failed (!352)
+
+### [0.4.4](https://github.com/maniaclab/af-mcp-platform/compare/v0.4.3...v0.4.4) - 2026-11-10
+
+#### Fixed
+
+- Fix the first live credmon deployment: store credentials for
+  `user@domain`, release the cycle lease when a cycle ends, handle failed
+  cycles, and re-read the token. Add the required setting
+  `CREDMON_USER_DOMAIN`, the HTCondor pool's `UID_DOMAIN` (!347)
+
+### [0.4.3](https://github.com/maniaclab/af-mcp-platform/compare/v0.4.2...v0.4.3) - 2026-11-06
+
+#### Fixed
+
+- Show a backend that renames its tools away from its configured prefix as
+  misconfigured in the admin drift view and the service status, instead of
+  "Available" with no tools (!343)
+
+### [0.4.2](https://github.com/maniaclab/af-mcp-platform/compare/v0.4.1...v0.4.2) - 2026-11-04
+
+#### Fixed
+
+- Fix every OAuth 2.1 account link failing with "Not authenticated". The
+  `/v1/oauth/callback/{alias}` redirect from a backend authorization server
+  is no longer blocked by the maintenance gate (!340)
+
+### [0.4.1](https://github.com/maniaclab/af-mcp-platform/compare/v0.4.0...v0.4.1) - 2026-11-04
+
+#### Added
+
+- Let an `oauth21-direct` identity provider use its own pre-registered
+  `client_id` and, with `confidential: true`, authenticate with a client
+  secret. The secret is read from `OAUTH21_CLIENT_SECRET_<ALIAS>`, and the
+  broker refuses to start if it is missing (!339)
+
+### [0.4.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.4.0rc0...v0.4.0) - 2026-10-07
+
+No user-facing changes since 0.4.0rc0.
+
+### [0.4.0rc0](https://github.com/maniaclab/af-mcp-platform/compare/v0.3.5...v0.4.0rc0) - 2026-10-07
+
+#### Added
+
+- Add the broker-backed HTCondor credmon integration, enabled with
+  `CREDMON_ENABLED`. The broker mints long-lived tokens for the credmon on an
+  access point. The credmon exchanges them at the credential redeem endpoints
+  for the user's credential, which HTCondor ships to the job as
+  `$_CONDOR_CREDS/af_<kind>.use` (!334)
+
+### [0.3.5](https://github.com/maniaclab/af-mcp-platform/compare/v0.3.4...v0.3.5) - 2026-10-01
+
+#### Changed
+
+- **BREAKING**: Require a custom permission to declare its action type in
+  `entitlements.custom_permissions` (`read` or `state_change`). The broker
+  refuses to start when a service requires a permission that is neither
+  built-in nor declared. Before, an unknown permission was treated as `read`
+  (!331)
+
+#### Fixed
+
+- Report tool-mapping drift and unknown permissions in the admin lint (!331)
+
+### [0.3.4](https://github.com/maniaclab/af-mcp-platform/compare/v0.3.3...v0.3.4) - 2026-09-23
+
+#### Added
+
+- Add `exclude_tools` to a service in `services.yaml`. The listed backend
+  tools are absent from the catalog and refused on call (!327)
+- Log `http.request.received` and `http.request.finished` at the `/v1` and
+  `/mcp` entry points, so a stalled request leaves a trace (!326)
+
+#### Fixed
+
+- Fix tool listings being dropped from the cache when a cached credential
+  merely expires. Resource and prompt listings are now cached per user and
+  service too (!325)
+- Fix a broker pod crash loop on startup with too many Postgres connections,
+  by bounding the pool sizes of the usage and maintenance stores (!318)
+
+### [0.3.3](https://github.com/maniaclab/af-mcp-platform/compare/v0.3.2...v0.3.3) - 2026-09-22
+
+#### Changed
+
+- Cache `tools/list` per user and service in the aggregator. Before, every
+  tool call with arguments fanned out an uncached listing to every backend
+  (!323)
+
+### [0.3.2](https://github.com/maniaclab/af-mcp-platform/compare/v0.3.1...v0.3.2) - 2026-09-22
+
+#### Fixed
+
+- Fix a tool call to an un-namespaced service (`apply_namespace: false`)
+  listing the tools of every other un-namespaced backend. Such calls now route
+  by tool prefix (!321)
+
+### [0.3.1](https://github.com/maniaclab/af-mcp-platform/compare/v0.3.0...v0.3.1) - 2026-09-19
+
+#### Added
+
+- Add light mode to the portal and begin using Basecoat for portal components
+  (!319)
+
+### [0.3.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.2.0...v0.3.0) - 2026-09-18
+
+#### Added
+
+- Declare read-only annotations on the `af_*` built-in tools (!306)
+- Carry tool annotations and output schema presence on `/v1`, so the portal
+  can show read and write badges (!307)
+- Warn, and show on the admin page, when a backend's `readOnlyHint` disagrees
+  with the action type in `policy.yaml` (!308)
+
+#### Changed
+
+- Upgrade to fastmcp v4 and the MCP SDK v2. Error classification and stream
+  handling were adapted for them (!302, !304, !305)
+
+#### Fixed
+
+- Fix a failure on the first tool call after the tool schema cache was cold or
+  expired (!317)
+
+### [0.2.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.28...v0.2.0) - 2026-09-15
+
+#### Fixed
+
+- Fix RFC 9728 discovery failing for clients that connect through the MCP
+  host. The `resource` in the protected-resource metadata and in the `/mcp`
+  401 `WWW-Authenticate` header now follows the request host (!300)
+- Fix Kerberos credentials showing as not linked on a replica that did not
+  mint the ticket, when the KDC granted no renewable ticket (!299)
+
 ### [0.1.28](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.27...v0.1.28) - 2026-09-10
 
 #### Added
