@@ -30,7 +30,7 @@ Scoping notes:
 
 ## Personas
 
-The five review personas are the persona head files in `.claude/personas/`:
+The five review personas are the persona head files in `.agents/personas/`:
 `af-user.md`, `operator.md`, `mcp-developer.md`, `stakeholder.md`, and
 `contributor.md`.
 
@@ -55,7 +55,7 @@ fixes the primaries at its first round from this section and those notes.
 ## Declaration mechanism
 
 Each section's Diátaxis quadrant is declared by the visible marker in its
-heading, as `.claude/rules/diataxis-declaration.md` specifies (marker legend,
+heading, as `.agents/rules/diataxis-declaration.md` specifies (marker legend,
 section shapes, record). The Diátaxis rules are the shared review core in the
 `reviewed-writer` plugin's `persona-review` skill
 (`references/diataxis-review.md` in its directory).
@@ -120,7 +120,7 @@ never a document's own earlier text. Specific checks:
   `af_list_mcp_servers`, `af_search_tools`) when the session has them, and are
   otherwise marked as unverified in the run report.
 - The documents carry no figures about adoption, users, or call volume (see
-  `.claude/rules/docs-voice.md`); a draft that adds one is reverted, and a run
+  `.agents/rules/docs-voice.md`); a draft that adds one is reverted, and a run
   never estimates them.
 
 ## Status dimension
@@ -150,7 +150,7 @@ suggested cross-document move, and every claim left unverified.
 
 ## Voice rules
 
-`.claude/rules/docs-voice.md`.
+`.agents/rules/docs-voice.md`.
 
 ## Extra guidelines
 
