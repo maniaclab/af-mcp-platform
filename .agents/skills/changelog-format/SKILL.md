@@ -143,6 +143,11 @@ alike. Its syntax is GitLab's, so each kind of reference has its own symbol:
 | Repository | | `owner/repo` |
 | User | `@user` | |
 
+Commits and compares are shown above as MagicLink displays them. In the
+source, write each SHA in full (40 characters, from `git rev-parse <sha>`):
+MagicLink links only a full SHA and shortens it to 7 characters on the page,
+and leaves a short SHA as plain text.
+
 Use `!` for pull requests, never `#`: MagicLink renders `#13` as an issue
 link, which GitHub redirects but GitLab and Bitbucket do not. Credit an
 outside contributor with `@user`, and name a related project as `owner/repo`.
