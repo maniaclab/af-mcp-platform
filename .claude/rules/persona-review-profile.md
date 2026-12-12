@@ -14,7 +14,9 @@ may also create a document the profile names here but that does not exist yet:
 `docs/overview.md`, the stakeholder-facing page.
 
 `docs/plans/` is out of scope: it holds dated implementation plans, not reader
-documentation.
+documentation. `docs/changelog.md` is out of scope too: it follows Keep a
+Changelog, not the Diátaxis declaration, and its entries are written with the
+`changelog-format` skill (`.claude/skills/changelog-format/`).
 
 Scoping notes:
 
