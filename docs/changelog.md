@@ -18,7 +18,307 @@ a minor release can contain breaking changes; each one is marked
 For operators: one section per release, with its changes grouped as Added,
 Changed, Deprecated, Removed, Fixed and Security.
 
-<!-- releases -->
+### [0.19.2](https://github.com/maniaclab/af-mcp-platform/compare/v0.19.1...v0.19.2) - 2026-12-10
+
+#### Added
+
+- Add the unverified issuer to the log line for a rejected assertion grant,
+  so operators can see which identity provider sent it (!712)
+
+#### Fixed
+
+- Fix the `af-mcp-builder` example server so it binds `request_id` before it
+  verifies the token (!711)
+
+### [0.19.1](https://github.com/maniaclab/af-mcp-platform/compare/v0.19.0...v0.19.1) - 2026-12-10
+
+#### Changed
+
+- Return RFC 6749 error bodies from the OAuth token endpoint, so standard
+  OAuth clients can read the error (!705)
+
+#### Fixed
+
+- Fix a linked OAuth credential being unlinked while its refresh token still
+  works (!702)
+- Refuse to boot when two entries in `IDENTITY_PROVIDERS` list the same
+  service in `targets`. Before, the later entry silently replaced the earlier
+  one. The error names each duplicated target and the aliases that claim it
+  (!708)
+
+### [0.19.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.18.2...v0.19.0) - 2026-12-10
+
+#### Changed
+
+- **BREAKING**: Move the public hostnames from `ingress.mcpHost` and
+  `ingress.portalHost` to the top-level chart values `hosts.mcp` and
+  `hosts.portal`. The schema rejects the old keys and requires the new ones.
+  The chart now uses these hostnames everywhere it needs one, so a deployment
+  that serves the broker through Gateway API routes no longer keeps values
+  under `ingress.*`. The default for `broker.identityToken.issuer` is now
+  `https://<hosts.mcp>` whether or not `ingress.enabled` is true. An explicit
+  `broker.identityToken.issuer` still takes precedence (!700)
+
+### [0.18.2](https://github.com/maniaclab/af-mcp-platform/compare/v0.18.1...v0.18.2) - 2026-12-10
+
+#### Added
+
+- Add `DELETE /v1/x509/passphrase` and a "Forget passphrase" button on the
+  portal x509 card. A user who chose to remember the Globus passphrase can now
+  withdraw that choice without linking again. A proxy that is still valid keeps
+  working until it expires (!694)
+
+#### Fixed
+
+- Fix OAuth 2.1 link failures. A failure at the provider's token endpoint now
+  sends the user back to the portal with an error, and the broker logs the
+  provider's error (!693, !696)
+- Fix the portal "linked error" banner disappearing before the user closes it
+  (!698)
+
+### [0.18.1](https://github.com/maniaclab/af-mcp-platform/compare/v0.18.0...v0.18.1) - 2026-12-10
+
+#### Fixed
+
+- Fix permission labels overlapping in the portal token (PAT) picker (!691)
+
+### [0.18.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.17.0...v0.18.0) - 2026-12-08
+
+#### Added
+
+- Record `status_code`, `upstream_status` and the backend version for each
+  tool call in the audit line and the usage events. `status_code` is set only
+  for refusals (403 `denied`, 429 `rate_limited`). The usage events table
+  gains three nullable columns, which the broker adds at startup (!690)
+
+### [0.17.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.16.0...v0.17.0) - 2026-12-08
+
+#### Added
+
+- Add the platform permissions `platform:usage:read`,
+  `platform:diagnostics:read`, `platform:users:read`, `platform:tokens:revoke`,
+  `platform:maintenance:write` and `platform:credmon:write`. Each gates one
+  group of `/v1/admin` routes, so an operations agent no longer needs full
+  admin. The portal Admin page shows each panel only to a holder of its
+  permission. The broker refuses to start when `group_permissions` contains an
+  unknown `platform:` name (!686)
+- Add a platform-wide usage overview to the portal Admin page: distinct users
+  and calls for 7, 30 and 90 days and for all records, and a per-service
+  table. It shows counts only (!684)
+- Attach the recorded fields of the cited calls to a feedback report (!685)
+- Record every feedback state change in the audit log, on both the MCP and
+  the `/v1` surfaces (!682)
+- Tell agents that an explicit allowance for the current task counts as the
+  user's confirmation for a state-changing call, and that an implied request
+  does not (!680)
+
+#### Changed
+
+- **BREAKING**: Holding `admin` no longer grants the `platform:*` permissions.
+  `admin` keeps the maintenance bypass and nothing else. Grant each
+  `platform:*` permission that a group needs in `group_permissions`.
+  `POST /v1/admin/credmon/sync` now requires `platform:credmon:write` (!686)
+- Show a no-access screen and a sign-out button in the portal to a signed-in
+  user who is not a member of the platform (!681)
+- Document that backend ingress policies must admit the broker CronJob pods
+  (!675)
+
+#### Fixed
+
+- Fix a Kerberos unlink during credential renewal being undone. The unlink now
+  takes effect and is audited (!678)
+
+### [0.16.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.15.1...v0.16.0) - 2026-12-06
+
+#### Added
+
+- Add a daily status report that the broker sends to notification channels,
+  with the command `af-mcp-broker report daily`. Enable it with
+  `broker.reports.daily.enabled`. Names of users appear only when
+  `REPORT_DAILY_INCLUDE_USERS` is set (!665)
+- Let a user list their saved feedback drafts and discard one. Drafts now
+  live in the feedback database (!664)
+
+#### Changed
+
+- **BREAKING**: Replace `USAGE_POSTGRES_DSN`, `MAINTENANCE_MODE_POSTGRES_DSN`
+  and `FEEDBACK_POSTGRES_DSN` with one `POSTGRES_DSN`. The broker refuses to
+  start while an old variable is set. In the chart, move
+  `broker.usage.postgres.{existingSecret,networkPolicy}` to `broker.postgres`
+  and delete `broker.maintenanceMode.postgres` and `broker.feedback.postgres`.
+  The three boot-time log events `config.usage_store_invalid`,
+  `config.maintenance_mode_invalid` and `config.feedback_invalid` are now the
+  single event `config.postgres_invalid` (!668)
+- **BREAKING**: Run the credmon sync and the usage rollup as chart CronJobs
+  instead of timers in each broker replica. Set the schedules with
+  `broker.credmon.syncSchedule` (default `0 */4 * * *`) and
+  `broker.usage.rollupSchedule` (default `30 0 * * *`, UTC). Remove
+  `broker.usage.rollupIntervalSeconds` and `USAGE_ROLLUP_INTERVAL_SECONDS`;
+  the schema and the broker reject them. The rollup now runs once a day, not
+  every hour. When you change `syncSchedule`, set
+  `broker.credmon.syncIntervalSeconds` to the longest gap between two runs.
+  The log event `credmon_sync.tick_failed` is now `credmon_sync.publish_failed`
+  (a replica) or `credmon_sync.failed` (the job) (!671)
+- **BREAKING**: Notification channels no longer depend on the feedback inbox.
+  A deployment that defines `broker.notifications.channels` must set
+  `broker.postgres.existingSecret.name`, and the daily report no longer needs
+  `broker.feedback.enabled`. Messages that wait in the outbox are kept (!669)
+- Use one shared Postgres connection pool for each broker process (!672)
+
+#### Fixed
+
+- Fix the portal credmon sync button disappearing when the sync status cannot
+  be loaded (!659)
+
+### [0.15.1](https://github.com/maniaclab/af-mcp-platform/compare/v0.15.0...v0.15.1) - 2026-12-06
+
+#### Fixed
+
+- Keep saved feedback drafts for 7 days instead of 1 hour (!657)
+- Save a feedback draft when the user does not answer the confirmation,
+  instead of dropping the report (!655)
+- Fix credmon storing credentials for users who no longer qualify, and refuse
+  a delete request with an empty service (!654)
+
+### [0.15.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.14.0...v0.15.0) - 2026-12-06
+
+#### Added
+
+- Add `agent_policy` for each service to the output of `af_list_mcp_servers`
+  (!652)
+- Add the `support.name` and `support.url` chart values (`SUPPORT_NAME` and
+  `SUPPORT_URL`), an `https://` URL or a `mailto:` address. Every user-facing
+  "Contact ..." message now names this support contact (!649)
+- Add the caller's POSIX identity to the output of `af_whoami` (!646)
+- Mark every feedback report, follow-up and change as written by an agent or
+  by a human (`via`) (!639)
+
+#### Changed
+
+- **BREAKING**: `exclude_tools` in `services.yaml` and in
+  `aggregator.services[]` chart values is now a map from the native tool name
+  to a reason, for example `tool_name: reason`. The list form is a boot error
+  and fails chart schema validation. Callers who may see the service now see
+  each excluded tool with its reason in `af_list_mcp_servers` and
+  `af_search_tools`, and a call to an excluded tool returns that reason (!650)
+- **BREAKING**: `via` is required on every feedback report, follow-up and
+  history entry. A deployment with an existing feedback database must add the
+  column, set existing rows to `agent`, and add `NOT NULL` and the `CHECK`
+  constraint only after every replica runs this release. The deployment
+  runbook gives the order (!645)
+- Put the job-credential guidance before the per-service policies in the
+  gateway instructions (!647)
+
+#### Fixed
+
+- Log a redeem that unlinked the identity as `reason=unlinked` at `warning`
+  (!642)
+- Stop logging FastMCP's own error line for tool errors that the broker raises
+  on purpose (!641)
+
+### [0.14.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.13.0...v0.14.0) - 2026-12-06
+
+#### Added
+
+- Add a configurable display name for people with `DISPLAY_NAME_ATTRIBUTES`
+  (chart value `broker.displayNameAttributes`). `af_whoami` returns
+  `display_name`, and `GET /v1/admin/maintenance` returns
+  `enabled_by_display_name` to admins (!623)
+- Add Mailgun as an email notification channel (!624)
+- Send feedback notifications to Slack as Block Kit messages (!615)
+- Add the keys `__resource__` and `__prompt__` to a service permission map,
+  and an admin view of component name conflicts (!625)
+- Let a feedback report be sent at once or reviewed in the portal, and audit
+  tool calls that wait for user input (!619)
+- Show one page per feedback report, with its conversation and the names of
+  the people involved, on the portal Triage page. Add a readable Triage list
+  and a way to correct the service of a report (!617, !627)
+
+#### Changed
+
+- **BREAKING**: Rename the setting `ADMIN_USER_DISPLAY_NAME_ATTRIBUTES` to
+  `DISPLAY_NAME_ATTRIBUTES`, and the chart value
+  `broker.admin.userDisplayName.attributes` to `broker.displayNameAttributes`. The broker refuses to start while the old
+  variable is set, and the schema rejects the old chart key (!623)
+
+#### Fixed
+
+- Fix `resources/read` and `prompts/get` skipping the permission check and the
+  audit log. They now follow the same rules as `tools/call` (!616)
+- Audit and rate-limit the PATs that the MCP OAuth bootstrap creates. At the
+  limit the token endpoint answers 429 (!636)
+- Renew a stored credential that is close to expiry when a backend redeems it
+  (!634)
+- Remove a credmon credential when its user no longer qualifies (!633)
+- Never send a PAT to the Keycloak brokered-token endpoint (!620)
+- Fix the per-user tool list cache sharing entries between credential kinds
+  (!626)
+- Accept `broker.usage.retentionDays: 0` in the chart schema (!618)
+- Require a feedback report summary to be one line (!622)
+- Keep the Updated column of the portal Triage list inside the table (!628)
+
+### [0.13.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.12.2...v0.13.0) - 2026-12-05
+
+#### Added
+
+- Add the feedback inbox. Users report a problem with the platform through the
+  `af_report_feedback` tool, and feedback managers triage it. Enable it with
+  `FEEDBACK_ENABLED` (chart value `broker.feedback.enabled`) and grant the
+  `report_feedback` and `manage_feedback` permissions to groups (!603, !604)
+- Add the portal Feedback and Triage pages (!610)
+- Add paging, an open or closed state, and refusal of stale changes to the
+  feedback inbox (!611)
+- Let clients that cannot ask the user to confirm save a feedback report as a
+  draft. The tool returns a `review_url` in the portal when `PORTAL_URL` is
+  set (!607)
+- Add named notification channels (Slack and Mattermost), set with
+  `NOTIFICATION_CHANNELS`, that announce new feedback. The broker keeps each
+  message until it is delivered (!605)
+- Add the call's `audit_id` to the end of tool-call errors, so a user can cite
+  it in a report (!602)
+- Show link and unlock prompts as MCP multi-round-trip results to clients that
+  support them. Other clients get the same plain error as before (!409)
+- Add an admin endpoint that reports active-user counts, without naming any
+  user (!542)
+- Add a stakeholder overview page to the documentation (!548)
+
+#### Changed
+
+- **BREAKING**: Admin access is now the `admin` permission, granted to groups
+  in `policy.yaml` or `broker.entitlements`. `ADMIN_GROUP` and
+  `broker.adminGroup` are removed. The broker refuses to start while
+  `ADMIN_GROUP` is set, and the schema rejects `broker.adminGroup`. A refusal
+  names the groups that grant `admin`. `/v1/identities` no longer returns
+  `is_admin`; read `GET /v1/permissions` instead (!612)
+- Update `fastmcp` to 4.2 and `mcp` to 2.3, which removes the tool list request
+  to every backend on each call (!406)
+- Show the maintenance status's `enabled_by_*` fields only to admins (!570)
+- Point the credential-unlock error at the portal Identities page (!555)
+- Rewrite the documentation by reader and add Mermaid diagrams (!550, !549)
+
+#### Removed
+
+- **BREAKING**: Remove `POST /v1/authorize`. It now answers 404. Use
+  `GET /v1/catalog` or `GET /v1/catalog/{service}/tools` to see what a caller
+  may use. Decisions for `/mcp` calls are in the audit line with outcome
+  `denied`. The `authorization.decision` log event is removed with it (!598)
+- **BREAKING**: Remove `POST /v1/credential`. It now answers 405. MCP clients
+  call tools on `/mcp`, and backends redeem through
+  `/v1/credentials/{kind}/redeem`. `DELETE /v1/credential` is unchanged (!597)
+- **BREAKING**: Remove the chart value `broker.existingServiceTokenSecret`.
+  It had no effect, and the schema now rejects it. Delete it from your values
+  (!567)
+
+#### Fixed
+
+- Refuse the development auth bypass inside a Kubernetes cluster. The broker
+  now refuses to boot when `BROKER_DEV_INSECURE_PRINCIPAL` is set in a pod
+  (!577)
+- Report a backend timeout as `timeout` again in the catalog (!591, !593)
+- Count `__none__` tools when the catalog decides whether a service is
+  reachable (!595)
+- Add full descriptions and entry-field rows to the chart values reference
+  (!539)
 
 ### [0.12.2](https://github.com/maniaclab/af-mcp-platform/compare/v0.12.1...v0.12.2) - 2026-11-16
 
