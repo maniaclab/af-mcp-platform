@@ -71,6 +71,8 @@ call its tools.
   supplies per-user backend credentials: its fields, boot checks, how users
   link it, and how its credential is refreshed; and the Client ID Metadata
   Document (CIMD).
+- [Changelog](changelog.md) — the notable changes in every release, with
+  breaking changes marked.
 
 **How it works.** You want the design behind the gateway.
 
