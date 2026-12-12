@@ -43,6 +43,13 @@ search = 'version: {current_version}'
 name = "candidate"
 default = ""
 
+# Runs first so a release without its changelog section stops before anything
+# else. No braces besides {new_version}: tbump formats the command with
+# str.format.
+[[before_commit]]
+name = "check docs/changelog.md has a section for the new version"
+cmd = "grep -qF '## [{new_version}](' docs/changelog.md || (echo 'docs/changelog.md has no ## [{new_version}] section: write it first (changelog-format skill)' >&2; exit 1)"
+
 [[before_commit]]
 name = "re-lock portal/package-lock.json"
 cmd = "pixi run -e portal install --package-lock-only"

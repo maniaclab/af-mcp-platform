@@ -75,6 +75,10 @@ Configuration is file + env driven: `POLICY_FILE` and `SERVICES_FILE` (defaults 
 
 Keycloak Standard Token Exchange (V2) mints tokens **accepted only by AF-internal services** — `atlas-auth.cern.ch` rejects them. Any credential for external ATLAS services (Rucio, PanDA, AMI) must use Keycloak's stored brokered token: `GET /realms/<realm>/broker/atlas-oidc/token` (IdP alias `atlas-oidc`, configurable via the `alias` of the `keycloak-brokered` entry in `IDENTITY_PROVIDERS` env var / `broker.identityProviders` chart value), which requires the user to have linked their CERN account. x509/VOMS proxies are minted by voms-token-service (the only component that mounts user homes; the broker sends it the user's POSIX identity and Globus passphrase) and persisted in Vault. Details in `docs/auth.md` — do not conflate these paths.
 
+## Releases
+
+`tbump <new>` cuts a release, and its first `before_commit` hook refuses to bump while `docs/changelog.md` has no `## [<new>](...)` section. Write that section first, from `git log v<prev>..HEAD`, with the `changelog-format` skill (`.claude/skills/changelog-format/`): link each entry's PR as `!N` (MagicLink), mark breaking changes **BREAKING** with what to change, and leave out CI, test, refactor and version-bump commits. The page follows Keep a Changelog, not the Diátaxis heading markers.
+
 ## Logging conventions
 
 Operators build dashboards, alerts and log queries on event names and field names, so both are interface. The audit log, usage rows and `/v1` error bodies share the field names. `broker/tests/unit/test_logging_conventions.py` enforces the rules below over every `logger.<level>("event", ...)` call in `broker/src`; the field table for operators is in `docs/observability.md` ("Log event names and fields"). Renaming an event or a field breaks those queries, so the change that renames one also adds the old → new pair to "Renamed log and audit fields" in `docs/deployment-runbook.md`, the operators' release note for it.

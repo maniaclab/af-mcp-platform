@@ -431,7 +431,9 @@ format.
 | `build`    | Build and packaging                                                             |
 | `chore`    | Maintenance that fits no other type, such as dependency updates (`chore(deps)`) |
 
-Release commits are written by `tbump` (`chore: bump version <old> → <new>`).
+Release commits are written by `tbump` (`chore: bump version <old> → <new>`). Before
+it bumps, `tbump` checks that [the changelog](changelog.md) has a section for
+the new version, and stops if it does not.
 
 ### Pull request titles
 
