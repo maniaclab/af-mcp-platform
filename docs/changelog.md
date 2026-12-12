@@ -20,6 +20,316 @@ Changed, Deprecated, Removed, Fixed and Security.
 
 <!-- releases -->
 
+### [0.12.2](https://github.com/maniaclab/af-mcp-platform/compare/v0.12.1...v0.12.2) - 2026-11-16
+
+#### Fixed
+
+- Fail policy loading with the target, glob and allowed values when
+  `target_action_types` contains an unknown action type. Before, a typo
+  silently fell back to the default at call time (!524)
+- Stack token rows on narrow screens in the portal and hide the expiry of a
+  revoked token (!523)
+- Fail at startup when `prometheus-fastapi-instrumentator` is missing. Before,
+  the broker started without HTTP metrics (!520)
+
+### [0.12.1](https://github.com/maniaclab/af-mcp-platform/compare/v0.12.0...v0.12.1) - 2026-11-16
+
+#### Added
+
+- Add `ACCESS_GROUPS` (chart value `broker.accessGroups`). A user must hold at
+  least one listed group to use the platform at all. A user outside these
+  groups gets a 403 on `/v1` and `/mcp`, and the portal shows a no-access
+  page. An empty list keeps the earlier behavior, where every realm account is
+  accepted (!517)
+- Add admin user search in the portal and `GET /v1/admin/users?search=`, which
+  matches name, username or email among users the platform has seen. Set the
+  display name attributes with `broker.admin.userDisplayName.attributes`
+  (`ADMIN_USER_DISPLAY_NAME_ATTRIBUTES`) (!518)
+- Add a "User tokens" panel to the portal Admin page. An admin can list a
+  user's tokens and revoke one or all active tokens after a confirmation
+  (!518)
+
+#### Removed
+
+- **BREAKING**: Remove `GET /v1/usage/subjects`. Use `GET /v1/admin/users`
+  instead (!518)
+
+### [0.12.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.11.0...v0.12.0) - 2026-11-16
+
+#### Added
+
+- Add `portal.branding.facilityUrl`. When set to an http or https URL, the
+  portal footer links the facility name to it. Other URL schemes are refused
+  (!501)
+- Add a portal favicon (!505)
+- Publish the Helm chart to the `ghcr.io` OCI registry on each release, and
+  attest build provenance for the broker and portal images and for the chart.
+  Verify with `gh attestation verify` (!486, !499)
+- Add an ordered operator runbook (`docs/deployment-runbook.md`) and a
+  generated chart values reference (`docs/values-reference.md`) (!483)
+- Add the logging conventions guide and a test that enforces it (!498)
+
+#### Changed
+
+- **BREAKING**: Rename log events and log fields to follow the logging
+  conventions. Event names are now dotted `component.action` names, for
+  example `jwks_fetch_failed` becomes `jwks.fetch_failed`,
+  `usage_record_failed` becomes `usage.record_failed`, `http_exception`
+  becomes `http.exception` and `rate_limit_exceeded` becomes
+  `rate_limit.exceeded`. In fields, `principal_id` becomes `subject`,
+  `message` becomes `detail`, and `user` on credd store events becomes
+  `credd_user`. A subject read from an unverified token is logged as
+  `claimed_subject`. Update dashboards, alerts and log queries. The `audit`
+  line keeps its name (!502)
+- **BREAKING**: Stop logging the certificate DN on `x509.linked` and
+  `x509.proxy_minted`. The DN is now on one `x509.proxy_dn` debug line (!502)
+- **BREAKING**: Use one name for the user, the request and the token across
+  logs, audit records, usage events and `/v1` error bodies. `principal_sub`
+  becomes `subject`. `correlation_id` becomes `request_id` (log lines, `/v1`
+  5xx and link-rejection bodies, and the portal). Credential-release audit
+  records move the token id from `request_id` to `jti`, and PAT management
+  records use `token_id`. The `principal_sub` column of the usage tables is
+  renamed to `subject` at startup and keeps all rows. A replica of the
+  previous release fails its usage inserts until it is replaced (!504)
+- **BREAKING**: Rename audit fields `principal_uid` to `uid` and
+  `principal_permission_grant` to `permission_grant` (!508)
+- **BREAKING**: Fail the chart render when a selected Vault, Postgres,
+  OAuth 2.1, token-mint, credmon, OTLP or broker-signed-token feature lacks
+  its required values. Before, the broker crash-looped at boot. The error
+  names every missing key (!487)
+- **BREAKING**: Default `broker.identityToken.issuer` to
+  `https://<ingress.mcpHost>` instead of `broker.publicOrigin`, and require it
+  when the ingress is disabled and a signing key is set. Tokens minted by a
+  deployment that left it empty now carry the new `iss` value (!487)
+- **BREAKING**: Require `broker.keycloakAdmin` `clientId` and Secret name in
+  the chart schema. Also report `replicaCount` above 1 without shared state
+  together with the other schema errors (!488)
+- Cap the tools listed per rule in `GET /v1/rate-limits` (the same cap as
+  `af_rate_limits`) and return `tool_count`. The portal rate-limits table
+  shows "and N more" when the list is cut (!480)
+
+#### Removed
+
+- **BREAKING**: Remove the `broker.tracing.endpoint` and
+  `broker.tracing.networkPolicy` chart keys. The schema now rejects them. Use
+  `broker.otlp.endpoint` (!490)
+
+#### Fixed
+
+- Fix duplicate reporting of exceptions: the traceback is kept and the
+  repeated `error` field is dropped on `jwks.fetch_failed`,
+  `maintenance.store_unavailable` and `mcp.principal_directory_unavailable`
+  (!507)
+- Accept only SemVer release candidates (`-rc.N`) as release tags, because
+  Helm rejects other forms. Reword two runtime strings to describe current
+  behavior (!492)
+
+### [0.11.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.10.0...v0.11.0) - 2026-11-15
+
+#### Added
+
+- Add `tools` and `unlisted_services` to `GET /v1/rate-limits`, so each rule
+  lists the tools it matches. The portal and `af_rate_limits` use the same
+  matcher (!476)
+- Generate the ingress NetworkPolicy for `/.well-known/jwks.json` from the
+  chart values. It allows in-cluster clients that verify broker-signed
+  tokens. Turn it off with `networkPolicy.ingress.broker.jwks.generate=false`
+  (!475)
+
+#### Changed
+
+- **BREAKING**: Change the Postgres and shared-state NetworkPolicy values to
+  the same peer shape as an endpoint entry. Remove
+  `broker.usage.postgres.networkPolicy.clusterName` and write its labels under
+  `podSelector` (`postgres-operator.crunchydata.com/cluster: <clusterName>`
+  and `postgres-operator.crunchydata.com/data: postgres`). Replace
+  `broker.sharedState.networkPolicy.namespaceSelector` with `namespace`.
+  `podSelector` is now required unless `cidr` is set, and both stores accept
+  `port` (defaults 5432 and 6379). Every in-cluster JWKS client now needs a
+  `networkPolicy.egress.endpoints` entry (!475)
+- **BREAKING**: Remove the `voms` and `valid` body fields of
+  `POST /v1/x509/proxy`. The VO and the proxy lifetime come from the x509
+  identity provider entry. Clients that still send the fields are not
+  affected. In the portal API client, `requestProxy` no longer takes `voms`
+  or `valid` (!469)
+- Use neutral facility fallbacks in the portal: the default facility name is
+  "Analysis Facility", the footer no longer links a fixed facility, and the
+  `claude mcp add` snippet uses a neutral server name (!478)
+- Keep the chart free of facility names and of public IP addresses. The
+  example values file is now `examples/example-values.yaml` (!468)
+- Describe per-content-type token estimates in `af_usage` and `/v1/usage`
+  (!467)
+
+#### Fixed
+
+- Fix `GET /openapi.json` returning 500, which also stopped `/docs` from
+  loading (!477)
+- Log an unhandled request exception on `http.request.finished` at error level
+  with status 500. Before, it was logged at info with no status (!479)
+- Fix the documented local development modes failing to boot. The dev service
+  registry no longer holds an x509 entry, and `POLICY_FILE`, `SERVICES_FILE`
+  and `OIDC_ISSUER` keep a value already set in the shell (!473)
+- Fix a race that could pair a service token with the expiry of another
+  refresh (!472)
+
+### [0.10.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.9.0...v0.10.0) - 2026-11-15
+
+#### Added
+
+- Show usage per content type and add a token-counting explanation to the
+  portal usage views (!465)
+
+#### Changed
+
+- **BREAKING**: Generate the broker NetworkPolicies from the configured URLs
+  (OIDC, Vault, aggregator services, identity providers, credmon, OTLP).
+  Remove `networkPolicy.broker.servicePorts` and `broker.otlp.networkPolicy`.
+  The ingress rules for ingress-nginx and monitoring are now
+  `networkPolicy.ingress.*.sources`. Every in-cluster URL needs a
+  `networkPolicy.egress.endpoints.<host>` entry with a `podSelector`. An
+  in-cluster OTLP endpoint must use the `<service>.<namespace>.svc` host form.
+  Set `networkPolicy.egress.generate: false` to render only DNS and
+  `egress.extraEgress` (!463)
+- **BREAKING**: Replace all Vault KV prefix settings with one `VAULT_KV_ROOT`
+  (chart: `broker.vault.kvRoot`, required with Vault). Remove
+  `VAULT_KV_PATH_PREFIX`, `TOKEN_REGISTRY_KV_PATH_PREFIX`,
+  `PRINCIPAL_CACHE_KV_PATH_PREFIX`, `MAINTENANCE_MODE_KV_PATH_PREFIX`,
+  `X509_KV_PATH_PREFIX`, `KRB5_KV_PATH_PREFIX`, `SERVICEX_KV_PATH_PREFIX` and
+  `CREDMON_STATE_KV_PATH_PREFIX`, and the matching chart keys
+  (`broker.vault.{x509,krb5,servicex,credmon}KvPathPrefix`,
+  `broker.oauth21.tokenStore.vault.kvPathPrefix`,
+  `broker.{tokenRegistry,principalCache,maintenanceMode}.kvPathPrefix`).
+  With roots `mcp` and `mcp-ops` the derived paths match the earlier
+  defaults, so no stored records move (!466)
+- **BREAKING**: Remove the reference deployment's defaults from the broker and
+  chart. Set `OIDC_ISSUER` (the broker refuses to boot without it), `voms` on
+  every x509 identity provider entry, `ingress.mcpHost` and
+  `ingress.portalHost`, and `entitlements.group_permissions`. Set
+  `serviceMonitor.enabled`, `grafanaDashboard.enabled` and
+  `grafanaDashboard.namespace`, and the cert-manager issuer annotation, where
+  the cluster uses them. `portal_url` now defaults to empty (!464)
+
+#### Fixed
+
+- Fix service-tier tokens ignoring `min_remaining_seconds`, and treating a
+  static token as valid for 3600 seconds. A JWT service token now expires at
+  its `exp` claim, and an expired one fails issuance (!462)
+
+### [0.9.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.8.0...v0.9.0) - 2026-11-15
+
+#### Added
+
+- Validate chart values with `values.schema.json`. `helm install`, `upgrade`,
+  `template` and `lint` now reject misspelt keys, wrong types, unsupported
+  backends and missing required values, and report all violations in one
+  error (!453)
+
+#### Fixed
+
+- Measure every content type in tool results for usage records, including
+  images, with a per-type breakdown (`by_content_type`). Before, an image
+  result was counted as a few bytes (!459)
+
+### [0.8.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.7.2...v0.8.0) - 2026-11-15
+
+#### Added
+
+- Send the broker request id to backend MCP servers as `X-Request-ID`. Broker
+  identity tokens carry it, and credential redemptions log it as
+  `parent_request_id`, so each redemption joins the tool call that caused it
+  (!441, !448)
+- Add an `outcome` label (`success` or `error`) to
+  `af_mcp_tool_duration_seconds` and an
+  `af_mcp_tool_invocation_errors_total{service,error_class}` counter (!439)
+- Add the backend observability contract and a tested reference MCP server
+  (`shelf_mcp`) to the `af-mcp-builder` skill. The contract uses `success` or
+  `error` for tool-call outcomes (!444, !449)
+
+#### Changed
+
+- Give every `/v1` 429 one response shape with a `Retry-After` header and
+  `retry_after_seconds` and `retry_at` in the body. A backend 429 without a
+  usable `Retry-After` gets a 60 second default. `/v1` responses with status
+  5xx are now logged at error level (!442)
+- Log one `rate_limit_exceeded` event for every 429 (!446)
+- Log uvicorn lifecycle lines as JSON, including with
+  `python -m af_mcp_broker`. Drop favicon error lines and successful probe
+  access lines from the portal log (!443, !447)
+
+#### Fixed
+
+- Fix `/mcp` requests producing two request line pairs under two request ids.
+  Now each request has one pair and one id, and `/v1` finished lines carry the
+  subject (!440)
+
+### [0.7.2](https://github.com/maniaclab/af-mcp-platform/compare/v0.7.1...v0.7.2) - 2026-11-15
+
+#### Changed
+
+- Speed up proxied tool calls by forwarding `tools/call` without listing the
+  backend's tools first (!436)
+
+### [0.7.1](https://github.com/maniaclab/af-mcp-platform/compare/v0.7.0...v0.7.1) - 2026-11-15
+
+#### Fixed
+
+- Keep the local-development `POLICY_FILE` and `SERVICES_FILE` values out of
+  the container image environment (!435)
+
+### [0.7.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.6.0...v0.7.0) - 2026-11-15
+
+#### Changed
+
+- **BREAKING**: Refuse to boot when `POLICY_FILE` is missing, unreadable or
+  grants no permission, including under the development bypass. The error
+  names the path and the setting (!431)
+- **BREAKING**: Refuse to boot when `SERVICES_FILE` is missing, invalid or
+  defines no service. `/readyz` no longer reports `services_loaded`. Make sure
+  both files exist and are not empty before upgrading (!433)
+
+### [0.6.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.5.6...v0.6.0) - 2026-11-14
+
+#### Added
+
+- Render service and tool descriptions as sanitized Markdown in the portal
+  (!421)
+- Add `SHARED_STATE_KEY_PREFIX` (chart: `broker.sharedState.keyPrefix`, which
+  defaults to the release name), so releases that share one Redis no longer
+  receive each other's cache invalidations (!420)
+
+#### Changed
+
+- **BREAKING**: Remove the legacy x509 mode in which the broker minted proxies
+  itself with Kubernetes Jobs. Every x509 identity provider entry now needs a
+  `service_url` for voms-token-service, and proxies and passphrases persist in
+  Vault. Any entry that needs broker-signed identity tokens, x509 included,
+  now fails boot without `BROKER_SIGNING_KEY_FILE`. `HOME_ROOT` and
+  `PROXY_DIR` are no longer read, `POST /v1/credential` responses no longer
+  carry `proxy_path`, and `/v1/x509/preflight` no longer returns 501. The
+  chart no longer renders the home directory mount, proxy tmpfs or Job RBAC
+  (!425)
+- **BREAKING**: Remove token cost estimates. `GET /v1/usage` and `af_usage` no
+  longer return `estimated_cost_usd` or `cost_model` and no longer accept
+  `model`. `COST_REFERENCE_MODEL` is no longer read. Token counts remain.
+  The portal usage views no longer show costs (!417)
+- Record the audit trail through the structured logger with the request id,
+  and write an audit record and a log line when an admin toggles maintenance
+  mode (!419)
+- Quiet per-request INFO lines of the HTTP client library in the logs (!422)
+
+#### Fixed
+
+- Skip backends that a caller is not entitled to before contacting them when
+  listing tools. This removes spurious `aggregator.service_list_failed`
+  warnings and 401 errors from backends such as krb5 services (!423)
+- Fix per-user tool listings staying stale after a link, unlink or credential
+  revocation (!416)
+- Render the Vault connection settings when any Vault-backed subsystem is
+  selected, for example `broker.maintenanceMode.backend=vault`, and render the
+  `revocationEndpoint` of `oauth21-direct` identity providers (!415)
+- Keep the correlation id in every portal error message, including maintenance
+  mode errors (!412)
+
 ### [0.5.6](https://github.com/maniaclab/af-mcp-platform/compare/v0.5.5...v0.5.6) - 2026-11-14
 
 #### Added
