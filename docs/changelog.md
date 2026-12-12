@@ -20,6 +20,362 @@ Changed, Deprecated, Removed, Fixed and Security.
 
 <!-- releases -->
 
+### [0.1.28](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.27...v0.1.28) - 2026-09-10
+
+#### Added
+
+- Add a separate identity card in the portal for the `servicex-token` identity
+  provider (!298)
+
+### [0.1.27](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.26...v0.1.27) - 2026-09-10
+
+#### Fixed
+
+- Fix the chart not rendering `service_url` and `audience` for a
+  `servicex-token` entry in `identityProviders` (!297)
+
+### [0.1.26](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.25...v0.1.26) - 2026-09-09
+
+#### Added
+
+- Add the `servicex-token` identity provider type, which lets the broker
+  provide ServiceX access tokens to users (!296)
+
+### [0.1.25](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.24...v0.1.25) - 2026-09-09
+
+#### Changed
+
+- Change 5xx credential errors to carry a correlation ID and a specific
+  reason, in the `/v1` API and in the portal (!291)
+- Distinguish a backend that timed out from a backend that is unreachable in
+  credential errors, in the broker and in the portal (!293)
+
+### [0.1.24](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.23...v0.1.24) - 2026-09-08
+
+#### Fixed
+
+- Fix `portalHost` not routing the broker's `/.well-known/*` discovery
+  documents to the broker, which broke OAuth autodiscovery for MCP clients
+  that start from the portal origin (!290)
+- Fix krb5 redeem and refresh never attempting hands-free renewal or a new
+  mint of the ticket (!289)
+
+### [0.1.23](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.22...v0.1.23) - 2026-09-05
+
+#### Fixed
+
+- Fix the MCP OAuth routes being blocked during maintenance mode (!285)
+
+### [0.1.22](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.21...v0.1.22) - 2026-09-04
+
+#### Added
+
+- Add `portal.oidc.extraAuthorizeParams` chart value (default `{}`) to pass
+  static parameters, such as `kc_idp_hint`, to the Keycloak authorize endpoint
+  (!284)
+- Add `subject` and `correlation_id` to every broker log line (!282)
+
+#### Removed
+
+- **BREAKING**: Remove the oauth2-proxy gate in front of the authenticated
+  portal pages. The portal already redirects unauthenticated visitors to
+  Keycloak itself, so no replacement is needed. Remove any matching
+  oauth2-proxy configuration from your deployment (!284)
+
+#### Fixed
+
+- Fix krb5 ticket refresh in the portal: show a keytab badge and retry
+  without user action (!283)
+
+### [0.1.21](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.20...v0.1.21) - 2026-09-04
+
+#### Changed
+
+- **BREAKING**: Replace the krb5 keytab auto-bootstrap with a keytab that the
+  user uploads. The broker validates the keytab by minting a ticket before it
+  stores the keytab, and the `remember` option no longer creates a keytab.
+  Users must upload a keytab to enable hands-free ticket renewal (!278)
+
+#### Fixed
+
+- Fix the header height and background clipping of the entitlements matrix in
+  the portal (!279)
+
+### [0.1.20](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.19...v0.1.20) - 2026-09-03
+
+#### Added
+
+- Add the `krb5-token` identity provider type for krb5-token-service (!275)
+- Add `POST /v1/credentials/krb5/redeem` and `auth_type: krb5` for services
+  that need a Kerberos ticket. Each redemption is written to the audit log
+  (!277)
+
+#### Fixed
+
+- Fix the widths of the angled column headers in the portal entitlements
+  matrix (!276)
+
+### [0.1.19](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.18...v0.1.19) - 2026-09-03
+
+#### Fixed
+
+- Fix usability problems in the portal entitlements matrix and the service
+  catalog (!273)
+
+### [0.1.18](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.17...v0.1.18) - 2026-09-03
+
+#### Added
+
+- Add per-tool `required_permission` in `services.yaml`. The value can be a
+  map from tool name to permission, with an optional `__default__` entry. A
+  tool that has no entry and no default is disabled for everyone (!272)
+
+#### Changed
+
+- Redesign the portal entitlements page as a matrix of groups and
+  permissions. A "You" row shows the permissions that apply to the caller,
+  including the narrower set of a scoped PAT (!272)
+
+### [0.1.17](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.16...v0.1.17) - 2026-09-02
+
+#### Changed
+
+- Change the `mcp-gateway` audience so that it no longer depends on the
+  `read-token` role. Authorization for the gateway now comes only from the
+  group-permission table (!271)
+
+#### Fixed
+
+- Fix users who linked an account but lack `read-token` seeing "not linked".
+  `/v1/identities` now returns `link_permission_denied`, and the portal shows
+  an "access required" state (!271)
+
+### [0.1.16](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.15...v0.1.16) - 2026-09-02
+
+#### Added
+
+- Add the `portal.branding.shortName`, `portal.branding.fullName` and
+  `portal.branding.facilityName` chart values to set the names that the
+  portal shows (!270)
+- Add `GET /v1/entitlements`, which returns the group-permission table, and a
+  portal Entitlements page. `GET /v1/permissions` now also returns the
+  caller's groups (!270)
+
+#### Changed
+
+- Change the audience-mismatch log line to include `actual_audience` and
+  `expected_audience` (!270)
+
+### [0.1.15](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.14...v0.1.15) - 2026-09-01
+
+#### Fixed
+
+- Fix tool results that set `isError` being audited as `success`. The audit
+  record now shows `outcome=error` (!267)
+- Fix the chart not setting `BROKER_STATE_KEY` when `existingStateKeySecret`
+  is set and no `oauth21-direct` provider exists. The broker crashed at
+  startup in that case (d85ead6)
+
+### [0.1.14](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.13...v0.1.14) - 2026-09-01
+
+#### Fixed
+
+- Fix `/credentials/x509/redeem` being blocked during maintenance mode (!266)
+
+### [0.1.13](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.12...v0.1.13) - 2026-09-01
+
+#### Changed
+
+- Log a `broker_token_issuer.verify_failed` warning, with the reason, when the
+  broker rejects a broker-issued token (863d85d)
+
+### [0.1.12](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.11...v0.1.12) - 2026-08-31
+
+#### Fixed
+
+- Fix the maintenance mode `enabled_by` field to show the unixname or email
+  of the admin instead of a raw identifier (!264)
+
+### [0.1.11](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.10...v0.1.11) - 2026-08-31
+
+#### Added
+
+- Add admin features: an admin group set by `admin_group` (empty by
+  default, so no admin surface is available until an operator sets it), usage
+  reports for other users, and a maintenance mode that applies to `/v1` and
+  `/mcp` for both JWT and PAT callers (!263)
+
+#### Changed
+
+- Change how portal tooltips are drawn (!262)
+
+### [0.1.10](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.9...v0.1.10) - 2026-08-26
+
+#### Added
+
+- Add the `broker.builtinServiceName` chart value and the
+  `BUILTIN_SERVICE_NAME` environment variable to set the name of the service
+  that provides the `af_*` methods. The default is `gateway_service`, and new
+  usage rows for the `af_*` methods use this name (!260)
+
+#### Changed
+
+- **BREAKING**: Rename the built-in service for the `af_*` methods from
+  `af-mcp` to `gateway_service`. Usage rows that were recorded as `af-mcp`
+  are not renamed. Set `BUILTIN_SERVICE_NAME=af-mcp` to keep the old name
+  (!260)
+
+### [0.1.9](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.8...v0.1.9) - 2026-08-26
+
+#### Fixed
+
+- Fix the x509 proxy redeem endpoint so that it maps the token `aud` claim to
+  the x509 target (!259)
+
+### [0.1.8](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.7...v0.1.8) - 2026-08-26
+
+#### Added
+
+- Add `audience` and `requires_posix` to the service entry in `services.yaml`.
+  `audience` is the exact `aud` claim of the identity token that the broker
+  issues for the service, and it defaults to the service name. A rename of a
+  service no longer changes this claim (!258)
+
+#### Changed
+
+- **BREAKING**: Move `requires_posix` from the `targetOptions` of the
+  broker-issued provider to the service entry in `services.yaml`. Set it
+  there instead (!258)
+
+### [0.1.7](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.6...v0.1.7) - 2026-08-26
+
+#### Added
+
+- Add the optional `agent_policy` field to a service in `services.yaml`. It is
+  guidance for the LLM client about which operations are safe reads and which
+  change state. The broker sends it to MCP clients in the instructions of the
+  `initialize` response. It does not grant or deny access (!255)
+
+#### Fixed
+
+- Fix the service card badge tooltip in the portal being hidden behind the
+  next card (!256)
+
+### [0.1.6](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.5...v0.1.6) - 2026-08-26
+
+#### Added
+
+- Add the `trust_tier` field to a service in `services.yaml`. The allowed
+  values are `user-tier`, `service-tier` and `infrastructure-tier`. The
+  `/v1/catalog` response includes the value (!253)
+- Add tool-authoring conventions for MCP server developers: declare an
+  `outputSchema`, and classify transient backend failures. The audit log
+  has a new optional `error_class` field, with the values
+  `transient_connection` and `backend_error` (!252)
+- Add the resolved VOMS nickname to the audit record of an x509 proxy
+  release (!251)
+
+#### Changed
+
+- **BREAKING**: Change the MCP output of `af_list_identities` and
+  `af_list_mcp_servers` from `{"result": [...]}` to `{"identities": [...]}`
+  and `{"servers": [...]}`. Update clients that read the `result` key. The
+  `/v1` API is unchanged (!252)
+
+### [0.1.5](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.4...v0.1.5) - 2026-08-26
+
+#### Added
+
+- Add the `token_id` field to every audit record. For a PAT call it holds the
+  public lookup ID of the token, so activity from one token can be separated
+  from the other activity of its owner. It is empty for JWT calls (!248)
+
+#### Changed
+
+- Change the broker's `af_*` methods to a built-in service that appears in
+  the catalog and goes through the normal authorization path. Calls to
+  `af_*` methods are now audited and metered. Every authenticated user can
+  still call them (!249)
+
+#### Fixed
+
+- Fix the OAuth bootstrap so that it mints a PAT only when the token has the
+  `mcp-gateway` audience (!250)
+
+### [0.1.4](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.3...v0.1.4) - 2026-08-26
+
+#### Added
+
+- Add the `af_usage` method and a portal `/usage` page for usage by method
+  (!243)
+
+#### Changed
+
+- **BREAKING**: Rename the `tool` column of the usage store to `method`. The
+  database migrates itself at startup. During a rolling deploy, replicas that
+  still run the old version can fail to record usage for a short time (!246)
+
+#### Fixed
+
+- Fix usage being counted twice when text is repeated in structured content
+  (!242)
+
+### [0.1.3](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.2...v0.1.3) - 2026-08-26
+
+#### Added
+
+- Add per-tool-call metering. It runs in the background and does not delay
+  tool calls (!233)
+- Add per-user usage accounting, `GET /v1/usage` with cost estimates, and a
+  usage card in the portal (!234)
+- Add OpenTelemetry trace output, enabled by environment variables, and a
+  `trace_id` field in audit records that joins an audit record to its trace
+  (!235)
+- Add an operator and user guide for metering, usage and tracing in
+  `docs/observability.md` (!239)
+
+#### Fixed
+
+- Fix the chart so that the `af_mcp_http_*` HTTP metrics are emitted, and
+  repair the dashboard panel queries (!232)
+
+### [0.1.2](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.1...v0.1.2) - 2026-08-25
+
+#### Changed
+
+- **BREAKING**: Rename "capability" to "permission". Use `GET /v1/permissions`
+  instead of `GET /v1/capabilities`. Use `group_permissions` instead of
+  `group_capabilities` in `policy.yaml`, and `required_permission` instead of
+  `required_capability` in `services.yaml`. In PAT creation, use the request
+  field `permissions`. The response and record field is now
+  `permission_grant`. The status `capability_required` is now
+  `permission_required`. In audit records, `capability` is now `permission`
+  and `principal_capability_grant` is now `principal_permission_grant`. The
+  log event `policy.group_capabilities_loaded` is now
+  `policy.group_permissions_loaded`. The permission values do not change.
+  The portal also uses the word "Services" in more places (!230)
+
+### [0.1.1](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.0...v0.1.1) - 2026-08-25
+
+No user-facing changes.
+
+### [0.1.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.40...v0.1.0) - 2026-08-25
+
+#### Changed
+
+- **BREAKING**: Rename the backend registry concept to "service". Use the
+  environment variable `SERVICES_FILE` instead of `BACKENDS_FILE`. Use the
+  file `mcp/services.yaml` with the top-level key `services:` instead of
+  `mcp/backends.yaml` with `backends:`. In `/v1/readyz`, `backends_loaded` and
+  `backends_count` are now `services_loaded` and `services_count`. The
+  Prometheus label `backend` is now `service` on
+  `af_mcp_tool_invocations_total` and
+  `af_mcp_tool_invocations_denied_total`. The audit field `mcp_backend` is
+  now `mcp_service`. Several log events are renamed (for example
+  `backends_file_not_found` is now `services_file_not_found`, and
+  `no_backends_configured` is now `no_services_configured`). There are no
+  compatibility aliases (!223)
+
 ### [0.0.40](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.39...v0.0.40) - 2026-08-24
 
 #### Fixed
