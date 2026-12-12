@@ -46,7 +46,7 @@ _FACILITY_NAME_ALLOWED: dict[str, tuple[str, ...]] = {
         "`mcp.af.uchicago.edu`",
     ),
     ".claude-plugin/marketplace.json": ('"name": "UChicago ATLAS Analysis Facility"',),
-    ".agents/personas/stakeholder.md": ("why did UChicago's MANIACLab build it",),
+    ".claude/personas/stakeholder.md": ("why did UChicago's MANIACLab build it",),
     "portal/src/pages/index.astro": (
         "Already running at UChicago",
         "The UChicago ATLAS Analysis Facility uses MCP Platform today",

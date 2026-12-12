@@ -48,7 +48,7 @@ prose, not to code, manifests, or commit messages.
 - Placeholder hostnames use `example.org`; values from the reference deployment
   are labeled as such.
 - Section headings carry their Diátaxis marker per
-  `.agents/rules/diataxis-declaration.md`; container headings and document front
+  `.claude/rules/diataxis-declaration.md`; container headings and document front
   matter carry none.
 
 ## During persona review
