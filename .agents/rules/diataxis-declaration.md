@@ -47,6 +47,12 @@ declaration pass reports it as a unit with no marker. Headings inside fenced
 code blocks (for example `# Enable, with a reason` in a shell snippet) are code,
 not headings, and carry no marker.
 
+`docs/changelog.md` is the one exception: it follows
+[Keep a Changelog](https://keepachangelog.com/) instead, one `##` heading per
+release and one `###` heading per change type, with no markers. Release notes
+are written for operators and developers, not for every persona, so the
+format their readers expect takes precedence over the declaration shapes.
+
 ## Record
 
 The markers in the shipped documents are the authoritative record of their
