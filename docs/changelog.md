@@ -1068,7 +1068,7 @@ No user-facing changes since 0.4.0rc0.
   record now shows `outcome=error` (!267)
 - Fix the chart not setting `BROKER_STATE_KEY` when `existingStateKeySecret`
   is set and no `oauth21-direct` provider exists. The broker crashed at
-  startup in that case (d85ead6)
+  startup in that case (d85ead61ba8aa42e1ab9a7e643e204066c727126)
 
 ### [0.1.14](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.13...v0.1.14) - 2026-09-01
 
@@ -1081,7 +1081,7 @@ No user-facing changes since 0.4.0rc0.
 #### Changed
 
 - Log a `broker_token_issuer.verify_failed` warning, with the reason, when the
-  broker rejects a broker-issued token (863d85d)
+  broker rejects a broker-issued token (863d85d8584a215e0de9de579be53e3c48cb8fa3)
 
 ### [0.1.12](https://github.com/maniaclab/af-mcp-platform/compare/v0.1.11...v0.1.12) - 2026-08-31
 
@@ -1467,7 +1467,7 @@ No user-facing changes.
 #### Fixed
 
 - Document that the `identityToken.issuer` fallback origin may not serve the
-  JWKS (9c035be)
+  JWKS (9c035be50aa12cf68f30750fffb745a612f88784)
 
 ### [0.0.23](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.22...v0.0.23) - 2026-08-05
 
@@ -1481,7 +1481,7 @@ No user-facing changes.
   fails without the signing key (!170)
 - Add accessibility lint for portal `.vue` templates, and fix onboarding,
   token revoke safety, and low-contrast text on the portal (!161,
-  5339ce4)
+  5339ce4929d98a8bdf54a7b209a0bd23fc877a2c)
 
 ### [0.0.22](https://github.com/maniaclab/af-mcp-platform/compare/v0.0.21...v0.0.22) - 2026-08-05
 
@@ -1830,8 +1830,8 @@ No user-facing changes.
 #### Fixed
 
 - Fix the broker container failing to start because of a wrong exec path, and
-  the portal container failing on a read-only root filesystem (7dcb821,
-  29a2e08)
+  the portal container failing on a read-only root filesystem (7dcb8218eda3361893d32aede9a7e8eb67ba3a43,
+  29a2e0875550480c39fd1879165ead84287b1c50)
 
 ### [0.0.1](https://github.com/maniaclab/af-mcp-platform/releases/tag/v0.0.1) - 2026-07-22
 
