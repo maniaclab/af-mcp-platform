@@ -77,7 +77,7 @@ Keycloak Standard Token Exchange (V2) mints tokens **accepted only by AF-interna
 
 ## Releases
 
-`tbump <new>` cuts a release, and its first `before_commit` hook refuses to bump while `docs/changelog.md` has no `## [<new>](...)` section. Write that section first, from `git log v<prev>..HEAD`, with the `changelog-format` skill (`.claude/skills/changelog-format/`): link each entry's PR as `!N` (MagicLink), mark breaking changes **BREAKING** with what to change, and leave out CI, test, refactor and version-bump commits. The page follows Keep a Changelog, not the Diátaxis heading markers.
+`tbump <new>` cuts a release, and its first `before_commit` hook refuses to bump while `docs/changelog.md` has no `## [<new>](...)` section. Write that section first, from `git log v<prev>..HEAD`, with the `changelog-format` skill (`.claude/skills/changelog-format/`): link each entry's PR as `!N` (MagicLink), mark breaking changes **BREAKING** with what to change, and leave out CI, test, refactor and version-bump commits. Choose the version from that section with the skill's "Semantic Versioning Connection" table: any **Added** entry or **BREAKING** change makes it a minor release. Some older releases do not follow this table, so do not use them as precedent. The page follows Keep a Changelog, not the Diátaxis heading markers.
 
 ## Logging conventions
 

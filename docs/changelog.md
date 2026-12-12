@@ -13,6 +13,19 @@ the project follows [Semantic Versioning](https://semver.org/). Before 1.0.0,
 a minor release can contain breaking changes; each one is marked
 **BREAKING**.
 
+## [0.20.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.19.2...v0.20.0) - 2026-12-12
+
+### Added
+
+- Add `GET /v1/admin/usage/outcomes` and the gateway tool
+  `af_admin_tool_outcomes` for holders of `platform:usage:read`. They group
+  every user's tool calls over a window by service, method, subject, hour or
+  error class, with error rates, durations and the most frequent identical
+  failures (!713)
+- Keep the reason for a failed tool call in the usage rows: the new
+  `error_class` and `error` columns of `af_mcp_usage_events`, which the broker
+  adds at startup. A failure's reason now survives a broker restart (!713)
+
 ## [0.19.2](https://github.com/maniaclab/af-mcp-platform/compare/v0.19.1...v0.19.2) - 2026-12-10
 
 ### Added
