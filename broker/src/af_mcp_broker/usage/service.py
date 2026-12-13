@@ -63,12 +63,14 @@ OUTCOMES_DESCRIPTION = (
     f"'{UNCLASSIFIED_ERROR_CLASS}'). Each group has its calls, errors, "
     "error_rate, distinct subjects and p50/p95/max duration_ms; groups are "
     "ordered by most errors, and groups without an error are left out unless "
-    "include_error_free is true (totals count every call either way). "
+    "include_error_free is true or group_by is hour (totals count every call "
+    "either way). "
     "service, method and subject narrow the window to exact matches. "
     "top_errors lists the most frequent failures, at most error_limit of "
     "them, grouped by service, method, error_class and fingerprint: the error "
     "text with numbers, UUIDs, hex ids, addresses and quoted names replaced "
-    "by placeholders. Each has the most recent call's error text (truncated "
+    "by placeholders (an HTTP status code is kept). Each has the most recent "
+    "call's error text (truncated "
     "to 500 characters) and audit_id, its calls and distinct subjects, when "
     "it was first and last seen, and recurring: whether the same failure was "
     "recorded in the window of equal length before since. Only per-call "
@@ -138,7 +140,8 @@ class UsageService:
         ``until`` defaults to now and ``since`` to ``DEFAULT_OUTCOMES_WINDOW``
         before ``until``; a naive datetime is read as UTC. A window that is
         empty, backwards or wider than ``MAX_OUTCOMES_WINDOW`` is refused.
-        Groups without an error are left out unless *include_error_free*.
+        Groups without an error are left out unless *include_error_free*, except
+        under ``group_by="hour"``, which keeps every hour.
         """
         self._require(principal, PLATFORM_USAGE_READ)
         end = _as_utc(until) if until is not None else datetime.now(tz=UTC)

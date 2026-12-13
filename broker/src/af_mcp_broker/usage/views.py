@@ -144,7 +144,8 @@ def outcomes_response(
     """Build the response for *outcomes*, read with *query*.
 
     ``totals`` counts every call; ``groups`` leaves out the groups without an
-    error unless *include_error_free*.
+    error unless *include_error_free*, except under ``group_by="hour"``, which
+    keeps every hour.
     """
     return UsageOutcomesResponse(
         since=query.since,
@@ -169,7 +170,9 @@ def outcomes_response(
                 max_duration_ms=g.max_duration_ms,
             )
             for g in outcomes.groups
-            if include_error_free or g.errors
+            # The hourly series keeps every hour: one without an error still
+            # says how busy the gateway was.
+            if include_error_free or g.errors or query.group_by == "hour"
         ],
         top_errors=[
             ErrorGroupView(

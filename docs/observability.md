@@ -234,14 +234,14 @@ Grouped by subject, the answer names users, so it is not for a report.
 | `group_by` | `service`, `method` (default), `subject`, `hour` (the UTC hour, as `YYYY-MM-DDTHH:00:00Z`) or `error_class` (a success groups under `success`, an error recorded without a class under `unclassified`: rows written before the usage store kept the class). |
 | `service`, `method`, `subject` | Narrow the window to exact matches. |
 | `error_limit` | The most `top_errors` entries, 1 to 100 (default 20). |
-| `include_error_free` | `true` lists the groups without an error too; by default they are left out. `totals` counts every call either way. |
+| `include_error_free` | `true` lists the groups without an error too; by default they are left out, except with `group_by=hour`, which lists every hour. `totals` counts every call either way. |
 
 The response echoes the window and filters, with `totals` (`calls`, `errors`)
 and:
 
 | Field | Meaning |
 |---|---|
-| `groups` | One entry per group with at least one error (every group with `include_error_free`): `key`, `calls`, `errors`, `error_rate`, `subjects` (distinct callers) and `p50_duration_ms`, `p95_duration_ms`, `max_duration_ms` over the calls that measured a duration (`null` when none did). Ordered by most errors, then most calls; `hour` groups are chronological. |
+| `groups` | One entry per group with at least one error (every group with `include_error_free` or `group_by=hour`): `key`, `calls`, `errors`, `error_rate`, `subjects` (distinct callers) and `p50_duration_ms`, `p95_duration_ms`, `max_duration_ms` over the calls that measured a duration (`null` when none did). Ordered by most errors, then most calls; `hour` groups are chronological. |
 | `top_errors` | The most frequent failures: error calls sharing `service`, `method`, `error_class` and `fingerprint`. Most calls first, ties most recent first. Fields below. |
 
 Each `top_errors` entry has these fields:
@@ -249,7 +249,7 @@ Each `top_errors` entry has these fields:
 | Field | Meaning |
 |---|---|
 | `service`, `method`, `error_class` | What failed, and the failure's class (`null` for an error recorded without one). |
-| `fingerprint` | The error text with its variable parts replaced by placeholders, so failures that differ only in them are one entry: `<addr>` for an HTCondor address (`<1.2.3.4:9618?...>`), a host:port or an IPv4 address; `<str>` for a single-, double- or backtick-quoted string; `<uuid>`; `<hex>` for a `0x` number or 8 or more hex digits mixing letters and digits; `<num>` for any other number. `Event 999999999 not found` becomes `Event <num> not found`. `null` when the error has no text. |
+| `fingerprint` | The error text with its variable parts replaced by placeholders, so failures that differ only in them are one entry: `<addr>` for an HTCondor address (`<1.2.3.4:9618?...>`), a host:port or an IPv4 address; `<str>` for a single-, double- or backtick-quoted string; `<uuid>`; `<hex>` for a `0x` number or 8 or more hex digits mixing letters and digits; `<num>` for any other number, except an HTTP status code after `HTTP` or a `status` word (`HTTP 400`, `upstream_status=502`), which is kept. `Event 999999999 not found` becomes `Event <num> not found`. `null` when the error has no text. |
 | `error` | The most recent call's error text, cut to its first 500 characters. |
 | `audit_id` | The most recent call's audit id: search the broker log for it to find that call's audit line and log lines. |
 | `calls` | Error calls in the window. |

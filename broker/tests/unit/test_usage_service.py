@@ -254,6 +254,21 @@ class TestOutcomes:
         assert (default.totals.calls, default.totals.errors) == (4, 1)
         assert default.totals == everything.totals
 
+    async def test_keeps_every_hour_of_the_hourly_series(
+        self, service: UsageService, store: InMemoryUsageStore, admin: Principal
+    ) -> None:
+        # An hour without an error still says how busy the gateway was, and
+        # dropping it would leave a gap in the series.
+        await store.record(_record(timestamp=time.time() - 2 * 3600))
+        await store.record(
+            _record(outcome="error", error_class="backend_timeout", error="slow")
+        )
+
+        result = await service.outcomes(admin, group_by="hour")
+
+        assert len(result.groups) == 2
+        assert [g.errors for g in result.groups] == [0, 1]
+
     async def test_passes_the_window_grouping_and_filters_through(
         self, service: UsageService, store: InMemoryUsageStore, admin: Principal
     ) -> None:
