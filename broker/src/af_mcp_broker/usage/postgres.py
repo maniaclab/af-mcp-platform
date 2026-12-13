@@ -41,17 +41,19 @@ import structlog
 
 from af_mcp_broker.audit.measure import ContentMeasure
 from af_mcp_broker.usage.store import (
+    UNCLASSIFIED_ERROR_CLASS,
     SubjectActivity,
     UsageActivityCounts,
     UsageAggregate,
     UsageCallCount,
-    UsageErrorGroup,
+    UsageErrorText,
     UsageEvent,
     UsageOutcomeGroup,
     UsageOutcomeQuery,
     UsageOutcomes,
     UsageStore,
     order_outcome_groups,
+    rank_error_groups,
     stored_error,
     window_start,
 )
@@ -267,15 +269,19 @@ WHERE ts >= $1 AND ts < $2
 """
 
 # The SQL key of each UsageOutcomeQuery.group_by, matching store.py's
-# _outcome_key. Only these fixed strings are ever interpolated into
-# _OUTCOME_GROUPS_QUERY; UsageOutcomeQuery refuses any other group_by.
+# _outcome_key. Only these fixed strings (and the module constant
+# UNCLASSIFIED_ERROR_CLASS) are ever interpolated into _OUTCOME_GROUPS_QUERY;
+# UsageOutcomeQuery refuses any other group_by.
 _OUTCOME_KEYS: dict[str, str] = {
     "service": "service",
     "method": "method",
     "subject": "subject",
     # store.py's HOUR_KEY_FORMAT, in to_char's syntax.
     "hour": """to_char(date_trunc('hour', ts AT TIME ZONE 'UTC'), 'YYYY-MM-DD"T"HH24:00:00"Z"')""",
-    "error_class": "coalesce(error_class, outcome)",
+    "error_class": (
+        "coalesce(error_class, CASE WHEN outcome = 'error' "
+        f"THEN '{UNCLASSIFIED_ERROR_CLASS}' ELSE outcome END)"
+    ),
 }
 
 # percentile_cont ignores NULL durations, as store.py's percentile_cont is
@@ -293,19 +299,33 @@ FROM af_mcp_usage_events
 GROUP BY 1
 """  # noqa: S608 -- interpolates only the module-level constant _OUTCOME_FILTER (and later an _OUTCOME_KEYS value); request values are bound parameters ($1..$5)
 
-_TOP_ERRORS_QUERY = f"""
+# The window's error calls per identical text, for store.py's
+# rank_error_groups to merge by fingerprint. The fingerprint is computed in
+# Python, not here, so both backends share one implementation of it; grouping
+# by identical text first keeps the rows returned to the distinct texts, not
+# the calls. audit_id is the most recent call's, ties by the larger id, as
+# the in-memory store picks it.
+_ERROR_TEXTS_QUERY = f"""
 SELECT service, method, error_class, error,
        count(*)::bigint AS calls,
-       count(DISTINCT subject)::bigint AS subjects,
+       array_agg(DISTINCT subject) AS subjects,
        min(ts) AS first_seen,
-       max(ts) AS last_seen
+       max(ts) AS last_seen,
+       (array_agg(audit_id ORDER BY ts DESC, audit_id DESC))[1] AS audit_id
 FROM af_mcp_usage_events
 {_OUTCOME_FILTER}
   AND outcome = 'error'
 GROUP BY service, method, error_class, error
-ORDER BY calls DESC, last_seen DESC
-LIMIT $6
-"""  # noqa: S608 -- interpolates only the module-level constant _OUTCOME_FILTER; request values are bound parameters ($1..$6)
+"""  # noqa: S608 -- interpolates only the module-level constant _OUTCOME_FILTER; request values are bound parameters ($1..$5)
+
+# The distinct failures of the window before the query's (same filters), for
+# rank_error_groups's recurring flag.
+_EARLIER_ERROR_TEXTS_QUERY = f"""
+SELECT DISTINCT service, method, error_class, error
+FROM af_mcp_usage_events
+{_OUTCOME_FILTER}
+  AND outcome = 'error'
+"""  # noqa: S608 -- interpolates only the module-level constant _OUTCOME_FILTER; request values are bound parameters ($1..$5)
 
 # Advisory lock key serializing runs of the rollup job (see
 # rollup_and_prune). Arbitrary but fixed: ASCII "afmcusg" + 1.
@@ -578,17 +598,27 @@ class PostgresUsageStore(UsageStore):
         return None if row is None else UsageEvent(**row)
 
     async def outcomes(self, query: UsageOutcomeQuery) -> UsageOutcomes:
-        filters = (query.since, query.until, query.service, query.method, query.subject)
+        narrow = (query.service, query.method, query.subject)
+        filters = (query.since, query.until, *narrow)
         group_rows = await self._pool.fetch(
             _OUTCOME_GROUPS_QUERY.format(key=_OUTCOME_KEYS[query.group_by]), *filters
         )
-        error_rows = await self._pool.fetch(
-            _TOP_ERRORS_QUERY, *filters, query.error_limit
+        text_rows = await self._pool.fetch(_ERROR_TEXTS_QUERY, *filters)
+        earlier_rows = await self._pool.fetch(
+            _EARLIER_ERROR_TEXTS_QUERY, query.earlier_since, query.since, *narrow
         )
         groups = [UsageOutcomeGroup(**row) for row in group_rows]
+        texts = [
+            UsageErrorText(**{**row, "subjects": frozenset(row["subjects"])})
+            for row in text_rows
+        ]
+        earlier = [
+            (row["service"], row["method"], row["error_class"], row["error"])
+            for row in earlier_rows
+        ]
         return UsageOutcomes(
             groups=order_outcome_groups(groups, query.group_by),
-            top_errors=[UsageErrorGroup(**row) for row in error_rows],
+            top_errors=rank_error_groups(texts, earlier, query.error_limit),
         )
 
     async def query(self, subject: str, days: int) -> list[UsageAggregate]:

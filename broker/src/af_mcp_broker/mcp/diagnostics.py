@@ -616,6 +616,8 @@ def register_diagnostic_tools(
         method: str | None = None,
         subject: str | None = None,
         error_limit: Annotated[int, Field(ge=1, le=MAX_OUTCOMES_ERROR_LIMIT)] = 20,
+        *,
+        include_error_free: bool = False,
     ) -> UsageOutcomesResponse:
         principal = await _require_principal()
         # The builtin service's per-tool map already refused a caller without
@@ -630,6 +632,7 @@ def register_diagnostic_tools(
                 method=method,
                 subject=subject,
                 error_limit=error_limit,
+                include_error_free=include_error_free,
             )
         except UsageWindowError as exc:
             raise ToolError(str(exc)) from exc

@@ -21,7 +21,7 @@ from af_mcp_broker.usage import (
     UsageStore,
 )
 from af_mcp_broker.usage.postgres import PostgresUsageStore
-from af_mcp_broker.usage.store import USAGE_ERROR_MAX_CHARS
+from af_mcp_broker.usage.store import UNCLASSIFIED_ERROR_CLASS, USAGE_ERROR_MAX_CHARS
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -190,14 +190,20 @@ async def test_group_by_dimensions(
     assert [(g.key, g.calls, g.errors) for g in result.groups] == expected
 
 
-async def test_an_error_recorded_without_a_class_groups_as_error(
+async def test_an_error_recorded_without_a_class_groups_as_unclassified(
     store: UsageStore,
 ) -> None:
-    await store.record(_error(BASE, error_class=None))
+    await store.record(_error(BASE, error_class=None, error=None))
+    await store.record(_record(BASE))
 
     result = await store.outcomes(_query(group_by="error_class"))
 
-    assert [(g.key, g.errors) for g in result.groups] == [("error", 1)]
+    assert [(g.key, g.errors) for g in result.groups] == [
+        (UNCLASSIFIED_ERROR_CLASS, 1),
+        ("success", 0),
+    ]
+    (top,) = result.top_errors
+    assert (top.error_class, top.error, top.fingerprint) == (None, None, None)
 
 
 async def test_top_errors_rank_identical_failures_and_respect_the_limit(
@@ -233,6 +239,7 @@ async def test_top_errors_rank_identical_failures_and_respect_the_limit(
         "backend_timeout",
         "timed out after 30s",
     )
+    assert first.fingerprint == "timed out after <num>s"
     assert (first.calls, first.subjects) == (4, 2)
     assert first.first_seen == BASE
     assert first.last_seen == BASE + timedelta(minutes=9)
@@ -243,6 +250,76 @@ async def test_top_errors_rank_identical_failures_and_respect_the_limit(
         "boom",
         1,
     )
+
+
+async def test_top_errors_group_failures_by_fingerprint(store: UsageStore) -> None:
+    oldest = _error(BASE, error="Event 1 not found")
+    middle = _error(BASE + timedelta(minutes=1), error="Event 2 not found")
+    newest = _error(
+        BASE + timedelta(minutes=2), subject="sub-bob", error="Event 3 not found"
+    )
+    for record in (newest, oldest, middle):
+        await store.record(record)
+    # The same text from another tool is another failure.
+    await store.record(
+        _error(BASE, action="rucio_list_files", error="Event 4 not found")
+    )
+
+    result = await store.outcomes(_query())
+
+    first, second = result.top_errors
+    assert (first.method, first.fingerprint) == (
+        "rucio_get_did",
+        "Event <num> not found",
+    )
+    assert (first.calls, first.subjects) == (3, 2)
+    assert (first.first_seen, first.last_seen) == (BASE, BASE + timedelta(minutes=2))
+    # The example text and the sample audit_id are the most recent call's.
+    assert (first.error, first.audit_id) == ("Event 3 not found", newest.audit_id)
+    assert (second.method, second.calls, second.fingerprint) == (
+        "rucio_list_files",
+        1,
+        "Event <num> not found",
+    )
+
+
+async def test_top_errors_say_whether_the_failure_recurs_from_the_window_before(
+    store: UsageStore,
+) -> None:
+    # _query's window is [BASE - 1 h, BASE + 2 h); the window before it, of
+    # the same length, is [BASE - 4 h, BASE - 1 h).
+    await store.record(_error(BASE - timedelta(hours=4), error="Event 1 not found"))
+    await store.record(_error(BASE, error="Event 2 not found"))
+    # Seen before only outside the window before, or from another tool.
+    await store.record(_error(BASE - timedelta(hours=5), error="disk full"))
+    await store.record(_error(BASE, error="disk full"))
+    await store.record(
+        _error(BASE - timedelta(hours=2), action="rucio_list_files", error="quota hit")
+    )
+    await store.record(_error(BASE, error="quota hit"))
+
+    result = await store.outcomes(_query())
+
+    recurring = {e.error: e.recurring for e in result.top_errors}
+    assert recurring == {
+        "Event 2 not found": True,
+        "disk full": False,
+        "quota hit": False,
+    }
+
+
+async def test_the_window_before_is_narrowed_by_the_same_filters(
+    store: UsageStore,
+) -> None:
+    await store.record(
+        _error(BASE - timedelta(hours=2), subject="sub-bob", error="disk full")
+    )
+    await store.record(_error(BASE, error="disk full"))
+
+    result = await store.outcomes(_query(subject="sub-ada"))
+
+    (top,) = result.top_errors
+    assert top.recurring is False
 
 
 async def test_long_error_text_is_stored_truncated(store: UsageStore) -> None:

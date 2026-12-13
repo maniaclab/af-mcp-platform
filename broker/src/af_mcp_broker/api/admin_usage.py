@@ -145,6 +145,8 @@ async def get_usage_outcomes(
     method: str | None = None,
     subject: str | None = None,
     error_limit: Annotated[int, Query(ge=1, le=MAX_OUTCOMES_ERROR_LIMIT)] = 20,
+    *,
+    include_error_free: bool = False,
 ) -> UsageOutcomesResponse:
     # An invalid window is refused inside the service; the app maps its
     # UsageWindowError onto a 422.
@@ -157,4 +159,5 @@ async def get_usage_outcomes(
         method=method,
         subject=subject,
         error_limit=error_limit,
+        include_error_free=include_error_free,
     )

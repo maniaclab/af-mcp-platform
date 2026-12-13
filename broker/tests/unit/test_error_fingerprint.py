@@ -15,9 +15,7 @@ from af_mcp_broker.usage.fingerprint import error_fingerprint
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        pytest.param(
-            "Event 999999999 not found", "Event <num> not found", id="number"
-        ),
+        pytest.param("Event 999999999 not found", "Event <num> not found", id="number"),
         pytest.param(
             "Data identifier 'mc20_13TeV:mc20_13TeV.700320.Sh_2211_Zee.deriv."
             "DAOD_PHYS.e8351_s3681_r13144_p6026' not found",

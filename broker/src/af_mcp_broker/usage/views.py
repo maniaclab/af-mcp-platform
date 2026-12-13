@@ -99,18 +99,26 @@ class OutcomeGroupView(BaseModel):
 
 
 class ErrorGroupView(BaseModel):
-    """Identical failures: error calls sharing service, method, error class and error text (truncated)."""
+    """Failures sharing service, method, error class and error fingerprint (see ``UsageErrorGroup``)."""
 
     model_config = ConfigDict(frozen=True)
 
     service: str
     method: str
     error_class: str | None
+    # The error text with its variable parts replaced (usage/fingerprint.py).
+    fingerprint: str | None
+    # The most recent call's error text (truncated), and its audit_id.
     error: str | None
+    audit_id: str
     calls: int
+    # Distinct callers.
     subjects: int
     first_seen: datetime
     last_seen: datetime
+    # Whether the same failure was recorded in the window of equal length
+    # before ``since``.
+    recurring: bool
 
 
 class UsageOutcomesResponse(BaseModel):
@@ -131,9 +139,13 @@ class UsageOutcomesResponse(BaseModel):
 
 
 def outcomes_response(
-    query: UsageOutcomeQuery, outcomes: UsageOutcomes
+    query: UsageOutcomeQuery, outcomes: UsageOutcomes, *, include_error_free: bool
 ) -> UsageOutcomesResponse:
-    """Build the response for *outcomes*, read with *query*."""
+    """Build the response for *outcomes*, read with *query*.
+
+    ``totals`` counts every call; ``groups`` leaves out the groups without an
+    error unless *include_error_free*.
+    """
     return UsageOutcomesResponse(
         since=query.since,
         until=query.until,
@@ -157,17 +169,21 @@ def outcomes_response(
                 max_duration_ms=g.max_duration_ms,
             )
             for g in outcomes.groups
+            if include_error_free or g.errors
         ],
         top_errors=[
             ErrorGroupView(
                 service=e.service,
                 method=e.method,
                 error_class=e.error_class,
+                fingerprint=e.fingerprint,
                 error=e.error,
+                audit_id=e.audit_id,
                 calls=e.calls,
                 subjects=e.subjects,
                 first_seen=e.first_seen,
                 last_seen=e.last_seen,
+                recurring=e.recurring,
             )
             for e in outcomes.top_errors
         ],

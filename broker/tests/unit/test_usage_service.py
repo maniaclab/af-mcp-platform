@@ -231,6 +231,28 @@ class TestOutcomes:
             "slow",
             1,
         )
+        assert (failure.fingerprint, failure.recurring) == ("slow", False)
+        assert failure.audit_id
+
+    async def test_leaves_out_groups_without_errors_unless_asked(
+        self, service: UsageService, store: InMemoryUsageStore, admin: Principal
+    ) -> None:
+        await store.record(_record(action="rucio_list_files"))
+        await store.record(
+            _record(outcome="error", error_class="backend_timeout", error="slow")
+        )
+
+        default = await service.outcomes(admin)
+        everything = await service.outcomes(admin, include_error_free=True)
+
+        assert [g.key for g in default.groups] == ["rucio_list_dids"]
+        assert [g.key for g in everything.groups] == [
+            "rucio_list_dids",
+            "rucio_list_files",
+        ]
+        # The totals count every call either way (the store's two, and these).
+        assert (default.totals.calls, default.totals.errors) == (4, 1)
+        assert default.totals == everything.totals
 
     async def test_passes_the_window_grouping_and_filters_through(
         self, service: UsageService, store: InMemoryUsageStore, admin: Principal
@@ -246,6 +268,7 @@ class TestOutcomes:
             group_by="subject",
             service="rucio",
             error_limit=5,
+            include_error_free=True,
         )
 
         assert (result.since, result.until, result.service) == (since, until, "rucio")
