@@ -1263,6 +1263,53 @@ async def test_revoke_with_revocation_endpoint_posts_token_and_deletes() -> None
     assert await store.get(SUBJECT, ALIAS) is None
 
 
+async def test_revoke_logs_the_upstream_revocation() -> None:
+    """A revocation the AS accepted gets its own line, so an operator can
+    tell it from a provider with no revocation endpoint: both end in
+    oauth21.revoke.deleted."""
+    store = InMemoryTokenStore()
+    await store.write_cas(SUBJECT, ALIAS, _make_cred(), expected_version=None)
+    fake_client = _FakeTokenClient(status_code=200)
+    provider = _make_provider(
+        store, revocation_endpoint=REVOCATION_ENDPOINT, http_client=fake_client
+    )
+
+    with structlog.testing.capture_logs() as logs:
+        await provider.revoke(_principal(), ALIAS)
+
+    assert [e["event"] for e in logs] == [
+        "oauth21.revoke.upstream_revoked",
+        "oauth21.revoke.deleted",
+    ]
+    revoked = logs[0]
+    assert revoked["log_level"] == "info"
+    assert revoked["subject"] == SUBJECT
+    assert revoked["upstream_status"] == 200
+    assert revoked["token_type_hint"] == "refresh_token"
+
+
+@pytest.mark.parametrize(
+    ("revocation_endpoint", "status_code"),
+    [(None, 200), (REVOCATION_ENDPOINT, 500)],
+    ids=["no-revocation-endpoint", "upstream-rejected"],
+)
+async def test_revoke_logs_no_upstream_revocation_that_did_not_happen(
+    revocation_endpoint: str | None, status_code: int
+) -> None:
+    store = InMemoryTokenStore()
+    await store.write_cas(SUBJECT, ALIAS, _make_cred(), expected_version=None)
+    provider = _make_provider(
+        store,
+        revocation_endpoint=revocation_endpoint,
+        http_client=_FakeTokenClient(status_code=status_code),
+    )
+
+    with structlog.testing.capture_logs() as logs:
+        await provider.revoke(_principal(), ALIAS)
+
+    assert "oauth21.revoke.upstream_revoked" not in [e["event"] for e in logs]
+
+
 async def test_revoke_sends_client_secret_when_confidential() -> None:
     store = InMemoryTokenStore()
     await store.write_cas(SUBJECT, ALIAS, _make_cred(), expected_version=None)
