@@ -13,6 +13,15 @@ the project follows [Semantic Versioning](https://semver.org/). Before 1.0.0,
 a minor release can contain breaking changes; each one is marked
 **BREAKING**.
 
+## [0.22.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.21.1...v0.22.0) - 2026-12-13
+
+### Added
+
+- Log `oauth21.revoke.upstream_revoked` (info) when an `oauth21-direct`
+  provider's revocation endpoint accepts the revocation on unlink, so an
+  operator can confirm a token was revoked upstream and not only deleted
+  from the broker (!729)
+
 ## [0.21.1](https://github.com/maniaclab/af-mcp-platform/compare/v0.21.0...v0.21.1) - 2026-12-13
 
 ### Fixed
