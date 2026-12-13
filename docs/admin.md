@@ -914,6 +914,13 @@ status report; a CronJob sends it to [notification channels](#notification-chann
   - **Usage**: tool calls in the last 24 hours by outcome, active users in
     the last 24 hours and the last 7 days, the 5 busiest services and tools,
     and errors by service.
+  - **Top error signatures**: the 5 most frequent error fingerprints of the
+    last 24 hours, as `af_admin_tool_outcomes` groups them
+    ([Tool-call outcomes](observability.md#tool-call-outcomes)): service,
+    tool, error class (`unclassified` when none was recorded), errors,
+    distinct users, and whether the same failure was also recorded in the
+    24 hours before (`recurring yes` or `no`). Counts only: no error text,
+    fingerprint, audit id or user.
   - **Top users**: the 5 users with the most calls, by display name (or
     Keycloak `sub` when the directory has none). Only when
     `broker.reports.daily.includeUsers` is `true`.
@@ -924,12 +931,19 @@ status report; a CronJob sends it to [notification channels](#notification-chann
     by kind. Only when `broker.credmon.enabled` is `true`.
   - **Notifications**: outbox messages delivered and abandoned in the last
     24 hours, and messages still waiting.
+  - **Investigate with an agent**: a short prompt, with the report's window
+    filled in, to paste into an agent connected to the gateway as a holder of
+    `platform:usage:read`. It asks the agent to call `af_admin_tool_outcomes`
+    for the window, check each failing service with `af_list_mcp_servers`,
+    and report each top error's fingerprint and sample `audit_id`. The tool
+    names come from the broker's own constants, so the prompt follows a
+    renamed tool.
 - **Unavailable sections.** A section whose data cannot be read shows a
   sentence starting `Not available` in place of its data, and the rest of the
   report is still sent. Data that each broker replica holds in its own memory
   cannot be read from the CronJob pod, so the sentence names the setting to
-  change: with `broker.usage.backend: in-memory` the usage and top-user
-  sections say `Not available with the in-memory usage store: set
+  change: with `broker.usage.backend: in-memory` the usage, top error
+  signature and top-user sections say `Not available with the in-memory usage store: set
   USAGE_STORE_BACKEND (chart value broker.usage.backend) to postgres.`, and
   with `broker.maintenanceMode.backend: in-memory` the maintenance line says
   the same for that store. The CronJob logs these at `info` as
