@@ -193,7 +193,7 @@ each entry must set the field.
 | `broker.metrics.otlp.enabled` | boolean | `false` | no | OpenTelemetry aggregate METRICS emission over OTLP (broker otel_metrics.py): calls, errors, duration and result-size sums by service, method, action_type and outcome -- never per-user. |
 | `broker.usageEvents.otlp.enabled` | boolean | `false` | no | Per-call usage records emitted as OpenTelemetry LOG records over OTLP (broker usage/otel_events.py), beside the usage store above, which stays authoritative. |
 | `broker.postgres.networkPolicy.podSelector` | object |  | no | The postgres pods for the broker's NetworkPolicy egress rule (rendered only when existingSecret.name is set and networkPolicy.enabled). |
-| `broker.sharedState.networkPolicy.podSelector` | object |  | no | The store for the broker's NetworkPolicy egress rule (rendered only when `url` or `existingSecret.name` is set and networkPolicy.enabled). |
+| `broker.sharedState.networkPolicy.podSelector` | object |  | no | The store for the egress rule of the broker's and its jobs' NetworkPolicies (the daily report reads service status from it; rendered only when `url` or `existingSecret.name` is set and networkPolicy.enabled). |
 
 ## 📋 `tokenSweep`
 

@@ -1280,7 +1280,9 @@ class _ObservableProxyProvider(ProxyProvider):
             # An unentitled caller is not a failure of the service, so it
             # leaves no record for the catalog to surface.
             if reason != "not_entitled":
-                self._registry.record_list_failure(self._service_name, reason, subject)
+                await self._registry.record_list_failure(
+                    self._service_name, reason, subject
+                )
             # An unlinked or unentitled caller, or a PAT caller who needs a
             # Keycloak session to check a link, is an expected state, not a fault.
             log = (
@@ -1300,7 +1302,7 @@ class _ObservableProxyProvider(ProxyProvider):
             # recorded service-wide failure, and this caller from their own
             # -- clear both so /v1/catalog and af_list_mcp_servers stop
             # reporting them.
-            self._registry.clear_list_failure(
+            await self._registry.clear_list_failure(
                 self._service_name, await self._caller_subject("tools")
             )
             if self._exclude_tools:

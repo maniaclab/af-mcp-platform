@@ -827,8 +827,10 @@ async def test_unlinked_caller_lists_without_contacting_a_mint_and_inject_backen
     assert env.backend_requests == []
     assert env.minted_subjects == []
     assert env.provider.issue_calls == []
-    assert env.registry.recent_list_failure("redeemer", "user-carol") == "not_linked"
-    assert env.registry.recent_list_failure("redeemer", "user-alice") is None
+    assert (
+        await env.registry.recent_list_failure("redeemer", "user-carol") == "not_linked"
+    )
+    assert await env.registry.recent_list_failure("redeemer", "user-alice") is None
     assert [e for e in events if e[1] == "aggregator.service_list_failed"] == [
         ("info", "aggregator.service_list_failed")
     ]
@@ -852,7 +854,7 @@ async def test_linked_caller_lists_a_mint_and_inject_backend_with_identity_heade
         assert set(env.provider.issue_calls) == {111}
     else:
         assert set(env.minted_subjects) == {"user-alice"}
-    assert env.registry.recent_list_failure("redeemer", "user-alice") is None
+    assert await env.registry.recent_list_failure("redeemer", "user-alice") is None
 
 
 async def test_unlinked_caller_calling_an_unlisted_tool_gets_the_not_linked_error(
@@ -939,7 +941,7 @@ async def test_unentitled_caller_listing_is_an_info_skip_not_a_warning(
         (level, fields["service"], fields["reason"])
         for level, fields in list_failure_events
     } == {("info", "redeemer", "not_entitled")}
-    assert env.registry.recent_list_failure("redeemer", "user-erin") is None
+    assert await env.registry.recent_list_failure("redeemer", "user-erin") is None
 
 
 async def test_unentitled_caller_calling_a_tool_gets_the_permission_denial(

@@ -894,7 +894,7 @@ async def test_catalog_ignores_an_unauthorized_listing_record_the_provider_resol
     service_registry = ServiceRegistry()
 
     await provider.mark_rejected(_principal(), "access-token-1")
-    service_registry.record_list_failure(ALIAS, "unauthorized", SUBJECT)
+    await service_registry.record_list_failure(ALIAS, "unauthorized", SUBJECT)
 
     status, _detail, link_state = await _catalog_state(provider, service_registry)
     assert (status, link_state) == ("available", None)
@@ -909,7 +909,7 @@ async def test_catalog_does_not_claim_rejected_when_the_as_is_unreachable() -> N
     service_registry = ServiceRegistry()
 
     await provider.mark_rejected(_principal(), "access-token-1")
-    service_registry.record_list_failure(ALIAS, "unauthorized", SUBJECT)
+    await service_registry.record_list_failure(ALIAS, "unauthorized", SUBJECT)
 
     status, _detail, link_state = await _catalog_state(provider, service_registry)
     assert (status, link_state) == ("available", None)
@@ -925,7 +925,7 @@ async def test_catalog_clears_rejected_when_the_user_relinks() -> None:
     )
     provider = _make_provider(store)
     service_registry = ServiceRegistry()
-    service_registry.record_list_failure(ALIAS, "unauthorized", SUBJECT)
+    await service_registry.record_list_failure(ALIAS, "unauthorized", SUBJECT)
     assert (await _catalog_state(provider, service_registry))[2] == "rejected"
 
     await store.write_cas(

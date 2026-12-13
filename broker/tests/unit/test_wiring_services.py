@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from conftest import SHIPPED_POLICY, TEST_SERVICES
 
+from af_mcp_broker import shared_state
 from af_mcp_broker.authorization import PLATFORM_PERMISSIONS
 from af_mcp_broker.config import (
     KeycloakBrokeredProviderConfig,
@@ -15,7 +16,8 @@ from af_mcp_broker.config import (
     Settings,
     X509ProviderConfig,
 )
-from af_mcp_broker.service_registry import ServiceRegistry
+from af_mcp_broker.service_registry import ServiceRegistry, service_list_failure_key
+from af_mcp_broker.shared_state import InMemorySharedState
 from af_mcp_broker.wiring.services import (
     IdentityTargets,
     build_identity_targets,
@@ -75,6 +77,28 @@ class TestBuildServiceCatalog:
         assert catalog.entitlement_policy.group_permissions == {"atlas": ["read_data"]}
         # The registry carries the builtin gateway service too; `services` does not.
         assert any(spec.builtin for spec in catalog.service_registry.all_services())
+
+    async def test_service_wide_list_failures_go_to_the_shared_store_with_the_configured_ttl(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Issue #719: every replica and the daily report read a service's status from the shared store."""
+        now = [1000.0]
+        monkeypatch.setattr(shared_state.time, "monotonic", lambda: now[0])
+        store = InMemorySharedState()
+        catalog = build_service_catalog(
+            _settings(
+                tmp_path,
+                _service("rucio", "bearer"),
+                service_list_failure_ttl_seconds=120,
+            ),
+            shared_state=store,
+        )
+
+        await catalog.service_registry.record_list_failure("rucio", "timeout", None)
+
+        assert await store.get(service_list_failure_key("rucio")) == "timeout"
+        now[0] += 121
+        assert await store.get(service_list_failure_key("rucio")) is None
 
     def test_the_shipped_dev_services_are_accepted(self, tmp_path: Path) -> None:
         settings = _settings(tmp_path, "")

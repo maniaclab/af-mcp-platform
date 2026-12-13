@@ -234,7 +234,7 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
         _warn_replica_hazards(settings)
         shared_state = open_shared_state(settings, stack)
 
-        catalog = build_service_catalog(settings)
+        catalog = build_service_catalog(settings, shared_state=shared_state)
         targets = build_identity_targets(settings, catalog.services)
 
         # Created ahead of the aggregator: the cache invalidator below reads

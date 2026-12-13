@@ -546,7 +546,7 @@ async def test_af_list_mcp_servers_reuses_service_status_and_identity_join(
             display_name="Down Backend",
         )
     )
-    registry.record_list_failure("down", "unavailable", None)
+    await registry.record_list_failure("down", "unavailable", None)
     registry.register(
         ServiceSpec(
             name="gated",
@@ -580,7 +580,7 @@ async def test_af_list_mcp_servers_reuses_service_status_and_identity_join(
             display_name="Rejected Backend",
         )
     )
-    registry.record_list_failure("rejected", "unauthorized", "user-123")
+    await registry.record_list_failure("rejected", "unauthorized", "user-123")
     registry.register(
         ServiceSpec(
             name="rejected-oauth",

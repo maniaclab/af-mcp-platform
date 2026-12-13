@@ -8,6 +8,14 @@ from __future__ import annotations
 # because the method wire-names (af_whoami, ...) are built from it.
 BUILTIN_SERVICE_NAME = "gateway_service"
 
+# Default lifetime, in seconds, of a service-wide tools/list failure record in
+# the shared state store (ServiceRegistry.record_list_failure). A failure is
+# rewritten by every failed listing and cleared by the first successful one;
+# the TTL only matters when nobody lists the service, so a recovered backend,
+# or a record left by a replica that went away, stops reading "unavailable"
+# within an hour. Overridden by SERVICE_LIST_FAILURE_TTL_SECONDS (config.py).
+SERVICE_LIST_FAILURE_TTL_SECONDS = 3600
+
 # Bounded retry budget for the read-modify-write CAS loops over the token
 # registry and the Vault principal cache -- a genuine conflict storm this deep
 # would indicate something pathological (far beyond two replicas racing once),

@@ -906,11 +906,17 @@ status report; a CronJob sends it to [notification channels](#notification-chann
   and `key: value` lines in the text version:
   - **Gateway**: the broker version, the pod that sent the report, and
     whether maintenance mode is on, with the reason an admin gave.
-  - **Services**: each service in `aggregator.services`, whether its URL
-    answered the CronJob pod within 5 seconds (`up`, `error (HTTP <status>)`
-    for a 5xx answer, or `down (<exception type>)`), and how many of its
-    tools `exclude_tools` hides. This is a reachability check from the
-    CronJob pod, not the status a user sees in the catalog.
+  - **Services**: each service in `aggregator.services`, its status as the
+    broker replicas last recorded it, and how many of its tools
+    `exclude_tools` hides. The status is `available` when no failure is on
+    record, `unavailable` when the last listing of the service failed, and
+    `unavailable (timeout)` when it did not answer in time: the same record
+    that `af_list_mcp_servers` and the catalog show as `unavailable`
+    ([Replica consistency](architecture.md#replica-consistency-and-the-shared-state-store)).
+    The CronJob does not contact the services. A failure is kept for
+    `SERVICE_LIST_FAILURE_TTL_SECONDS` (default one hour) after the last
+    failed listing, so `available` can also mean that nobody has listed the
+    service since then.
   - **Usage**: tool calls in the last 24 hours by outcome, active users in
     the last 24 hours and the last 7 days, the 5 busiest services and tools,
     and errors by service.
@@ -946,7 +952,11 @@ status report; a CronJob sends it to [notification channels](#notification-chann
   signature and top-user sections say `Not available with the in-memory usage store: set
   USAGE_STORE_BACKEND (chart value broker.usage.backend) to postgres.`, and
   with `broker.maintenanceMode.backend: in-memory` the maintenance line says
-  the same for that store. The CronJob logs these at `info` as
+  the same for that store. Without `broker.sharedState.url` or
+  `broker.sharedState.existingSecret.name`, the Services section says
+  `Not available without a shared state store: each broker replica keeps its
+  services' status in memory. Set SHARED_STATE_URL (chart value
+  broker.sharedState.url or broker.sharedState.existingSecret).` The CronJob logs these at `info` as
   `report.daily.section_unavailable` with `section` and `detail`. A read that
   fails for any other reason shows `Not available: reading it failed` and is
   logged at `warning` as `report.daily.section_failed` with `section`,

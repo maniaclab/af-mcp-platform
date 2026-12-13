@@ -27,7 +27,7 @@ def _has_entry(provider: Any, subject: str) -> bool:
     return any(key.subject == subject for key in provider._subject_list_cache)
 
 
-def test_lifespan_wires_on_link_to_the_targeted_service_and_subject_only(
+async def test_lifespan_wires_on_link_to_the_targeted_service_and_subject_only(
     app_client_factory: Any,
 ) -> None:
     """The real lifespan's notify_linked drops the subject's cached listing and
@@ -39,17 +39,21 @@ def test_lifespan_wires_on_link_to_the_targeted_service_and_subject_only(
         for provider in (rucio, ami):
             _seed_negative_entry(provider, "alice")
             _seed_negative_entry(provider, "bob")
-            registry.record_list_failure(provider._service_name, "not_linked", "alice")
-            registry.record_list_failure(provider._service_name, "not_linked", "bob")
+            await registry.record_list_failure(
+                provider._service_name, "not_linked", "alice"
+            )
+            await registry.record_list_failure(
+                provider._service_name, "not_linked", "bob"
+            )
 
         client.app.state.broker.credential_cache.notify_linked("alice", "rucio")
 
         assert not _has_entry(rucio, "alice")
-        assert registry.recent_list_failure("rucio", "alice") is None
+        assert await registry.recent_list_failure("rucio", "alice") is None
         assert _has_entry(rucio, "bob")
-        assert registry.recent_list_failure("rucio", "bob") == "not_linked"
+        assert await registry.recent_list_failure("rucio", "bob") == "not_linked"
         assert _has_entry(ami, "alice")
-        assert registry.recent_list_failure("ami", "alice") == "not_linked"
+        assert await registry.recent_list_failure("ami", "alice") == "not_linked"
 
 
 async def test_lifespan_revoke_also_drops_the_per_caller_record(
@@ -59,12 +63,12 @@ async def test_lifespan_revoke_also_drops_the_per_caller_record(
         registry = client.app.state.broker.service_registry
         rucio = _find_service_provider(app_module.app.state, "rucio")
         _seed_negative_entry(rucio, "alice")
-        registry.record_list_failure("rucio", "unauthorized", "alice")
+        await registry.record_list_failure("rucio", "unauthorized", "alice")
 
         await client.app.state.broker.credential_cache.revoke("alice", "rucio")
 
         assert not _has_entry(rucio, "alice")
-        assert registry.recent_list_failure("rucio", "alice") is None
+        assert await registry.recent_list_failure("rucio", "alice") is None
 
 
 async def test_lifespan_link_and_revoke_keep_the_service_wide_failure_record(
@@ -73,14 +77,14 @@ async def test_lifespan_link_and_revoke_keep_the_service_wide_failure_record(
     with app_client_factory() as (client, _state):
         registry = client.app.state.broker.service_registry
         cache = client.app.state.broker.credential_cache
-        registry.record_list_failure("rucio", "unavailable", None)
-        registry.record_list_failure("rucio", "not_linked", "alice")
+        await registry.record_list_failure("rucio", "unavailable", None)
+        await registry.record_list_failure("rucio", "not_linked", "alice")
 
         cache.notify_linked("alice", "rucio")
-        assert registry.recent_list_failure("rucio", "alice") == "unavailable"
-        assert registry.recent_list_failure("rucio", "bob") == "unavailable"
+        assert await registry.recent_list_failure("rucio", "alice") == "unavailable"
+        assert await registry.recent_list_failure("rucio", "bob") == "unavailable"
 
-        registry.record_list_failure("rucio", "not_linked", "alice")
+        await registry.record_list_failure("rucio", "not_linked", "alice")
         await cache.revoke("alice", "rucio")
-        assert registry.recent_list_failure("rucio", "alice") == "unavailable"
-        assert registry.recent_list_failure("rucio", "bob") == "unavailable"
+        assert await registry.recent_list_failure("rucio", "alice") == "unavailable"
+        assert await registry.recent_list_failure("rucio", "bob") == "unavailable"

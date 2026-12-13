@@ -620,6 +620,17 @@ says "not yet observed" instead of showing an empty table. A listing that
 returns no tools (backend unreachable, caller not linked) does not count as an
 observation.
 
+**Service status.** When a backend's `tools/list` fails because the backend
+did not answer (`unavailable`) or did not answer in time (`timeout`), the
+replica that saw it writes that reason to the store, and the next successful
+listing of the service on any replica deletes it. `af_list_mcp_servers`,
+`GET /v1/catalog` and the daily report's Services section read this one record,
+so every replica and the report show the same status. The record expires after
+`SERVICE_LIST_FAILURE_TTL_SECONDS` (default 3600) without a new failure, so a
+backend that nobody has listed since it recovered stops showing as
+unavailable. A failure that concerns one caller's credential (`unauthorized`,
+`not_linked`) stays on the replica that saw it.
+
 ### 📋 Per-replica state
 
 | Item | Location | Without a store, at more than one replica | Store unreachable |
@@ -629,6 +640,7 @@ observation.
 | PAT mint cap (10 per hour per subject) | `token_registry.py` | Cap multiplied by the replica count | Counts per replica; logs `token_registry.shared_state_unavailable` |
 | Feedback submission limit (per subject) | `feedback/service.py` | Limit multiplied by the replica count | Counts per replica; logs `feedback.shared_state_unavailable` |
 | Per-(subject, service) `tools/list` cache, 30-second negative cache | `mcp/aggregator.py`, `mcp/cache_invalidation.py` | A link or revoke clears only the replica that handled it | Local drop still happens; logs `list_cache_invalidation.shared_state_unavailable`; other replicas wait for the time-to-live |
+| Service-wide listing failures (service status) | `service_registry.py` | Status differs by replica; the daily report shows its Services section as not available | Each replica records and reads its own failures; logs `service_registry.shared_state_unavailable`; the daily report shows the section as not available |
 | Caller listing-failure records | `service_registry.py` | Status differs by replica until each lists again | Cleared with the listing cache; fails open |
 | Admin lint tables | `lint_observations.py` | Each replica reports only what it observed | Reports this replica's observations; logs `lint_observations.shared_state_unavailable` |
 | MCP OAuth authorization codes | `mcp_auth_codes.py` | A code used once on one replica can be used again on another | Redemption refused with `invalid_grant`; the code is not used up |

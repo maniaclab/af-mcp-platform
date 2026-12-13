@@ -202,7 +202,7 @@ async def service_status(
         # applies: the caller-specific reasons are about a per-user
         # credential this service has none of.
         if (
-            registry.recent_list_failure(spec.name, principal.subject)
+            await registry.recent_list_failure(spec.name, principal.subject)
             in SERVICE_WIDE_LIST_FAILURES
         ):
             return "unavailable", STATUS_DETAILS["unavailable"], None, None
@@ -253,7 +253,7 @@ async def service_status(
     # been refreshed or re-linked since the 401 behind the record, so the
     # record doesn't count for it. A "timeout" record shows as "unavailable":
     # the catalog has one status for a backend that did not answer.
-    failure = registry.recent_list_failure(spec.name, principal.subject)
+    failure = await registry.recent_list_failure(spec.name, principal.subject)
     if failure in SERVICE_WIDE_LIST_FAILURES:
         return "unavailable", STATUS_DETAILS["unavailable"], None, None
     if failure == "unauthorized" and not provider.tracks_rejection:

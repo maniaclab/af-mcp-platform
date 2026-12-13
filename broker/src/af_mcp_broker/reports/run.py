@@ -33,6 +33,7 @@ from af_mcp_broker.reports.daily import (
     daily_report_messages,
 )
 from af_mcp_broker.reports.sources import open_daily_report_source
+from af_mcp_broker.shared_state import build_shared_state
 
 if TYPE_CHECKING:
     from af_mcp_broker.config import Settings
@@ -71,7 +72,18 @@ async def run_daily_report(
             notifications = PostgresNotificationStore(pool)
             await notifications.start()
             outbox = notifications.outbox()
-            source = await open_daily_report_source(settings, pool, outbox, http_client)
+            # The replicas' shared state store, where each service's status
+            # is recorded; without one that status never leaves a replica.
+            shared_state = None
+            if settings.shared_state_url:
+                shared_state = build_shared_state(
+                    settings.shared_state_url,
+                    key_prefix=settings.shared_state_key_prefix,
+                )
+                stack.push_async_callback(shared_state.close)
+            source = await open_daily_report_source(
+                settings, pool, outbox, http_client, shared_state
+            )
             report = await build_daily_report(source, options, now=now)
             messages = daily_report_messages(
                 report, channels, settings.report_daily_channels

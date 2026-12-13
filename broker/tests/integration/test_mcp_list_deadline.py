@@ -160,7 +160,7 @@ async def test_hung_backend_neither_delays_nor_hides_healthy_backends(
     assert [(e["service"], e["reason"]) for e in list_failure_logs] == [
         ("hung", "timeout")
     ]
-    assert list_registry.recent_list_failure("hung", "user-123") == "timeout"
+    assert await list_registry.recent_list_failure("hung", "user-123") == "timeout"
 
 
 async def test_deadline_miss_is_negative_cached_for_the_same_caller(
@@ -254,7 +254,7 @@ async def test_deadline_covers_hung_credential_setup_and_is_timeout(
     with pytest.raises(ListDeadlineExceededError):
         await provider._list_tools()
 
-    assert registry.recent_list_failure("example", "alice") == "timeout"
+    assert await registry.recent_list_failure("example", "alice") == "timeout"
     [failure] = list_failure_logs
     assert failure["reason"] == "timeout"
 

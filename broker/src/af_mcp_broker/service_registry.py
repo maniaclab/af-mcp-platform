@@ -9,11 +9,16 @@ from urllib.parse import urlsplit
 import yaml
 
 from af_mcp_broker.authorization import DISABLED_PERMISSION, PLATFORM_USAGE_READ
-from af_mcp_broker.constants import BUILTIN_SERVICE_NAME
+from af_mcp_broker.constants import (
+    BUILTIN_SERVICE_NAME,
+    SERVICE_LIST_FAILURE_TTL_SECONDS,
+)
+from af_mcp_broker.shared_state import FallbackSharedState, InMemorySharedState
 
 if TYPE_CHECKING:
     from af_mcp_broker.authorization import ActionType
     from af_mcp_broker.config import Settings
+    from af_mcp_broker.shared_state import SharedState
 
 # Reserved for the broker's own methods, registered directly on the
 # aggregator (mcp/diagnostics.py, issue #153): af_whoami, af_list_identities,
@@ -552,6 +557,12 @@ class ToolRouting:
 # the caller has none).
 SERVICE_WIDE_LIST_FAILURES = frozenset({"unavailable", "timeout"})
 
+
+def service_list_failure_key(service: str) -> str:
+    """Return the shared state key holding *service*'s service-wide tools/list failure reason (issue #719)."""
+    return f"service-list-failure:{service}"
+
+
 # Cap on per-caller list-failure records held in memory. Each is a small
 # (service, subject) -> reason entry, so the cap is generous; evicting one only
 # drops a best-effort status refinement until that caller's next failed listing.
@@ -561,7 +572,13 @@ _MAX_CALLER_LIST_FAILURES = 4096
 class ServiceRegistry:
     """Config-driven service registry. Adding a service = one YAML entry, no code change."""
 
-    def __init__(self, builtin_service_name: str = BUILTIN_SERVICE_NAME) -> None:
+    def __init__(
+        self,
+        builtin_service_name: str = BUILTIN_SERVICE_NAME,
+        *,
+        shared_state: SharedState | None = None,
+        list_failure_ttl_seconds: float = SERVICE_LIST_FAILURE_TTL_SECONDS,
+    ) -> None:
         self._builtin_service_name = builtin_service_name
         self._services: dict[str, ServiceSpec] = {}
         # Most recently classified tools/list failure reasons (see
@@ -569,12 +586,26 @@ class ServiceRegistry:
         # wins, no history -- lets /v1/catalog's status derivation (issue
         # #123) factor in a recent listing failure without an extra live
         # probe of its own. A reason in SERVICE_WIDE_LIST_FAILURES describes
-        # the backend and is true for every caller: service name -> reason.
+        # the backend and is true for every caller: it is kept in the shared
+        # state store under service_list_failure_key(name), so every replica
+        # and the daily report read the same status (issue #719), and expires
+        # after list_failure_ttl_seconds unless a later failed listing
+        # rewrites it. While the store is down it falls back to this
+        # replica's own record (FallbackSharedState).
         # Every other reason ("unauthorized", "not_linked") describes one
-        # caller's credential: (service name, subject) -> reason, capped at
-        # _MAX_CALLER_LIST_FAILURES entries (least recently recorded evicted
-        # first) since it is keyed by an unbounded set of subjects.
-        self._service_list_failures: dict[str, str] = {}
+        # caller's credential and stays in this process: (service name,
+        # subject) -> reason, capped at _MAX_CALLER_LIST_FAILURES entries
+        # (least recently recorded evicted first) since it is keyed by an
+        # unbounded set of subjects.
+        self._shared_state = FallbackSharedState(
+            shared_state or InMemorySharedState(),
+            component="service_registry",
+            effect=(
+                "service status shows only this replica's listing failures "
+                "until the store recovers"
+            ),
+        )
+        self._list_failure_ttl_seconds = list_failure_ttl_seconds
         self._caller_list_failures: OrderedDict[tuple[str, str], str] = OrderedDict()
         # (service, tool) -> most recently observed annotation/policy
         # mismatch (issue #238 B.8). Populated by EntitlementMiddleware.
@@ -811,13 +842,17 @@ class ServiceRegistry:
                 return spec
         return None
 
-    def record_list_failure(self, name: str, reason: str, subject: str | None) -> None:
+    async def record_list_failure(
+        self, name: str, reason: str, subject: str | None
+    ) -> None:
         """Record the most recent classified tools/list failure *reason* for service *name*. Called by aggregator.py's _ObservableProxyProvider when a tools/list request fails -- see _classify_list_failure.
 
-        A service-wide *reason* (SERVICE_WIDE_LIST_FAILURES) is recorded against *name* alone; any other reason is about *subject*'s own credential and is recorded against (*name*, *subject*) only, so it never reaches another caller's status. A caller-specific reason with no *subject* has no caller to show it to and is dropped.
+        A service-wide *reason* (SERVICE_WIDE_LIST_FAILURES) is recorded against *name* alone, in the shared state store, where every replica reads it; any other reason is about *subject*'s own credential and is recorded against (*name*, *subject*) only, in this process, so it never reaches another caller's status. A caller-specific reason with no *subject* has no caller to show it to and is dropped.
         """
         if reason in SERVICE_WIDE_LIST_FAILURES:
-            self._service_list_failures[name] = reason
+            await self._shared_state.set(
+                service_list_failure_key(name), reason, self._list_failure_ttl_seconds
+            )
             return
         if subject is None:
             return
@@ -827,9 +862,9 @@ class ServiceRegistry:
         while len(self._caller_list_failures) > _MAX_CALLER_LIST_FAILURES:
             self._caller_list_failures.popitem(last=False)
 
-    def clear_list_failure(self, name: str, subject: str | None) -> None:
-        """Clear the tools/list failure reasons *subject*'s successful listing of *name* supersedes: *name*'s service-wide reason (the backend answered, so it has recovered) and *subject*'s own caller-specific one. Called by aggregator.py's _ObservableProxyProvider on a successful tools/list, so a recovered service stops being reported "unavailable" -- nothing else resets a recorded reason. Other subjects' caller-specific records are untouched. No-op if nothing was recorded."""
-        self._service_list_failures.pop(name, None)
+    async def clear_list_failure(self, name: str, subject: str | None) -> None:
+        """Clear the tools/list failure reasons *subject*'s successful listing of *name* supersedes: *name*'s service-wide reason (the backend answered, so it has recovered), for every replica, and *subject*'s own caller-specific one. Called by aggregator.py's _ObservableProxyProvider on a successful tools/list, so a recovered service stops being reported "unavailable" -- besides the record's TTL, nothing else resets a recorded reason. Other subjects' caller-specific records are untouched. No-op if nothing was recorded."""
+        await self._shared_state.delete(service_list_failure_key(name))
         if subject is not None:
             self._caller_list_failures.pop((name, subject), None)
 
@@ -837,11 +872,10 @@ class ServiceRegistry:
         """Clear only *subject*'s caller-specific tools/list failure reason for *name*, leaving *name*'s service-wide reason and every other subject's record alone. Called when *subject*'s credential state changes (a link or revoke): that says nothing about whether the backend is up, so unlike ``clear_list_failure`` it must not reset a service-wide ``unavailable`` for anyone. No-op if nothing was recorded."""
         self._caller_list_failures.pop((name, subject), None)
 
-    def recent_list_failure(self, name: str, subject: str) -> str | None:
+    async def recent_list_failure(self, name: str, subject: str) -> str | None:
         """Return the failure reason /v1/catalog should show *subject* for *name*, or None if none has been recorded (the healthy default): the service-wide reason if any (a backend that is down leaves nothing for the caller to act on), else *subject*'s own caller-specific one. Never another subject's reason."""
-        return self._service_list_failures.get(name) or self._caller_list_failures.get(
-            (name, subject)
-        )
+        service_wide = await self._shared_state.get(service_list_failure_key(name))
+        return service_wide or self._caller_list_failures.get((name, subject))
 
     def record_annotation_mismatch(self, mismatch: AnnotationMismatch) -> None:
         """Record (or overwrite) *mismatch* for its (service, tool). Called by EntitlementMiddleware.on_list_tools whenever it observes one, so GET /v1/admin/annotation-mismatches can surface it without a live probe of its own -- see AnnotationMismatch."""

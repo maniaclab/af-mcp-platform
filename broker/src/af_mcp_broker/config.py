@@ -20,7 +20,11 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, NoDecode
 
-from af_mcp_broker.constants import BUILTIN_SERVICE_NAME, POOL_MIN_SIZE
+from af_mcp_broker.constants import (
+    BUILTIN_SERVICE_NAME,
+    POOL_MIN_SIZE,
+    SERVICE_LIST_FAILURE_TTL_SECONDS,
+)
 from af_mcp_broker.vault_config import VaultConfig
 
 log = structlog.get_logger(__name__)
@@ -943,6 +947,16 @@ class Settings(BaseSettings):
     # old prefix (rate-limit windows, PAT mint windows, auth codes, lint
     # tables), which are short-lived. Ignored without shared_state_url.
     shared_state_key_prefix: str = "af-mcp:"
+
+    # Seconds a backend's service-wide tools/list failure ("unavailable",
+    # "timeout") stays on record in the shared state store when no later
+    # listing rewrites or clears it (ServiceRegistry.record_list_failure,
+    # issue #719). af_list_mcp_servers, /v1/catalog and the daily report
+    # read that record; the TTL decides how long a backend nobody has listed
+    # since it failed keeps reading "unavailable".
+    service_list_failure_ttl_seconds: int = Field(
+        default=SERVICE_LIST_FAILURE_TTL_SECONDS, gt=0
+    )
 
     # Escape hatch for running mcp_replica_count > 1 with no shared_state_url.
     # Per-replica state then multiplies the unlock brute-force budget by the

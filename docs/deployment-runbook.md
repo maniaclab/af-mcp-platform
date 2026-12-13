@@ -531,10 +531,10 @@ which the reference deployment uses:
 
 ### 🔧 5. Redis (needed for more than one replica)
 
-The chart renders `replicaCount: 2` by default and refuses to render with more than one replica unless there is a shared store or you opt out with `broker.sharedState.allowPerReplicaState: true`. The unlock brute-force limiter, rate limits and the cache invalidation between replicas live on the store. It does not hold PATs or linked accounts: those need the Vault-backed stores of step 3. Redis, Valkey, Dragonfly and KeyDB all work.
+The chart renders `replicaCount: 2` by default and refuses to render with more than one replica unless there is a shared store or you opt out with `broker.sharedState.allowPerReplicaState: true`. The unlock brute-force limiter, rate limits, the cache invalidation between replicas and each service's status live on the store; the daily report job reads the status from it too. It does not hold PATs or linked accounts: those need the Vault-backed stores of step 3. Redis, Valkey, Dragonfly and KeyDB all work.
 
 1. Provide the store. Put its URL (`redis://` or `rediss://`, with any password) in a Secret with key `url` and name it in `broker.sharedState.existingSecret.name`.
-2. Declare its pods for the NetworkPolicy: `broker.sharedState.networkPolicy.podSelector` (required), `namespace`, `port`; or `cidr` for a managed instance outside the cluster.
+2. Declare its pods for the NetworkPolicy: `broker.sharedState.networkPolicy.podSelector` (required), `namespace`, `port`; or `cidr` for a managed instance outside the cluster. The chart gives the broker pods and its job pods (`app.kubernetes.io/component: broker-job`) egress to the store. If the store has an ingress NetworkPolicy of its own, it must admit both components; otherwise the daily report shows its Services section as `Not available: reading it failed`.
 3. If two releases share one store, give each its own `broker.sharedState.keyPrefix`. The default is `<release name>:`. A redis database number does not isolate releases from each other, because pub/sub ignores it.
 
 ### 🔧 6. Kubernetes Secrets
@@ -1431,8 +1431,7 @@ at most one job at a time (`concurrencyPolicy: Forbid`), on a schedule in UTC:
 
   Otherwise the credmon sync job logs `htcondor_api.store.unreachable` for
   every user and stores no top token when htcondor-api sits behind such a
-  policy, and the daily report lists those backends as
-  `down (ConnectTimeout)`.
+  policy.
 - The scheduled credmon cycles run in the job pod, which Prometheus does not
   scrape. Each replica reads the last cycle from the credmon status record in
   Vault and publishes `af_mcp_credmon_sync_last_success_timestamp_seconds`
@@ -1452,6 +1451,31 @@ most `broker.postgres.pool.maxSize` (`POSTGRES_POOL_MAX_SIZE`, default `10`).
 The daily-report and usage-rollup job pods use the same setting. The upgrade
 needs no manual step; to size Postgres `max_connections`, see
 [4. Postgres](#4-postgres-optional).
+
+#### The daily report shows the broker's service status
+
+The daily report's Services section no longer sends a request to each
+service from the CronJob pod. It reads the status the broker replicas record
+in the shared state store, the one `af_list_mcp_servers` shows, and the
+status values change from `up`, `error (HTTP <status>)` and
+`down (<exception type>)` to `available`, `unavailable` and
+`unavailable (timeout)`
+([Daily status report](admin.md#what-the-daily-status-report-contains)).
+
+- Without `broker.sharedState.url` or `broker.sharedState.existingSecret.name`
+  the section says `Not available` and names the setting.
+- **Before upgrading, check the store's own ingress policy.** If a
+  NetworkPolicy in front of the store admits only
+  `app.kubernetes.io/component: broker`, make it admit `broker-job` too, as
+  for a backend in
+  [The credmon sync and the usage rollup run as CronJobs](#the-credmon-sync-and-the-usage-rollup-run-as-cronjobs).
+  Otherwise the section says `Not available: reading it failed` and the job
+  logs `report.daily.section_failed` with `section: services`.
+- A backend's service-wide listing failure is now one record for every
+  replica, deleted by the next successful listing on any replica and expired
+  after `SERVICE_LIST_FAILURE_TTL_SECONDS` (default 3600) without a new
+  failure. While the store is unreachable each replica uses its own record and
+  logs `service_registry.shared_state_unavailable`.
 
 ### 📋 Removed values
 
