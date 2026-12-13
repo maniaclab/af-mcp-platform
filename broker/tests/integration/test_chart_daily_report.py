@@ -203,6 +203,65 @@ def test_job_egress_reaches_the_platform_database() -> None:
     assert [rule["ports"] for rule in postgres] == [[{"protocol": "TCP", "port": 5432}]]
 
 
+# ci/test-values.yaml declares a store in a Secret; this clears it.
+_NO_SHARED_STATE = "broker.sharedState.existingSecret.name="
+
+
+def test_the_job_reads_the_shared_state_store_from_a_secret() -> None:
+    """Issue #719: the report reads each service's status where the replicas record it."""
+    docs = _render(*_ENABLED)
+    pod = docs[_CRONJOB]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    [job] = pod["containers"]
+    env = _env(job)
+    assert env["SHARED_STATE_URL"] == {
+        "secretKeyRef": {"name": "example-redis-url", "key": "url"}
+    }
+    assert env["SHARED_STATE_KEY_PREFIX"] == "af-mcp-platform:"
+
+    store = [
+        rule
+        for rule in docs[_JOB_POLICY]["spec"]["egress"]
+        if any(
+            peer.get("podSelector", {}).get("matchLabels")
+            == {"app.kubernetes.io/name": "redis"}
+            for peer in rule.get("to", [])
+        )
+    ]
+    assert [rule["ports"] for rule in store] == [[{"protocol": "TCP", "port": 6379}]]
+    [peer] = store[0]["to"]
+    assert peer["namespaceSelector"]["matchLabels"] == {
+        "kubernetes.io/metadata.name": "cache"
+    }
+
+
+def test_the_job_reads_the_shared_state_store_from_a_url() -> None:
+    docs = _render(
+        *_ENABLED,
+        _NO_SHARED_STATE,
+        "broker.sharedState.url=redis://redis.example.svc:6379/0",
+        "broker.sharedState.keyPrefix=af:",
+        "broker.sharedState.networkPolicy.cidr=10.20.0.0/24",
+    )
+    pod = docs[_CRONJOB]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    [job] = pod["containers"]
+    env = _env(job)
+    assert env["SHARED_STATE_URL"] == "redis://redis.example.svc:6379/0"
+    assert env["SHARED_STATE_KEY_PREFIX"] == "af:"
+    egress = docs[_JOB_POLICY]["spec"]["egress"]
+    assert {
+        "to": [{"ipBlock": {"cidr": "10.20.0.0/24"}}],
+        "ports": [{"protocol": "TCP", "port": 6379}],
+    } in egress
+
+
+def test_without_a_shared_state_store_the_job_has_no_store_settings() -> None:
+    docs = _render(*_ENABLED, _NO_SHARED_STATE, "broker.replicaCount=1")
+    pod = docs[_CRONJOB]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    [job] = pod["containers"]
+    assert "SHARED_STATE_URL" not in _env(job)
+    assert "SHARED_STATE_KEY_PREFIX" not in _env(job)
+
+
 @pytest.mark.parametrize(
     ("sets", "fragment"),
     [

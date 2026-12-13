@@ -656,7 +656,8 @@ broker:
     # replicas. Set it before upgrading an existing multi-replica release
     # that has no store yet.
     allowPerReplicaState: false
-    # The store for the broker's NetworkPolicy egress rule (rendered only when
+    # The store for the egress rule of the broker's and its jobs' NetworkPolicies
+    # (the daily report reads service status from it; rendered only when
     # `url` or `existingSecret.name` is set and networkPolicy.enabled). The URL
     # may be in a Secret, so the store is declared here in the shape of a
     # networkPolicy.egress.endpoints entry:
