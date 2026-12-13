@@ -13,6 +13,15 @@ the project follows [Semantic Versioning](https://semver.org/). Before 1.0.0,
 a minor release can contain breaking changes; each one is marked
 **BREAKING**.
 
+## [0.21.1](https://github.com/maniaclab/af-mcp-platform/compare/v0.21.0...v0.21.1) - 2026-12-13
+
+### Fixed
+
+- Give a failure one `top_errors` fingerprint wherever its stored error text
+  is cut. The text is kept to 500 characters, and a cut inside an HTCondor
+  address or a quoted name used to change the fingerprint, so the same
+  failure could appear as several entries (!726)
+
 ## [0.21.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.20.1...v0.21.0) - 2026-12-13
 
 ### Added
