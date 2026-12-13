@@ -13,6 +13,46 @@ the project follows [Semantic Versioning](https://semver.org/). Before 1.0.0,
 a minor release can contain breaking changes; each one is marked
 **BREAKING**.
 
+## [0.21.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.20.1...v0.21.0) - 2026-12-13
+
+### Added
+
+- Add `fingerprint`, a sample `audit_id` and `recurring` to each
+  `top_errors` entry of `af_admin_tool_outcomes` and
+  `GET /v1/admin/usage/outcomes`. The fingerprint is the error text with
+  numbers, ids, addresses and quoted names replaced by placeholders; an HTTP
+  status code is kept. `recurring` says whether the same failure occurred in
+  the window of equal length before `since`. The new `include_error_free`
+  parameter lists the groups without an error too (!720)
+- Add two sections to the daily report: "Top error signatures", the five most
+  frequent failures by service, tool and error class with their error and
+  user counts and whether they recur (counts only, no error text), and a
+  short prompt to hand to an agent connected to the gateway to investigate
+  them (!722)
+- Add `SERVICE_LIST_FAILURE_TTL_SECONDS` (default 3600): how long a backend's
+  failed tool listing keeps it reported unavailable when no later listing
+  succeeds (!721)
+
+### Changed
+
+- **BREAKING**: Group the `top_errors` of `af_admin_tool_outcomes` and
+  `GET /v1/admin/usage/outcomes` by fingerprint instead of identical text, so
+  `error` is now one example text, the most recent call's. Leave out the
+  groups without an error unless `include_error_free` is true (`group_by=hour`
+  still lists every hour), and group an error recorded without a class under
+  `unclassified` instead of `error`. Update any script that reads these
+  fields (!720)
+- Share a backend's service-wide tool-listing failure between broker replicas
+  through the shared state store, so `af_list_mcp_servers` and `/v1/catalog`
+  report the same status on every replica (!721)
+- Show in the daily report's Services section the status
+  `af_list_mcp_servers` shows (`available`, `unavailable` or
+  `unavailable (timeout)`), read from the shared state store, instead of
+  probing each backend from the report's job pod. Without a shared state store
+  the section says it is not available. If a network policy guards the store,
+  let the broker's CronJob pods (`app.kubernetes.io/component: broker-job`)
+  reach it too (!721)
+
 ## [0.20.1](https://github.com/maniaclab/af-mcp-platform/compare/v0.20.0...v0.20.1) - 2026-12-13
 
 ### Fixed
