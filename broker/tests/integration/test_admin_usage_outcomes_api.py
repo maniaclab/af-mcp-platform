@@ -91,13 +91,28 @@ def test_defaults_to_the_last_24_hours_grouped_by_method(outcomes_client) -> Non
     body = resp.json()
     assert body["group_by"] == "method"
     assert body["totals"] == {"calls": 3, "errors": 1}
+    # condor_q, without an error, is left out by default.
     assert [(g["key"], g["calls"], g["errors"]) for g in body["groups"]] == [
         ("rucio_get_did", 2, 1),
-        ("condor_q", 1, 0),
     ]
     (failure,) = body["top_errors"]
     assert failure["error_class"] == "backend_timeout"
     assert failure["error"] == "timed out after 30s"
+    assert failure["fingerprint"] == "timed out after <num>s"
+    assert failure["audit_id"]
+    assert failure["recurring"] is False
+
+
+def test_include_error_free_lists_groups_without_errors(outcomes_client) -> None:
+    client, _ = outcomes_client
+
+    resp = client.get("/v1/admin/usage/outcomes", params={"include_error_free": "true"})
+
+    assert resp.status_code == 200, resp.text
+    assert [(g["key"], g["errors"]) for g in resp.json()["groups"]] == [
+        ("rucio_get_did", 1),
+        ("condor_q", 0),
+    ]
 
 
 def test_query_parameters_choose_the_window_grouping_and_filters(
@@ -114,6 +129,7 @@ def test_query_parameters_choose_the_window_grouping_and_filters(
             "until": until,
             "group_by": "subject",
             "service": "rucio",
+            "include_error_free": "true",
         },
     )
 

@@ -1300,6 +1300,38 @@ async def test_af_admin_tool_outcomes_breaks_down_every_users_calls_for_an_admin
         "backend_timeout",
         "timed out after 30s",
     )
+    assert (failure["fingerprint"], failure["recurring"]) == (
+        "timed out after <num>s",
+        False,
+    )
+    assert failure["audit_id"]
+
+
+async def test_af_admin_tool_outcomes_lists_groups_without_errors_on_request(
+    settings: Any,
+    sig_key: Any,
+    prime_jwks: Any,
+    static_principal_cache: Any,
+    usage_store: UsageStore,
+) -> None:
+    principal_cache, directory = static_principal_cache
+    directory.groups_by_subject["user-123"] = ["usage-admins"]
+    prime_jwks([sig_key.jwk])
+    token = sig_key.sign(make_claims())
+    await usage_store.record(_usage_record(subject="someone-else"))
+
+    _names, default = await _call_admin_tool_outcomes(
+        settings, principal_cache, token, {}, usage_store
+    )
+    _names, everything = await _call_admin_tool_outcomes(
+        settings, principal_cache, token, {"include_error_free": True}, usage_store
+    )
+
+    assert default.structured_content["groups"] == []
+    # The first call of the tool may itself be a recorded call by the second.
+    groups = everything.structured_content["groups"]
+    assert "rucio_list_dids" in {g["key"] for g in groups}
+    assert all(g["errors"] == 0 for g in groups)
 
 
 async def test_af_admin_tool_outcomes_is_hidden_and_refused_without_platform_usage_read(

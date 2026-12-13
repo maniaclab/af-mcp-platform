@@ -23,8 +23,10 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Literal, get_args
 
 from af_mcp_broker.audit.measure import ContentMeasure
+from af_mcp_broker.usage.fingerprint import error_fingerprint
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from datetime import date
 
     from af_mcp_broker.audit.logger import AuditRecord
@@ -141,10 +143,15 @@ def stored_error(record: AuditRecord) -> str | None:
 
 
 # The dimensions ``UsageStore.outcomes`` can group calls by. "hour" is the
-# UTC hour the call was made in; "error_class" is the failure's class, or
-# the outcome ("success", or "error" for an error recorded without a class).
+# UTC hour the call was made in; "error_class" is the failure's class,
+# "success" for a success, or UNCLASSIFIED_ERROR_CLASS for an error recorded
+# without a class.
 OutcomeGroupBy = Literal["service", "method", "subject", "hour", "error_class"]
 OUTCOME_GROUP_BYS: tuple[str, ...] = get_args(OutcomeGroupBy)
+
+# The "error_class" group key of an error recorded without a class: rows
+# written before the usage store kept one. No error class has this name.
+UNCLASSIFIED_ERROR_CLASS = "unclassified"
 
 # The key of an "hour" group: the start of the UTC hour, ISO 8601.
 HOUR_KEY_FORMAT = "%Y-%m-%dT%H:00:00Z"
@@ -174,6 +181,11 @@ class UsageOutcomeQuery:
             msg = f"group_by must be one of {OUTCOME_GROUP_BYS}, not {self.group_by!r}"
             raise ValueError(msg)
 
+    @property
+    def earlier_since(self) -> datetime:
+        """The start of the window of equal length that ends at ``since``, which ``UsageErrorGroup.recurring`` looks back over."""
+        return self.since - (self.until - self.since)
+
 
 @dataclass(frozen=True)
 class UsageOutcomeGroup:
@@ -195,16 +207,52 @@ class UsageOutcomeGroup:
 
 @dataclass(frozen=True)
 class UsageErrorGroup:
-    """Identical failures: error calls sharing service, method, error class and (truncated) error text."""
+    """Failures sharing service, method, error class and error fingerprint (``usage/fingerprint.py``).
+
+    ``error`` is the most recent call's (truncated) text, and ``audit_id``
+    that call's id, so its log lines are one search away. ``fingerprint``
+    and ``error`` are None for errors recorded without a text. ``recurring``
+    says whether a failure with the same service, method, error class and
+    fingerprint was recorded in the window of equal length before the
+    query's (``UsageOutcomeQuery.earlier_since``).
+    """
+
+    service: str
+    method: str
+    error_class: str | None
+    fingerprint: str | None
+    error: str | None
+    calls: int
+    subjects: int
+    first_seen: datetime
+    last_seen: datetime
+    audit_id: str
+    recurring: bool
+
+
+@dataclass(frozen=True)
+class UsageErrorText:
+    """Error calls sharing service, method, error class and identical (truncated) text, as a backend reads them before ``rank_error_groups`` merges them by fingerprint.
+
+    ``subjects`` is the distinct callers themselves, not their count, so
+    merging texts counts a caller once. ``audit_id`` is the most recent
+    call's (latest ``ts``, ties by the larger id).
+    """
 
     service: str
     method: str
     error_class: str | None
     error: str | None
     calls: int
-    subjects: int
+    subjects: frozenset[str]
     first_seen: datetime
     last_seen: datetime
+    audit_id: str
+
+
+# A failure as recurrence compares it: service, method, error class and text
+# (the fingerprint, once rank_error_groups has computed it).
+ErrorKey = tuple[str, str, str | None, str | None]
 
 
 @dataclass(frozen=True)
@@ -213,7 +261,7 @@ class UsageOutcomes:
 
     ``groups`` is ordered by most errors, then most calls, then key, except
     for "hour", which is chronological. ``top_errors`` is the most frequent
-    identical failures, most calls first, ties most recent first.
+    failures by fingerprint, most calls first, ties most recent first.
     """
 
     groups: list[UsageOutcomeGroup]
@@ -239,6 +287,48 @@ def order_outcome_groups(
     if group_by == "hour":
         return sorted(groups, key=lambda g: g.key)
     return sorted(groups, key=lambda g: (-g.errors, -g.calls, g.key))
+
+
+def _fingerprint(error: str | None) -> str | None:
+    return None if error is None else error_fingerprint(error)
+
+
+def rank_error_groups(
+    texts: Iterable[UsageErrorText], earlier: Iterable[ErrorKey], limit: int
+) -> list[UsageErrorGroup]:
+    """Merge *texts* by fingerprint into ``UsageOutcomes.top_errors``: at most *limit*, most calls first, ties most recent first.
+
+    *earlier* is the (service, method, error class, error text) of every
+    error in the window before the query's; a group is ``recurring`` when
+    one of them has its fingerprint. Every backend calls this on what it
+    read, so the fingerprinting, the merge and the ranking are one code
+    path for all of them.
+    """
+    seen_before = {(s, m, c, _fingerprint(e)) for s, m, c, e in earlier}
+    merged: dict[ErrorKey, list[UsageErrorText]] = {}
+    for text in texts:
+        key = (text.service, text.method, text.error_class, _fingerprint(text.error))
+        merged.setdefault(key, []).append(text)
+    groups = []
+    for key, members in merged.items():
+        latest = max(members, key=lambda t: (t.last_seen, t.audit_id))
+        groups.append(
+            UsageErrorGroup(
+                service=latest.service,
+                method=latest.method,
+                error_class=latest.error_class,
+                fingerprint=key[3],
+                error=latest.error,
+                calls=sum(t.calls for t in members),
+                subjects=len(frozenset().union(*(t.subjects for t in members))),
+                first_seen=min(t.first_seen for t in members),
+                last_seen=latest.last_seen,
+                audit_id=latest.audit_id,
+                recurring=key in seen_before,
+            )
+        )
+    groups.sort(key=lambda g: (-g.calls, -g.last_seen.timestamp(), g.audit_id))
+    return groups[:limit]
 
 
 class UsageStore(abc.ABC):
@@ -283,7 +373,7 @@ class UsageStore(abc.ABC):
 
     @abc.abstractmethod
     async def outcomes(self, query: UsageOutcomeQuery) -> UsageOutcomes:
-        """Return every subject's calls in *query*'s window, grouped, with the most frequent identical failures.
+        """Return every subject's calls in *query*'s window, grouped, with the most frequent failures by fingerprint.
 
         Reads per-call rows only: calls already folded into the daily
         rollup (older than the retention window) are not in the answer, nor,
@@ -367,7 +457,9 @@ def _outcome_key(event: UsageEvent, ts: datetime, group_by: OutcomeGroupBy) -> s
     if group_by == "hour":
         return ts.astimezone(UTC).strftime(HOUR_KEY_FORMAT)
     if group_by == "error_class":
-        return event.error_class or event.outcome
+        if event.error_class is not None:
+            return event.error_class
+        return UNCLASSIFIED_ERROR_CLASS if event.outcome == "error" else event.outcome
     return {"service": event.service, "method": event.method, "subject": event.subject}[
         group_by
     ]
@@ -460,48 +552,56 @@ class InMemoryUsageStore(UsageStore):
     async def get_event(self, audit_id: str) -> UsageEvent | None:
         return self._events.get(audit_id)
 
-    async def outcomes(self, query: UsageOutcomeQuery) -> UsageOutcomes:
-        # (ts, event) pairs: every event this store records has a ts.
-        timed = [
+    def _timed(
+        self, query: UsageOutcomeQuery, since: datetime, until: datetime
+    ) -> list[tuple[datetime, UsageEvent]]:
+        """Return the (ts, event) pairs in ``[since, until)`` that *query*'s filters match; every event this store records has a ts."""
+        return [
             (e.ts, e)
             for e in self._events.values()
             if e.ts is not None
-            and query.since <= e.ts < query.until
+            and since <= e.ts < until
             and query.service in (None, e.service)
             and query.method in (None, e.method)
             and query.subject in (None, e.subject)
         ]
+
+    async def outcomes(self, query: UsageOutcomeQuery) -> UsageOutcomes:
+        timed = self._timed(query, query.since, query.until)
         by_key: dict[str, list[UsageEvent]] = {}
         for ts, event in timed:
             key = _outcome_key(event, ts, query.group_by)
             by_key.setdefault(key, []).append(event)
         groups = [_outcome_group(key, members) for key, members in by_key.items()]
-        failures: dict[
-            tuple[str, str, str | None, str | None], list[tuple[datetime, str]]
-        ] = {}
+        failures: dict[ErrorKey, list[tuple[datetime, UsageEvent]]] = {}
         for ts, event in timed:
             if event.outcome == "error":
                 failure = (event.service, event.method, event.error_class, event.error)
-                failures.setdefault(failure, []).append((ts, event.subject))
-        top_errors = sorted(
-            (
-                UsageErrorGroup(
+                failures.setdefault(failure, []).append((ts, event))
+        texts = []
+        for (service, method, error_class, error), calls in failures.items():
+            latest_ts, latest = max(calls, key=lambda c: (c[0], c[1].audit_id))
+            texts.append(
+                UsageErrorText(
                     service=service,
                     method=method,
                     error_class=error_class,
                     error=error,
                     calls=len(calls),
-                    subjects=len({subject for _, subject in calls}),
+                    subjects=frozenset(e.subject for _, e in calls),
                     first_seen=min(ts for ts, _ in calls),
-                    last_seen=max(ts for ts, _ in calls),
+                    last_seen=latest_ts,
+                    audit_id=latest.audit_id,
                 )
-                for (service, method, error_class, error), calls in failures.items()
-            ),
-            key=lambda g: (-g.calls, -g.last_seen.timestamp()),
-        )
+            )
+        earlier = {
+            (e.service, e.method, e.error_class, e.error)
+            for _, e in self._timed(query, query.earlier_since, query.since)
+            if e.outcome == "error"
+        }
         return UsageOutcomes(
             groups=order_outcome_groups(groups, query.group_by),
-            top_errors=top_errors[: query.error_limit],
+            top_errors=rank_error_groups(texts, earlier, query.error_limit),
         )
 
     async def query(self, subject: str, days: int) -> list[UsageAggregate]:

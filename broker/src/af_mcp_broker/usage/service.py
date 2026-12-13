@@ -20,7 +20,7 @@ from af_mcp_broker.authorization import (
     get_principal_permissions,
 )
 from af_mcp_broker.usage.errors import UsageForbiddenError, UsageWindowError
-from af_mcp_broker.usage.store import UsageOutcomeQuery
+from af_mcp_broker.usage.store import UNCLASSIFIED_ERROR_CLASS, UsageOutcomeQuery
 from af_mcp_broker.usage.summary import build_usage_summary
 from af_mcp_broker.usage.views import outcomes_response
 
@@ -48,7 +48,7 @@ MAX_USAGE_WINDOW_DAYS = 365
 # admin read from scanning the whole table.
 DEFAULT_OUTCOMES_WINDOW = timedelta(hours=24)
 MAX_OUTCOMES_WINDOW = timedelta(days=31)
-# The most identical-failure groups an outcome breakdown may list.
+# The most failure groups (by fingerprint) an outcome breakdown may list.
 MAX_OUTCOMES_ERROR_LIMIT = 100
 
 # What the outcome breakdown answers, for GET /v1/admin/usage/outcomes and
@@ -59,15 +59,23 @@ OUTCOMES_DESCRIPTION = (
     f"before until; at most {MAX_OUTCOMES_WINDOW.days} days; a time without a "
     "zone is UTC. group_by chooses the groups: service, method (default), "
     "subject, hour (UTC, chronological) or error_class (a success groups under "
-    "'success'). Each group has its calls, errors, error_rate, distinct "
-    "subjects and p50/p95/max duration_ms; groups are ordered by most errors. "
+    f"'success', an error recorded without a class under "
+    f"'{UNCLASSIFIED_ERROR_CLASS}'). Each group has its calls, errors, "
+    "error_rate, distinct subjects and p50/p95/max duration_ms; groups are "
+    "ordered by most errors, and groups without an error are left out unless "
+    "include_error_free is true or group_by is hour (totals count every call "
+    "either way). "
     "service, method and subject narrow the window to exact matches. "
-    "top_errors lists the most frequent identical failures (service, method, "
-    "error_class and error text, truncated to 500 characters), at most "
-    "error_limit of them, with when each was first and last seen. Only "
-    "per-call records are read: calls older than the usage retention window "
-    "are not included, and denied calls are not usage. Requires "
-    "platform:usage:read."
+    "top_errors lists the most frequent failures, at most error_limit of "
+    "them, grouped by service, method, error_class and fingerprint: the error "
+    "text with numbers, UUIDs, hex ids, addresses and quoted names replaced "
+    "by placeholders (an HTTP status code is kept). Each has the most recent "
+    "call's error text (truncated "
+    "to 500 characters) and audit_id, its calls and distinct subjects, when "
+    "it was first and last seen, and recurring: whether the same failure was "
+    "recorded in the window of equal length before since. Only per-call "
+    "records are read: calls older than the usage retention window are not "
+    "included, and denied calls are not usage. Requires platform:usage:read."
 )
 
 
@@ -125,12 +133,15 @@ class UsageService:
         method: str | None = None,
         subject: str | None = None,
         error_limit: int = 20,
+        include_error_free: bool = False,
     ) -> UsageOutcomesResponse:
         """Return every subject's tool-call outcomes over ``[since, until)``, grouped, with the most frequent failures (``platform:usage:read``).
 
         ``until`` defaults to now and ``since`` to ``DEFAULT_OUTCOMES_WINDOW``
         before ``until``; a naive datetime is read as UTC. A window that is
         empty, backwards or wider than ``MAX_OUTCOMES_WINDOW`` is refused.
+        Groups without an error are left out unless *include_error_free*, except
+        under ``group_by="hour"``, which keeps every hour.
         """
         self._require(principal, PLATFORM_USAGE_READ)
         end = _as_utc(until) if until is not None else datetime.now(tz=UTC)
@@ -152,7 +163,11 @@ class UsageService:
             subject=subject,
             error_limit=error_limit,
         )
-        return outcomes_response(query, await self._store.outcomes(query))
+        return outcomes_response(
+            query,
+            await self._store.outcomes(query),
+            include_error_free=include_error_free,
+        )
 
     def _require(self, principal: Principal, permission: str) -> None:
         """Refuse *principal* unless it holds *permission*."""
