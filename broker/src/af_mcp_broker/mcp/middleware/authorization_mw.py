@@ -882,8 +882,15 @@ class AuthorizationMiddleware(Middleware):
                 # Observability only (issue #216 A.3): tag whether this was a
                 # known-transient connection drop vs a genuine backend/tool
                 # error. Classification never alters the failure -- the
-                # exception still propagates unchanged below.
-                error_class = classify_backend_error(exc)
+                # exception still propagates unchanged below. A builtin tool
+                # runs in-process, so a plain ToolError it raises is its own
+                # deliberate refusal (a bad argument, say): the in-process
+                # counterpart of a backend's isError result, not a broken
+                # backend.
+                if service.builtin and type(exc) is ToolError:
+                    error_class = ERROR_CLASS_TOOL_REPORTED
+                else:
+                    error_class = classify_backend_error(exc)
                 metrics.tool_invocation_errors_total.labels(
                     service=service.name, error_class=error_class
                 ).inc()

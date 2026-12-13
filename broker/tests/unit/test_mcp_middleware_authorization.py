@@ -252,6 +252,49 @@ async def test_af_method_call_flows_through_the_builtin_service(
     assert record.duration_ms is not None
 
 
+async def test_builtin_tool_error_is_tool_reported(
+    registry, policy, make_principal, captured_audits
+) -> None:
+    """A builtin af_* tool runs in-process, so the plain ToolError it raises
+    is its own deliberate refusal (a bad argument, say) -- the in-process
+    counterpart of a backend's isError result -- not a broken backend. It is
+    audited as tool_reported, and the caller still gets the audit_id."""
+    mw = authorization_middleware(registry, policy)
+    principal = make_principal(groups=[])
+    context = _call_tool_context("af_whoami", {}, principal)
+
+    with pytest.raises(ToolError, match=r"bad window\. \(audit_id: "):
+        await mw.on_call_tool(
+            context, _CallNextRecorder(error=ToolError("bad window."))
+        )
+
+    assert [r.error_class for r in captured_audits] == ["tool_reported"]
+    assert captured_audits[0].error == "bad window."
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "error"),
+    [
+        # An unexpected exception in a builtin tool is our own bug.
+        ("af_whoami", RuntimeError("boom")),
+        # A proxied service's ToolError is fastmcp's wrapping of a backend
+        # failure, not a refusal the tool reported.
+        ("rucio_list_dids", ToolError("Error calling tool 'list_dids': boom")),
+    ],
+)
+async def test_raised_failures_other_than_builtin_tool_error_stay_backend_error(
+    registry, policy, make_principal, captured_audits, tool_name, error
+) -> None:
+    mw = authorization_middleware(registry, policy)
+    principal = make_principal(groups=["atlas"])
+    context = _call_tool_context(tool_name, {}, principal)
+
+    with pytest.raises(type(error)):
+        await mw.on_call_tool(context, _CallNextRecorder(error=error))
+
+    assert [r.error_class for r in captured_audits] == ["backend_error"]
+
+
 @pytest.mark.parametrize("tool_name", sorted(DIAGNOSTIC_TOOL_NAMES))
 async def test_af_method_call_never_sets_authorized_call_target(
     registry, policy, make_principal, captured_audits, tool_name
