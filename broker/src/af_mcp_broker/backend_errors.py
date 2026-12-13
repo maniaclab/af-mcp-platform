@@ -29,7 +29,10 @@ from af_mcp_broker.errors import BrokerError
 # normally, and the tool itself decided to report failure via the MCP
 # isError result convention rather than raising (authorization_mw.py's
 # on_call_tool sets this directly, no classification needed -- there is
-# nothing to walk an exception chain over). Keeping it distinct from
+# nothing to walk an exception chain over). A builtin (in-process) tool's
+# plain ToolError is the same case: the tool refused the call itself, so
+# on_call_tool tags it ERROR_CLASS_TOOL_REPORTED too, without classifying
+# it. Keeping it distinct from
 # ERROR_CLASS_BACKEND matters because the two are diagnostically different
 # questions: "did our own plumbing (credential minting, the connection
 # itself, an unexpected bug) break" vs "did a fully-reachable downstream
