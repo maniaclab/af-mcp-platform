@@ -13,6 +13,15 @@ the project follows [Semantic Versioning](https://semver.org/). Before 1.0.0,
 a minor release can contain breaking changes; each one is marked
 **BREAKING**.
 
+## [0.20.1](https://github.com/maniaclab/af-mcp-platform/compare/v0.20.0...v0.20.1) - 2026-12-13
+
+### Fixed
+
+- Record a call that a builtin `af_*` tool refuses, such as
+  `af_admin_tool_outcomes` with an invalid window, as `tool_reported` instead
+  of `backend_error`. Caller mistakes no longer count as gateway failures in
+  the outcome breakdown or in `af_mcp_tool_invocation_errors_total` (!717)
+
 ## [0.20.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.19.2...v0.20.0) - 2026-12-12
 
 ### Added
