@@ -22,12 +22,20 @@ if TYPE_CHECKING:
 # address is replaced whole before the numbers inside it are seen.
 _RULES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = (
     # An HTCondor "sinful string": <ip:port?key=value&...>, whose CCB id and
-    # private-network alias vary per worker node.
-    (re.compile(r"<[^<>\s]*:\d+[^<>\s]*>"), "<addr>"),
+    # private-network alias vary per worker node. A stored error text is cut
+    # at USAGE_ERROR_MAX_CHARS, so the address and quote rules also match one
+    # the cut leaves open at the very end of the text (\Z): otherwise where
+    # the cut falls would change the fingerprint (issue #725).
+    (re.compile(r"<[^<>\s]*:\d+[^<>\s]*(?:>|\Z)"), "<addr>"),
     # A quoted identifier (a dataset, a file, a rule): '...', "..." or `...`.
     # A single quote right after a letter is an apostrophe ("can't"), not
     # the start of a quote.
-    (re.compile(r"(?<![A-Za-z])'[^'\n]*'|\"[^\"\n]*\"|`[^`\n]*`"), "<str>"),
+    (
+        re.compile(
+            r"(?<![A-Za-z])'[^'\n]*(?:'|\Z)|\"[^\"\n]*(?:\"|\Z)|`[^`\n]*(?:`|\Z)"
+        ),
+        "<str>",
+    ),
     (
         re.compile(
             r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"

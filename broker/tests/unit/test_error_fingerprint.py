@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from af_mcp_broker.usage.fingerprint import error_fingerprint
+from af_mcp_broker.usage.store import USAGE_ERROR_MAX_CHARS
 
 
 @pytest.mark.parametrize(
@@ -39,6 +40,18 @@ from af_mcp_broker.usage.fingerprint import error_fingerprint
             "192.170.240.120-9618&alias=c040.af.example.org>",
             "SECMAN:<num>:Failed to end classad message. failed to reach <addr>",
             id="condor-sinful-string",
+        ),
+        # The stored text is cut at USAGE_ERROR_MAX_CHARS, which can leave an
+        # address or a quoted name open at its end.
+        pytest.param(
+            "failed to reach <192.170.240.120:9618?CCBID=192.170.2",
+            "failed to reach <addr>",
+            id="address-cut-at-the-end",
+        ),
+        pytest.param(
+            "Data identifier 'mc20_13TeV:mc20_13TeV.7003",
+            "Data identifier <str>",
+            id="quote-cut-at-the-end",
         ),
         pytest.param(
             "connection refused by 10.0.3.7:8443",
@@ -127,4 +140,26 @@ def test_texts_differing_in_wording_keep_distinct_fingerprints() -> None:
 def test_texts_differing_in_http_status_keep_distinct_fingerprints() -> None:
     assert error_fingerprint("Indico returned HTTP 400") != error_fingerprint(
         "Indico returned HTTP 500"
+    )
+
+
+@pytest.mark.parametrize("job", ["7", "1234567"])
+def test_a_failure_cut_at_different_points_keeps_one_fingerprint(job: str) -> None:
+    """The same failure, stored cut at USAGE_ERROR_MAX_CHARS, groups as one entry wherever the cut falls."""
+    address = (
+        "<192.170.240.120:9618?CCBID=192.170.241.201:9618%3faddrs%3d"
+        "192.170.241.201-9618%26alias%3dhead.af.example.org#31841"
+        "&PrivNet=af.example.org&addrs=192.170.240.120-9618+"
+        "[2605-9a00-10-200a-e63d-1aff-fe03-8810]-9618"
+        "&alias=c007.af.example.org&noUDP&sock=slot1_23_58349_e61e_5176>"
+    )
+    text = (
+        f'Tool "tail_job_output" failed for job {job}: resume starter session '
+        f"at {address}: failed to reach {address}"
+    )
+    # The cut falls inside the second address.
+    assert len(text) - len(address) < USAGE_ERROR_MAX_CHARS < len(text)
+    assert error_fingerprint(text[:USAGE_ERROR_MAX_CHARS]) == (
+        "Tool <str> failed for job <num>: resume starter session at <addr>: "
+        "failed to reach <addr>"
     )
