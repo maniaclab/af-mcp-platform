@@ -15,10 +15,12 @@ from af_mcp_broker.notifications.outbox import OutboxCounts
 from af_mcp_broker.reports.daily import (
     DailyReportOptions,
     DailyReportSource,
+    ErrorSignature,
     ReportSourceUnavailableError,
     ServiceLine,
     build_daily_report,
     daily_report_messages,
+    handoff_prompt,
     render_html,
     render_text,
 )
@@ -53,6 +55,7 @@ class _FakeSource(DailyReportSource):
         self.failing = failing
         self.not_configured = not_configured or {}
         self.usage_since: datetime | None = None
+        self.signatures_read: tuple[datetime, datetime, int] | None = None
         self.named: list[str] = []
 
     def _maybe_fail(self, name: str) -> None:
@@ -86,6 +89,33 @@ class _FakeSource(DailyReportSource):
             _calls("carol", "fs", "fs_read", "success", 2),
             _calls("dave", "jhub", "jhub_list_sites", "success", 2),
             _calls("frank", "aos", "aos_query", "success", 1),
+        ]
+
+    async def error_signatures(
+        self, since: datetime, until: datetime, limit: int
+    ) -> list[ErrorSignature]:
+        # The usage store backs both, as in BrokerDailyReportSource.
+        if "usage" in self.not_configured:
+            self._maybe_fail("usage")
+        self._maybe_fail("error_signatures")
+        self.signatures_read = (since, until, limit)
+        return [
+            ErrorSignature(
+                service="condor",
+                method="condor_submit_job",
+                error_class="backend_error",
+                errors=5,
+                users=1,
+                recurring=True,
+            ),
+            ErrorSignature(
+                service="rucio",
+                method="rucio_get_did",
+                error_class=None,
+                errors=3,
+                users=1,
+                recurring=False,
+            ),
         ]
 
     async def active_users_7d(self) -> int:
@@ -184,6 +214,13 @@ async def test_the_text_report_layout() -> None:
         "  condor: 5\n"
         "  rucio: 3\n"
         "\n"
+        "TOP ERROR SIGNATURES\n"
+        "most frequent (24 h):\n"
+        "  condor: tool condor_submit_job, error class backend_error, errors 5, "
+        "users 1, recurring yes\n"
+        "  rucio: tool rucio_get_did, error class unclassified, errors 3, "
+        "users 1, recurring no\n"
+        "\n"
         "FEEDBACK\n"
         "new reports (24 h): 3\n"
         "open reports: 4\n"
@@ -203,7 +240,37 @@ async def test_the_text_report_layout() -> None:
         "delivered (24 h): 12\n"
         "abandoned (24 h): 1\n"
         "waiting: 0\n"
+        "\n"
+        "INVESTIGATE WITH AN AGENT\n"
+        f"{handoff_prompt(_NOW - timedelta(hours=24), _NOW)}\n"
     )
+
+
+async def test_error_signatures_read_the_report_window_and_the_top_five() -> None:
+    source = _FakeSource()
+    await _text(source)
+    assert source.signatures_read == (_NOW - timedelta(hours=24), _NOW, 5)
+
+
+async def test_failing_error_signatures_say_so_and_the_rest_still_renders() -> None:
+    text = await _text(_FakeSource(failing=frozenset({"error_signatures"})))
+
+    assert f"TOP ERROR SIGNATURES\n{_FAILED}\n" in text
+    assert "USAGE\ntool calls: 64\n" in text
+    assert "INVESTIGATE WITH AN AGENT\n" in text
+
+
+def test_the_handoff_prompt_names_the_window_and_is_short() -> None:
+    prompt = handoff_prompt(
+        datetime(2026, 12, 12, 15, 0, tzinfo=UTC),
+        datetime(2026, 12, 13, 15, 0, tzinfo=UTC),
+    )
+
+    assert "since=2026-12-12T15:00:00Z" in prompt
+    assert "until=2026-12-13T15:00:00Z" in prompt
+    assert "\n" not in prompt
+    # Two or three sentences, copy/paste-ready.
+    assert 2 <= len(re.findall(r"[.!?](?:\s|$)", prompt)) <= 3
 
 
 async def test_usage_reads_the_24_hours_before_now() -> None:
@@ -268,7 +335,7 @@ async def test_a_section_the_deployment_cannot_serve_says_how_to_fix_it() -> Non
 
     assert f"USAGE\n{_IN_MEMORY_USAGE}\n" in text
     assert f"TOP USERS\n{_IN_MEMORY_USAGE}\n" in text
-    assert report.unavailable == ("usage", "top users")
+    assert report.unavailable == ("usage", "top error signatures", "top users")
     # The deployment's choice, not a failure: logged once per read at info.
     assert {(log["event"], log["log_level"]) for log in logs} == {
         ("report.daily.section_unavailable", "info")

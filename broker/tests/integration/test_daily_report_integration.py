@@ -290,8 +290,45 @@ async def test_in_memory_stores_make_sections_say_what_to_change(
         "broker.maintenanceMode.backend) to postgres or vault.\n"
     ) in mail["text"]
     [enqueued] = [e for e in logs if e["event"] == "report.daily.enqueued"]
-    assert enqueued["unavailable"] == ["usage"]
+    assert enqueued["unavailable"] == ["usage", "top error signatures"]
     assert not [e for e in logs if e["event"] == "report.daily.section_failed"]
+
+
+async def test_error_signatures_are_counts_without_text_audit_ids_or_subjects(
+    settings: Settings,
+    postgres_dsn: str,
+    postgres_pool: asyncpg.Pool,
+    feedback: PostgresFeedbackStore,
+) -> None:
+    store = PostgresUsageStore(postgres_pool)
+    at = (_NOW - timedelta(hours=1)).timestamp()
+    await store.record_many(
+        [
+            _record(
+                audit_id=f"audit-{i}",
+                subject=subject,
+                action="rucio_get_did",
+                outcome="error",
+                error_class="backend_error",
+                error=f"Data identifier 'user.secret:file{i}.root' not found",
+                timestamp=at,
+            )
+            for i, subject in enumerate(["sub-alice", "sub-bob", "sub-alice"])
+        ]
+    )
+
+    assert await run_daily_report(settings, force=False, now=_NOW) == 0
+
+    _, mail = await _outbox_rows(postgres_dsn)
+    assert (
+        "TOP ERROR SIGNATURES\n"
+        "most frequent (24 h):\n"
+        "  rucio: tool rucio_get_did, error class backend_error, errors 3, "
+        "users 2, recurring no\n"
+    ) in mail["text"]
+    for body in (mail["text"], mail["html"]):
+        for secret in ("user.secret", "not found", "audit-", "sub-alice", "<str>"):
+            assert secret not in body
 
 
 async def test_a_second_run_on_the_same_day_enqueues_nothing(

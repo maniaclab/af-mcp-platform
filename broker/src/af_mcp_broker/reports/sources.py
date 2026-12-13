@@ -24,10 +24,12 @@ from af_mcp_broker.maintenance.store import build_maintenance_store
 from af_mcp_broker.principal_directory import KeycloakPrincipalDirectory
 from af_mcp_broker.reports.daily import (
     DailyReportSource,
+    ErrorSignature,
     ReportSourceUnavailableError,
     ServiceLine,
 )
 from af_mcp_broker.service_registry import ServiceRegistry
+from af_mcp_broker.usage import UsageOutcomeQuery
 from af_mcp_broker.usage.postgres import PostgresUsageStore
 from af_mcp_broker.user_search import UserSearch
 from af_mcp_broker.vault_kv import VaultConnections
@@ -106,6 +108,26 @@ class BrokerDailyReportSource(DailyReportSource):
 
     async def usage_calls(self, since: datetime) -> list[UsageCallCount]:
         return await self._require(self._usage, "usage").calls_since(since)
+
+    async def error_signatures(
+        self, since: datetime, until: datetime, limit: int
+    ) -> list[ErrorSignature]:
+        outcomes = await self._require(self._usage, "usage").outcomes(
+            UsageOutcomeQuery(since=since, until=until, error_limit=limit)
+        )
+        # Counts only: the error's text, its fingerprint (which keeps the
+        # text's words), the sample audit_id and the callers stay out.
+        return [
+            ErrorSignature(
+                service=e.service,
+                method=e.method,
+                error_class=e.error_class,
+                errors=e.calls,
+                users=e.subjects,
+                recurring=e.recurring,
+            )
+            for e in outcomes.top_errors
+        ]
 
     async def active_users_7d(self) -> int:
         activity = await self._require(self._usage, "usage").count_activity(7)
