@@ -67,6 +67,23 @@ from af_mcp_broker.usage.fingerprint import error_fingerprint
         pytest.param(
             "timed out after 30.5s", "timed out after <num>s", id="decimal-with-unit"
         ),
+        # An HTTP status code says which kind of failure it is (a refused
+        # request or a broken server), so it stays in the fingerprint.
+        pytest.param(
+            "Indico returned HTTP 400 for export resource <str>",
+            "Indico returned HTTP 400 for export resource <str>",
+            id="http-status-kept",
+        ),
+        pytest.param(
+            "backend answered status: 503 after 2 retries",
+            "backend answered status: 503 after <num> retries",
+            id="status-code-kept",
+        ),
+        pytest.param(
+            "upstream_status=502 from rucio",
+            "upstream_status=502 from rucio",
+            id="upstream-status-field-kept",
+        ),
         pytest.param(
             "can't find the job, it doesn't exist",
             "can't find the job, it doesn't exist",
@@ -104,4 +121,10 @@ def test_texts_differing_only_in_variable_parts_share_a_fingerprint(
 def test_texts_differing_in_wording_keep_distinct_fingerprints() -> None:
     assert error_fingerprint("Event 1 not found") != error_fingerprint(
         "Event 1 access denied"
+    )
+
+
+def test_texts_differing_in_http_status_keep_distinct_fingerprints() -> None:
+    assert error_fingerprint("Indico returned HTTP 400") != error_fingerprint(
+        "Indico returned HTTP 500"
     )

@@ -12,11 +12,15 @@ differently.
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # Each rule in order: an earlier rule's placeholder holds no digit and no
 # quote, so a later rule never rewrites it, and a quoted name or an HTCondor
 # address is replaced whole before the numbers inside it are seen.
-_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+_RULES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = (
     # An HTCondor "sinful string": <ip:port?key=value&...>, whose CCB id and
     # private-network alias vary per worker node.
     (re.compile(r"<[^<>\s]*:\d+[^<>\s]*>"), "<addr>"),
@@ -44,8 +48,14 @@ _RULES: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         "<hex>",
     ),
-    # Any other run of digits, with a decimal part: "Event 42", "30.5s".
-    (re.compile(r"\d+(?:\.\d+)?"), "<num>"),
+    # Any other run of digits, with a decimal part: "Event 42", "30.5s". An
+    # HTTP status code after "HTTP" or a "status" word ("status: 503",
+    # "upstream_status=502") is kept: it says whether the request was refused
+    # or the server broke, which a triage must not merge.
+    (
+        re.compile(r"(?i)\b((?:http|[a-z_]*status)[ :=]+[1-5]\d\d)\b|\d+(?:\.\d+)?"),
+        lambda match: match.group(1) or "<num>",
+    ),
 )
 
 
@@ -54,8 +64,9 @@ def error_fingerprint(text: str) -> str:
 
     The placeholders are ``<num>``, ``<uuid>``, ``<hex>``, ``<addr>`` (an
     HTCondor sinful string, a host:port or an IPv4 address) and ``<str>``
-    (a single-, double- or backtick-quoted string). Two texts that differ
-    only in those parts have the same fingerprint.
+    (a single-, double- or backtick-quoted string). An HTTP status code after
+    "HTTP" or a "status" word is kept. Two texts that differ only in the
+    replaced parts have the same fingerprint.
     """
     for pattern, placeholder in _RULES:
         text = pattern.sub(placeholder, text)
