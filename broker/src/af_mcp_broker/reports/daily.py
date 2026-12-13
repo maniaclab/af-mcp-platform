@@ -12,7 +12,11 @@ as one code block, and a ``mailgun`` channel also the subject and the HTML.
 
 The report knows only counts, names of services and tools, and, with
 ``include_users``, the display names of the five most active users. It never
-carries a report's text, a tool's arguments, or a credential.
+carries a report's text, a tool's arguments, or a credential. Its error
+signatures are counts per service, tool and error class: never an error's
+text, an audit id, or who made the call. It ends with a short prompt an
+operator can hand to an agent connected to the gateway to investigate the
+errors, with every tool name in it taken from ``service_registry``.
 """
 
 from __future__ import annotations
@@ -29,6 +33,12 @@ import structlog
 from af_mcp_broker.errors import BrokerError
 from af_mcp_broker.notifications import header_line, render_preformatted
 from af_mcp_broker.notifications.outbox import OutboxMessage
+from af_mcp_broker.service_registry import (
+    ADMIN_TOOL_OUTCOMES_TOOL_NAME,
+    LIST_MCP_SERVERS_TOOL_NAME,
+    REPORT_FEEDBACK_TOOL_NAME,
+)
+from af_mcp_broker.usage.store import UNCLASSIFIED_ERROR_CLASS
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
@@ -84,6 +94,23 @@ class ServiceLine:
 
 
 @dataclass(frozen=True)
+class ErrorSignature:
+    """One error fingerprint of the window (``UsageStore.outcomes``'s top_errors): where it failed and how often, never its text, an audit id or who called.
+
+    *error_class* is None for errors recorded without one; *users* is the
+    distinct callers; *recurring* says whether it was also recorded in the
+    24 hours before the window.
+    """
+
+    service: str
+    method: str
+    error_class: str | None
+    errors: int
+    users: int
+    recurring: bool
+
+
+@dataclass(frozen=True)
 class Field:
     """One ``label: value`` line."""
 
@@ -101,11 +128,18 @@ class Table:
 
 
 @dataclass(frozen=True)
+class Paragraph:
+    """A line of prose, rendered as it is."""
+
+    text: str
+
+
+@dataclass(frozen=True)
 class Section:
     """One report section: its *items*, or why its data could not be read."""
 
     title: str
-    items: tuple[Field | Table, ...] | Unavailable
+    items: tuple[Field | Table | Paragraph, ...] | Unavailable
 
 
 @dataclass(frozen=True)
@@ -150,6 +184,12 @@ class DailyReportSource(abc.ABC):
     @abc.abstractmethod
     async def usage_calls(self, since: datetime) -> list[UsageCallCount]:
         """Return the tool calls recorded since *since*, per subject, service, method and outcome."""
+
+    @abc.abstractmethod
+    async def error_signatures(
+        self, since: datetime, until: datetime, limit: int
+    ) -> list[ErrorSignature]:
+        """Return the *limit* most frequent error fingerprints recorded in ``[since, until)``, most errors first."""
 
     @abc.abstractmethod
     async def active_users_7d(self) -> int:
@@ -287,6 +327,54 @@ def _usage(
     )
 
 
+def _error_signatures(signatures: list[ErrorSignature] | Unavailable) -> Section:
+    if isinstance(signatures, Unavailable):
+        return Section("Top error signatures", signatures)
+    return Section(
+        "Top error signatures",
+        (
+            Table(
+                "most frequent (24 h)",
+                ("service", "tool", "error class", "errors", "users", "recurring"),
+                tuple(
+                    (
+                        s.service,
+                        s.method,
+                        s.error_class or UNCLASSIFIED_ERROR_CLASS,
+                        str(s.errors),
+                        str(s.users),
+                        "yes" if s.recurring else "no",
+                    )
+                    for s in signatures
+                ),
+            ),
+        ),
+    )
+
+
+def _iso(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def handoff_prompt(since: datetime, until: datetime) -> str:
+    """Return the prompt that asks an agent connected to the gateway to investigate the errors of the window ``[since, until)``.
+
+    The tool names come from ``service_registry``'s constants, so a renamed
+    tool renames itself here; the parameters are ``af_admin_tool_outcomes``'s.
+    """
+    return (
+        f"Using this MCP gateway, call {ADMIN_TOOL_OUTCOMES_TOOL_NAME} with "
+        f"since={_iso(since)} and until={_iso(until)}, once with group_by=service "
+        "and once with group_by=method, and read its top_errors: subjects tells "
+        "one caller's mistake from a platform-wide failure and recurring tells "
+        "a new failure from an old one. For each top error, call "
+        f"{LIST_MCP_SERVERS_TOOL_NAME} for its service's status and report the "
+        "error's fingerprint and sample audit_id, which an operator can find in "
+        f"the broker log. Do not use {REPORT_FEEDBACK_TOOL_NAME}: it is for a "
+        "user's own problem reports, not for this triage."
+    )
+
+
 async def _top_users(
     source: DailyReportSource, calls: list[UsageCallCount] | Unavailable
 ) -> Section:
@@ -388,6 +476,12 @@ async def build_daily_report(
         _gateway(options, await _read("maintenance", source.maintenance)),
         _services(await _read("services", source.services)),
         _usage(calls, await _read("active_users_7d", source.active_users_7d)),
+        _error_signatures(
+            await _read(
+                "error_signatures",
+                lambda: source.error_signatures(since, now, _TOP),
+            )
+        ),
     ]
     if options.include_users:
         sections.append(await _top_users(source, calls))
@@ -405,6 +499,9 @@ async def build_daily_report(
         sections.append(_credmon(boxed))
     sections.append(
         _notifications(await _read("outbox", lambda: source.outbox(since.timestamp())))
+    )
+    sections.append(
+        Section("Investigate with an agent", (Paragraph(handoff_prompt(since, now)),))
     )
     day = now.astimezone(UTC).date().isoformat()
     return DailyReport(
@@ -451,6 +548,8 @@ def render_text(report: DailyReport) -> str:
         for item in section.items:
             if isinstance(item, Field):
                 lines.append(f"{item.label}: {_one_line(item.value)}")
+            elif isinstance(item, Paragraph):
+                lines.append(_one_line(item.text))
             else:
                 lines += _text_table(item)
     return "\n".join(lines) + "\n"
@@ -493,6 +592,11 @@ def render_html(report: DailyReport) -> str:
                 f'<p style="color:#a00">{html_escape(section.items.reason)}</p>'
             )
             continue
+        parts += [
+            f"<p>{html_escape(item.text)}</p>"
+            for item in section.items
+            if isinstance(item, Paragraph)
+        ]
         fields = [item for item in section.items if isinstance(item, Field)]
         if fields:
             parts.append(
