@@ -3,19 +3,24 @@
 The report runs in its own pod, so it can read only what the replicas keep
 outside their own memory: the Postgres usage store, the feedback inbox, the
 notification outbox, the maintenance-mode store, the credmon status record
-in Vault, and the Keycloak directory for display names. Anything a replica keeps in
-memory (an ``in_memory`` backend, a backend's last listing failure) is not
-visible here; a section built on it says what setting to change instead of
-showing a job pod's empty copy. A service's status is therefore what the job sees
-itself: whether the service's URL answers an HTTP request.
+in Vault, each backend's service-wide listing failure in the shared state
+store, and the Keycloak directory for display names. Anything a replica keeps in
+memory (an ``in_memory`` backend, or every service's status when no shared
+state store is configured) is not visible here; a section built on it says
+what setting to change instead of showing a job pod's empty copy.
+
+A service's status is the one ``af_list_mcp_servers`` and ``/v1/catalog``
+derive from the same record (issue #719): "available" with no failure on
+record, "unavailable" after a failed listing, and "unavailable (timeout)"
+after one that did not answer in time. The job never contacts a backend
+itself: its pod is not the broker's, so what it could reach says nothing
+about what the broker can.
 """
 
 from __future__ import annotations
 
 import asyncio
 from typing import TYPE_CHECKING, Any
-
-import httpx2
 
 from af_mcp_broker.config import PostgresUsageStoreConfig
 from af_mcp_broker.credmon.vault import VaultCredmonSyncState
@@ -28,7 +33,7 @@ from af_mcp_broker.reports.daily import (
     ReportSourceUnavailableError,
     ServiceLine,
 )
-from af_mcp_broker.service_registry import ServiceRegistry
+from af_mcp_broker.service_registry import ServiceRegistry, service_list_failure_key
 from af_mcp_broker.usage import UsageOutcomeQuery
 from af_mcp_broker.usage.postgres import PostgresUsageStore
 from af_mcp_broker.user_search import UserSearch
@@ -39,6 +44,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     import asyncpg
+    import httpx2
 
     from af_mcp_broker.config import Settings
     from af_mcp_broker.credmon.state import CredmonSyncState
@@ -46,10 +52,25 @@ if TYPE_CHECKING:
     from af_mcp_broker.maintenance import MaintenanceModeStore, MaintenanceState
     from af_mcp_broker.notifications.outbox import OutboxCounts, PostgresOutbox
     from af_mcp_broker.service_registry import ServiceSpec
+    from af_mcp_broker.shared_state import SharedState
     from af_mcp_broker.usage import UsageCallCount
 
-# How long a service's URL has to answer the status probe.
-_PROBE_TIMEOUT_SECONDS = 5.0
+# What the Services section says when the deployment has no shared state
+# store, so each replica keeps its services' status in its own memory.
+SERVICES_WITHOUT_SHARED_STATE = (
+    "Not available without a shared state store: each broker replica keeps "
+    "its services' status in memory. Set SHARED_STATE_URL (chart value "
+    "broker.sharedState.url or broker.sharedState.existingSecret)."
+)
+
+
+def _service_status(reason: str | None) -> str:
+    """Return the report's status for a service whose recorded listing failure is *reason* (None: none on record)."""
+    if reason is None:
+        return "available"
+    if reason == "unavailable":
+        return "unavailable"
+    return f"unavailable ({reason})"
 
 
 class BrokerDailyReportSource(DailyReportSource):
@@ -61,7 +82,7 @@ class BrokerDailyReportSource(DailyReportSource):
         outbox: PostgresOutbox,
         feedback: PostgresFeedbackStore | None,
         services: list[ServiceSpec],
-        http_client: httpx2.AsyncClient,
+        shared_state: SharedState | None,
         usage: PostgresUsageStore | None,
         maintenance: MaintenanceModeStore | None,
         user_search: UserSearch | None,
@@ -71,7 +92,7 @@ class BrokerDailyReportSource(DailyReportSource):
         self._outbox = outbox
         self._feedback = feedback
         self._services = services
-        self._http_client = http_client
+        self._shared_state = shared_state
         self._usage = usage
         self._maintenance = maintenance
         self._user_search = user_search
@@ -86,25 +107,21 @@ class BrokerDailyReportSource(DailyReportSource):
     async def maintenance(self) -> MaintenanceState:
         return await self._require(self._maintenance, "maintenance").get()
 
-    async def _probe(self, spec: ServiceSpec) -> ServiceLine:
-        # Only the status line is read: a streamable-HTTP MCP endpoint may
-        # answer a GET with an event stream that never ends.
-        try:
-            async with self._http_client.stream(
-                "GET", spec.url, timeout=_PROBE_TIMEOUT_SECONDS
-            ) as response:
-                code = response.status_code
-        except httpx2.HTTPError as exc:
-            # The exception type only: its text can quote the URL.
-            status = f"down ({type(exc).__name__})"
-        else:
-            status = f"error (HTTP {code})" if code >= 500 else "up"
-        return ServiceLine(
-            name=spec.name, status=status, excluded_tools=len(spec.exclude_tools)
-        )
-
     async def services(self) -> list[ServiceLine]:
-        return list(await asyncio.gather(*(self._probe(s) for s in self._services)))
+        # The store itself, not a FallbackSharedState: a store the job cannot
+        # read must fail the section, not show every service as available.
+        store = self._require(self._shared_state, "services")
+        reasons = await asyncio.gather(
+            *(store.get(service_list_failure_key(s.name)) for s in self._services)
+        )
+        return [
+            ServiceLine(
+                name=spec.name,
+                status=_service_status(reason),
+                excluded_tools=len(spec.exclude_tools),
+            )
+            for spec, reason in zip(self._services, reasons, strict=True)
+        ]
 
     async def usage_calls(self, since: datetime) -> list[UsageCallCount]:
         return await self._require(self._usage, "usage").calls_since(since)
@@ -151,9 +168,12 @@ async def open_daily_report_source(
     pool: asyncpg.Pool,
     outbox: PostgresOutbox,
     http_client: httpx2.AsyncClient,
+    shared_state: SharedState | None,
 ) -> BrokerDailyReportSource:
-    """Open the stores the report reads, on the platform database's *pool* beside the started notification *outbox*."""
+    """Open the stores the report reads, on the platform database's *pool* beside the started notification *outbox*; *shared_state* is the replicas' shared state store, None when the deployment has none."""
     unavailable: dict[str, str] = {}
+    if shared_state is None:
+        unavailable["services"] = SERVICES_WITHOUT_SHARED_STATE
     registry = ServiceRegistry(settings.builtin_service_name)
     registry.load(settings.services_file)
     builtin = registry.builtin_service()
@@ -217,7 +237,7 @@ async def open_daily_report_source(
         outbox=outbox,
         feedback=feedback,
         services=[s for s in registry.all_services() if s.name != builtin.name],
-        http_client=http_client,
+        shared_state=shared_state,
         usage=usage,
         maintenance=maintenance,
         user_search=user_search,

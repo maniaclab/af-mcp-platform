@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import uuid
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -23,6 +24,9 @@ from af_mcp_broker.feedback.store import PostgresFeedbackStore
 from af_mcp_broker.notifications.outbox import OutboxMessage
 from af_mcp_broker.notifications.store import PostgresNotificationStore
 from af_mcp_broker.reports.run import run_daily_report
+from af_mcp_broker.reports.sources import SERVICES_WITHOUT_SHARED_STATE
+from af_mcp_broker.service_registry import service_list_failure_key
+from af_mcp_broker.shared_state import RedisSharedState
 from af_mcp_broker.usage import UsageCallCount
 from af_mcp_broker.usage.postgres import PostgresUsageStore
 from af_mcp_broker.wiring.lifecycle import start_notifications
@@ -168,22 +172,29 @@ async def test_enqueue_once_skips_a_message_already_in_the_outbox(
 
 @pytest.fixture
 def settings(
-    postgres_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    postgres_dsn: str,
+    shared_state_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> Settings:
     monkeypatch.setenv("NOTIFICATION_WEBHOOK_URL_OPS", "https://hooks.example/ops")
     monkeypatch.setenv("NOTIFICATION_MAILGUN_API_KEY_ADMINS_MAIL", "key-x")
     services = tmp_path / "services.yaml"
-    # Nothing listens on port 1, so the probe reports the service down.
     services.write_text(
         "services:\n"
         "  - name: rucio\n"
-        "    url: http://127.0.0.1:1/mcp\n"
+        "    url: http://rucio.invalid/mcp\n"
         "    exclude_tools:\n"
         "      delete_rule: Deletes replicas.\n"
+        "  - name: panda\n"
+        "    url: http://panda.invalid/mcp\n"
     )
     return Settings(
         _env_file=None,
         services_file=str(services),
+        shared_state_url=shared_state_url,
+        # A prefix per test keeps parallel tests on the session's server apart.
+        shared_state_key_prefix=f"test-{uuid.uuid4().hex}:",
         usage_store_backend="postgres",
         postgres_dsn=postgres_dsn,
         maintenance_mode_backend="postgres",
@@ -217,9 +228,22 @@ async def _outbox_rows(dsn: str) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+async def _record_list_failure(settings: Settings, service: str, reason: str) -> None:
+    """Write *service*'s service-wide listing failure the way a broker replica does."""
+    assert settings.shared_state_url
+    store = RedisSharedState(
+        settings.shared_state_url, key_prefix=settings.shared_state_key_prefix
+    )
+    try:
+        await store.set(service_list_failure_key(service), reason, 60)
+    finally:
+        await store.close()
+
+
 async def test_the_report_is_enqueued_once_per_channel(
     settings: Settings, postgres_dsn: str, feedback: PostgresFeedbackStore
 ) -> None:
+    await _record_list_failure(settings, "rucio", "timeout")
     with structlog.testing.capture_logs() as logs:
         assert await run_daily_report(settings, force=False, now=_NOW) == 0
 
@@ -229,7 +253,11 @@ async def test_the_report_is_enqueued_once_per_channel(
     assert ops["text"].startswith("```\nDaily status report for mcp.example.org")
     assert ops["subject"] is None
     assert mail["subject"] == "Daily status report for mcp.example.org (2026-12-06)"
-    assert "SERVICES\nrucio: down (ConnectError), excluded tools 1\n" in mail["text"]
+    assert (
+        "SERVICES\n"
+        "rucio: unavailable (timeout), excluded tools 1\n"
+        "panda: available, excluded tools 0\n"
+    ) in mail["text"]
     assert "maintenance mode: off\n" in mail["text"]
     assert "<h2" in mail["html"]
     [enqueued] = [e for e in logs if e["event"] == "report.daily.enqueued"]
@@ -274,6 +302,7 @@ async def test_in_memory_stores_make_sections_say_what_to_change(
         update={
             "usage_store_backend": "in_memory",
             "maintenance_mode_backend": "in_memory",
+            "shared_state_url": None,
         }
     )
     with structlog.testing.capture_logs() as logs:
@@ -289,8 +318,9 @@ async def test_in_memory_stores_make_sections_say_what_to_change(
         "store: set MAINTENANCE_MODE_BACKEND (chart value "
         "broker.maintenanceMode.backend) to postgres or vault.\n"
     ) in mail["text"]
+    assert f"SERVICES\n{SERVICES_WITHOUT_SHARED_STATE}\n" in mail["text"]
     [enqueued] = [e for e in logs if e["event"] == "report.daily.enqueued"]
-    assert enqueued["unavailable"] == ["usage", "top error signatures"]
+    assert enqueued["unavailable"] == ["services", "usage", "top error signatures"]
     assert not [e for e in logs if e["event"] == "report.daily.section_failed"]
 
 
@@ -329,6 +359,28 @@ async def test_error_signatures_are_counts_without_text_audit_ids_or_subjects(
     for body in (mail["text"], mail["html"]):
         for secret in ("user.secret", "not found", "audit-", "sub-alice", "<str>"):
             assert secret not in body
+
+
+async def test_an_unreachable_shared_store_fails_only_the_services_section(
+    settings: Settings,
+    postgres_dsn: str,
+    feedback: PostgresFeedbackStore,
+    unreachable_shared_state_url: str,
+) -> None:
+    """The report does not fall back to an empty copy of the status: a store it cannot read makes the section say so."""
+    down = settings.model_copy(
+        update={"shared_state_url": unreachable_shared_state_url}
+    )
+    with structlog.testing.capture_logs() as logs:
+        assert await run_daily_report(down, force=False, now=_NOW) == 0
+
+    _, mail = await _outbox_rows(postgres_dsn)
+    assert "SERVICES\nNot available: reading it failed" in mail["text"]
+    [failed] = [e for e in logs if e["event"] == "report.daily.section_failed"]
+    assert failed["section"] == "services"
+    assert failed["exc_type"] == "SharedStateUnavailableError"
+    [enqueued] = [e for e in logs if e["event"] == "report.daily.enqueued"]
+    assert enqueued["unavailable"] == ["services"]
 
 
 async def test_a_second_run_on_the_same_day_enqueues_nothing(

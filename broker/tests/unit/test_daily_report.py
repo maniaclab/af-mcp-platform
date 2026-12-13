@@ -73,8 +73,8 @@ class _FakeSource(DailyReportSource):
     async def services(self) -> list[ServiceLine]:
         self._maybe_fail("services")
         return [
-            ServiceLine(name="rucio", status="up", excluded_tools=2),
-            ServiceLine(name="condor", status="down", excluded_tools=0),
+            ServiceLine(name="rucio", status="available", excluded_tools=2),
+            ServiceLine(name="condor", status="unavailable", excluded_tools=0),
         ]
 
     async def usage_calls(self, since: datetime) -> list[UsageCallCount]:
@@ -188,8 +188,8 @@ async def test_the_text_report_layout() -> None:
         "maintenance mode: on (upgrade)\n"
         "\n"
         "SERVICES\n"
-        "rucio: up, excluded tools 2\n"
-        "condor: down, excluded tools 0\n"
+        "rucio: available, excluded tools 2\n"
+        "condor: unavailable, excluded tools 0\n"
         "\n"
         "USAGE\n"
         "tool calls: 64\n"
