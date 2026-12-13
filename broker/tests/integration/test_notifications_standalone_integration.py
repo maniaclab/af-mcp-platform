@@ -60,8 +60,12 @@ class TestNotificationsWithoutTheFeedbackInbox:
     ) -> None:
         posts: list[tuple[str, Any]] = []
 
-        def _hook(request: httpx2.Request) -> httpx2.Response:
-            posts.append((str(request.url), json.loads(request.read())))
+        async def _hook(request: httpx2.Request) -> httpx2.Response:
+            posts.append((str(request.url), json.loads(await request.aread())))
+            # The POST is seen before the worker records the delivery: a slow
+            # webhook widens that window, which the test must wait out
+            # (issue #727).
+            await asyncio.sleep(0.2)
             return httpx2.Response(200)
 
         # The worker stops (stack) before its HTTP client closes, as in the app.
@@ -80,20 +84,21 @@ class TestNotificationsWithoutTheFeedbackInbox:
             await notifications.outbox().enqueue(
                 [OutboxMessage(channel="ops", source="test", text="hello")]
             )
-            async with asyncio.timeout(5):
-                while not posts:
-                    await asyncio.sleep(0.01)
+            # Wait for the delivery to be recorded, not only for the POST:
+            # leaving the stack stops the worker, and one stopped between the
+            # two leaves delivered_at NULL (issue #727).
+            conn = await asyncpg.connect(postgres_dsn)
+            try:
+                async with asyncio.timeout(5):
+                    while not await conn.fetchval(
+                        "SELECT delivered_at IS NOT NULL "
+                        "FROM af_mcp_notification_outbox WHERE source = 'test'"
+                    ):
+                        await asyncio.sleep(0.01)
+            finally:
+                await conn.close()
 
         assert posts == [(_SLACK_URL, {"text": "hello"})]
-        conn = await asyncpg.connect(postgres_dsn)
-        try:
-            delivered = await conn.fetchval(
-                "SELECT delivered_at IS NOT NULL FROM af_mcp_notification_outbox "
-                "WHERE source = 'test'"
-            )
-        finally:
-            await conn.close()
-        assert delivered is True
 
     async def test_without_channels_nothing_starts(
         self, postgres_dsn: str, no_outbox: None
