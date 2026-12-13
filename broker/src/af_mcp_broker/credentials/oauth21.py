@@ -589,6 +589,16 @@ class OAuth21Provider(CredentialProvider):
                     subject=principal.subject,
                     error=str(exc),
                 )
+            else:
+                # Its own line: oauth21.revoke.deleted follows every unlink,
+                # with or without a revocation endpoint, so it cannot show
+                # that the AS revoked the token.
+                self._log.info(
+                    "oauth21.revoke.upstream_revoked",
+                    subject=principal.subject,
+                    token_type_hint=token_type_hint,
+                    upstream_status=resp.status_code,
+                )
         await self._store.delete(principal.subject, self._alias)
         self._log.info("oauth21.revoke.deleted", subject=principal.subject)
 

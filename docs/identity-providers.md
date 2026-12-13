@@ -140,7 +140,7 @@ broker:
 | `tokenEndpoint` | required | The backend's token endpoint |
 | `issuer` | required | The backend's issuer |
 | `scope` | `openid profile email` | Scope the broker requests |
-| `revocationEndpoint` | unset | RFC 7009 revocation endpoint; set, unlinking also revokes upstream |
+| `revocationEndpoint` | unset | RFC 7009 revocation endpoint; set, unlinking also revokes upstream, logged as `oauth21.revoke.upstream_revoked` (`oauth21.revoke.upstream_failed` when the endpoint refuses; the stored copy is deleted either way) |
 | `clientId` | unset | Client id the backend registered the broker under; unset, the broker's CIMD URL |
 | `existingClientSecretSecret` | unset | Makes the entry confidential (next section) |
 
