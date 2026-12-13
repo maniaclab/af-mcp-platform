@@ -131,6 +131,7 @@
     "report_daily_channels": [],
     "report_daily_include_users": false,
     "report_gateway_host": "",
+    "service_list_failure_ttl_seconds": 3600,
     "services_file": "/etc/af-mcp/services.yaml",
     "shared_state_key_prefix": "af-mcp:",
     "shared_state_url": null,
