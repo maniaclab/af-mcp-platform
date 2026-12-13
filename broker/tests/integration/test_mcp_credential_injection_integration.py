@@ -675,7 +675,7 @@ async def test_refreshed_oauth21_credential_leaves_no_rejection_in_the_catalog(
 
     assert result.data == "pong"
     service_registry = aggregator_app.service_registry
-    assert service_registry.recent_list_failure("toy", "user-123") is None
+    assert await service_registry.recent_list_failure("toy", "user-123") is None
     assert await _catalog_view(
         service_registry, provider, make_principal(subject="user-123")
     ) == ("available", None)

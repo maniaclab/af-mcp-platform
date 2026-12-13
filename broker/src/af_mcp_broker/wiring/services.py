@@ -22,6 +22,7 @@ from af_mcp_broker.wiring.checks import (
 if TYPE_CHECKING:
     from af_mcp_broker.config import Settings
     from af_mcp_broker.service_registry import ServiceSpec
+    from af_mcp_broker.shared_state import SharedState
 
 logger = structlog.get_logger(__name__)
 
@@ -62,13 +63,21 @@ def _load_nonempty_policy(path: str) -> EntitlementPolicy:
     return policy
 
 
-def _load_nonempty_registry(path: str, builtin_service_name: str) -> ServiceRegistry:
-    """Load the service registry at *path*, refusing a file that is missing, unreadable, invalid or defines no services.
+def _load_nonempty_registry(
+    settings: Settings, shared_state: SharedState | None
+) -> ServiceRegistry:
+    """Load the service registry at ``settings.services_file``, refusing a file that is missing, unreadable, invalid or defines no services.
 
     A broker with no services to route to authenticates users and then serves
-    nothing, so it must never become ready.
+    nothing, so it must never become ready. *shared_state* holds the
+    registry's service-wide listing failures (in-process when None).
     """
-    registry = ServiceRegistry(builtin_service_name)
+    path = settings.services_file
+    registry = ServiceRegistry(
+        settings.builtin_service_name,
+        shared_state=shared_state,
+        list_failure_ttl_seconds=settings.service_list_failure_ttl_seconds,
+    )
     try:
         registry.load(path)
     except (OSError, yaml.YAMLError, ValueError, KeyError, TypeError) as exc:
@@ -80,8 +89,15 @@ def _load_nonempty_registry(path: str, builtin_service_name: str) -> ServiceRegi
     return registry
 
 
-def build_service_catalog(settings: Settings) -> ServiceCatalog:
-    """Load the policy and service registry and refuse to boot on a missing or empty policy or registry, or an undeclared or ungranted service permission."""
+def build_service_catalog(
+    settings: Settings, *, shared_state: SharedState | None = None
+) -> ServiceCatalog:
+    """Load the policy and service registry and refuse to boot on a missing or empty policy or registry, or an undeclared or ungranted service permission.
+
+    *shared_state* is where the registry keeps each backend's service-wide
+    listing failure, so every replica reports the same status; None keeps it
+    in this process, for a caller that never lists a backend.
+    """
     # --- Authorization: the authorization/ engine matches the shipped policy.yaml.
     entitlement_policy = _load_nonempty_policy(settings.policy_file)
     # Observability for issue #125: the effective group -> permission mapping
@@ -99,9 +115,7 @@ def build_service_catalog(settings: Settings) -> ServiceCatalog:
     )
 
     # --- Service registry (config-only; adding a service needs no code change).
-    service_registry = _load_nonempty_registry(
-        settings.services_file, settings.builtin_service_name
-    )
+    service_registry = _load_nonempty_registry(settings, shared_state)
     services = [spec for spec in service_registry.all_services() if not spec.builtin]
 
     validate_platform_permissions(entitlement_policy)

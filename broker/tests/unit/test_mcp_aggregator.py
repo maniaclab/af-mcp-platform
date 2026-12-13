@@ -808,7 +808,7 @@ async def test_observable_proxy_provider_records_list_failure_on_registry(
     with pytest.raises(ConnectionError):
         await provider._list_tools()
 
-    assert registry.recent_list_failure("example", "alice") == "unavailable"
+    assert await registry.recent_list_failure("example", "alice") == "unavailable"
 
 
 async def test_observable_proxy_provider_clears_list_failure_on_success(
@@ -826,7 +826,7 @@ async def test_observable_proxy_provider_clears_list_failure_on_success(
 
     registry = ServiceRegistry()
     registry.register(_spec())
-    registry.record_list_failure("example", "unavailable", "alice")
+    await registry.record_list_failure("example", "unavailable", "alice")
 
     async def _factory() -> Client:
         raise AssertionError(
@@ -839,7 +839,7 @@ async def test_observable_proxy_provider_clears_list_failure_on_success(
 
     await provider._list_tools()
 
-    assert registry.recent_list_failure("example", "alice") is None
+    assert await registry.recent_list_failure("example", "alice") is None
 
 
 async def test_observable_proxy_provider_records_unauthorized_per_subject(
@@ -870,8 +870,8 @@ async def test_observable_proxy_provider_records_unauthorized_per_subject(
     with pytest.raises(Exception):  # noqa: B017, PT011 -- fastmcp rewraps the 401
         await provider._list_tools()
 
-    assert registry.recent_list_failure("example", "alice") == "unauthorized"
-    assert registry.recent_list_failure("example", "bob") is None
+    assert await registry.recent_list_failure("example", "alice") == "unauthorized"
+    assert await registry.recent_list_failure("example", "bob") is None
 
 
 async def test_observable_proxy_provider_success_clears_only_own_subject_record(
@@ -887,8 +887,8 @@ async def test_observable_proxy_provider_success_clears_only_own_subject_record(
 
     registry = ServiceRegistry()
     registry.register(_spec())
-    registry.record_list_failure("example", "unauthorized", "alice")
-    registry.record_list_failure("example", "unauthorized", "bob")
+    await registry.record_list_failure("example", "unauthorized", "alice")
+    await registry.record_list_failure("example", "unauthorized", "bob")
 
     async def _factory() -> Client:
         raise AssertionError("ProxyProvider._list_tools is stubbed")
@@ -899,8 +899,8 @@ async def test_observable_proxy_provider_success_clears_only_own_subject_record(
 
     await provider._list_tools()
 
-    assert registry.recent_list_failure("example", "alice") is None
-    assert registry.recent_list_failure("example", "bob") == "unauthorized"
+    assert await registry.recent_list_failure("example", "alice") is None
+    assert await registry.recent_list_failure("example", "bob") == "unauthorized"
 
 
 @pytest.mark.parametrize(
@@ -969,7 +969,7 @@ async def test_observable_proxy_provider_logs_unlinked_listing_failure_at_info(
     [entry] = [e for e in logs if e["event"] == "aggregator.service_list_failed"]
     assert entry["reason"] == expected_reason
     assert entry["log_level"] == expected_level
-    assert registry.recent_list_failure("example", "alice") == expected_reason
+    assert await registry.recent_list_failure("example", "alice") == expected_reason
 
 
 async def test_observable_proxy_provider_get_tool_short_circuits_on_prefix_mismatch(
@@ -1707,7 +1707,7 @@ async def test_list_tools_negative_cache_reraises_without_relogging_then_retries
         entry for entry in logs if entry["event"] == "aggregator.service_list_failed"
     ]
     assert len(failure_logs) == 1  # not re-logged on the cached re-raise
-    assert registry.recent_list_failure("example", "alice") == "unavailable"
+    assert await registry.recent_list_failure("example", "alice") == "unavailable"
 
     # Past the negative TTL (30s): retried, not served stale.
     clock.advance(31.0)
@@ -1900,15 +1900,15 @@ async def test_invalidate_subject_keeps_the_service_wide_failure_record() -> Non
         policy=EntitlementPolicy(),
         cache_ttl=300.0,
     )
-    registry.record_list_failure("example", "unavailable", None)
-    registry.record_list_failure("example", "not_linked", "alice")
+    await registry.record_list_failure("example", "unavailable", None)
+    await registry.record_list_failure("example", "not_linked", "alice")
 
     provider.invalidate_subject("alice")
 
-    assert registry.recent_list_failure("example", "alice") == "unavailable"
-    assert registry.recent_list_failure("example", "bob") == "unavailable"
-    registry.clear_list_failure("example", None)  # drop the service-wide reason
-    assert registry.recent_list_failure("example", "alice") is None
+    assert await registry.recent_list_failure("example", "alice") == "unavailable"
+    assert await registry.recent_list_failure("example", "bob") == "unavailable"
+    await registry.clear_list_failure("example", None)  # drop the service-wide reason
+    assert await registry.recent_list_failure("example", "alice") is None
 
 
 async def test_invalidate_subject_clears_only_that_subjects_list_failure_record() -> (
@@ -1924,15 +1924,15 @@ async def test_invalidate_subject_clears_only_that_subjects_list_failure_record(
         policy=EntitlementPolicy(),
         cache_ttl=300.0,
     )
-    registry.record_list_failure("svc-a", "not_linked", "alice")
-    registry.record_list_failure("svc-a", "not_linked", "bob")
-    registry.record_list_failure("svc-b", "not_linked", "alice")
+    await registry.record_list_failure("svc-a", "not_linked", "alice")
+    await registry.record_list_failure("svc-a", "not_linked", "bob")
+    await registry.record_list_failure("svc-b", "not_linked", "alice")
 
     provider_a.invalidate_subject("alice")
 
-    assert registry.recent_list_failure("svc-a", "alice") is None
-    assert registry.recent_list_failure("svc-a", "bob") == "not_linked"
-    assert registry.recent_list_failure("svc-b", "alice") == "not_linked"
+    assert await registry.recent_list_failure("svc-a", "alice") is None
+    assert await registry.recent_list_failure("svc-a", "bob") == "not_linked"
+    assert await registry.recent_list_failure("svc-b", "alice") == "not_linked"
 
 
 # ---------------------------------------------------------------------------
@@ -2955,7 +2955,7 @@ async def test_observable_proxy_provider_method_not_found_is_empty_not_a_failure
     identically under either SDK version."""
     registry = ServiceRegistry()
     registry.register(_spec())
-    registry.record_list_failure("example", "unavailable", "alice")
+    await registry.record_list_failure("example", "unavailable", "alice")
 
     class _FakeClient:
         async def __aenter__(self) -> Self:
@@ -2974,7 +2974,7 @@ async def test_observable_proxy_provider_method_not_found_is_empty_not_a_failure
     tools = await provider._list_tools()
 
     assert tools == []
-    assert registry.recent_list_failure("example", "alice") is None
+    assert await registry.recent_list_failure("example", "alice") is None
 
 
 # ---------------------------------------------------------------------------

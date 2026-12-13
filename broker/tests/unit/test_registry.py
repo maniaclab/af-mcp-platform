@@ -9,11 +9,15 @@ from typing import TYPE_CHECKING
 import pytest
 from conftest import TEST_SERVICES
 
+from af_mcp_broker import shared_state
+from af_mcp_broker.constants import SERVICE_LIST_FAILURE_TTL_SECONDS
 from af_mcp_broker.service_registry import (
     _MAX_CALLER_LIST_FAILURES,
     ServiceRegistry,
     ServiceSpec,
+    service_list_failure_key,
 )
+from af_mcp_broker.shared_state import InMemorySharedState
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -90,101 +94,158 @@ def test_registry_load_omitted_required_permission_is_none(tmp_path: Path) -> No
     assert spec.required_permission is None
 
 
-def test_recent_list_failure_absent_by_default() -> None:
+async def test_recent_list_failure_absent_by_default() -> None:
     """A backend with no recorded tools/list failure reports None -- the
     common case for a healthy backend (issue #123's /v1/catalog status)."""
     registry = ServiceRegistry()
-    assert registry.recent_list_failure("rucio", "alice") is None
+    assert await registry.recent_list_failure("rucio", "alice") is None
 
 
-def test_recent_list_failure_reflects_last_recorded_reason() -> None:
+async def test_recent_list_failure_reflects_last_recorded_reason() -> None:
     """record_list_failure() is how the aggregator's _ObservableProxyProvider
     (see aggregator.py's _classify_list_failure) reports a classified
     tools/list failure so /v1/catalog can factor it into a backend's status
     without an extra live probe (issue #123). Last write wins -- no history
     is kept, only the most recent reason."""
     registry = ServiceRegistry()
-    registry.record_list_failure("rucio", "unauthorized", "alice")
-    assert registry.recent_list_failure("rucio", "alice") == "unauthorized"
-    registry.record_list_failure("rucio", "unavailable", "alice")
-    assert registry.recent_list_failure("rucio", "alice") == "unavailable"
+    await registry.record_list_failure("rucio", "unauthorized", "alice")
+    assert await registry.recent_list_failure("rucio", "alice") == "unauthorized"
+    await registry.record_list_failure("rucio", "unavailable", "alice")
+    assert await registry.recent_list_failure("rucio", "alice") == "unavailable"
 
 
-def test_clear_list_failure_removes_a_recorded_reason() -> None:
+async def test_clear_list_failure_removes_a_recorded_reason() -> None:
     """clear_list_failure() is how a successful tools/list (aggregator.py's
     _ObservableProxyProvider) un-records a stale failure once a backend
     recovers -- without it, recent_list_failure() would report a backend
     "unavailable" forever after a single transient blip."""
     registry = ServiceRegistry()
-    registry.record_list_failure("rucio", "unavailable", "alice")
-    registry.clear_list_failure("rucio", "alice")
-    assert registry.recent_list_failure("rucio", "alice") is None
+    await registry.record_list_failure("rucio", "unavailable", "alice")
+    await registry.clear_list_failure("rucio", "alice")
+    assert await registry.recent_list_failure("rucio", "alice") is None
 
 
-def test_clear_list_failure_is_a_noop_when_nothing_was_recorded() -> None:
+async def test_clear_list_failure_is_a_noop_when_nothing_was_recorded() -> None:
     registry = ServiceRegistry()
-    registry.clear_list_failure("rucio", "alice")  # must not raise
-    assert registry.recent_list_failure("rucio", "alice") is None
+    await registry.clear_list_failure("rucio", "alice")  # must not raise
+    assert await registry.recent_list_failure("rucio", "alice") is None
 
 
-def test_caller_specific_list_failure_is_not_visible_to_other_subjects() -> None:
+async def test_caller_specific_list_failure_is_not_visible_to_other_subjects() -> None:
     """ "unauthorized"/"not_linked" describe one caller's credential, so a
     record made for alice must never be reported for bob."""
     registry = ServiceRegistry()
-    registry.record_list_failure("rucio", "unauthorized", "alice")
-    assert registry.recent_list_failure("rucio", "alice") == "unauthorized"
-    assert registry.recent_list_failure("rucio", "bob") is None
+    await registry.record_list_failure("rucio", "unauthorized", "alice")
+    assert await registry.recent_list_failure("rucio", "alice") == "unauthorized"
+    assert await registry.recent_list_failure("rucio", "bob") is None
 
 
-def test_caller_specific_list_failure_is_scoped_to_its_service() -> None:
+async def test_caller_specific_list_failure_is_scoped_to_its_service() -> None:
     registry = ServiceRegistry()
-    registry.record_list_failure("rucio", "not_linked", "alice")
-    assert registry.recent_list_failure("panda", "alice") is None
+    await registry.record_list_failure("rucio", "not_linked", "alice")
+    assert await registry.recent_list_failure("panda", "alice") is None
 
 
 @pytest.mark.parametrize("reason", ["unavailable", "timeout"])
-def test_service_wide_list_failure_is_visible_to_every_subject(reason: str) -> None:
+async def test_service_wide_list_failure_is_visible_to_every_subject(
+    reason: str,
+) -> None:
     """ "unavailable" and "timeout" are about the backend, true for every caller."""
     registry = ServiceRegistry()
-    registry.record_list_failure("rucio", reason, "alice")
-    assert registry.recent_list_failure("rucio", "alice") == reason
-    assert registry.recent_list_failure("rucio", "bob") == reason
+    await registry.record_list_failure("rucio", reason, "alice")
+    assert await registry.recent_list_failure("rucio", "alice") == reason
+    assert await registry.recent_list_failure("rucio", "bob") == reason
 
 
-def test_successful_listing_clears_only_that_subjects_caller_specific_record() -> None:
+async def test_successful_listing_clears_only_that_subjects_caller_specific_record() -> (
+    None
+):
     registry = ServiceRegistry()
-    registry.record_list_failure("rucio", "unauthorized", "alice")
-    registry.record_list_failure("rucio", "unauthorized", "bob")
-    registry.clear_list_failure("rucio", "alice")
-    assert registry.recent_list_failure("rucio", "alice") is None
-    assert registry.recent_list_failure("rucio", "bob") == "unauthorized"
+    await registry.record_list_failure("rucio", "unauthorized", "alice")
+    await registry.record_list_failure("rucio", "unauthorized", "bob")
+    await registry.clear_list_failure("rucio", "alice")
+    assert await registry.recent_list_failure("rucio", "alice") is None
+    assert await registry.recent_list_failure("rucio", "bob") == "unauthorized"
 
 
-def test_successful_listing_clears_the_service_wide_record_for_everyone() -> None:
+async def test_successful_listing_clears_the_service_wide_record_for_everyone() -> None:
     registry = ServiceRegistry()
-    registry.record_list_failure("rucio", "unavailable", "alice")
-    registry.clear_list_failure("rucio", "bob")
-    assert registry.recent_list_failure("rucio", "alice") is None
+    await registry.record_list_failure("rucio", "unavailable", "alice")
+    await registry.clear_list_failure("rucio", "bob")
+    assert await registry.recent_list_failure("rucio", "alice") is None
 
 
-def test_caller_specific_list_failure_without_a_subject_is_not_recorded() -> None:
+async def test_caller_specific_list_failure_without_a_subject_is_not_recorded() -> None:
     """A listing with no identifiable caller has nobody to show a
     caller-specific reason to; recording it service-wide would reintroduce
     the cross-caller leak."""
     registry = ServiceRegistry()
-    registry.record_list_failure("rucio", "unauthorized", None)
-    assert registry.recent_list_failure("rucio", "alice") is None
+    await registry.record_list_failure("rucio", "unauthorized", None)
+    assert await registry.recent_list_failure("rucio", "alice") is None
 
 
-def test_caller_specific_list_failures_are_bounded() -> None:
+async def test_caller_specific_list_failures_are_bounded() -> None:
     """Per-subject records are in-process memory keyed by subject, so they
     are capped; the least recently recorded entry is evicted first."""
     registry = ServiceRegistry()
     for i in range(_MAX_CALLER_LIST_FAILURES + 1):
-        registry.record_list_failure("rucio", "unauthorized", f"user-{i}")
-    assert registry.recent_list_failure("rucio", "user-0") is None
+        await registry.record_list_failure("rucio", "unauthorized", f"user-{i}")
+    assert await registry.recent_list_failure("rucio", "user-0") is None
     assert (
-        registry.recent_list_failure("rucio", f"user-{_MAX_CALLER_LIST_FAILURES}")
+        await registry.recent_list_failure("rucio", f"user-{_MAX_CALLER_LIST_FAILURES}")
         == "unauthorized"
     )
-    assert registry.recent_list_failure("rucio", "user-1") == "unauthorized"
+    assert await registry.recent_list_failure("rucio", "user-1") == "unauthorized"
+
+
+class TestServiceWideListFailuresInSharedState:
+    """Issue #719: a service-wide tools/list failure lives in SharedState, so every replica (and the daily report) reads the same status."""
+
+    async def test_a_failure_recorded_on_one_replica_is_seen_on_another(self) -> None:
+        store = InMemorySharedState()
+        replica_a = ServiceRegistry(shared_state=store)
+        replica_b = ServiceRegistry(shared_state=store)
+
+        await replica_a.record_list_failure("rucio", "timeout", "alice")
+
+        assert await replica_b.recent_list_failure("rucio", "bob") == "timeout"
+        assert await store.get(service_list_failure_key("rucio")) == "timeout"
+
+    async def test_a_success_on_one_replica_clears_the_failure_for_both(self) -> None:
+        store = InMemorySharedState()
+        replica_a = ServiceRegistry(shared_state=store)
+        replica_b = ServiceRegistry(shared_state=store)
+        await replica_a.record_list_failure("rucio", "unavailable", "alice")
+
+        await replica_b.clear_list_failure("rucio", "bob")
+
+        assert await replica_a.recent_list_failure("rucio", "alice") is None
+
+    async def test_caller_specific_failures_stay_on_their_replica(self) -> None:
+        store = InMemorySharedState()
+        replica_a = ServiceRegistry(shared_state=store)
+        replica_b = ServiceRegistry(shared_state=store)
+
+        await replica_a.record_list_failure("rucio", "unauthorized", "alice")
+
+        assert await replica_a.recent_list_failure("rucio", "alice") == "unauthorized"
+        assert await replica_b.recent_list_failure("rucio", "alice") is None
+        assert await store.get(service_list_failure_key("rucio")) is None
+
+    async def test_a_failure_expires_after_its_ttl(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        now = [1000.0]
+        monkeypatch.setattr(shared_state.time, "monotonic", lambda: now[0])
+        registry = ServiceRegistry(
+            shared_state=InMemorySharedState(), list_failure_ttl_seconds=60
+        )
+        await registry.record_list_failure("rucio", "unavailable", "alice")
+
+        now[0] += 59
+        assert await registry.recent_list_failure("rucio", "alice") == "unavailable"
+        now[0] += 2
+        assert await registry.recent_list_failure("rucio", "alice") is None
+
+    def test_the_default_ttl_is_one_hour(self) -> None:
+        assert SERVICE_LIST_FAILURE_TTL_SECONDS == 3600

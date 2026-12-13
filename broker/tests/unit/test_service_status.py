@@ -42,7 +42,7 @@ async def test_recorded_backend_failure_shows_unavailable_to_every_caller(
     spec = _spec()
     registry = ServiceRegistry()
     registry.register(spec)
-    registry.record_list_failure(spec.name, reason, "alice")
+    await registry.record_list_failure(spec.name, reason, "alice")
 
     status, detail, request_id, link_state = await service_status(
         spec,

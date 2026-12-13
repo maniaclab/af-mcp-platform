@@ -310,7 +310,7 @@ def test_catalog_status_misconfigured_when_no_credential_provider_resolves(
     assert orphan["request_id"]
 
 
-def test_catalog_status_unavailable_when_recent_list_failure_recorded(
+async def test_catalog_status_unavailable_when_recent_list_failure_recorded(
     app_client: tuple[TestClient, dict],
     make_principal: Callable[..., object],
     monkeypatch: pytest.MonkeyPatch,
@@ -324,7 +324,7 @@ def test_catalog_status_unavailable_when_recent_list_failure_recorded(
         return True
 
     monkeypatch.setattr(OIDCProvider, "is_linked", _linked)
-    app.state.broker.service_registry.record_list_failure(
+    await app.state.broker.service_registry.record_list_failure(
         "rucio", "unavailable", "sub-abc"
     )
 
@@ -338,7 +338,7 @@ def test_catalog_status_unavailable_when_recent_list_failure_recorded(
     assert rucio["link_state"] is None
 
 
-def test_catalog_status_unauthorized_failure_prompts_relink(
+async def test_catalog_status_unauthorized_failure_prompts_relink(
     app_client: tuple[TestClient, dict],
     make_principal: Callable[..., object],
     monkeypatch: pytest.MonkeyPatch,
@@ -352,7 +352,7 @@ def test_catalog_status_unauthorized_failure_prompts_relink(
         return True
 
     monkeypatch.setattr(OIDCProvider, "is_linked", _linked)
-    app.state.broker.service_registry.record_list_failure(
+    await app.state.broker.service_registry.record_list_failure(
         "rucio", "unauthorized", "sub-abc"
     )
 
@@ -367,7 +367,7 @@ def test_catalog_status_unauthorized_failure_prompts_relink(
     assert rucio["link_state"] == "rejected"
 
 
-def test_catalog_status_ignores_another_subjects_unauthorized_failure(
+async def test_catalog_status_ignores_another_subjects_unauthorized_failure(
     app_client: tuple[TestClient, dict],
     make_principal: Callable[..., object],
     monkeypatch: pytest.MonkeyPatch,
@@ -380,7 +380,7 @@ def test_catalog_status_ignores_another_subjects_unauthorized_failure(
         return True
 
     monkeypatch.setattr(OIDCProvider, "is_linked", _linked)
-    app.state.broker.service_registry.record_list_failure(
+    await app.state.broker.service_registry.record_list_failure(
         "rucio", "unauthorized", "sub-a"
     )
 
@@ -398,7 +398,7 @@ def test_catalog_status_ignores_another_subjects_unauthorized_failure(
     assert rucio["status"] == "link_required"
 
 
-def test_catalog_status_shows_service_wide_unavailable_to_every_subject(
+async def test_catalog_status_shows_service_wide_unavailable_to_every_subject(
     app_client: tuple[TestClient, dict],
     make_principal: Callable[..., object],
     monkeypatch: pytest.MonkeyPatch,
@@ -408,7 +408,7 @@ def test_catalog_status_shows_service_wide_unavailable_to_every_subject(
         return True
 
     monkeypatch.setattr(OIDCProvider, "is_linked", _linked)
-    app.state.broker.service_registry.record_list_failure(
+    await app.state.broker.service_registry.record_list_failure(
         "rucio", "unavailable", "sub-a"
     )
 
@@ -421,7 +421,7 @@ def test_catalog_status_shows_service_wide_unavailable_to_every_subject(
         assert rucio["status"] == "unavailable"
 
 
-def test_catalog_status_shows_service_wide_unavailable_for_auth_type_none(
+async def test_catalog_status_shows_service_wide_unavailable_for_auth_type_none(
     app_client: tuple[TestClient, dict], make_principal: Callable[..., object]
 ) -> None:
     """A backend needing no credential is still "unavailable" for every
@@ -437,7 +437,7 @@ def test_catalog_status_shows_service_wide_unavailable_for_auth_type_none(
             auth_type="none",
         )
     )
-    app.state.broker.service_registry.record_list_failure(
+    await app.state.broker.service_registry.record_list_failure(
         "downopen", "unavailable", "sub-a"
     )
 
@@ -453,7 +453,7 @@ def test_catalog_status_shows_service_wide_unavailable_for_auth_type_none(
 
 
 @pytest.mark.parametrize("reason", ["unauthorized", "not_linked"])
-def test_catalog_status_ignores_caller_specific_failure_for_auth_type_none(
+async def test_catalog_status_ignores_caller_specific_failure_for_auth_type_none(
     app_client: tuple[TestClient, dict],
     make_principal: Callable[..., object],
     reason: str,
@@ -471,7 +471,7 @@ def test_catalog_status_ignores_caller_specific_failure_for_auth_type_none(
             auth_type="none",
         )
     )
-    app.state.broker.service_registry.record_list_failure(
+    await app.state.broker.service_registry.record_list_failure(
         "openbackend", reason, "sub-a"
     )
 
@@ -483,7 +483,7 @@ def test_catalog_status_ignores_caller_specific_failure_for_auth_type_none(
     assert openbackend["status"] == "available"
 
 
-def test_catalog_unlinked_caller_is_told_to_link_not_that_a_credential_was_rejected(
+async def test_catalog_unlinked_caller_is_told_to_link_not_that_a_credential_was_rejected(
     app_client: tuple[TestClient, dict],
     make_principal: Callable[..., object],
     monkeypatch: pytest.MonkeyPatch,
@@ -498,10 +498,10 @@ def test_catalog_unlinked_caller_is_told_to_link_not_that_a_credential_was_rejec
         return linked["value"]
 
     monkeypatch.setattr(OIDCProvider, "is_linked", _is_linked)
-    app.state.broker.service_registry.record_list_failure(
+    await app.state.broker.service_registry.record_list_failure(
         "rucio", "not_linked", "sub-a"
     )
-    app.state.broker.service_registry.record_list_failure(
+    await app.state.broker.service_registry.record_list_failure(
         "rucio", "unauthorized", "sub-a"
     )
 

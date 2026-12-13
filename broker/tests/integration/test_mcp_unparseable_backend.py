@@ -228,7 +228,7 @@ async def test_tools_list_with_unparseable_backend_response_fails_fast_and_is_lo
     assert not any(n.startswith("bad_") for n in names)
     _assert_logged_without_body(events, bad)
     # Mapped to the same caller-facing status as any other unreachable backend.
-    assert registry.recent_list_failure("bad", "user-123") == "unavailable"
+    assert await registry.recent_list_failure("bad", "user-123") == "unavailable"
     [failure] = [f for e, f in events if e == "aggregator.service_list_failed"]
     assert failure["reason"] == "unavailable"
     assert "invalid response" in failure["error"]
