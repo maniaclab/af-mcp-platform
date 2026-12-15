@@ -554,7 +554,7 @@ class ToolRouting:
 # tools/list failure reasons (backend_client.py's classify_failure) that describe
 # the backend itself and hold for every caller; any other reason describes one
 # caller's credential ("unauthorized": the backend rejected it; "not_linked":
-# the caller has none).
+# the caller has none; "expired": the caller's ran out).
 SERVICE_WIDE_LIST_FAILURES = frozenset({"unavailable", "timeout"})
 
 
@@ -592,7 +592,7 @@ class ServiceRegistry:
         # after list_failure_ttl_seconds unless a later failed listing
         # rewrites it. While the store is down it falls back to this
         # replica's own record (FallbackSharedState).
-        # Every other reason ("unauthorized", "not_linked") describes one
+        # Every other reason ("unauthorized", "not_linked", "expired") describes one
         # caller's credential and stays in this process: (service name,
         # subject) -> reason, capped at _MAX_CALLER_LIST_FAILURES entries
         # (least recently recorded evicted first) since it is keyed by an

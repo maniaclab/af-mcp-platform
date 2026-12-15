@@ -29,7 +29,7 @@
  */
 import { getAccessToken, isOidcConfigured, renewAccessToken } from './auth';
 import {
-  rejectedAction,
+  relinkAction,
   rejectedIdentityNoun,
   summarizeServices,
   unlinkedAction,
@@ -500,7 +500,13 @@ export async function fetchCatalog(): Promise<CatalogResponse> {
  * say why `tools` is empty instead (same issue #123 philosophy as the
  * catalog's per-server status). */
 export type ToolListingStatus =
-  'ok' | 'not_linked' | 'unauthorized' | 'unavailable' | 'timeout' | 'permission_required';
+  | 'ok'
+  | 'not_linked'
+  | 'expired'
+  | 'unauthorized'
+  | 'unavailable'
+  | 'timeout'
+  | 'permission_required';
 
 /** A tool the gateway deliberately turns off for a service (services.yaml
  * exclude_tools), by its wire name, with the operator's reason: plain text
@@ -947,6 +953,12 @@ export interface DashboardSummary {
   rejectedAction: StatusCta | null;
   /** Identities holding a stored credential the broker marked rejected. */
   rejectedIdentityCount: number;
+  /** Services whose link ran out with nothing to renew it. */
+  expiredCount: number;
+  /** The display name of the one service whose link expired; null unless exactly one did. */
+  expiredService: string | null;
+  /** The action that re-links every expired link, when they all belong to the same identity. */
+  expiredAction: StatusCta | null;
   /** Services that are temporarily unreachable. */
   unavailableCount: number;
   /** Services an operator must fix. */
@@ -1011,8 +1023,11 @@ export async function fetchDashboardSummary(): Promise<DashboardSummary> {
     rejectedCount: services.rejected,
     rejectedService: services.rejectedNames.length === 1 ? services.rejectedNames[0] : null,
     rejectedIdentity: rejectedIdentityNoun(services.rejectedProviders, providers),
-    rejectedAction: rejectedAction(services.rejectedProviders, providers),
+    rejectedAction: relinkAction(services.rejectedProviders, providers),
     rejectedIdentityCount: providers.filter((p) => p.rejected).length,
+    expiredCount: services.expired,
+    expiredService: services.expiredNames.length === 1 ? services.expiredNames[0] : null,
+    expiredAction: relinkAction(services.expiredProviders, providers),
     unavailableCount: services.unavailable,
     misconfiguredCount: services.misconfigured,
     soonestExpiringToken: tokens.status === 'fulfilled' ? soonestExpiringToken(tokens.value) : null,

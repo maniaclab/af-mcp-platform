@@ -715,6 +715,27 @@ async def test_client_factory_bearer_list_time_flags_a_rejected_credential(
 
     assert provider.issue_calls == []
     assert excinfo.value.rejected is True
+    assert excinfo.value.expired is False
+
+
+async def test_client_factory_bearer_list_time_flags_an_expired_credential(
+    settings: Any, make_principal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An expired credential is not linked either, so no backend request; the
+    exception says it expired so the listing outcome can say so."""
+    _patch_context(monkeypatch, make_principal(), active_backend=None)
+    spec = _spec(auth_type="bearer")
+    provider = _FakeProvider(linked=False, expired=True)
+    registry = CredentialRegistry()
+    registry.register(spec.name, provider)
+    factory = _make_client_factory(spec, registry, settings, _OPEN_POLICY)
+
+    with pytest.raises(NotLinkedForListingError) as excinfo:
+        await factory()
+
+    assert provider.issue_calls == []
+    assert excinfo.value.expired is True
+    assert excinfo.value.rejected is False
 
 
 async def test_client_factory_bearer_list_time_mint_failure_stays_unavailable(
@@ -917,6 +938,7 @@ async def test_observable_proxy_provider_success_clears_only_own_subject_record(
             "unauthorized",
             "warning",
         ),
+        (NotLinkedForListingError("expired", expired=True), "expired", "info"),
         (
             httpx2.HTTPStatusError(
                 "unauthorized",
@@ -933,6 +955,7 @@ async def test_observable_proxy_provider_success_clears_only_own_subject_record(
         "not_linked",
         "session_required",
         "rejected_stored_credential",
+        "expired_stored_credential",
         "rejected_by_backend",
     ],
 )

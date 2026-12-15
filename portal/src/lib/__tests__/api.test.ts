@@ -760,6 +760,19 @@ describe('fetchDashboardSummary() rejected credentials', () => {
     expect(summary.needsLinkService).toBe('Display b');
   });
 
+  it('counts an expired service apart from not linked, naming its service, identity and action', async () => {
+    const summary = await run([server('a', 'expired'), server('b', 'not_linked', 'atlas-oidc')]);
+    expect(summary.expiredCount).toBe(1);
+    expect(summary.expiredService).toBe('Display a');
+    expect(summary.expiredAction).toEqual({
+      label: 'Refresh ticket',
+      href: '/identities/#identity-card-krb5',
+    });
+    expect(summary.rejectedCount).toBe(0);
+    expect(summary.needsLinkCount).toBe(1);
+    expect(summary.needsLinkService).toBe('Display b');
+  });
+
   it.each([null, undefined])(
     'treats link_state %s as not linked, never rejected',
     async (state) => {

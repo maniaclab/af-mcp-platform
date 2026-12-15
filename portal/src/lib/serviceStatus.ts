@@ -53,6 +53,14 @@ function isRejected(server: Pick<CatalogServer, 'status'> & { link_state?: LinkS
   return server.status === 'link_required' && server.link_state === 'rejected';
 }
 
+/**
+ * A "link_required" service the user did link, whose stored credential ran out
+ * with nothing to renew it.
+ */
+function isExpired(server: Pick<CatalogServer, 'status'> & { link_state?: LinkState | null }) {
+  return server.status === 'link_required' && server.link_state === 'expired';
+}
+
 const REJECTED_LABEL = 'Credential rejected';
 const EXPIRED_LABEL = 'Link expired';
 
@@ -102,7 +110,7 @@ export function resolveServiceStatus(
       grantingGroups: [],
     };
   }
-  if (server.status === 'link_required' && server.link_state === 'expired') {
+  if (isExpired(server)) {
     // The user did link; the link ran out. Re-linking is the fix, as for a
     // rejected credential, but nothing is wrong with what they set up.
     return {
@@ -169,6 +177,12 @@ export interface ServiceCounts {
   rejectedProviders: string[];
   /** Display names of those services, in catalog order (empty strings never appear). */
   rejectedNames: string[];
+  /** Services whose link ran out with nothing to renew it. Never part of needsLink. */
+  expired: number;
+  /** The distinct accounts those services use, in catalog order. */
+  expiredProviders: string[];
+  /** Display names of those services, in catalog order (empty strings never appear). */
+  expiredNames: string[];
   /** Services that are temporarily unreachable. */
   unavailable: number;
   /** Services an operator must fix. */
@@ -178,24 +192,40 @@ export interface ServiceCounts {
 type ServiceLike = Pick<CatalogServer, 'status' | 'credential_provider'> &
   Partial<Pick<CatalogServer, 'display_name'>> & { link_state?: LinkState | null };
 
+function distinctProviders(servers: ServiceLike[]): string[] {
+  return [
+    ...new Set(servers.flatMap((s) => (s.credential_provider ? [s.credential_provider] : []))),
+  ];
+}
+
+function displayNames(servers: ServiceLike[]): string[] {
+  return servers.flatMap((s) => (s.display_name ? [s.display_name] : []));
+}
+
 /** Counts services the way the Services page presents them. */
 export function summarizeServices(servers: ServiceLike[]): ServiceCounts {
   const statuses = servers.map((s) => s.status);
   const rejected = servers.filter(isRejected);
+  const expired = servers.filter(isExpired);
   const unlinked = servers.filter(
-    (s) => s.status === 'link_required' && !isRejected(s) && s.credential_provider !== null,
+    (s) =>
+      s.status === 'link_required' &&
+      !isRejected(s) &&
+      !isExpired(s) &&
+      s.credential_provider !== null,
   );
   return {
     total: servers.length,
     reachable: statuses.filter((s) => SEVERITIES[s] === 'ok').length,
     needsLink: unlinked.length,
-    needsLinkProviders: [...new Set(unlinked.map((s) => s.credential_provider as string))],
-    needsLinkNames: unlinked.flatMap((s) => (s.display_name ? [s.display_name] : [])),
+    needsLinkProviders: distinctProviders(unlinked),
+    needsLinkNames: displayNames(unlinked),
     rejected: rejected.length,
-    rejectedProviders: [
-      ...new Set(rejected.flatMap((s) => (s.credential_provider ? [s.credential_provider] : []))),
-    ],
-    rejectedNames: rejected.flatMap((s) => (s.display_name ? [s.display_name] : [])),
+    rejectedProviders: distinctProviders(rejected),
+    rejectedNames: displayNames(rejected),
+    expired: expired.length,
+    expiredProviders: distinctProviders(expired),
+    expiredNames: displayNames(expired),
     unavailable: statuses.filter((s) => s === 'unavailable').length,
     misconfigured: statuses.filter((s) => s === 'misconfigured').length,
   };
@@ -282,15 +312,15 @@ export function unlinkedAction(
 }
 
 /**
- * The one action that re-links every rejected credential, when they all belong
- * to the same identity; null when they belong to different ones (the user
+ * The one action that re-links every rejected or expired credential, when they
+ * all belong to the same identity; null when they belong to different ones (the user
  * picks on the Identities page).
  */
-export function rejectedAction(
-  rejectedProviders: string[],
+export function relinkAction(
+  relinkProviders: string[],
   providers: ProviderRef[] = [],
 ): StatusCta | null {
-  const [only, ...others] = rejectedProviders;
+  const [only, ...others] = relinkProviders;
   if (only === undefined || others.length > 0) return null;
   const provider = providers.find((p) => p.id === only);
   return {
@@ -342,9 +372,33 @@ export function rejectedBanner(
 }
 
 /**
+ * The warning banner for services whose link ran out with nothing to renew it.
+ * Like a rejected credential, the user did link and has to act to get the
+ * service back, so it is a banner and not the quiet not-linked hint.
+ */
+export function expiredBanner(
+  count: number,
+  serviceName: string | null,
+  action: StatusCta | null,
+): BannerMessage {
+  const named = count === 1 && serviceName !== null;
+  return {
+    kind: 'banner',
+    tone: 'warn',
+    title: named
+      ? `Your link for ${serviceName} expired`
+      : `${countOf(count, 'service has', 'services have')} an expired link`,
+    body: named
+      ? 'Re-link it to use this service.'
+      : 'Re-link the identities they use on the Identities page.',
+    action,
+  };
+}
+
+/**
  * The Services page's single message. A misconfigured service (a problem) or
  * an unavailable one (a warning: nothing to do but wait) raises a banner. A
- * rejected credential raises a warning banner next. Otherwise services that only need a linked account raise a hint, with an
+ * rejected credential raises a warning banner next, then an expired link. Otherwise services that only need a linked account raise a hint, with an
  * action only when they all need the same account. "Access required" needs an
  * administrator and raises nothing.
  */
@@ -361,6 +415,9 @@ export function resolveServicesMessage(
     rejected,
     rejectedProviders,
     rejectedNames,
+    expired,
+    expiredProviders,
+    expiredNames,
   } = summarizeServices(servers);
   const title = failureSummary(misconfigured, unavailable);
   if (title === null) {
@@ -369,7 +426,14 @@ export function resolveServicesMessage(
         rejected,
         rejectedNames.length === 1 ? rejectedNames[0] : null,
         rejectedIdentityNoun(rejectedProviders, providers),
-        rejectedAction(rejectedProviders, providers),
+        relinkAction(rejectedProviders, providers),
+      );
+    }
+    if (expired > 0) {
+      return expiredBanner(
+        expired,
+        expiredNames.length === 1 ? expiredNames[0] : null,
+        relinkAction(expiredProviders, providers),
       );
     }
     if (needsLink === 0) return null;

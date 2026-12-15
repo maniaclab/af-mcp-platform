@@ -265,6 +265,27 @@ describe('IdentitiesPage banner', () => {
     expect(wrapper.text()).toContain('Access required');
   });
 
+  it('shows an expired link as not linked once the user unlinks it', async () => {
+    const wrapper = await mountWith([
+      linkedProvider({
+        id: 'cms-rucio',
+        type: 'oauth21-direct',
+        display_name: 'CMS Rucio',
+        linked: false,
+        expired: true,
+        link_url: '/v1/oauth/authorize/cms-rucio',
+      }),
+    ]);
+    const card = wrapper.findComponent({ name: 'IdentityLink' });
+    expect(card.text()).toContain('Link expired');
+
+    card.vm.$emit('unlinked');
+    await flushPromises();
+
+    expect(card.text()).toContain('Not linked');
+    expect(card.text()).not.toContain('expired');
+  });
+
   const rejectedProvider = (over: Partial<IdentityProvider> = {}) =>
     linkedProvider({
       id: 'rucio-oauth',

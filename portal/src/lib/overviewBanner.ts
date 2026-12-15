@@ -3,13 +3,13 @@
  * page's banner slot from the dashboard summary. A problem or warning banner
  * beats a hint; null means nothing is wrong and the slot stays empty.
  *
- * Priority: expired proxy, failing services, rejected credentials, proxy
- * expiring, token expiring,
+ * Priority: expired proxy, failing services, rejected credentials, expired
+ * links, proxy expiring, token expiring,
  * then the hints: no linked accounts, services not linked. An account left
  * unlinked is the user's choice, so it only ever hints.
  */
 import type { DashboardSummary } from './api';
-import { failureSummary, rejectedBanner, unlinkedHint } from './serviceStatus';
+import { expiredBanner, failureSummary, rejectedBanner, unlinkedHint } from './serviceStatus';
 import type { PageMessage } from './serviceStatus';
 import { formatRelative } from './relativeTime';
 import { expiresIn, expiresSoon } from './tokenDisplay';
@@ -51,6 +51,9 @@ export function overviewMessage(
       summary.rejectedIdentity,
       summary.rejectedAction,
     );
+  }
+  if (summary.expiredCount > 0) {
+    return expiredBanner(summary.expiredCount, summary.expiredService, summary.expiredAction);
   }
   if (remaining != null && proxy === 'expiring') {
     return {

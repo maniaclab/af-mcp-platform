@@ -566,6 +566,7 @@ async def _raise_unless_linked_to_list(
         f"Service '{spec.name}' lists its tools only for callers who have "
         "linked their credential" + reason,
         rejected=rejected,
+        expired=expired,
     )
 
 
