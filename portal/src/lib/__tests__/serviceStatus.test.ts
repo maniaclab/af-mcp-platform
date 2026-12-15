@@ -322,6 +322,9 @@ describe('summarizeServices', () => {
       rejected: 0,
       rejectedProviders: [],
       rejectedNames: [],
+      expired: 0,
+      expiredProviders: [],
+      expiredNames: [],
     });
   });
 
@@ -353,6 +356,9 @@ describe('summarizeServices', () => {
       rejected: 0,
       rejectedProviders: [],
       rejectedNames: [],
+      expired: 0,
+      expiredProviders: [],
+      expiredNames: [],
     });
   });
 });
@@ -542,5 +548,67 @@ describe('rejected credential', () => {
       named('e-bad', 'misconfigured'),
     ]);
     expect(sorted.map((s) => s.name)).toEqual(['d-down', 'e-bad', 'c-rej', 'b-ok', 'a-link']);
+  });
+});
+
+describe('expired link', () => {
+  const rucio = {
+    id: 'cms-rucio',
+    display_name: 'CMS Rucio',
+    link_mechanism: 'redirect' as const,
+  };
+  const service = (link_state: 'expired' | 'rejected' | 'not_linked', name: string) => ({
+    status: 'link_required' as const,
+    link_state,
+    credential_provider: 'cms-rucio',
+    display_name: name,
+  });
+
+  it('summarizeServices counts it apart from "not linked" and from rejected', () => {
+    const counts = summarizeServices([
+      service('expired', 'Rucio'),
+      service('rejected', 'Search'),
+      service('not_linked', 'Logs'),
+    ]);
+    expect(counts.expired).toBe(1);
+    expect(counts.expiredNames).toEqual(['Rucio']);
+    expect(counts.expiredProviders).toEqual(['cms-rucio']);
+    expect(counts.rejected).toBe(1);
+    expect(counts.needsLink).toBe(1);
+    expect(counts.needsLinkNames).toEqual(['Logs']);
+  });
+
+  it('resolveServicesMessage raises a warning banner with the re-link action for one service', () => {
+    const message = resolveServicesMessage([service('expired', 'Rucio')], [rucio]);
+    expect(message).toEqual({
+      kind: 'banner',
+      tone: 'warn',
+      title: 'Your link for Rucio expired',
+      body: 'Re-link it to use this service.',
+      action: {
+        label: 'Reconnect CMS Rucio account',
+        href: '/identities/#identity-card-cms-rucio',
+      },
+    });
+  });
+
+  it('resolveServicesMessage counts several', () => {
+    expect(
+      resolveServicesMessage([service('expired', 'A'), service('expired', 'B')], [rucio]),
+    ).toMatchObject({
+      kind: 'banner',
+      title: '2 services have an expired link',
+      body: 'Re-link the identities they use on the Identities page.',
+    });
+  });
+
+  it('resolveServicesMessage puts a rejected credential first, and an expired link before not linked', () => {
+    const expired = service('expired', 'Rucio');
+    expect(
+      resolveServicesMessage([expired, service('rejected', 'Search')], [rucio])?.title,
+    ).toContain('Search rejected');
+    expect(
+      resolveServicesMessage([service('not_linked', 'Logs'), expired], [rucio])?.title,
+    ).toContain('for Rucio expired');
   });
 });

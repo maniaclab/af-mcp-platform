@@ -26,6 +26,9 @@ function summary(overrides: Partial<DashboardSummary> = {}): DashboardSummary {
     rejectedIdentity: null,
     rejectedAction: null,
     rejectedIdentityCount: 0,
+    expiredCount: 0,
+    expiredService: null,
+    expiredAction: null,
     proxyAutoRenews: false,
     soonestExpiringToken: null,
     proxyStatus: { cached: true, voms_attributes: [], remaining_seconds: 48 * HOUR },
@@ -279,6 +282,34 @@ describe('overviewMessage', () => {
 
   it('never raises a banner for services that need a linked account', () => {
     expect(overviewMessage(summary({ needsLinkCount: 2 }), NOW)?.kind).toBe('hint');
+  });
+
+  describe('expired link', () => {
+    const action = { label: 'Re-link', href: '/identities/#identity-card-cms-rucio' };
+    const EXPIRED = {
+      expiredCount: 1,
+      expiredService: 'Rucio',
+      expiredAction: action,
+    };
+
+    it('raises a warning banner offering the re-link action, ahead of the unlinked hints', () => {
+      for (const other of [{ needsLinkCount: 2 }, { linkedCount: 0 }]) {
+        expect(overviewMessage(summary({ ...EXPIRED, ...other }), NOW)).toEqual({
+          kind: 'banner',
+          tone: 'warn',
+          title: 'Your link for Rucio expired',
+          body: 'Re-link it to use this service.',
+          action,
+        });
+      }
+    });
+
+    it('lets a rejected credential outrank it', () => {
+      expect(
+        overviewMessage(summary({ ...EXPIRED, rejectedCount: 1, rejectedService: 'Search' }), NOW)
+          ?.title,
+      ).toContain('Search rejected');
+    });
   });
 
   describe('rejected credential', () => {

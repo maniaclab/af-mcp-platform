@@ -24,6 +24,9 @@ const healthy: DashboardSummary = {
   rejectedIdentity: null,
   rejectedAction: null,
   rejectedIdentityCount: 0,
+  expiredCount: 0,
+  expiredService: null,
+  expiredAction: null,
   proxyAutoRenews: false,
   soonestExpiringToken: null,
 };
@@ -44,6 +47,9 @@ const empty: DashboardSummary = {
   rejectedIdentity: null,
   rejectedAction: null,
   rejectedIdentityCount: 0,
+  expiredCount: 0,
+  expiredService: null,
+  expiredAction: null,
   proxyAutoRenews: false,
   soonestExpiringToken: null,
 };

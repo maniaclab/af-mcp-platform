@@ -70,6 +70,20 @@ describe('resolveToolListing', () => {
     });
   });
 
+  it('points expired (a link that ran out) at the Identities page to re-link', () => {
+    const view = resolveToolListing(
+      listing({
+        status: 'expired',
+        status_detail: 'Your linked credential expired. Re-link your identity.',
+      }),
+    );
+    expect(view).toEqual({
+      kind: 'blocked',
+      message: 'Your linked credential expired. Re-link your identity.',
+      cta: { label: 'Re-link identity', href: '/identities/' },
+    });
+  });
+
   it('renders unavailable as a plain message with no call to action', () => {
     const view = resolveToolListing(
       listing({ status: 'unavailable', status_detail: 'Temporarily unavailable.' }),

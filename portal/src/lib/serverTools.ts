@@ -17,12 +17,13 @@ export type ToolListingView =
   | { kind: 'empty'; message: string }
   /** Any non-"ok" status — the broker's own status_detail sentence, plus a
    *  CTA to the Identities page only when linking/re-linking is the
-   *  user-actionable fix (not_linked/unauthorized). unavailable is
+   *  user-actionable fix (not_linked/expired/unauthorized). unavailable is
    *  wait-and-retry and permission_required is admin-actionable — no link. */
   | { kind: 'blocked'; message: string; cta: StatusCta | null };
 
 const CTA_BY_STATUS: Partial<Record<ServerToolsResponse['status'], StatusCta>> = {
   not_linked: { label: 'Link identity', href: '/identities/' },
+  expired: { label: 'Re-link identity', href: '/identities/' },
   unauthorized: { label: 'Re-link identity', href: '/identities/' },
 };
 

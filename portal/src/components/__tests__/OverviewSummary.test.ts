@@ -39,6 +39,9 @@ const SUMMARY: DashboardSummary = {
   rejectedIdentity: null,
   rejectedAction: null,
   rejectedIdentityCount: 0,
+  expiredCount: 0,
+  expiredService: null,
+  expiredAction: null,
   proxyAutoRenews: false,
   soonestExpiringToken: null,
   proxyStatus: { cached: true, voms_attributes: [], remaining_seconds: 48 * 3600 },
@@ -304,6 +307,23 @@ describe('OverviewSummary services and tokens rows', () => {
 
     const row = wrapper.findAll('.ov__row')[0]!;
     expect(row.find('.ov__state').text()).toBe('6 of 8 available · 1 credential rejected');
+    expect(row.find('.af-mark').classes()).toContain('warn');
+  });
+
+  it.each([
+    [1, '1 link expired'],
+    [2, '2 links expired'],
+  ])('counts %i expired with the warning mark, ahead of not linked', async (expiredCount, text) => {
+    vi.mocked(fetchDashboardSummary).mockResolvedValue({
+      ...SUMMARY,
+      reachableCount: 5,
+      expiredCount,
+      needsLinkCount: 1,
+    });
+    const wrapper = await mountSummary();
+
+    const row = wrapper.findAll('.ov__row')[0]!;
+    expect(row.find('.ov__state').text()).toBe(`5 of 8 available · ${text}`);
     expect(row.find('.af-mark').classes()).toContain('warn');
   });
 

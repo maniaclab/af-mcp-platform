@@ -239,6 +239,7 @@ function handleUnlinked(id: string) {
   if (provider) {
     provider.linked = false;
     provider.rejected = false;
+    provider.expired = false;
   }
   clearIdentitiesCache();
 }
