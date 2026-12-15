@@ -285,6 +285,7 @@ status it changes:
 | `timeout` | The backend: no answer within `MCP_LIST_TIMEOUT_SECONDS` (default 10) or within the service's `timeout_seconds` | The service, for every caller | `unavailable` |
 | `unauthorized` | One caller's credential, which the backend rejected, or a stored `oauth21-direct` credential already marked rejected (no request is sent) | That caller and service | `link_required`, `link_state: "rejected"` (not used for `oauth21-direct`; see below) |
 | `not_linked` | One caller with no credential for the service. For `bearer`, `x509`, `krb5` and `servicex` services the listing is skipped without minting a credential or contacting the backend. Logged at INFO | That caller and service | `link_required`, `link_state: "not_linked"` |
+| `expired` | One caller whose stored `oauth21-direct` credential ran out with nothing to renew it. The listing is skipped as for `not_linked`. Logged at INFO | That caller and service | `link_required`, `link_state: "expired"` |
 | `not_entitled` | One caller who holds none of the permissions the service can require. Every credentialed service skips the listing. Logged at INFO; not a prompt to link | Not recorded | `permission_required`; a direct call gets the permission denial |
 
 Every entry carries `docs_url`; a `permission_required` entry also carries

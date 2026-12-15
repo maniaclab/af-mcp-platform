@@ -42,12 +42,14 @@ if TYPE_CHECKING:
 logger = structlog.get_logger(__name__)
 
 # The status vocabulary matches backend_client.py's classify_failure one-to-one
-# (plus "ok" and the locally-derived "permission_required"), so a portal
+# (plus "ok", the locally-derived "permission_required", and "expired" from
+# NotLinkedForListingError), so a portal
 # status and an `aggregator.service_list_failed` log line for the same
 # service always speak the same language.
 ToolListingStatus = Literal[
     "ok",
     "not_linked",
+    "expired",
     "unauthorized",
     "unavailable",
     "timeout",
@@ -194,10 +196,13 @@ async def list_service_tools(
                 )
             except NotLinkedForListingError as exc:
                 # A rejected credential reads as "unauthorized" (re-link), matching
-                # the catalog's "rejected" link state, not "not_linked".
-                status: ToolListingStatus = (
-                    "unauthorized" if exc.rejected else "not_linked"
-                )
+                # the catalog's "rejected" link state, not "not_linked"; one that
+                # ran out reads as "expired", the catalog's own word for it.
+                status: ToolListingStatus = "not_linked"
+                if exc.rejected:
+                    status = "unauthorized"
+                elif exc.expired:
+                    status = "expired"
                 logger.info(
                     "catalog.tools_list_skipped",
                     subject=principal.subject,

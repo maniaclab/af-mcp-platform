@@ -211,20 +211,26 @@ class _FakeProvider(CredentialProvider):
         *,
         unlinked_subjects: frozenset[str] = frozenset(),
         rejected_subjects: frozenset[str] = frozenset(),
+        expired_subjects: frozenset[str] = frozenset(),
         mint_garbage: bool = False,
     ) -> None:
         self.unlinked_subjects = unlinked_subjects
         self.rejected_subjects = rejected_subjects
+        self.expired_subjects = expired_subjects
         self.mint_garbage = mint_garbage
 
     async def is_linked(self, principal: Principal) -> bool:
         return (
             principal.subject not in self.unlinked_subjects
             and principal.subject not in self.rejected_subjects
+            and principal.subject not in self.expired_subjects
         )
 
     async def is_rejected(self, principal: Principal) -> bool:
         return principal.subject in self.rejected_subjects
+
+    async def is_expired(self, principal: Principal) -> bool:
+        return principal.subject in self.expired_subjects
 
     async def issue(
         self,
@@ -656,13 +662,32 @@ async def test_not_linked_caller_never_reaches_the_backend(
     assert requests == []
 
 
-async def test_rejected_bearer_caller_never_reaches_the_backend(
+@pytest.mark.parametrize(
+    ("stored", "expected_status", "expected_detail"),
+    [
+        (
+            "rejected_subjects",
+            "unauthorized",
+            "Your linked credential was rejected. Re-link your identity.",
+        ),
+        (
+            "expired_subjects",
+            "expired",
+            "Your linked credential expired. Re-link your identity.",
+        ),
+    ],
+    ids=["rejected", "expired"],
+)
+async def test_relink_bearer_caller_never_reaches_the_backend(
     policy: EntitlementPolicy,
     make_principal: Callable[..., Any],
+    stored: str,
+    expected_status: str,
+    expected_detail: str,
 ) -> None:
-    """A rejected credential is not linked, so the backend is not contacted;
-    the status says the credential was rejected, matching the catalog's
-    "rejected" link state rather than "not_linked"."""
+    """A rejected or expired credential is not linked, so the backend is not
+    contacted; the status says which it was, matching the catalog's
+    "rejected"/"expired" link state rather than "not_linked"."""
     requests: list[str] = []
     backend_app = _RecordingBackend(_open_backend().http_app(path="/mcp"), requests)
     async with run_inprocess_asgi_app(backend_app) as backend_url:
@@ -677,7 +702,7 @@ async def test_rejected_bearer_caller_never_reaches_the_backend(
         )
         credential_registry = CredentialRegistry()
         credential_registry.register(
-            "secure", _FakeProvider(rejected_subjects=frozenset({"sub-abc"}))
+            "secure", _FakeProvider(**{stored: frozenset({"sub-abc"})})
         )
         app, state = _make_app(registry, policy, credential_registry)
         state["principal"] = make_principal(groups=["atlas"])
@@ -686,7 +711,8 @@ async def test_rejected_bearer_caller_never_reaches_the_backend(
 
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["status"] == "unauthorized"
+    assert body["status"] == expected_status
+    assert body["status_detail"] == expected_detail
     assert body["tools"] == []
     assert requests == []
 

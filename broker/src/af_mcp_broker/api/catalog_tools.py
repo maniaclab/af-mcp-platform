@@ -30,6 +30,7 @@ router = APIRouter(tags=["permissions"])
 _STATUS_DETAILS: dict[str, str] = {
     "ok": "Methods listed.",
     "not_linked": "Link your identity to see this service's methods.",
+    "expired": "Your linked credential expired. Re-link your identity.",
     "unauthorized": "Your linked credential was rejected. Re-link your identity.",
     "unavailable": "Temporarily unavailable. Try again shortly.",
     # Distinct from "unavailable" (issue #280): a connection-level refusal

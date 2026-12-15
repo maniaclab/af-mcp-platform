@@ -134,14 +134,17 @@ async def _classify_list_failure(exc: Exception, service_name: str) -> tuple[str
     ``classify_failure``'s shared decision core. A ``NotLinkedForListingError``
     (the client factory turned the caller away before any request) is
     ``"not_linked"`` outright, or ``"unauthorized"`` -- the stored credential
-    was rejected -- when it says ``rejected``, or ``"session_required"`` when
-    the caller's PAT cannot check the link at all.
+    was rejected -- when it says ``rejected``, ``"expired"`` when the stored
+    credential ran out, or ``"session_required"`` when the caller's PAT cannot
+    check the link at all.
     """
     if isinstance(exc, NotEntitledForListingError):
         return "not_entitled", str(exc)
     if isinstance(exc, NotLinkedForListingError):
         if exc.session_required:
             return "session_required", str(exc)
+        if exc.expired:
+            return "expired", str(exc)
         return ("unauthorized" if exc.rejected else "not_linked"), str(exc)
     if isinstance(exc, ListDeadlineExceededError):
         return "timeout", str(exc)
@@ -1304,11 +1307,13 @@ class _ObservableProxyProvider(ProxyProvider):
                 await self._registry.record_list_failure(
                     self._service_name, reason, subject
                 )
-            # An unlinked or unentitled caller, or a PAT caller who needs a
-            # Keycloak session to check a link, is an expected state, not a fault.
+            # An unlinked or unentitled caller, one whose link expired, or a PAT
+            # caller who needs a Keycloak session to check a link, is an expected
+            # state, not a fault.
             log = (
                 logger.info
-                if reason in ("not_linked", "not_entitled", "session_required")
+                if reason
+                in ("not_linked", "expired", "not_entitled", "session_required")
                 else logger.warning
             )
             log(
