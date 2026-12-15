@@ -80,7 +80,7 @@ from af_mcp_broker.service_registry import (
     ServiceRegistry,
     ToolRouting,
 )
-from af_mcp_broker.service_status import RELINK_DETAIL
+from af_mcp_broker.service_status import EXPIRED_DETAIL, RELINK_DETAIL
 
 
 def _mcp_error(code: int, message: str) -> McpError:
@@ -2721,6 +2721,35 @@ async def test_client_factory_bearer_call_with_rejected_credential_says_relink(
 
     assert RELINK_DETAIL in str(excinfo.value)
     assert provider.issue_calls == []
+
+
+async def test_require_linked_expired_credential_says_expired_relink(
+    settings: Any, make_principal
+) -> None:
+    """A link that ran out is re-linked, and the caller is told it expired --
+    not that it was never linked, nor that it was rejected."""
+    provider = _FakeProvider(linked=False, expired=True)
+    spec = _spec()
+
+    with pytest.raises(ActionRequiredError) as excinfo:
+        await _require_linked(provider, make_principal(), spec, settings, None)
+
+    assert excinfo.value.kind == ACTION_RELINK
+    assert EXPIRED_DETAIL in str(excinfo.value)
+    assert "not linked" not in str(excinfo.value)
+    assert "rejected" not in str(excinfo.value)
+    assert "expired" in excinfo.value.prompt
+
+
+async def test_require_linked_rejected_wins_over_expired(
+    settings: Any, make_principal
+) -> None:
+    provider = _FakeProvider(linked=False, rejected=True, expired=True)
+
+    with pytest.raises(ActionRequiredError) as excinfo:
+        await _require_linked(provider, make_principal(), _spec(), settings, None)
+
+    assert RELINK_DETAIL in str(excinfo.value)
 
 
 class TestClassifyFailureUnavailable:

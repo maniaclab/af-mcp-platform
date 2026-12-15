@@ -161,3 +161,46 @@ describe('IdentityLink rejected credential', () => {
     expect(wrapper.find('button.il__btn--link').text()).toBe(LINK_ACTION_LABEL.account);
   });
 });
+
+describe('IdentityLink expired link', () => {
+  function mountExpired(over: Record<string, unknown> = {}) {
+    return mount(IdentityLink, {
+      props: {
+        id: 'cms-rucio',
+        type: 'oauth21-direct',
+        display_name: 'CMS Rucio',
+        enables: 'Read-only CMS Rucio',
+        linked: false,
+        expired: true,
+        link_url: '/v1/oauth/authorize/cms-rucio',
+        ...over,
+      },
+    });
+  }
+
+  it('shows a warning "Link expired" status, not "Not linked"', () => {
+    const wrapper = mountExpired();
+
+    expect(wrapper.find('.il__status--unlinked').exists()).toBe(false);
+    expect(wrapper.find('.il__status .af-mark').classes()).toContain('warn');
+    expect(wrapper.text()).toContain('Link expired');
+    expect(wrapper.text()).not.toContain('Not linked');
+    expect(wrapper.find('.il__notice').text()).toBe(
+      'Your CMS Rucio link expired. Re-link it to restore the services that use it.',
+    );
+  });
+
+  it('offers the shared re-link action, not "Link account"', () => {
+    const wrapper = mountExpired();
+
+    expect(wrapper.find('button.il__btn--link').exists()).toBe(false);
+    expect(wrapper.find('button.il__btn--reconnect').text()).toBe(RELINK_ACTION_LABEL.account);
+  });
+
+  it('says rejected, not expired, when both are set', () => {
+    const wrapper = mountExpired({ rejected: true });
+
+    expect(wrapper.text()).toContain('Credential rejected');
+    expect(wrapper.text()).not.toContain('Link expired');
+  });
+});

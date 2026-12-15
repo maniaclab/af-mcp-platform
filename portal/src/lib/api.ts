@@ -243,6 +243,10 @@ export interface IdentityProvider {
    * false although the user did link: they need to re-link. Only an
    * "oauth21-direct" entry can set it; absent reads as false. */
   rejected?: boolean;
+  /** True when a credential is stored but ran out with nothing to renew it, so
+   * `linked` is false although the user did link: they need to re-link. Absent
+   * reads as false. */
+  expired?: boolean;
   /** URL to navigate the browser to in order to link this provider, or null if linking isn't possible right now. */
   link_url: string | null;
   link_mechanism: LinkMechanism;
@@ -430,10 +434,11 @@ export type ServiceStatus =
 
 /** Why a "link_required" service needs a link: "not_linked" -- the caller
  * never linked the identity; "rejected" -- it is linked, but the backend
- * rejected the stored credential; "session_required" -- the caller's
+ * rejected the stored credential; "expired" -- it is linked, but the
+ * credential ran out with nothing to renew it; "session_required" -- the caller's
  * personal access token cannot check the link (never sent to the portal,
  * whose /v1 calls carry a Keycloak JWT). Null for every other status. */
-export type LinkState = 'not_linked' | 'rejected' | 'session_required';
+export type LinkState = 'not_linked' | 'rejected' | 'expired' | 'session_required';
 
 export interface CatalogServer {
   name: string;

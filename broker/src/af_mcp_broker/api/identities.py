@@ -123,6 +123,10 @@ class IdentityProvider(BaseModel):
     # user did link: they need to re-link, not link for the first time. Only
     # a provider that tracks rejection (oauth21-direct) can set it.
     rejected: bool = False
+    # True when a credential is stored but ran out with nothing to renew it
+    # (CredentialProvider.is_expired), so `linked` is false although the user
+    # did link: they need to re-link. Only oauth21-direct can set it today.
+    expired: bool = False
     link_url: str | None
     link_mechanism: LinkMechanism
     # Expiry (ISO-8601) of the caller's x509/VOMS proxy — populated only on
@@ -249,6 +253,7 @@ async def _build_providers(
             x509_link_mode = None
             proxy_expires_at = None
         rejected = provider.tracks_rejection and await provider.is_rejected(principal)
+        expired = not linked and not rejected and await provider.is_expired(principal)
         external_login_url = (
             str(cfg.external_login_url)
             if cfg.type == "servicex-token" and cfg.external_login_url
@@ -262,6 +267,7 @@ async def _build_providers(
                 enables=cfg.enables,
                 linked=linked,
                 rejected=rejected,
+                expired=expired,
                 link_url=link_url,
                 link_mechanism=_LINK_MECHANISM_BY_TYPE[cfg.type],
                 external_login_url=external_login_url,

@@ -599,6 +599,24 @@ describe('status line', () => {
     });
   });
 
+  describe('expired link', () => {
+    const expired = () =>
+      mountWith({
+        status: 'link_required',
+        link_state: 'expired',
+        status_detail: 'Your linked credential expired. Re-link your identity.',
+      });
+
+    it('says "Link expired" with the warning mark and stays at full ink', () => {
+      const wrapper = expired();
+      const status = wrapper.get('.bc__status-line');
+      expect(status.text()).toContain('Link expired');
+      expect(status.get('.af-mark').classes()).toContain('warn');
+      expect(wrapper.text()).not.toContain('Not linked');
+      expect(wrapper.classes()).not.toContain('bc--off');
+    });
+  });
+
   describe('rejected credential', () => {
     const rejected = () =>
       mountWith({

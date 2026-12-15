@@ -555,10 +555,16 @@ async def _raise_unless_linked_to_list(
     if await provider.is_linked(principal):
         return
     rejected = await provider.is_rejected(principal)
+    expired = not rejected and await provider.is_expired(principal)
+    if rejected:
+        reason = " (the linked credential was rejected)."
+    elif expired:
+        reason = " (the linked credential expired)."
+    else:
+        reason = "."
     raise NotLinkedForListingError(
         f"Service '{spec.name}' lists its tools only for callers who have "
-        "linked their credential"
-        + (" (the linked credential was rejected)." if rejected else "."),
+        "linked their credential" + reason,
         rejected=rejected,
     )
 

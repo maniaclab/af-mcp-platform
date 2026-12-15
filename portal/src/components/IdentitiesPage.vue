@@ -488,6 +488,7 @@ function handleServiceXRevoked(id: string) {
                 :type="p.type"
                 :linked="p.linked"
                 :rejected="p.rejected"
+                :expired="p.expired"
                 :display_name="p.display_name"
                 :enables="p.enables"
                 :powers="powersForAlias(p.id)"

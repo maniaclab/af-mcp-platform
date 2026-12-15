@@ -625,6 +625,26 @@ The broker sees a rejection only when the backend answers with HTTP status
 never triggers any of this
 ([MCP Design Guide](mcp-design.md#why-a-backend-must-answer-a-bad-bearer-with-http-401)).
 
+### Expired `oauth21-direct` links
+
+A stored `oauth21-direct` credential stays usable while its access token is
+valid, or while a refresh token that has not expired can renew it. When
+neither holds, for example a backend that issues a one-hour access token and
+no refresh token, the link has run out. The broker keeps the record, so it
+can tell this from a user who never linked:
+
+- `GET /v1/identities` and `af_list_identities` report `linked: false` and
+  `expired: true`, and the Identities page shows "Link expired" with the
+  re-link action.
+- The catalog and `af_list_mcp_servers` report the services behind it as
+  `link_required` with `link_state: "expired"`, and the status reads "Your
+  linked credential expired. Re-link your identity.", followed by where to
+  find the provider to re-link.
+- A tool call answers with the same sentence and the portal link.
+
+A rejected credential is reported as rejected, never as expired. Re-linking
+replaces the record, which clears both.
+
 ## 📋 Credmon top tokens
 
 With `broker.credmon.enabled`, the broker also stores long-lived identity

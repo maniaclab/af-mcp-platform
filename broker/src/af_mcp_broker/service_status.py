@@ -37,11 +37,13 @@ ServiceStatus = Literal[
 
 # Why a "link_required" service needs a link: the caller never linked the
 # identity ("not_linked"), linked it and the backend rejected the stored
-# credential ("rejected"), or authenticated with a PAT, which cannot check
+# credential ("rejected"), linked it and the credential ran out with nothing
+# to renew it ("expired", see CredentialProvider.is_expired), or
+# authenticated with a PAT, which cannot check
 # or use a link that needs an interactive sign-in session
 # ("session_required", see CredentialProvider.requires_interactive_session).
 # None for every other status.
-LinkState = Literal["not_linked", "rejected", "session_required"]
+LinkState = Literal["not_linked", "rejected", "expired", "session_required"]
 
 STATUS_DETAILS: dict[ServiceStatus, str] = {
     "available": "Available.",
@@ -66,6 +68,15 @@ STATUS_DETAILS: dict[ServiceStatus, str] = {
 # all), but the sentence should say "re-link", not "link for the first time".
 RELINK_DETAIL = (
     "Your linked credential was rejected. Re-link your identity. Call the "
+    f"{BUILTIN_SERVICE_NAME} service's `{LIST_IDENTITIES_TOOL_NAME}` method "
+    "to see which identity provider to re-link."
+)
+
+# A caller whose linked credential ran out with nothing to renew it
+# (link_state "expired"): re-linking is the fix, the same as "rejected", but
+# nothing was wrong with the credential.
+EXPIRED_DETAIL = (
+    "Your linked credential expired. Re-link your identity. Call the "
     f"{BUILTIN_SERVICE_NAME} service's `{LIST_IDENTITIES_TOOL_NAME}` method "
     "to see which identity provider to re-link."
 )
@@ -239,6 +250,8 @@ async def service_status(
     if not await provider.is_linked(principal):
         if await provider.is_rejected(principal):
             return "link_required", RELINK_DETAIL, None, "rejected"
+        if await provider.is_expired(principal):
+            return "link_required", EXPIRED_DETAIL, None, "expired"
         return "link_required", STATUS_DETAILS["link_required"], None, "not_linked"
 
     # Permission satisfied, provider resolves, and linked -- the live checks

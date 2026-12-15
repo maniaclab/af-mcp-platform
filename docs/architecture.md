@@ -295,7 +295,11 @@ rejected ([Rejected `oauth21-direct` tokens](identity-providers.md#rejected-oaut
 That provider refreshes or rejects its credential itself, so its stored state
 alone decides the status: `link_state: "rejected"` while it is rejected, and
 back to normal as soon as it is refreshed or linked again, whatever the
-caller's `unauthorized` record says.
+caller's `unauthorized` record says. A stored credential that ran out (an
+expired access token with no refresh token, or with an expired one) shows as
+`link_state: "expired"` rather than `"not_linked"`, because the broker keeps
+the record until the user re-links
+([Expired `oauth21-direct` links](identity-providers.md#expired-oauth21-direct-links)).
 
 A backend that answers a request with HTTP 200 and a body that is not JSON
 (an undecoded gzip body, an HTML page from a proxy) fails the request when the

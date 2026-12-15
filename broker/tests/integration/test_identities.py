@@ -337,6 +337,41 @@ def test_oauth21_provider_rejected_credential_is_unlinked_and_flagged_rejected(
     assert by_id["x509"]["rejected"] is False
 
 
+def test_oauth21_provider_expired_credential_is_unlinked_and_flagged_expired(
+    monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., object]
+) -> None:
+    """A credential that ran out with no refresh token is stored but unusable:
+    ``linked`` stays false and ``expired`` says why, so the portal asks for a
+    re-link rather than a first link."""
+
+    _configure_oauth21_env(monkeypatch)
+
+    with app_client_factory() as (client, state):
+        subject = state["principal"].subject
+        store = broker_app.state.broker.oauth21_token_store
+        cred = StoredOAuthCredential(
+            alias=ALIAS,
+            subject=subject,
+            access_token=SecretStr("access-token"),
+            refresh_token=None,
+            expires_at=datetime.now(UTC) - timedelta(minutes=5),
+            refresh_expires_at=None,
+            scope=["openid"],
+            issuer=PROVIDER_ISSUER,
+            token_endpoint=TOKEN_ENDPOINT,
+        )
+        asyncio.run(store.write_cas(subject, ALIAS, cred, expected_version=None))
+
+        resp = client.get("/v1/identities", headers=_AUTH)
+
+    assert resp.status_code == 200, resp.text
+    by_id = _by_id(resp.json())
+    assert by_id[ALIAS]["linked"] is False
+    assert by_id[ALIAS]["expired"] is True
+    assert by_id[ALIAS]["rejected"] is False
+    assert by_id["x509"]["expired"] is False
+
+
 def test_oauth21_provider_with_nothing_stored_is_not_rejected(
     monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., object]
 ) -> None:
@@ -348,6 +383,7 @@ def test_oauth21_provider_with_nothing_stored_is_not_rejected(
     entry = _by_id(resp.json())[ALIAS]
     assert entry["linked"] is False
     assert entry["rejected"] is False
+    assert entry["expired"] is False
 
 
 # ---------------------------------------------------------------------------
