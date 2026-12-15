@@ -13,6 +13,24 @@ the project follows [Semantic Versioning](https://semver.org/). Before 1.0.0,
 a minor release can contain breaking changes; each one is marked
 **BREAKING**.
 
+## [0.22.1](https://github.com/maniaclab/af-mcp-platform/compare/v0.22.0...v0.22.1) - 2026-12-15
+
+### Fixed
+
+- Report an `oauth21-direct` link that ran out (an expired access token and no
+  usable refresh token) as expired instead of never linked. `/v1/catalog` and
+  `af_list_mcp_servers` give `link_state: "expired"`, `/v1/identities` and
+  `af_list_identities` give `expired: true`, a tool call says the link expired
+  and how to re-link it, and the portal's identity and service cards show
+  "Link expired" with the re-link action (!731)
+- Count expired links apart from accounts never linked in the portal's service
+  summaries, with a warning banner and the re-link action, and stop showing
+  "Link expired" after an unlink (!732)
+- Give a service's tool listing in `/v1` and the
+  `aggregator.service_list_failed` log line the reason `expired` instead of
+  `not_linked` for a caller whose link ran out. Include `expired` in any log
+  query that counts these callers under `not_linked` (!732)
+
 ## [0.22.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.21.1...v0.22.0) - 2026-12-13
 
 ### Added
