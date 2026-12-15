@@ -109,8 +109,9 @@ class CatalogServer(BaseModel):
     status: ServiceStatus
     status_detail: str
     # Why a link is required: set only when status is "link_required" --
-    # "not_linked" (never linked) or "rejected" (linked, but the backend
-    # rejected the stored credential). None for every other status.
+    # "not_linked" (never linked), "rejected" (linked, but the backend
+    # rejected the stored credential) or "expired" (linked, but the
+    # credential ran out). None for every other status.
     link_state: LinkState | None
     # Set only for admin-actionable statuses (permission_required,
     # misconfigured) -- a request id the caller can quote in a ticket so

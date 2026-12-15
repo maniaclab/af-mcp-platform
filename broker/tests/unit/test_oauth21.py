@@ -852,6 +852,93 @@ async def test_is_rejected_is_true_for_a_stored_rejected_credential() -> None:
     assert await provider.is_linked(_principal()) is False
 
 
+async def test_is_expired_is_false_without_a_stored_credential() -> None:
+    assert await _make_provider(InMemoryTokenStore()).is_expired(_principal()) is False
+
+
+async def test_is_expired_is_false_for_a_usable_credential() -> None:
+    store = InMemoryTokenStore()
+    await store.write_cas(SUBJECT, ALIAS, _make_cred(), expected_version=None)
+
+    assert await _make_provider(store).is_expired(_principal()) is False
+
+
+async def test_is_expired_is_false_while_a_refresh_token_can_renew_it() -> None:
+    """An expired access token with a live refresh token is still linked:
+    ``issue`` refreshes it on demand."""
+    store = InMemoryTokenStore()
+    past = datetime.now(UTC) - timedelta(minutes=5)
+    await store.write_cas(
+        SUBJECT, ALIAS, _make_cred(expires_at=past), expected_version=None
+    )
+    provider = _make_provider(store)
+
+    assert await provider.is_expired(_principal()) is False
+    assert await provider.is_linked(_principal()) is True
+
+
+async def test_is_expired_is_true_without_a_refresh_token() -> None:
+    """The rucio-mcp case: a one-hour access token and no refresh token."""
+    store = InMemoryTokenStore()
+    past = datetime.now(UTC) - timedelta(minutes=5)
+    await store.write_cas(
+        SUBJECT,
+        ALIAS,
+        _make_cred(expires_at=past, refresh_token=None, refresh_expires_at=None),
+        expected_version=None,
+    )
+    provider = _make_provider(store)
+
+    assert await provider.is_expired(_principal()) is True
+    assert await provider.is_linked(_principal()) is False
+    assert await provider.is_rejected(_principal()) is False
+
+
+async def test_is_expired_is_true_once_the_refresh_token_expired() -> None:
+    store = InMemoryTokenStore()
+    past = datetime.now(UTC) - timedelta(minutes=5)
+    await store.write_cas(
+        SUBJECT,
+        ALIAS,
+        _make_cred(expires_at=past, refresh_expires_at=past),
+        expected_version=None,
+    )
+
+    assert await _make_provider(store).is_expired(_principal()) is True
+
+
+async def test_is_expired_is_false_for_a_rejected_credential() -> None:
+    """A rejected credential is reported as rejected, never as expired."""
+    store = InMemoryTokenStore()
+    past = datetime.now(UTC) - timedelta(minutes=5)
+    await store.write_cas(
+        SUBJECT,
+        ALIAS,
+        _make_cred(expires_at=past, refresh_token=None, rejected_at=datetime.now(UTC)),
+        expected_version=None,
+    )
+
+    assert await _make_provider(store).is_expired(_principal()) is False
+
+
+async def test_catalog_says_expired_for_a_credential_that_ran_out() -> None:
+    """A user whose link ran out is told it expired -- never asked to link as
+    if they never had."""
+    store = InMemoryTokenStore()
+    past = datetime.now(UTC) - timedelta(minutes=5)
+    await store.write_cas(
+        SUBJECT,
+        ALIAS,
+        _make_cred(expires_at=past, refresh_token=None, refresh_expires_at=None),
+        expected_version=None,
+    )
+
+    status, detail, link_state = await _catalog_state(_make_provider(store))
+
+    assert (status, link_state) == ("link_required", "expired")
+    assert detail.startswith("Your linked credential expired")
+
+
 async def test_catalog_says_not_linked_when_nothing_is_stored() -> None:
     status, detail, link_state = await _catalog_state(
         _make_provider(InMemoryTokenStore())

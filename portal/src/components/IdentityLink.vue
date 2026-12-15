@@ -17,6 +17,9 @@ const props = defineProps<{
    * false then): the user must re-link, which is not the same as never having
    * linked. Absent reads as false. */
   rejected?: boolean;
+  /** True when a credential is stored but ran out with nothing to renew it
+   * (`linked` is false then): the user must re-link. Absent reads as false. */
+  expired?: boolean;
   display_name: string;
   enables: string;
   /** Display names of catalog backends this identity's credential powers, empty/absent if none. */
@@ -106,20 +109,22 @@ async function handleLink() {
     :display-name="display_name"
     :enables="enables"
     :powers="powers"
-    :status-tone="linked ? 'ok' : rejected || link_permission_denied ? 'warn' : 'off'"
+    :status-tone="linked ? 'ok' : rejected || expired || link_permission_denied ? 'warn' : 'off'"
     :status-label="
       linked
         ? 'Linked'
         : rejected
           ? 'Credential rejected'
-          : link_permission_denied
-            ? 'Access required'
-            : 'Not linked'
+          : expired
+            ? 'Link expired'
+            : link_permission_denied
+              ? 'Access required'
+              : 'Not linked'
     "
     :status-class="
       linked
         ? 'il__status il__status--linked'
-        : rejected
+        : rejected || expired
           ? 'il__status il__status--rejected'
           : link_permission_denied
             ? 'il__status il__status--permission-denied'
@@ -129,6 +134,9 @@ async function handleLink() {
     <p v-if="!linked && rejected" class="alert af-note warn il__notice" role="status">
       {{ display_name }} rejected the linked credential. Re-link it to restore the services that use
       it.
+    </p>
+    <p v-if="!linked && !rejected && expired" class="alert af-note warn il__notice" role="status">
+      Your {{ display_name }} link expired. Re-link it to restore the services that use it.
     </p>
     <p v-if="!linked && link_permission_denied" class="alert af-note warn il__notice" role="status">
       Your account isn't authorized to use this identity yet. Contact <SupportContact /> to request
@@ -151,7 +159,7 @@ async function handleLink() {
 
     <template #actions>
       <button
-        v-if="!linked && !rejected && canLink"
+        v-if="!linked && !rejected && !expired && canLink"
         type="button"
         class="btn il__btn il__btn--link"
         data-variant="outline"
@@ -170,7 +178,7 @@ async function handleLink() {
       keycloak-brokered, Keycloak admin API unlink is out of scope) actually
       revokes the stored token instead.
       -->
-      <template v-else-if="(linked || rejected) && canLink">
+      <template v-else-if="(linked || rejected || expired) && canLink">
         <button
           type="button"
           class="btn il__btn il__btn--reconnect"

@@ -284,6 +284,7 @@ Services page) gives each service a `status` for you:
 | `available` | You can use it. | Nothing. |
 | `link_required` with `link_state: not_linked` | You have not linked the identity it needs. | Link it on the Identities page. |
 | `link_required` with `link_state: rejected` | You linked it, but the service refused the stored credential. The portal shows "Credential rejected". | Re-link it on the Identities page. |
+| `link_required` with `link_state: expired` | You linked it, but the link ran out: the access token expired and there is no refresh token, or the refresh token expired too. The portal shows "Link expired". | Re-link it on the Identities page. |
 | `link_required` with `link_state: session_required` | Only `af_list_mcp_servers` with a PAT: the service needs your Keycloak sign-in session, which a PAT cannot provide, so the link cannot be checked. | Check the link on the Identities page. Calls made with a PAT cannot use the service. |
 | `permission_required` | You lack the permission. `granting_groups` lists the groups that grant it. | Ask your facility for membership in one of those groups. |
 | `unavailable` | The service is down or not answering. | Try again later. |

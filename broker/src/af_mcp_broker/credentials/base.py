@@ -104,6 +104,15 @@ class CredentialProvider(ABC):
         """
         return False
 
+    async def is_expired(self, principal: Principal) -> bool:  # noqa: ARG002 (interface)
+        """Whether this principal has a credential stored that has run out (no usable access token and nothing to refresh it with), so ``is_linked()`` is False although they did link.
+
+        Lets the catalog tell "linked, but the link expired" from "never
+        linked". Default False; a provider that keeps an expired credential
+        (oauth21-direct) overrides it.
+        """
+        return False
+
     def requires_interactive_session(self, principal: Principal) -> bool:  # noqa: ARG002 (interface)
         """Whether this provider can neither check nor mint *principal*'s credential, because it needs an interactive sign-in session's token that *principal* lacks.
 

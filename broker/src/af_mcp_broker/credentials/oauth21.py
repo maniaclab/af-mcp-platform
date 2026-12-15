@@ -364,6 +364,19 @@ class OAuth21Provider(CredentialProvider):
         entry = await self._store.get(principal.subject, self._alias)
         return entry is not None and entry[0].rejected_at is not None
 
+    async def is_expired(self, principal: Principal) -> bool:
+        """Whether the stored credential has run out: its access token expired and no unexpired refresh token can renew it.
+
+        A rejected credential is reported by ``is_rejected`` instead. The
+        record is kept after expiry (only the user can re-link), which is
+        what lets the catalog say "expired" rather than "never linked".
+        """
+        entry = await self._store.get(principal.subject, self._alias)
+        if entry is None:
+            return False
+        cred, _version = entry
+        return cred.rejected_at is None and not self._is_renewable_or_usable(cred)
+
     async def mark_rejected(self, principal: Principal, access_token: str) -> None:
         """Handle a backend's 401 for *access_token*: refresh once, else mark it rejected.
 

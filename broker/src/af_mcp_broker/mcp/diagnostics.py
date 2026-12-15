@@ -149,6 +149,9 @@ class DiagnosticIdentityProvider(BaseModel):
     # True when the caller linked a credential that a backend rejected, so
     # `linked` is false but re-linking (not a first link) is the fix.
     rejected: bool = False
+    # True when the caller linked a credential that has since run out with
+    # nothing to renew it; re-linking is the fix here too.
+    expired: bool = False
     detail: str | None = None
     # Set only when the HTCondor credmon integration serves this provider's
     # kind at this site; None everywhere else.
@@ -202,7 +205,8 @@ class DiagnosticMcpServer(BaseModel):
     status_detail: str
     # Why a link is required (only when status is "link_required"):
     # "not_linked", "rejected" (linked, but the backend rejected the stored
-    # credential) or "session_required" (the caller's personal access token
+    # credential), "expired" (linked, but the credential ran out with nothing
+    # to renew it) or "session_required" (the caller's personal access token
     # cannot check or use the link). None for every other status.
     link_state: LinkState | None
     # The service's documentation link, for every status; None when unset.
@@ -507,14 +511,19 @@ def register_diagnostic_tools(
                 else None
             )
             linked, detail = await _link_view(provider, principal)
+            rejected = provider.tracks_rejection and await provider.is_rejected(
+                principal
+            )
             providers.append(
                 DiagnosticIdentityProvider(
                     id=alias,
                     display_name=cfg.display_name,
                     enables=cfg.enables,
                     linked=linked,
-                    rejected=provider.tracks_rejection
-                    and await provider.is_rejected(principal),
+                    rejected=rejected,
+                    expired=linked is False
+                    and not rejected
+                    and await provider.is_expired(principal),
                     detail=detail,
                     job_credential=DiagnosticJobCredential(
                         service=job_cred.service,
@@ -654,9 +663,10 @@ def register_diagnostic_tools(
         provider (if any) it needs, and a short reason if it's unavailable
         (linking required, permission required, temporarily down, or
         misconfigured). A service whose status is "link_required" also
-        carries link_state: "not_linked" (the identity was never linked) or
+        carries link_state: "not_linked" (the identity was never linked),
         "rejected" (it is linked but the service rejected the stored
-        credential, so re-link it). A "permission_required" service also carries
+        credential, so re-link it) or "expired" (it was linked but the link
+        ran out, so re-link it). A "permission_required" service also carries
         granting_groups (the groups whose membership grants it): pass them on
         to the user. docs_url, when set, links to where the service is
         described. excluded_tools lists the tools the gateway deliberately

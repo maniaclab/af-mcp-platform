@@ -84,7 +84,7 @@ from af_mcp_broker.service_registry import (
     ToolRouting,
     identity_provider_url,
 )
-from af_mcp_broker.service_status import RELINK_DETAIL
+from af_mcp_broker.service_status import EXPIRED_DETAIL, RELINK_DETAIL
 from af_mcp_broker.user_search import UserSearch
 
 if TYPE_CHECKING:
@@ -273,6 +273,7 @@ def _action_required_prompt(
     url: str,
     *,
     rejected: bool,
+    expired: bool = False,
 ) -> str:
     """Return what a multi-round-trip client shows a caller who must link or re-link an identity.
 
@@ -283,6 +284,11 @@ def _action_required_prompt(
     if rejected:
         return (
             f"Your linked {display_name} credential was rejected. Open {url} to "
+            "re-link it, then confirm here to continue."
+        )
+    if expired:
+        return (
+            f"Your linked {display_name} credential expired. Open {url} to "
             "re-link it, then confirm here to continue."
         )
     return (
@@ -298,6 +304,7 @@ def _not_linked_error(
     identity_provider_configs: dict[str, IdentityProviderConfig] | None = None,
     *,
     rejected: bool = False,
+    expired: bool = False,
 ) -> ActionRequiredError:
     """Build the "identity not linked" error, or, when *rejected*, the "credential rejected, re-link" one.
 
@@ -318,19 +325,27 @@ def _not_linked_error(
     *rejected* is the provider's ``is_rejected()``: the caller did link, and a
     backend rejected the stored credential, so the message is the catalog's
     re-link sentence (``RELINK_DETAIL``) plus the same link and hint.
+    *expired* is the provider's ``is_expired()``: the caller did link, and the
+    credential ran out with nothing to renew it, so the message is
+    ``EXPIRED_DETAIL`` plus the same link and hint.
     """
     url = _identity_link_url(settings, alias)
     prompt = _action_required_prompt(
-        provider, alias, identity_provider_configs, url, rejected=rejected
+        provider,
+        alias,
+        identity_provider_configs,
+        url,
+        rejected=rejected,
+        expired=expired,
     )
     if alias is None:
         link_hint = f"`{LINK_IDENTITY_TOOL_NAME}`"
     else:
         link_hint = f'`{LINK_IDENTITY_TOOL_NAME}` (provider="{alias}")'
-    if rejected:
+    if rejected or expired:
         return ActionRequiredError(
-            f"{RELINK_DETAIL} Visit {url} to re-link it, or call {link_hint} "
-            "to get this link.",
+            f"{EXPIRED_DETAIL if expired and not rejected else RELINK_DETAIL} "
+            f"Visit {url} to re-link it, or call {link_hint} to get this link.",
             kind=ACTION_RELINK,
             url=url,
             prompt=prompt,
@@ -392,8 +407,14 @@ async def _require_linked(
 
     alias = (target_to_alias or {}).get(spec.name)
     rejected = await provider.is_rejected(principal)
+    expired = not rejected and await provider.is_expired(principal)
     raise _not_linked_error(
-        provider, settings, alias, identity_provider_configs, rejected=rejected
+        provider,
+        settings,
+        alias,
+        identity_provider_configs,
+        rejected=rejected,
+        expired=expired,
     )
 
 

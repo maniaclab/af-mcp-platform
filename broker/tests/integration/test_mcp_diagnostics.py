@@ -86,6 +86,16 @@ class _FakeRejectingIdentityProvider(_FakeIdentityProvider):
         return True
 
 
+class _FakeExpiredIdentityProvider(_FakeIdentityProvider):
+    """An unlinked provider holding a credential that ran out with nothing to renew it, as OAuth21Provider can."""
+
+    def __init__(self) -> None:
+        super().__init__(linked=False)
+
+    async def is_expired(self, principal: Principal) -> bool:
+        return True
+
+
 def _idp_config(display_name: str, enables: str) -> KeycloakBrokeredProviderConfig:
     return KeycloakBrokeredProviderConfig(
         alias=display_name.lower(),
@@ -280,11 +290,13 @@ async def test_af_list_identities_reflects_linkage_per_provider(
         "linked-idp": _FakeIdentityProvider(linked=True),
         "unlinked-idp": _FakeIdentityProvider(linked=False),
         "rejected-idp": _FakeRejectingIdentityProvider(),
+        "expired-idp": _FakeExpiredIdentityProvider(),
     }
     identity_provider_configs = {
         "linked-idp": _idp_config("Linked IdP", "VOMS proxy generation"),
         "unlinked-idp": _idp_config("Unlinked IdP", "GitLab access"),
         "rejected-idp": _idp_config("Rejected IdP", "Indico access"),
+        "expired-idp": _idp_config("Expired IdP", "Rucio access"),
     }
 
     mcp = build_aggregator(
@@ -313,6 +325,7 @@ async def test_af_list_identities_reflects_linkage_per_provider(
         "enables": "VOMS proxy generation",
         "linked": True,
         "rejected": False,
+        "expired": False,
         "detail": None,
         "job_credential": None,
     }
@@ -320,6 +333,10 @@ async def test_af_list_identities_reflects_linkage_per_provider(
     assert rows["unlinked-idp"]["rejected"] is False
     assert rows["rejected-idp"]["linked"] is False
     assert rows["rejected-idp"]["rejected"] is True
+    assert rows["rejected-idp"]["expired"] is False
+    assert rows["expired-idp"]["linked"] is False
+    assert rows["expired-idp"]["expired"] is True
+    assert rows["expired-idp"]["rejected"] is False
     assert rows["unlinked-idp"]["enables"] == "GitLab access"
 
 

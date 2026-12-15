@@ -393,6 +393,17 @@ describe('rejected credential', () => {
     expect(view.cta).toEqual({ label: 'Re-link identity', href: '/identities/' });
   });
 
+  it('resolveServiceStatus words an expired link as a warning with a re-link action', () => {
+    const view = resolveServiceStatus(
+      { ...statusFields('link_required'), link_state: 'expired' },
+      'CMS Rucio',
+    );
+    expect(view.label).toBe('Link expired');
+    expect(view.severity).toBe('warning');
+    expect(view.detail).toBe('Your linked CMS Rucio expired. Re-link it to use this service.');
+    expect(view.cta).toEqual({ label: 'Re-link identity', href: '/identities/' });
+  });
+
   it('resolveServiceStatus names a credential generically when the identity is unknown', () => {
     const view = resolveServiceStatus({ ...statusFields('link_required'), link_state: 'rejected' });
     expect(view.detail).toBe(

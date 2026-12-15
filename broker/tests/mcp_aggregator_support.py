@@ -78,9 +78,11 @@ class _FakeProvider(CredentialProvider):
         needs_unlock: NeedsUnlockError | None = None,
         http_error: CredentialError | None = None,
         rejected: bool = False,
+        expired: bool = False,
     ) -> None:
         self.linked = linked
         self.rejected_credential = rejected
+        self.expired_credential = expired
         self.token = token
         self.needs_unlock = needs_unlock
         self.http_error = http_error
@@ -93,6 +95,9 @@ class _FakeProvider(CredentialProvider):
 
     async def is_rejected(self, principal: Principal) -> bool:
         return self.rejected_credential
+
+    async def is_expired(self, principal: Principal) -> bool:
+        return self.expired_credential
 
     async def issue(
         self,

@@ -54,6 +54,7 @@ function isRejected(server: Pick<CatalogServer, 'status'> & { link_state?: LinkS
 }
 
 const REJECTED_LABEL = 'Credential rejected';
+const EXPIRED_LABEL = 'Link expired';
 
 const LABELS: Record<ServiceStatus, string> = {
   available: 'Available',
@@ -95,6 +96,18 @@ export function resolveServiceStatus(
     return {
       label: REJECTED_LABEL,
       detail: `Your linked ${identityNounText ?? 'credential'} was rejected. Re-link it to use this service.`,
+      severity: 'warning',
+      cta: { label: 'Re-link identity', href: '/identities/' },
+      requestId: server.request_id,
+      grantingGroups: [],
+    };
+  }
+  if (server.status === 'link_required' && server.link_state === 'expired') {
+    // The user did link; the link ran out. Re-linking is the fix, as for a
+    // rejected credential, but nothing is wrong with what they set up.
+    return {
+      label: EXPIRED_LABEL,
+      detail: `Your linked ${identityNounText ?? 'credential'} expired. Re-link it to use this service.`,
       severity: 'warning',
       cta: { label: 'Re-link identity', href: '/identities/' },
       requestId: server.request_id,
