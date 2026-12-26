@@ -613,7 +613,11 @@ arguments; publish/subscribe touches the store only on the rare link and
 revoke events. Delivery is at most once, so a replica that subscribes again
 after an outage drops all its cached listings
 (`list_cache_invalidation.resubscribed`) rather than assume it missed
-nothing.
+nothing. A store host that dies can leave the subscription's connection open
+with nothing arriving on it, so after 30 seconds without traffic the
+subscriber sends the store a `PING`. When no reply comes within another 30
+seconds, it logs `list_cache_invalidation.shared_state_unavailable` and
+subscribes again, so a dead store is noticed within about a minute.
 
 **Admin lint tables.** `GET /v1/admin/annotation-mismatches` and
 `GET /v1/admin/tool-mapping-drift` read one record per service from the
