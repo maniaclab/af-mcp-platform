@@ -12,10 +12,12 @@ import uuid
 from typing import TYPE_CHECKING
 
 import pytest
+from blackhole_proxy_support import blackhole_proxy
 
 from af_mcp_broker.mcp.cache_invalidation import LIST_CACHE_INVALIDATION_CHANNEL
 from af_mcp_broker.shared_state import (
     RedisSharedState,
+    SharedStateUnavailableError,
     build_shared_state,
 )
 
@@ -163,6 +165,45 @@ async def test_idle_subscription_outlives_the_socket_timeout(
         assert not waiting.done()
         await store.publish(key, "late")
         assert await asyncio.wait_for(waiting, timeout=5) == "late"
+
+
+async def test_a_subscription_to_a_store_that_went_silent_fails(
+    shared_state_url: str, key: str
+) -> None:
+    """A store host that dies drops packets without closing the connection; the subscriber must still notice."""
+    async with blackhole_proxy(shared_state_url) as proxy:
+        store = RedisSharedState(
+            proxy.url, key_prefix="", subscriber_liveness_seconds=0.2
+        )
+        try:
+            async with store.subscribe(key) as messages:
+                await store.publish(key, "before")
+                assert await asyncio.wait_for(anext(messages), timeout=5) == "before"
+
+                proxy.blackholed = True
+
+                with pytest.raises(SharedStateUnavailableError):
+                    await asyncio.wait_for(anext(messages), timeout=5)
+        finally:
+            await store.close()
+
+
+async def test_a_quiet_subscription_to_a_live_store_stays_open(
+    shared_state_url: str, key: str
+) -> None:
+    """The liveness check is answered by a live store: silence alone is not an outage."""
+    store = RedisSharedState(
+        shared_state_url, key_prefix="", subscriber_liveness_seconds=0.2
+    )
+    try:
+        async with store.subscribe(key) as messages:
+            waiting = asyncio.ensure_future(anext(messages))
+            await asyncio.sleep(1.5)  # several liveness intervals
+            assert not waiting.done()
+            await store.publish(key, "late")
+            assert await asyncio.wait_for(waiting, timeout=5) == "late"
+    finally:
+        await store.close()
 
 
 async def test_set_then_get_round_trips_with_a_ttl(

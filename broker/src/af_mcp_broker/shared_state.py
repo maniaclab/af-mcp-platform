@@ -41,6 +41,14 @@ if TYPE_CHECKING:
 # Short on purpose: every caller sits on a request path.
 _SOCKET_TIMEOUT_SECONDS = 2.0
 
+# Seconds a subscription may stay silent before the subscriber asks the store
+# whether it is still there. A store host that dies drops packets without
+# closing the connection, so a read that waits forever would never notice.
+# After this long with nothing received the subscriber sends a PING; if nothing
+# arrives within this long again the connection is declared dead, so a dead
+# store is noticed at most twice this long after the last thing it sent.
+_SUBSCRIBER_LIVENESS_SECONDS = 30.0
+
 # Namespaces this broker's keys on a store an operator may share with others.
 # Settings.shared_state_key_prefix overrides it per release.
 _DEFAULT_KEY_PREFIX = "af-mcp:"
@@ -203,20 +211,46 @@ class InMemorySharedState(SharedState):
             self._subscribers[channel].discard(queue)
 
 
-async def _redis_messages(pubsub: aioredis.client.PubSub) -> AsyncIterator[str]:
+async def _redis_messages(
+    pubsub: aioredis.client.PubSub, liveness_seconds: float
+) -> AsyncIterator[str]:
+    # Every read is bounded and a silent interval is answered with a PING,
+    # because neither redis-py nor the kernel notices a peer that stopped
+    # answering: an unbounded read never runs redis-py's health check, and a
+    # PING written to a dead host is accepted by the local socket. Anything
+    # the server sends (a message, a subscribe confirmation, the PING's reply)
+    # proves the connection is alive.
+    awaiting_reply = False
     while True:
         try:
-            raw = await pubsub.get_message(ignore_subscribe_messages=True, timeout=None)
+            raw = await pubsub.get_message(timeout=liveness_seconds)
+            if raw is None and not awaiting_reply:
+                await pubsub.ping()
         except (RedisError, OSError) as exc:
             raise SharedStateUnavailableError(str(exc)) from exc
-        if raw is not None:
+        if raw is None:
+            if awaiting_reply:
+                raise SharedStateUnavailableError(
+                    f"no reply from the store within {liveness_seconds} s"
+                )
+            awaiting_reply = True
+            continue
+        awaiting_reply = False
+        if raw["type"] == "message":
             yield raw["data"].decode()
 
 
 class RedisSharedState(SharedState):
     """Backend for any server speaking the redis protocol (``redis://``, ``rediss://``)."""
 
-    def __init__(self, url: str, *, key_prefix: str = _DEFAULT_KEY_PREFIX) -> None:
+    def __init__(
+        self,
+        url: str,
+        *,
+        key_prefix: str = _DEFAULT_KEY_PREFIX,
+        subscriber_liveness_seconds: float = _SUBSCRIBER_LIVENESS_SECONDS,
+    ) -> None:
+        self._subscriber_liveness_seconds = subscriber_liveness_seconds
         self._client: aioredis.Redis = aioredis.from_url(
             url,
             socket_timeout=_SOCKET_TIMEOUT_SECONDS,
@@ -285,7 +319,7 @@ class RedisSharedState(SharedState):
             await pubsub.aclose()
             raise SharedStateUnavailableError(str(exc)) from exc
         try:
-            yield _redis_messages(pubsub)
+            yield _redis_messages(pubsub, self._subscriber_liveness_seconds)
         finally:
             await pubsub.aclose()
 

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 import structlog.testing
+from blackhole_proxy_support import blackhole_proxy
 from cache_invalidation_redis_support import (  # noqa: F401
     _eventually,
     _Replica,
@@ -27,6 +28,7 @@ from mcp_aggregator_support import (
     _tool,
 )
 
+from af_mcp_broker.mcp.cache_invalidation import ListCacheInvalidator
 from af_mcp_broker.shared_state import RedisSharedState
 
 if TYPE_CHECKING:
@@ -38,8 +40,8 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.usefixtures("unpinned_loggers")
 
 
-async def _await_subscribed(store_url: str, replicas: list[_Replica]) -> None:
-    """Block until every replica's subscriber is registered on the server."""
+async def _await_subscribed(store_url: str, subscribers: int) -> None:
+    """Block until *subscribers* subscribers are registered on the server."""
     probe = RedisSharedState(store_url)
     try:
         async with asyncio.timeout(5):
@@ -47,7 +49,7 @@ async def _await_subscribed(store_url: str, replicas: list[_Replica]) -> None:
                 counts = await probe._client.pubsub_numsub(
                     probe._prefix + "list-cache-invalidation"
                 )
-                if counts[0][1] >= len(replicas):
+                if counts[0][1] >= subscribers:
                     return
                 await asyncio.sleep(0.02)
     finally:
@@ -62,7 +64,7 @@ async def replicas(shared_state_url: str) -> AsyncIterator[tuple[_Replica, _Repl
     )
     for replica in pair:
         replica.invalidator.start()
-    await _await_subscribed(shared_state_url, list(pair))
+    await _await_subscribed(shared_state_url, len(pair))
     yield pair
     for replica in pair:
         await replica.stop()
@@ -161,7 +163,7 @@ async def test_store_down_leaves_other_replicas_on_ttl_staleness(
     try:
         reachable.invalidator.start()
         cut_off.invalidator.start()
-        await _await_subscribed(shared_state_url, [reachable])
+        await _await_subscribed(shared_state_url, 1)
         cut_off.invalidator.invalidate(alice.subject, "example")
         await asyncio.sleep(0.5)
         assert await reachable.list_tools() == ["widget_old"]  # still the cached entry
@@ -183,7 +185,7 @@ async def test_resubscribing_after_a_store_restart_drops_every_cached_listing(
         _patch_context(monkeypatch, alice, active_backend=None)
         await replica.list_tools()
         replica.invalidator.start()
-        await _await_subscribed(url, [replica])
+        await _await_subscribed(url, 1)
     client.tools = [_tool("widget_new")]
 
     try:
@@ -209,3 +211,43 @@ async def test_resubscribing_after_a_store_restart_drops_every_cached_listing(
                 assert await replica.list_tools() == ["widget_new"]
     finally:
         await replica.stop()
+
+
+async def test_a_store_that_went_silent_is_reported_and_resubscribed(
+    shared_state_url: str,
+) -> None:
+    """A dead store host drops packets without closing the connection; the subscriber must not hang on it."""
+    invalidated_all: list[None] = []
+    async with blackhole_proxy(shared_state_url) as proxy:
+        store = RedisSharedState(proxy.url, subscriber_liveness_seconds=0.2)
+        invalidator = ListCacheInvalidator(
+            store,
+            invalidate=lambda subject, target: None,
+            invalidate_all=lambda: invalidated_all.append(None),
+            retry_delays=(0.05, 0.2),
+        )
+        try:
+            with structlog.testing.capture_logs() as logs:
+                invalidator.start()
+                await _await_subscribed(shared_state_url, 1)
+
+                proxy.blackholed = True
+                await _eventually(
+                    lambda: any(
+                        e["event"] == "list_cache_invalidation.shared_state_unavailable"
+                        for e in logs
+                    )
+                )
+                # The proxy still accepts connections while it is silent: a
+                # resubscription must not count until the server answers.
+                await asyncio.sleep(0.5)
+                assert not invalidated_all
+
+                proxy.blackholed = False
+                await _eventually(lambda: bool(invalidated_all))
+                assert any(
+                    e["event"] == "list_cache_invalidation.resubscribed" for e in logs
+                )
+        finally:
+            await invalidator.stop()
+            await store.close()
