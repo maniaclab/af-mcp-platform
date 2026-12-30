@@ -1203,6 +1203,8 @@ async def test_refused_refresh_logs_the_oauth_error_code_as_reason() -> None:
     refused = [e for e in logs if e["event"] == "oauth21.refresh_rejected"]
     assert len(refused) == 1
     assert refused[0]["reason"] == "invalid_client"
+    assert refused[0]["upstream_status"] == 400
+    assert "status_code" not in refused[0]
     assert "secret-ish" not in str(logs)
 
 
