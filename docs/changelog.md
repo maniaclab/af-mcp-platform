@@ -13,6 +13,23 @@ the project follows [Semantic Versioning](https://semver.org/). Before 1.0.0,
 a minor release can contain breaking changes; each one is marked
 **BREAKING**.
 
+## [0.22.2](https://github.com/maniaclab/af-mcp-platform/compare/v0.22.1...v0.22.2) - 2026-12-30
+
+### Fixed
+
+- Detect a shared-state store that stops answering without closing the
+  connection, for example when its node dies. The list-cache invalidation
+  subscriber sends a PING after 30 s with no traffic and, if nothing arrives
+  within another 30 s, logs its usual warning and resubscribes. Before this
+  fix, a replica in that state stopped receiving list-cache invalidations
+  without any log line (!734)
+- Log the authorization server's HTTP status on `oauth21.refresh_rejected` as
+  `upstream_status` instead of `status_code`, which is reserved for the
+  broker's own response. Update log queries that read `status_code` on this
+  event; the rename is listed in
+  [Renamed log and audit fields](deployment-runbook.md#renamed-log-and-audit-fields)
+  (!737)
+
 ## [0.22.1](https://github.com/maniaclab/af-mcp-platform/compare/v0.22.0...v0.22.1) - 2026-12-15
 
 ### Fixed
