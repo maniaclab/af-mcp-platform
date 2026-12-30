@@ -650,7 +650,7 @@ class OAuth21Provider(CredentialProvider):
             self._log.warning(
                 "oauth21.refresh_rejected",
                 subject=cred.subject,
-                status_code=resp.status_code,
+                upstream_status=resp.status_code,
                 reason=error_code,
             )
             detail = (
