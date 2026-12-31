@@ -119,6 +119,8 @@ async def _mint_for_client(
     client_id: str = CLIENT_ID,
     permissions: frozenset[str] = frozenset({"read_data"}),
     expires_in_days: int = 30,
+    name: str | None = None,
+    note: str | None = None,
 ) -> str:
     return await service.mint_for_client(
         subject,
@@ -126,6 +128,8 @@ async def _mint_for_client(
         client_name=client_name,
         permissions=permissions,
         expires_in_days=expires_in_days,
+        name=name,
+        note=note,
     )
 
 
@@ -345,6 +349,48 @@ class TestClientMint:
         [fallback_name] = [n for n in names if n != "Claude Code"]
         assert f"name={fallback_name!r}" in audited[-1].args_summary
 
+    async def test_mints_with_the_name_and_note_chosen_at_consent(
+        self, service: TokenService, user: Principal, audited: list[AuditRecord]
+    ) -> None:
+        await _mint_for_client(
+            service,
+            user.subject,
+            "Claude Code",
+            name="  laptop session  ",
+            note=" analysis in ~/work/zee ",
+        )
+
+        [summary] = await service.list_own(user)
+        assert summary.name == "laptop session"
+        assert summary.note == "analysis in ~/work/zee"
+        assert "name='laptop session'" in audited[-1].args_summary
+
+    async def test_a_blank_name_and_note_keep_the_bootstrap_defaults(
+        self, service: TokenService, user: Principal, audited: list[AuditRecord]
+    ) -> None:
+        await _mint_for_client(
+            service, user.subject, "Claude Code", name="   ", note=""
+        )
+
+        [summary] = await service.list_own(user)
+        assert summary.name == "Claude Code"
+        assert summary.note == (
+            "Created automatically when you connected an MCP client."
+        )
+
+    async def test_a_chosen_name_taken_since_consent_falls_back_to_the_dated_default(
+        self, service: TokenService, user: Principal, audited: list[AuditRecord]
+    ) -> None:
+        await _mint(service, user, "Laptop Session")
+
+        await _mint_for_client(
+            service, user.subject, "Claude Code", name="laptop session"
+        )
+
+        names = sorted(s.name for s in await service.list_own(user))
+        assert names[0] == "Laptop Session"
+        assert names[1].startswith("mcp-")
+
     async def test_is_refused_at_the_mint_rate_limit_and_stores_nothing(
         self,
         service: TokenService,
@@ -380,6 +426,76 @@ class TestClientMint:
 
         with pytest.raises(TokenMintRateLimitedError):
             await _mint_for_client(service, user.subject, None)
+
+
+class TestClientTokenName:
+    """The consent screen's token name: the default it pre-fills, and the check of a name the user chose, which follows ``mint``'s duplicate-name rule."""
+
+    async def test_the_default_is_the_client_name_when_it_is_free(
+        self, service: TokenService, user: Principal
+    ) -> None:
+        assert await service.consent_token_name(user, "Claude Code") == "Claude Code"
+
+    async def test_there_is_no_default_when_a_live_token_holds_the_client_name(
+        self, service: TokenService, user: Principal, audited: list[AuditRecord]
+    ) -> None:
+        await _mint(service, user, "claude code")
+
+        assert await service.consent_token_name(user, "Claude Code") is None
+
+    async def test_there_is_no_default_for_a_client_without_a_name(
+        self, service: TokenService, user: Principal
+    ) -> None:
+        assert await service.consent_token_name(user, None) is None
+
+    async def test_a_free_name_is_returned_stripped(
+        self, service: TokenService, user: Principal
+    ) -> None:
+        assert (
+            await service.check_client_token_name(user, "  laptop session ")
+            == "laptop session"
+        )
+
+    @pytest.mark.parametrize("name", [None, "", "   "])
+    async def test_a_blank_name_is_none(
+        self, service: TokenService, user: Principal, name: str | None
+    ) -> None:
+        assert await service.check_client_token_name(user, name) is None
+
+    async def test_a_name_a_live_token_holds_is_a_conflict_ignoring_case(
+        self, service: TokenService, user: Principal, audited: list[AuditRecord]
+    ) -> None:
+        await _mint(service, user, "Laptop Session")
+
+        with pytest.raises(TokenNameConflictError) as excinfo:
+            await service.check_client_token_name(user, "laptop session")
+
+        assert excinfo.value.detail == "Token name 'laptop session' is already in use."
+
+    async def test_a_revoked_tokens_name_is_free(
+        self, service: TokenService, user: Principal, audited: list[AuditRecord]
+    ) -> None:
+        lookup_id = await _mint(service, user, "laptop session")
+        await service.revoke_own(user, lookup_id)
+
+        assert (
+            await service.check_client_token_name(user, "laptop session")
+            == "laptop session"
+        )
+
+    async def test_another_users_token_name_is_free(
+        self,
+        service: TokenService,
+        user: Principal,
+        other: Principal,
+        audited: list[AuditRecord],
+    ) -> None:
+        await _mint(service, other, "laptop session")
+
+        assert (
+            await service.check_client_token_name(user, "laptop session")
+            == "laptop session"
+        )
 
 
 class TestOwnerRevokeAndDelete:

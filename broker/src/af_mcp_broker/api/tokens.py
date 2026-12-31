@@ -80,13 +80,13 @@ from af_mcp_broker.tokens.views import (
     DeleteTokenResponse,
     MintTokenResponse,
     RevokeTokenResponse,
+    TokenNameField,
+    TokenNoteField,
     TokenSummary,
 )
 
 router = APIRouter(prefix="/tokens", tags=["tokens"])
 
-_MAX_NAME_LENGTH = 200
-_MAX_NOTE_LENGTH = 256
 _MIN_EXPIRES_IN_DAYS = 1
 _MAX_EXPIRES_IN_DAYS = 3650
 
@@ -102,10 +102,10 @@ class MintTokenRequest(BaseModel):
     # when absent so every record always has a displayable name. Unique per
     # principal among live (non-revoked, unexpired-or-never-expiring) tokens,
     # case-insensitively -- see this module's docstring and token_registry.py.
-    name: str | None = Field(default=None, max_length=_MAX_NAME_LENGTH)
+    name: TokenNameField = None
     # Optional free-text note (issue #116) -- purely self-descriptive, never
     # consumed by the broker. None (absent) by default.
-    note: str | None = Field(default=None, max_length=_MAX_NOTE_LENGTH)
+    note: TokenNoteField = None
     # None (the default) means "use Settings.pat_default_expiry_days" --
     # resolved in TokenService.mint, not here, so the default tracks the broker's
     # configured value rather than a value frozen into this model.

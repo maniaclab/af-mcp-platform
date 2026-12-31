@@ -1,16 +1,21 @@
-"""PAT response models, returned by ``tokens/service.py`` to the ``/v1/tokens`` and ``/v1/admin/tokens`` routes."""
+"""PAT response models, returned by ``tokens/service.py`` to the ``/v1/tokens`` and ``/v1/admin/tokens`` routes, and the field constraints every route that takes a PAT's name or note shares."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 if TYPE_CHECKING:
     from af_mcp_broker.client_authorizations import ClientAuthorization
     from af_mcp_broker.token_registry import TokenRecord
+
+# A PAT's name and note as a request carries them: POST /v1/tokens and the
+# consent screen's POST /v1/oauth/consent accept the same lengths.
+TokenNameField = Annotated[str | None, Field(max_length=200)]
+TokenNoteField = Annotated[str | None, Field(max_length=256)]
 
 
 class MintTokenResponse(BaseModel):

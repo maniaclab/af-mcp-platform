@@ -87,6 +87,11 @@ logger = structlog.get_logger(__name__)
 _BOOTSTRAP_NOTE = "Created automatically when you connected an MCP client."
 
 
+def _clean(text: str | None) -> str | None:
+    """Return *text* stripped, or None when it is absent or blank."""
+    return (text or "").strip() or None
+
+
 def _new_record(
     subject: str,
     lookup_id: str,
@@ -179,8 +184,8 @@ class TokenService:
             )
             expires_at = now + days * 86400
 
-        token_name = (name or "").strip() or default_token_name(lookup_id, now)
-        token_note = (note or "").strip() or None
+        token_name = _clean(name) or default_token_name(lookup_id, now)
+        token_note = _clean(note)
 
         try:
             await self._registry.put(
@@ -229,6 +234,8 @@ class TokenService:
         client_name: str | None,
         permissions: frozenset[str],
         expires_in_days: int,
+        name: str | None = None,
+        note: str | None = None,
     ) -> str:
         """Mint a fresh permission PAT for *subject* at the end of the MCP OAuth bootstrap and return its plaintext.
 
@@ -239,9 +246,11 @@ class TokenService:
         Always mints a *new* PAT (issue #140's "create a new PAT per
         successful bootstrap rather than reusing one" decision) -- never
         looks up or reuses an existing record for this principal. The name
-        prefers the MCP client's own CIMD ``client_name`` (issue #140's
+        is *name*, the one the user chose on the consent screen; without one
+        it is the MCP client's own CIMD ``client_name`` (issue #140's
         "sensible default name"), falling back to the standard dated default
-        when absent. Held to the same mint rate limit as ``mint``, and
+        when absent. *note* is the user's note, or ``_BOOTSTRAP_NOTE``
+        without one. Held to the same mint rate limit as ``mint``, and
         refused before anything is minted.
         """
         await self._check_mint_rate_limit(subject)
@@ -252,10 +261,10 @@ class TokenService:
             subject,
             lookup_id,
             secret_hash,
-            name=client_name or default_token_name(lookup_id, now),
+            name=_clean(name) or client_name or default_token_name(lookup_id, now),
             created_at=now,
             expires_at=now + expires_in_days * 86400,
-            note=_BOOTSTRAP_NOTE,
+            note=_clean(note) or _BOOTSTRAP_NOTE,
             permission_grant=permissions,
             client_id=client_id,
         )
@@ -265,7 +274,10 @@ class TokenService:
             # The client-name candidate collided with an existing live PAT for
             # this principal (e.g. a second bootstrap from the same MCP client) --
             # retry with the guaranteed-unique dated default rather than failing
-            # the whole flow over a cosmetic name clash.
+            # the whole flow over a cosmetic name clash. A name the user chose
+            # was checked at consent (check_client_token_name), so it collides
+            # here only when another PAT took it in between; the user cannot
+            # correct it at this point, so it falls back the same way.
             record = dataclasses.replace(
                 record, name=default_token_name(lookup_id, now)
             )
@@ -289,6 +301,47 @@ class TokenService:
         return plaintext
 
     # -- MCP client approvals -------------------------------------------------
+
+    async def consent_token_name(
+        self, principal: Principal, client_name: str | None
+    ) -> str | None:
+        """Return the PAT name the consent screen pre-fills for a client named *client_name*.
+
+        That is the name ``mint_for_client`` would give the PAT without one
+        chosen: *client_name* when none of *principal*'s live PATs holds it.
+        Otherwise None: the mint then generates the dated default, which
+        depends on the PAT's lookup id and so is not known yet.
+        """
+        if client_name is None or await self._live_token_holds_name(
+            principal.subject, client_name
+        ):
+            return None
+        return client_name
+
+    async def check_client_token_name(
+        self, principal: Principal, name: str | None
+    ) -> str | None:
+        """Check a PAT name *principal* chose on the consent screen and return it stripped, or None when blank.
+
+        A name one of *principal*'s live PATs holds, ignoring case, is
+        refused as ``mint`` refuses it, while the user can still change it.
+        """
+        token_name = _clean(name)
+        if token_name is not None and await self._live_token_holds_name(
+            principal.subject, token_name
+        ):
+            logger.info("mcp_oauth.consent.name_conflict", subject=principal.subject)
+            raise TokenNameConflictError(
+                str(DuplicateNameError(principal.subject, token_name))
+            )
+        return token_name
+
+    async def _live_token_holds_name(self, subject: str, name: str) -> bool:
+        now = time.time()
+        return any(
+            record.holds_name(name, now)
+            for record in await self._registry.list_for_principal(subject)
+        )
 
     def validate_approval(
         self, principal: Principal, permissions: list[str], expires_in_days: int

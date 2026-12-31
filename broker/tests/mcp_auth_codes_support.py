@@ -39,6 +39,8 @@ def _record(**overrides: object) -> McpAuthCodeRecord:
         "client_name": "Test Client",
         "permissions": frozenset({"read_data", "submit_jobs"}),
         "expires_in_days": 30,
+        "token_name": "laptop session",
+        "token_note": "analysis in ~/work/zee",
     }
     kwargs.update(overrides)
     return McpAuthCodeRecord(**kwargs)  # type: ignore[arg-type]
