@@ -352,37 +352,37 @@ ships no collector or backend.
 ### 🔧 Export OpenTelemetry signals
 
 1. Set the collector once under `broker.otlp`. The chart renders `endpoint` as
-   `OTEL_EXPORTER_OTLP_ENDPOINT`, and each signal appends its own
-   `/v1/<signal>` path.
+    `OTEL_EXPORTER_OTLP_ENDPOINT`, and each signal appends its own
+    `/v1/<signal>` path.
 
-   ```yaml
-   broker:
-     otlp:
-       endpoint: "http://otel-collector.observability.svc:4318"
-       headers:
-         existingSecret: { name: otlp-collector-auth, key: headers }
-   ```
+    ```yaml
+    broker:
+      otlp:
+        endpoint: "http://otel-collector.observability.svc:4318"
+        headers:
+          existingSecret: { name: otlp-collector-auth, key: headers }
+    ```
 
-   `headers` renders `OTEL_EXPORTER_OTLP_HEADERS` (`k1=v1,k2=v2`) for every
-   signal. `existingSecret` takes the whole string from a Secret, so
-   credentials never sit in values; `value` is a literal for non-secret
-   headers, such as `x-mlflow-experiment-id=3`. Set at most one of the two.
+    `headers` renders `OTEL_EXPORTER_OTLP_HEADERS` (`k1=v1,k2=v2`) for every
+    signal. `existingSecret` takes the whole string from a Secret, so
+    credentials never sit in values; `value` is a literal for non-secret
+    headers, such as `x-mlflow-experiment-id=3`. Set at most one of the two.
 
 2. Turn on each signal you want. The endpoint is transport only: it turns
-   nothing on, and one signal does not turn on another.
+    nothing on, and one signal does not turn on another.
 
-   ```yaml
-   broker:
-     tracing:
-       enabled: true        # TRACING_ENABLED
-       sampleRatio: ""      # empty keeps every trace
-     metrics:
-       otlp:
-         enabled: true      # OTEL_METRICS_ENABLED
-     usageEvents:
-       otlp:
-         enabled: true      # USAGE_EVENTS_OTLP_ENABLED
-   ```
+    ```yaml
+    broker:
+      tracing:
+        enabled: true        # TRACING_ENABLED
+        sampleRatio: ""      # empty keeps every trace
+      metrics:
+        otlp:
+          enabled: true      # OTEL_METRICS_ENABLED
+      usageEvents:
+        otlp:
+          enabled: true      # USAGE_EVENTS_OTLP_ENABLED
+    ```
 
 3. For an in-cluster collector, use the `<service>.<namespace>.svc` host form
    and add a `networkPolicy.egress.endpoints.<host>.podSelector` naming its

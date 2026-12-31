@@ -330,9 +330,10 @@ services.
         existingSigningKeySecret: af-mcp-identity-token-signing-key
     ```
 
-   `audience` defaults to the service `name`. Before renaming a service whose
-   backend checks the current `aud`, set `audience` to that value; a rename
-   alone changes the `aud`, and the backend answers 401.
+    `audience` defaults to the service `name`. Before renaming a service whose
+    backend checks the current `aud`, set `audience` to that value; a rename
+    alone changes the `aud`, and the backend answers 401.
+
 4. Redeploy. `/.well-known/jwks.json` on the MCP host now lists the public key;
    without a key it answers 503.
 

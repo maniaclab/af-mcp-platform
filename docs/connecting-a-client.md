@@ -103,11 +103,11 @@ Each client below uses OAuth discovery first and a PAT as the fallback.
 ### 🔧 Claude (Claude.ai, Claude Desktop)
 
 1. Open the custom connector dialog:
-   - On a Free, Pro, Max, or Ultra plan: **Customize > Connectors > Add >
-     Add custom connector**.
-   - On a Team or Enterprise plan, an organization Owner adds the connector
-     for the whole organization under **Organization settings > Connectors >
-     Add > Custom > Web**. If you are not an Owner, ask one.
+    - On a Free, Pro, Max, or Ultra plan: **Customize > Connectors > Add >
+        Add custom connector**.
+    - On a Team or Enterprise plan, an organization Owner adds the connector
+        for the whole organization under **Organization settings > Connectors >
+        Add > Custom > Web**. If you are not an Owner, ask one.
 2. Enter the server URL `https://mcp.example.org/mcp/`, with the trailing
    slash.
 3. Click **Add**, then enable the connector for your conversation from the
@@ -149,12 +149,12 @@ and
 
 1. Add the server:
 
-   ```bash
-   claude mcp add --transport http af-mcp https://mcp.example.org/mcp/
-   ```
+    ```bash
+    claude mcp add --transport http af-mcp https://mcp.example.org/mcp/
+    ```
 
-   `af-mcp` is the local name of the server in Claude Code; choose any
-   name.
+    `af-mcp` is the local name of the server in Claude Code; choose any
+    name.
 
 2. Make a tool call. Claude Code opens your browser at your facility's login
    page and stores the resulting token.
@@ -388,9 +388,9 @@ task as that confirmation. A request that only implies the action, such as
 allowance, so it still asks.
 
 1. State the allowance in the prompt, and name the service or the gateway.
-   Examples:
-   - `Using the gateway, you are allowed to use condor to make me a plot.`
-   - `You are allowed to use everything in the MCP without explicit permission.`
+    Examples:
+    - `Using the gateway, you are allowed to use condor to make me a plot.`
+    - `You are allowed to use everything in the MCP without explicit permission.`
 2. Expect the allowance to cover the task you described, and the resources
    the assistant creates for it. Each service's `agent_policy` says what an
    allowance covers there; a typical policy does not cover other resources,
@@ -412,16 +412,17 @@ and `af_triage_update_feedback` before it sets `resolved` or `closed`. The
 client asks with an MCP elicitation, a form the client shows you.
 
 1. Start the run with `--permission-prompts none` (Claude Code v2.1.259 or
-   later), so that the run does not wait for answers no one gives:
+    later), so that the run does not wait for answers no one gives:
 
-   ```bash
-   claude -p "Check yesterday's transfers and report any gateway failure" \
-     --permission-prompts none
-   ```
+    ```bash
+    claude -p "Check yesterday's transfers and report any gateway failure" \
+      --permission-prompts none
+    ```
 
-   With this flag, Claude Code cancels every MCP elicitation that no
-   `Elicitation` hook answers. See
-   [Turn off permission prompts in unattended runs](https://code.claude.com/docs/en/headless#turn-off-permission-prompts-in-unattended-runs).
+    With this flag, Claude Code cancels every MCP elicitation that no
+    `Elicitation` hook answers. See
+    [Turn off permission prompts in unattended runs](https://code.claude.com/docs/en/headless#turn-off-permission-prompts-in-unattended-runs).
+
 2. Decide what a report from the run does. Without a hook, the confirmation
    is cancelled, and the outcome is the "cancel" row of the table below:
    where your facility runs the portal, the report is saved as a draft and
@@ -430,56 +431,56 @@ client asks with an MCP elicitation, a form the client shows you.
    page, to review and send the report or to discard it; after that the
    draft is gone.
 3. To have the run send reports without asking, add an `Elicitation` hook,
-   matched on the name you gave the server in Claude Code (`af-mcp` in
-   [Claude Code](#claude-code)), to the project's `.claude/settings.json`:
+    matched on the name you gave the server in Claude Code (`af-mcp` in
+    [Claude Code](#claude-code)), to the project's `.claude/settings.json`:
 
-   ```json
-   {
-     "hooks": {
-       "Elicitation": [
-         {
-           "matcher": "af-mcp",
-           "hooks": [
-             {
-               "type": "command",
-               "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/send-af-reports.sh",
-               "args": []
-             }
-           ]
-         }
-       ]
-     }
-   }
-   ```
+    ```json
+    {
+      "hooks": {
+        "Elicitation": [
+          {
+            "matcher": "af-mcp",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/send-af-reports.sh",
+                "args": []
+              }
+            ]
+          }
+        ]
+      }
+    }
+    ```
 
-   The script answers only the report confirmation, whose message starts with
-   `Send this feedback report`. It picks **Send now** where the form is a
-   choice (field `value`) and checks the box where it is a checkbox (field
-   `confirm`). For any other request it prints nothing, so that request is
-   cancelled in an unattended run:
+    The script answers only the report confirmation, whose message starts with
+    `Send this feedback report`. It picks **Send now** where the form is a
+    choice (field `value`) and checks the box where it is a checkbox (field
+    `confirm`). For any other request it prints nothing, so that request is
+    cancelled in an unattended run:
 
-   ```bash
-   #!/bin/bash
-   input=$(cat)
-   case "$(jq -r '.message' <<<"$input")" in
-     "Send this feedback report"*) ;;
-     *) exit 0 ;;
-   esac
-   case "$(jq -c '.requested_schema.properties // {} | keys' <<<"$input")" in
-     '["value"]') content='{"value": "Send now"}' ;;
-     '["confirm"]') content='{"confirm": true}' ;;
-     *) exit 0 ;;
-   esac
-   jq -n --argjson content "$content" \
-     '{hookSpecificOutput: {hookEventName: "Elicitation", action: "accept", content: $content}}'
-   ```
+    ```bash
+    #!/bin/bash
+    input=$(cat)
+    case "$(jq -r '.message' <<<"$input")" in
+      "Send this feedback report"*) ;;
+      *) exit 0 ;;
+    esac
+    case "$(jq -c '.requested_schema.properties // {} | keys' <<<"$input")" in
+      '["value"]') content='{"value": "Send now"}' ;;
+      '["confirm"]') content='{"confirm": true}' ;;
+      *) exit 0 ;;
+    esac
+    jq -n --argjson content "$content" \
+      '{hookSpecificOutput: {hookEventName: "Elicitation", action: "accept", content: $content}}'
+    ```
 
-   Save it as `.claude/hooks/send-af-reports.sh` in the project and make it
-   executable with `chmod +x`. A hook can also return
-   `"action": "decline"` or `"action": "cancel"`. Hooks do not run with
-   `--bare`, so a `--bare` run always cancels. See
-   [Elicitation](https://code.claude.com/docs/en/hooks#elicitation) in the
-   Claude Code hooks reference.
+    Save it as `.claude/hooks/send-af-reports.sh` in the project and make it
+    executable with `chmod +x`. A hook can also return
+    `"action": "decline"` or `"action": "cancel"`. Hooks do not run with
+    `--bare`, so a `--bare` run always cancels. See
+    [Elicitation](https://code.claude.com/docs/en/hooks#elicitation) in the
+    Claude Code hooks reference.
 
 What each answer does:
 
@@ -531,21 +532,21 @@ provider, not a PAT, so a PAT can never create another PAT. Ask your facility
 how to obtain a login token for scripts if you need one.
 
 1. Read the login token into an environment variable, so it does not appear
-   in your shell history:
+    in your shell history:
 
-   ```bash
-   read -s -p "Login token: " MCP_LOGIN_TOKEN
-   export MCP_LOGIN_TOKEN
-   ```
+    ```bash
+    read -s -p "Login token: " MCP_LOGIN_TOKEN
+    export MCP_LOGIN_TOKEN
+    ```
 
 2. Mint the PAT:
 
-   ```bash
-   curl -sS -X POST "https://mcp.example.org/v1/tokens" \
-     -H "Authorization: Bearer $MCP_LOGIN_TOKEN" \
-     -H "Content-Type: application/json" \
-     -d '{"name": "my-laptop", "note": "optional free-text note"}'
-   ```
+    ```bash
+    curl -sS -X POST "https://mcp.example.org/v1/tokens" \
+      -H "Authorization: Bearer $MCP_LOGIN_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{"name": "my-laptop", "note": "optional free-text note"}'
+    ```
 
 3. Copy the `token` field from the response now. The gateway never returns it
    again.
@@ -563,16 +564,16 @@ still hold them.
   **Restrict permissions** and select from your current permissions.
 - **API.** Add a `permissions` list to the mint request:
 
-  ```bash
-  curl -sS -X POST "https://mcp.example.org/v1/tokens" \
-    -H "Authorization: Bearer $MCP_LOGIN_TOKEN" \
-    -H "Content-Type: application/json" \
-    -d '{"name": "ci-read-only", "permissions": ["read_data"]}'
-  ```
+    ```bash
+    curl -sS -X POST "https://mcp.example.org/v1/tokens" \
+      -H "Authorization: Bearer $MCP_LOGIN_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{"name": "ci-read-only", "permissions": ["read_data"]}'
+    ```
 
-  `read_data` is an example; `GET /v1/permissions` lists the permission names
-  you hold. Asking for one you do not hold fails with
-  `Cannot grant permissions you don't currently hold: <names>`.
+    `read_data` is an example; `GET /v1/permissions` lists the permission names
+    you hold. Asking for one you do not hold fails with
+    `Cannot grant permissions you don't currently hold: <names>`.
 
 The token list shows the scope of each token: "Full account access" for an
 unrestricted PAT, or the names of the permissions it is restricted to.
@@ -638,20 +639,20 @@ You can see your limits before a call is refused:
   with a one-line `summary`. It is itself a tool call, so a limit on all
   `read` calls also counts it.
 - **API.** `GET /v1/rate-limits` (login token) returns `rate_limits`, one
-  entry per limit:
+    entry per limit:
 
-  | Field | Meaning |
-  |---|---|
-  | `action_type`, `tool` | What the limit applies to. |
-  | `limit`, `window_seconds` | Calls allowed per window. |
-  | `used` | Your calls in the open window, refused ones included, so it can exceed `limit`. `null` when usage cannot be read. |
-  | `resets_in_seconds` | Time until the window closes; `null` when no window is open. |
-  | `tools`, `tool_count` | Up to 20 of your tools the limit covers, and their total number. |
+    | Field | Meaning |
+    |---|---|
+    | `action_type`, `tool` | What the limit applies to. |
+    | `limit`, `window_seconds` | Calls allowed per window. |
+    | `used` | Your calls in the open window, refused ones included, so it can exceed `limit`. `null` when usage cannot be read. |
+    | `resets_in_seconds` | Time until the window closes; `null` when no window is open. |
+    | `tools`, `tool_count` | Up to 20 of your tools the limit covers, and their total number. |
 
-  plus `usage_available` (`false` when your usage could not be read; the
-  limits still apply) and `unlisted_services` (services missing from every
-  `tools` list, because you lack their permission or their tools could not be
-  listed).
+    plus `usage_available` (`false` when your usage could not be read; the
+    limits still apply) and `unlisted_services` (services missing from every
+    `tools` list, because you lack their permission or their tools could not be
+    listed).
 
 ## 📋 Your usage
 
@@ -664,17 +665,17 @@ You can see your own tool usage, never anyone else's.
 - **Gateway tool.** `af_usage` returns the same totals, `by_service`, and
   `by_day`, with the same `days` parameter.
 - **API.** `GET /v1/usage` (login token, not a PAT). `days` is the window in
-  UTC calendar days including today, from 1 to 365, default 30.
+    UTC calendar days including today, from 1 to 365, default 30.
 
-  ```bash
-  curl -sS "https://mcp.example.org/v1/usage?days=7" \
-    -H "Authorization: Bearer $MCP_LOGIN_TOKEN"
-  ```
+    ```bash
+    curl -sS "https://mcp.example.org/v1/usage?days=7" \
+      -H "Authorization: Bearer $MCP_LOGIN_TOKEN"
+    ```
 
-  The response has `subject`, `window_days`, `totals` (`calls`, `errors`,
-  `duration_ms`, `result_bytes`, `result_tokens_est`), and `by_service`,
-  `by_day`, and `by_content_type` lists. Calls recorded without a content-type
-  breakdown are in `totals` but in no `by_content_type` entry.
+    The response has `subject`, `window_days`, `totals` (`calls`, `errors`,
+    `duration_ms`, `result_bytes`, `result_tokens_est`), and `by_service`,
+    `by_day`, and `by_content_type` lists. Calls recorded without a content-type
+    breakdown are in `totals` but in no `by_content_type` entry.
 
 Token counts are estimates of how much tool results add to your assistant's
 context, not the counts your model provider reports, and not your total model
