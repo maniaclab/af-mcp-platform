@@ -458,7 +458,8 @@ def test_mint_writes_one_audit_record_with_every_field(
     assert record.action == "token.minted"
     assert record.action_type == "state_change"
     assert record.args_summary == (
-        f"lookup_id={lookup_id} name='audited-mint' never_expires=False via=api"
+        f"lookup_id={lookup_id} name='audited-mint' never_expires=False "
+        f"expires_at={body['expires_at']} permissions=all via=api"
     )
     assert record.token_id == lookup_id
     assert record.audit_id == lookup_id
@@ -475,8 +476,24 @@ def test_mint_never_expires_is_recorded_in_the_audit_summary(
 
     [record] = audited
     assert record.args_summary == (
-        f"lookup_id={body['lookup_id']} name='forever' never_expires=True via=api"
+        f"lookup_id={body['lookup_id']} name='forever' never_expires=True "
+        "expires_at=none permissions=all via=api"
     )
+
+
+def test_mint_permission_grant_is_recorded_in_the_audit_summary(
+    app_client: tuple[TestClient, dict], audited: list[AuditRecord]
+) -> None:
+    client, _ = app_client
+
+    body = _mint(client, name="scoped", permissions=["submit_jobs", "read_data"]).json()
+
+    [record] = audited
+    assert record.args_summary == (
+        f"lookup_id={body['lookup_id']} name='scoped' never_expires=False "
+        f"expires_at={body['expires_at']} permissions=read_data,submit_jobs via=api"
+    )
+    assert body["token"] not in record.args_summary
 
 
 def test_revoke_writes_one_audit_record_with_every_field(

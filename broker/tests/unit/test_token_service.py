@@ -170,7 +170,8 @@ class TestMint:
         assert record.subject == user.subject
         assert record.token_id == minted.lookup_id
         assert record.args_summary == (
-            f"lookup_id={minted.lookup_id} name='laptop' never_expires=False via=api"
+            f"lookup_id={minted.lookup_id} name='laptop' never_expires=False "
+            f"expires_at={minted.expires_at} permissions=all via=api"
         )
 
     async def test_never_expires_mints_without_an_expiry(
@@ -186,7 +187,9 @@ class TestMint:
         )
 
         assert minted.expires_at is None
-        assert audited[0].args_summary.endswith("never_expires=True via=api")
+        assert audited[0].args_summary.endswith(
+            "never_expires=True expires_at=none permissions=all via=api"
+        )
 
     async def test_default_expiry_is_the_configured_days(
         self,
@@ -244,6 +247,41 @@ class TestMint:
         )
 
         assert minted.permission_grant == ["read_data"]
+
+    async def test_the_audit_record_lists_the_grant_sorted(
+        self, service: TokenService, admin: Principal, audited: list[AuditRecord]
+    ) -> None:
+        minted = await service.mint(
+            admin,
+            name="scoped",
+            note=None,
+            expires_in_days=None,
+            never_expires=False,
+            permissions=[PLATFORM_USERS_READ, PLATFORM_TOKENS_REVOKE],
+        )
+
+        [record] = audited
+        assert record.args_summary == (
+            f"lookup_id={minted.lookup_id} name='scoped' never_expires=False "
+            f"expires_at={minted.expires_at} "
+            f"permissions={PLATFORM_TOKENS_REVOKE},{PLATFORM_USERS_READ} via=api"
+        )
+        # The calling PAT's restriction, not the minted one's: a mint has none.
+        assert record.permission_grant is None
+
+    async def test_the_audit_record_tells_an_empty_grant_from_an_unrestricted_one(
+        self, service: TokenService, user: Principal, audited: list[AuditRecord]
+    ) -> None:
+        await service.mint(
+            user,
+            name=None,
+            note=None,
+            expires_in_days=None,
+            never_expires=False,
+            permissions=[],
+        )
+
+        assert " permissions=none via=api" in audited[0].args_summary
 
     async def test_a_duplicate_live_name_is_a_conflict(
         self, service: TokenService, user: Principal, audited: list[AuditRecord]
@@ -303,7 +341,8 @@ class TestClientMint:
         assert record.token_id == summary.lookup_id
         assert record.args_summary == (
             f"lookup_id={summary.lookup_id} name='Claude Code' "
-            f"never_expires=False via=oauth_bootstrap client_id={CLIENT_ID}"
+            f"never_expires=False expires_at={summary.expires_at} "
+            f"permissions=read_data via=oauth_bootstrap client_id={CLIENT_ID}"
         )
         assert plaintext not in record.args_summary
 

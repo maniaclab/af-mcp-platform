@@ -476,10 +476,17 @@ shape as every other broker log line. Each is one JSON object with
 | everything else | The `AuditRecord` fields: `audit_id`, `uid`, `permission`, `permission_grant`, `target`, `action`, `action_type`, `args_summary`, `error`, `error_class`, `status_code`, `upstream_status`, `backend_version`, `token_id`, `jti`, `trace_id`, and the measurements in [What gets measured per tool call](#what-gets-measured-per-tool-call). |
 
 A `token.minted` record's `args_summary` is
-`lookup_id=<id> name=<name> never_expires=<bool> via=<path>`, where `via` is
-`api` for `POST /v1/tokens` and `oauth_bootstrap` for a PAT minted by the MCP
-OAuth sign-in (`POST /v1/oauth/token`), whose record has no `uid` and ends in
-` client_id=<client_id>`, the MCP client the PAT was minted for. Revoking an
+`lookup_id=<id> name=<name> never_expires=<bool> expires_at=<time> permissions=<grant> via=<path>`.
+`expires_at` is the minted PAT's expiry as an ISO 8601 UTC time, or `none`
+for a PAT without expiry. `permissions` is the minted PAT's own grant: the
+permission names, sorted and joined by commas, for a permission PAT; `none`
+for a permission PAT granted no permission; `all` for an identity PAT, which
+has no restriction. The record's `permission_grant` field stays `null` on a
+mint, because it is the calling PAT's restriction and a mint has no calling
+PAT. `via` is `api` for `POST /v1/tokens` and `oauth_bootstrap` for a PAT
+minted by the MCP OAuth sign-in (`POST /v1/oauth/token`), whose record has no
+`uid` and ends in ` client_id=<client_id>`, the MCP client the PAT was minted
+for. Revoking an
 approved client writes one `token.revoked` record for each PAT it revokes.
 
 The feedback inbox writes one record per state change, on `/v1` and `/mcp`

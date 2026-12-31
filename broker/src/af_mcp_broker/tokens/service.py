@@ -206,6 +206,7 @@ class TokenService:
             lookup_id,
             name=token_name,
             expires_at=expires_at,
+            permission_grant=permission_grant,
             via="api",
         )
 
@@ -283,6 +284,7 @@ class TokenService:
             lookup_id,
             name=record.name,
             expires_at=record.expires_at,
+            permission_grant=record.permission_grant,
             via="oauth_bootstrap",
             client_id=client_id,
         )
@@ -601,12 +603,25 @@ class TokenService:
         *,
         name: str,
         expires_at: float | None,
+        permission_grant: frozenset[str] | None,
         via: str,
         client_id: str | None = None,
     ) -> None:
         """Count a stored PAT against *subject*'s mint cap and write its ``token.minted`` record; *via* names the mint path (``api`` or ``oauth_bootstrap``), and *client_id* the MCP client a bootstrap PAT was minted for."""
         await self._registry.record_mint(subject)
-        args_summary = f"lookup_id={lookup_id} name={name!r} never_expires={expires_at is None} via={via}"
+        # The minted PAT's own grant and expiry go in args_summary, not in
+        # AuditRecord.permission_grant: that field is the calling PAT's
+        # restriction, and a mint has no calling PAT. "all" is an identity
+        # PAT (no restriction), "none" a permission PAT granted nothing.
+        if permission_grant is None:
+            permissions = "all"
+        else:
+            permissions = ",".join(sorted(permission_grant)) or "none"
+        expiry = iso(expires_at) if expires_at is not None else "none"
+        args_summary = (
+            f"lookup_id={lookup_id} name={name!r} never_expires={expires_at is None} "
+            f"expires_at={expiry} permissions={permissions} via={via}"
+        )
         if client_id is not None:
             args_summary += f" client_id={client_id}"
         # Log lookup_id-only — never the token itself.
