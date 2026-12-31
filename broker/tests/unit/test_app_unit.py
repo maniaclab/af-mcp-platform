@@ -17,6 +17,7 @@ from af_mcp_broker.config import (
     OAuth21DirectProviderConfig,
     X509ProviderConfig,
 )
+from af_mcp_broker.vault_kv import VaultPathSegmentError
 from af_mcp_broker.wiring.checks import build_target_to_alias
 
 
@@ -132,6 +133,18 @@ async def test_internal_validation_error_log_omits_input_values() -> None:
             "msg": "Input should be a valid integer, unable to parse string as an integer",
         }
     ]
+
+
+async def test_unsafe_vault_path_segment_is_a_client_error() -> None:
+    """A lookup id or subject from the request that cannot be a KV path
+    segment is the caller's mistake: a 400 naming the refusal, not a 500."""
+    request = SimpleNamespace(url=SimpleNamespace(path="/v1/tokens/a..b"))
+    exc = VaultPathSegmentError("refusing Vault KV path segment 'a..b'")
+
+    response = await app_module._vault_path_segment_error_handler(request, exc)  # type: ignore[arg-type]
+
+    assert response.status_code == 400
+    assert b"refusing Vault KV path segment" in response.body
 
 
 def test_app_not_instrumented_by_default() -> None:

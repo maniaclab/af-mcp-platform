@@ -91,6 +91,7 @@ from af_mcp_broker.tokens import (
 )
 from af_mcp_broker.tracing import init_tracing, instrument_fastapi, shutdown_tracing
 from af_mcp_broker.usage import UsageForbiddenError, UsageWindowError
+from af_mcp_broker.vault_kv import VaultPathSegmentError
 from af_mcp_broker.wiring.aggregator import (
     build_job_credential_guide,
     build_mcp_aggregator,
@@ -814,6 +815,18 @@ async def _maintenance_mode_error_handler(
         HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=exc.detail
         ),
+    )
+
+
+@app.exception_handler(VaultPathSegmentError)
+async def _vault_path_segment_error_handler(
+    request: Request, exc: VaultPathSegmentError
+) -> Response:
+    # The segment came from the request (a lookup id in the path, an admin's
+    # subject query): refusing it is the caller's mistake, not an outage.
+    return await _http_exception_handler(
+        request,
+        HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)),
     )
 
 

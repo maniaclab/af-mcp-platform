@@ -172,6 +172,7 @@ from af_mcp_broker.vault_kv import (
     VaultConnections,
     VaultError,
     VaultKV,
+    kv_path_segment,
 )
 
 if TYPE_CHECKING:
@@ -312,7 +313,7 @@ class VaultPrincipalCacheBackend(PrincipalCacheBackend):
         self._kv_path_prefix = kv_path_prefix.strip("/")
 
     def _path(self, principal_id: str) -> str:
-        return f"{self._kv_path_prefix}/{principal_id}"
+        return f"{self._kv_path_prefix}/{kv_path_segment(principal_id)}"
 
     async def get(self, principal_id: str) -> PersistedPrincipalRecord | None:
         current = await self._vault_kv.get(self._path(principal_id))

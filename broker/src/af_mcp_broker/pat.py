@@ -89,6 +89,8 @@ def parse_pat(token: str) -> tuple[str, str] | None:
         return None
     remainder = token[len(PAT_PREFIX) :]
     lookup_id, sep, secret = remainder.partition("_")
-    if not sep or not lookup_id or not secret:
+    # A minted lookup_id is hex; anything outside ASCII letters and digits
+    # cannot be one, and must never reach the registry's KV path.
+    if not sep or not lookup_id.isascii() or not lookup_id.isalnum() or not secret:
         return None
     return lookup_id, secret

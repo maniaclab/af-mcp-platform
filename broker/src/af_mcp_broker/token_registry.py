@@ -115,6 +115,7 @@ from af_mcp_broker.vault_kv import (
     VaultConnections,
     VaultError,
     VaultKV,
+    kv_path_segment,
 )
 
 if TYPE_CHECKING:
@@ -567,10 +568,10 @@ class VaultTokenRegistryBackend(TokenRegistryBackend):
         return f"{self._kv_path_prefix}/by-principal"
 
     def _principal_path(self, principal_id: str) -> str:
-        return f"{self._kv_path_prefix}/by-principal/{principal_id}"
+        return f"{self._kv_path_prefix}/by-principal/{kv_path_segment(principal_id)}"
 
     def _owner_path(self, lookup_id: str) -> str:
-        return f"{self._kv_path_prefix}/lookup-owner/{lookup_id}"
+        return f"{self._kv_path_prefix}/lookup-owner/{kv_path_segment(lookup_id)}"
 
     async def add(self, record: TokenRecord) -> None:
         path = self._principal_path(record.principal_id)
