@@ -344,6 +344,40 @@ services:
         registry.load(str(services_file))
 
 
+@pytest.mark.parametrize(
+    "second_audience_line",
+    [
+        pytest.param("    audience: shared-aud\n", id="same_explicit_audience"),
+        pytest.param("", id="audience_defaults_to_a_taken_name"),
+    ],
+)
+def test_load_rejects_two_services_sharing_an_audience(
+    tmp_path: Path, second_audience_line: str
+) -> None:
+    """A broker identity token minted for one service's audience would be
+    accepted by the other, and the redeem endpoints' aud -> target map
+    would silently keep only one of them; refuse to boot instead."""
+    services_file = tmp_path / "services.yaml"
+    services_file.write_text(
+        """
+services:
+  - name: first
+    prefix: first
+    url: "http://first.invalid/mcp"
+    required_permission: __none__
+    audience: shared-aud
+  - name: shared-aud
+    prefix: second
+    url: "http://second.invalid/mcp"
+    required_permission: __none__
+"""
+        + second_audience_line
+    )
+    registry = ServiceRegistry()
+    with pytest.raises(ValueError, match=r"'shared-aud'.*'first'"):
+        registry.load(str(services_file))
+
+
 def test_get_by_tool_prefix_unaffected_by_apply_namespace() -> None:
     """apply_namespace only controls FastMCP's namespace= wiring; the
     registry's own prefix matching used for entitlement filtering is

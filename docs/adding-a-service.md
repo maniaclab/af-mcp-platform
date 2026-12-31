@@ -442,6 +442,9 @@ service: change `name` and set `audience` to the old name, and update the
 `targets` of the identity-provider entry to the new name in the same change.
 Renaming `name` without `audience` changes the `aud` and the backend rejects
 every call.
+No two services may share an audience, counting the `name` default: a
+token minted for one would be accepted by the other, so the broker refuses
+to boot.
 
 ### Listing deadline
 
