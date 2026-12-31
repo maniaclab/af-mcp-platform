@@ -402,8 +402,10 @@ broker:
   # or keytab, a ServiceX refresh token), so every serviceUrl must be https.
   tokenServices:
     # Whether the chart accepts http:// serviceUrls. Set it to true only when
-    # a service mesh encrypts the traffic between the broker and the token
-    # services with mutual TLS.
+    # the traffic between the broker and the token services is encrypted
+    # below HTTP: by the pod network between nodes (for example Calico
+    # WireGuard or Cilium transparent encryption) or by a service mesh with
+    # mutual TLS.
     allowPlaintextHttp: false
 
   # AF Broker Identity Token — the broker's own RS256 signing

@@ -1025,9 +1025,14 @@ that does not start with `https://`:
 ```
 
 - Serve the token service over TLS and change the URL to `https://`.
-- Or, only when a service mesh encrypts the traffic between the broker and
-  the token services with mutual TLS, keep the `http://` URL and set
-  `broker.tokenServices.allowPlaintextHttp: true`.
+- Or, only when that traffic is encrypted below HTTP, keep the `http://` URL
+  and set `broker.tokenServices.allowPlaintextHttp: true`. Two setups
+  qualify: a pod network that encrypts traffic between nodes (for example
+  Calico WireGuard, `wireguardEnabled` and `wireguardEnabledV6` in the
+  `FelixConfiguration`, or Cilium transparent encryption), and a service mesh
+  with mutual TLS. Enable the encryption before setting the value. On Calico,
+  every node carries a `projectcalico.org/WireguardPublicKey` annotation once
+  WireGuard is active.
 
 #### Pods carry only the credentials they use
 
