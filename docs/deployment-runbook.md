@@ -690,6 +690,18 @@ false`; the chart then renders no NetworkPolicy objects.
   namespace; a list you set replaces the default. Set them to your ingress
   controller's namespace and labels and your Prometheus namespace. The chart's
   own `helm test` pod is always allowed on 8080.
+- **Whose forwarded headers the broker believes.** The broker takes the
+  request scheme and client address from `X-Forwarded-Proto` and
+  `X-Forwarded-For` when the connecting peer is in `broker.trustedProxyIps`.
+  The ingress controller must be in it: the URLs the broker serves about
+  itself (`/.well-known/cimd`, the protected-resource metadata, the OAuth 2.1
+  link URL) need the client-visible `https`. The default `["*"]` believes
+  every peer, and relies on the sources above to limit who reaches port 8080:
+  the ingress controller, the JWKS clients and the `helm test` pod. To narrow
+  it, list the pod CIDR your ingress controller runs in, for example
+  `["10.42.0.0/16"]`; a peer outside the list gets the pod's own `http`
+  scheme. The broker refuses to start on an entry that is not an IP address
+  or CIDR.
 - **Anything else** goes in `networkPolicy.egress.extraEgress` or
   `networkPolicy.ingress.broker.extraIngress` (and `.portal.extraIngress`), as
   plain NetworkPolicy rules appended without change. This includes destinations

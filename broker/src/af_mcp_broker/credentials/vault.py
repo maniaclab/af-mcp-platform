@@ -14,7 +14,7 @@ from typing import Any
 
 from af_mcp_broker.credentials.errors import VersionConflictError
 from af_mcp_broker.credentials.oauth21 import StoredOAuthCredential, TokenStore
-from af_mcp_broker.vault_kv import CasConflictError, VaultKV
+from af_mcp_broker.vault_kv import CasConflictError, VaultKV, kv_path_segment
 
 
 class VaultTokenStore(TokenStore):
@@ -30,7 +30,7 @@ class VaultTokenStore(TokenStore):
         self._kv_path_prefix = kv_path_prefix.strip("/")
 
     def _path(self, subject: str, alias: str) -> str:
-        return f"{self._kv_path_prefix}/{subject}/{alias}"
+        return f"{self._kv_path_prefix}/{kv_path_segment(subject)}/{kv_path_segment(alias)}"
 
     async def get(
         self, subject: str, alias: str

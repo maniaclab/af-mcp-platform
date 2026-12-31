@@ -18,6 +18,7 @@ deliberately, not gaps to fill in later:
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -43,6 +44,35 @@ class VaultError(BrokerError):
 
 class CasConflictError(BrokerError):
     """Raised by ``write_cas()`` when Vault's check-and-set version guard rejects the write -- the caller's ``expected_version`` no longer matches the entry's current version."""
+
+
+class VaultPathSegmentError(BrokerError):
+    """Raised by ``kv_path_segment()`` for a value that is not safe as one segment of a KV path."""
+
+
+# Characters a caller-supplied KV path segment may hold. Keycloak subjects are
+# UUIDs, or ``f:<storage provider id>:<external id>`` for a federated user the
+# realm does not import; identity-provider aliases are words joined by "-",
+# "_" or "."; PAT lookup ids are hex.
+_SAFE_PATH_SEGMENT = re.compile(r"[A-Za-z0-9._:@-]+")
+
+
+def kv_path_segment(value: str) -> str:
+    """Return *value* unchanged when it is safe as one segment of a KV path, else raise ``VaultPathSegmentError``.
+
+    Every store builds its paths from a subject, an alias or a lookup id; a
+    value that is empty, holds a "/", is "." or holds ".." (or any character
+    outside ``_SAFE_PATH_SEGMENT``) could address another record, so it is
+    refused before any request reaches Vault.
+    """
+    if not _SAFE_PATH_SEGMENT.fullmatch(value) or value == "." or ".." in value:
+        msg = (
+            f"refusing Vault KV path segment {value!r}: it must be non-empty, "
+            "must not be '.' or contain '..', and may hold only letters, "
+            "digits and '.', '_', ':', '@', '-'"
+        )
+        raise VaultPathSegmentError(msg)
+    return value
 
 
 class VaultKV:

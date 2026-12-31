@@ -416,6 +416,10 @@ startup refusal (Settings._validate_replica_state_config) for the chart path.
 - name: BROKER_PUBLIC_ORIGIN
   value: {{ .Values.broker.publicOrigin | quote }}
 {{- end }}
+# Peers whose X-Forwarded-* headers the broker believes (uvicorn's
+# ProxyHeadersMiddleware); the broker refuses to start on a malformed entry.
+- name: TRUSTED_PROXY_IPS
+  value: {{ join "," .Values.broker.trustedProxyIps | quote }}
 # Name of the builtin gateway service (issue #240) -- the broker's own af_*
 # methods' catalog/audit identity. Omitted so the broker's pydantic default
 # (gateway_service) applies unless a facility overrides it.

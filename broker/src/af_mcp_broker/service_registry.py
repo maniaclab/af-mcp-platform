@@ -715,6 +715,22 @@ class ServiceRegistry:
                 "Choose a different name."
             )
             raise ValueError(msg)
+        # A broker identity token minted for one service would be accepted by
+        # every other service sharing its aud, and the redeem endpoints'
+        # aud -> target maps (wiring/services.py) would keep only one of them.
+        for other in self._services.values():
+            if (
+                other.name != service.name
+                and other.effective_audience == service.effective_audience
+            ):
+                msg = (
+                    f"service '{service.name}' has audience "
+                    f"'{service.effective_audience}', which service "
+                    f"'{other.name}' already uses -- each service needs its "
+                    "own identity-token audience (`audience`, defaulting to "
+                    "`name`). Set a distinct `audience` on one of them."
+                )
+                raise ValueError(msg)
         for key, value in self._tool_permission_entries(service):
             existing = self._tool_permissions.get(key)
             if existing is not None and existing != value:

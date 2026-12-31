@@ -1388,3 +1388,26 @@ def test_a_mailgun_channel_never_shows_its_api_key(monkeypatch):
 
     assert "key-secret-123" not in repr(settings.notification_channels)
     assert "key-secret-123" not in json.dumps(settings.model_dump(mode="json"))
+
+
+def test_trusted_proxy_ips_default_trusts_every_source() -> None:
+    """The chart's NetworkPolicy, not this setting, limits who reaches the
+    broker port by default; the ingress controller's pod address is not
+    known ahead of time."""
+    assert Settings().trusted_proxy_ips == ["*"]
+
+
+def test_trusted_proxy_ips_parses_a_comma_list(monkeypatch) -> None:
+    monkeypatch.setenv("TRUSTED_PROXY_IPS", " 10.42.0.0/16, 127.0.0.1 ,fd00::/8")
+    assert Settings().trusted_proxy_ips == ["10.42.0.0/16", "127.0.0.1", "fd00::/8"]
+
+
+@pytest.mark.parametrize(
+    "value", ["ingress-nginx", "10.0.0.0/33", "10.0.0.1/8", "*,10.0.0.1", ""]
+)
+def test_trusted_proxy_ips_refuses_anything_but_addresses_or_a_lone_star(
+    monkeypatch, value: str
+) -> None:
+    monkeypatch.setenv("TRUSTED_PROXY_IPS", value)
+    with pytest.raises(ValueError, match="TRUSTED_PROXY_IPS"):
+        Settings()

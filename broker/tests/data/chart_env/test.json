@@ -35,6 +35,7 @@
     "TOKEN_MINT_CLIENT_SECRET": "<secret:example-token-mint-client-secret/token-mint-client-secret>",
     "TOKEN_REGISTRY_BACKEND": "vault",
     "TOKEN_STORE_BACKEND": "vault",
+    "TRUSTED_PROXY_IPS": "10.42.0.0/16,fd00:10:42::/56",
     "USAGE_BATCH_INTERVAL_MS": "1000",
     "USAGE_BATCH_MAX": "100",
     "USAGE_RETENTION_DAYS": "365",
@@ -207,6 +208,10 @@
     "token_store_backend": "vault",
     "token_sweep_grace_seconds": 604800,
     "tracing_enabled": false,
+    "trusted_proxy_ips": [
+      "10.42.0.0/16",
+      "fd00:10:42::/56"
+    ],
     "usage_batch_interval_ms": 1000,
     "usage_batch_max": 100,
     "usage_events_otlp_enabled": false,

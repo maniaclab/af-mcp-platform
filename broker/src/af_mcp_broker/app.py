@@ -91,6 +91,7 @@ from af_mcp_broker.tokens import (
 )
 from af_mcp_broker.tracing import init_tracing, instrument_fastapi, shutdown_tracing
 from af_mcp_broker.usage import UsageForbiddenError, UsageWindowError
+from af_mcp_broker.vault_kv import VaultPathSegmentError
 from af_mcp_broker.wiring.aggregator import (
     build_job_credential_guide,
     build_mcp_aggregator,
@@ -440,13 +441,17 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Trust X-Forwarded-{Proto,For,Host} from the fronting proxy so ``request.url``
+# Trust X-Forwarded-{Proto,For} from the fronting proxy so ``request.url``
 # reports the client-visible scheme (https) instead of the container-local one
 # (http). Load-bearing for /.well-known/cimd, whose self-referential
-# ``client_id`` must equal the URL the fetcher used. ``trusted_hosts="*"`` is
-# acceptable because the broker pod's HTTP port is only reachable inside the
-# cluster via its Service — reaching it already implies cluster-network access.
-app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
+# ``client_id`` must equal the URL the fetcher used. Which peers are believed
+# is ``trusted_proxy_ips`` (default "*": the broker pod's HTTP port is only
+# reachable inside the cluster via its Service, and the chart's NetworkPolicy
+# narrows that to the ingress controller and the JWKS clients). Read at import
+# time like instrument_fastapi below: middleware is fixed before the app starts.
+app.add_middleware(
+    ProxyHeadersMiddleware, trusted_hosts=get_settings().trusted_proxy_ips
+)
 
 # Mount the MCP aggregator at /mcp. Requests to /mcp/** are handled entirely
 # by the aggregator sub-application; the FastAPI router and its dependencies
@@ -817,6 +822,18 @@ async def _maintenance_mode_error_handler(
     )
 
 
+@app.exception_handler(VaultPathSegmentError)
+async def _vault_path_segment_error_handler(
+    request: Request, exc: VaultPathSegmentError
+) -> Response:
+    # The segment came from the request (a lookup id in the path, an admin's
+    # subject query): refusing it is the caller's mistake, not an outage.
+    return await _http_exception_handler(
+        request,
+        HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)),
+    )
+
+
 @app.exception_handler(ValidationError)
 async def _validation_error_handler(
     request: Request, exc: ValidationError
@@ -825,10 +842,15 @@ async def _validation_error_handler(
     # (e.g. building a response model): report a 500, not a client 422.
     # Bad request bodies raise RequestValidationError, which FastAPI's
     # default handler already turns into a 422.
+    # Only each error's loc, type and msg are logged: the failing ``input``
+    # (and ``ctx``) can be a stored secret when a record no longer matches
+    # its model.
     logger.error(
         "http.internal_validation_error",
         path=request.url.path,
-        errors=exc.errors(),
+        errors=exc.errors(
+            include_url=False, include_input=False, include_context=False
+        ),
     )
     return JSONResponse(
         status_code=500,

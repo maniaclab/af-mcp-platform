@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, Field, SecretStr
 
 from af_mcp_broker.credentials.cas import write_cas_retry
+from af_mcp_broker.vault_kv import kv_path_segment
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -120,7 +121,7 @@ class VaultX509Store:
         self._kv_path_prefix = kv_path_prefix.strip("/")
 
     def _path(self, subject: str) -> str:
-        return f"{self._kv_path_prefix}/{subject}/x509"
+        return f"{self._kv_path_prefix}/{kv_path_segment(subject)}/x509"
 
     async def _read(self, subject: str) -> tuple[StoredX509Credential, int] | None:
         got = await self._vault_kv.get(self._path(subject))

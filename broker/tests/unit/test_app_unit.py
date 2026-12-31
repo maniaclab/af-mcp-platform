@@ -7,7 +7,10 @@ import sys
 from types import SimpleNamespace
 from typing import Any
 
+import pydantic
 import structlog
+import structlog.testing
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 import af_mcp_broker.app as app_module
 from af_mcp_broker.config import (
@@ -15,6 +18,7 @@ from af_mcp_broker.config import (
     OAuth21DirectProviderConfig,
     X509ProviderConfig,
 )
+from af_mcp_broker.vault_kv import VaultPathSegmentError
 from af_mcp_broker.wiring.checks import build_target_to_alias
 
 
@@ -100,6 +104,57 @@ async def test_bind_request_logging_context_binds_a_fresh_request_id() -> None:
 
     assert result is response
     assert structlog.contextvars.get_contextvars()["request_id"]
+
+
+async def test_internal_validation_error_log_omits_input_values() -> None:
+    """A model that stops matching a stored record (a Vault entry, say) can
+    carry a secret as the failing ``input``; the log keeps each error's
+    location, type and message, never the value."""
+
+    class _Stored(pydantic.BaseModel):
+        passphrase: int
+
+    secret = "s3cr3t-not-for-logs"
+    try:
+        _Stored.model_validate({"passphrase": secret})
+    except pydantic.ValidationError as caught:
+        exc = caught
+    request = SimpleNamespace(url=SimpleNamespace(path="/v1/whoami"))
+
+    with structlog.testing.capture_logs() as logs:
+        response = await app_module._validation_error_handler(request, exc)  # type: ignore[arg-type]
+
+    assert response.status_code == 500
+    (entry,) = [e for e in logs if e["event"] == "http.internal_validation_error"]
+    assert secret not in repr(entry)
+    assert entry["errors"] == [
+        {
+            "loc": ("passphrase",),
+            "type": "int_parsing",
+            "msg": "Input should be a valid integer, unable to parse string as an integer",
+        }
+    ]
+
+
+async def test_unsafe_vault_path_segment_is_a_client_error() -> None:
+    """A lookup id or subject from the request that cannot be a KV path
+    segment is the caller's mistake: a 400 naming the refusal, not a 500."""
+    request = SimpleNamespace(url=SimpleNamespace(path="/v1/tokens/a..b"))
+    exc = VaultPathSegmentError("refusing Vault KV path segment 'a..b'")
+
+    response = await app_module._vault_path_segment_error_handler(request, exc)  # type: ignore[arg-type]
+
+    assert response.status_code == 400
+    assert b"refusing Vault KV path segment" in response.body
+
+
+def test_proxy_headers_trust_the_configured_proxy_ips() -> None:
+    (proxy_headers,) = [
+        m for m in app_module.app.user_middleware if m.cls is ProxyHeadersMiddleware
+    ]
+    assert proxy_headers.kwargs["trusted_hosts"] == (
+        app_module.get_settings().trusted_proxy_ips
+    )
 
 
 def test_app_not_instrumented_by_default() -> None:
