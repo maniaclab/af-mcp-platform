@@ -24,7 +24,6 @@ onMounted(async () => {
     :href="contact.href"
     target="_blank"
     rel="noopener noreferrer"
-    >{{ contact.text }}</a
-  ><a v-else-if="contact.href" :href="contact.href">{{ contact.text }}</a
+    >{{ contact.text }}</a><a v-else-if="contact.href" :href="contact.href">{{ contact.text }}</a
   ><template v-else>{{ contact.text }}</template>
 </template>

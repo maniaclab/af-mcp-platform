@@ -19,7 +19,9 @@ const { title, group } = sectionInfo(id);
   <header class="design-head">
     <p class="design-eyebrow">{group}</p>
     <h2 id={`${id}-title`}>{title}</h2>
-    <div class="design-def"><slot name="definition" /></div>
+    <div class="design-def">
+      <slot name="definition" />
+    </div>
   </header>
   <slot />
 </section>

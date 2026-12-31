@@ -16,30 +16,48 @@ import Stage from '../Stage.astro';
           <th scope="col">Status</th>
           <th scope="col">Created</th>
           <th scope="col">Last used</th>
-          <th scope="col" class="af-num">Calls, 30 days</th>
-          <th scope="col"><span class="sr-only">Actions</span></th>
+          <th scope="col" class="af-num">
+            Calls, 30 days
+          </th>
+          <th scope="col">
+            <span class="sr-only">Actions</span>
+          </th>
         </tr>
       </thead>
       <tbody>
         <tr>
           <td>claude-desktop-laptop</td>
-          <td><StatusMark tone="ok" label="Active" /></td>
+          <td>
+            <StatusMark tone="ok" label="Active" />
+          </td>
           <td class="af-sub">12 Oct 2026</td>
           <td class="af-sub">2 hours ago</td>
           <td class="af-num">1,284</td>
-          <td class="af-act"><button type="button" class="btn af-danger" data-variant="outline" data-size="sm">Revoke</button></td>
+          <td class="af-act">
+            <button type="button" class="btn af-danger" data-variant="outline" data-size="sm">
+              Revoke
+            </button>
+          </td>
         </tr>
         <tr>
           <td>gemini-cli-workstation</td>
-          <td><StatusMark tone="warn" label="Expires in 5 days" /></td>
+          <td>
+            <StatusMark tone="warn" label="Expires in 5 days" />
+          </td>
           <td class="af-sub">18 Aug 2026</td>
           <td class="af-sub">Yesterday</td>
           <td class="af-num">317</td>
-          <td class="af-act"><button type="button" class="btn af-danger" data-variant="outline" data-size="sm">Revoke</button></td>
+          <td class="af-act">
+            <button type="button" class="btn af-danger" data-variant="outline" data-size="sm">
+              Revoke
+            </button>
+          </td>
         </tr>
         <tr>
           <td>old-notebook</td>
-          <td><StatusMark tone="off" label="Revoked" /></td>
+          <td>
+            <StatusMark tone="off" label="Revoked" />
+          </td>
           <td class="af-sub">3 Mar 2026</td>
           <td class="af-sub">4 months ago</td>
           <td class="af-num">0</td>
@@ -56,15 +74,37 @@ import Stage from '../Stage.astro';
           <tr>
             <th scope="col">User</th>
             <th scope="col">Service</th>
-            <th scope="col" class="af-num">Calls</th>
-            <th scope="col" class="af-num">Errors</th>
+            <th scope="col" class="af-num">
+              Calls
+            </th>
+            <th scope="col" class="af-num">
+              Errors
+            </th>
             <th scope="col">Last call</th>
           </tr>
         </thead>
         <tbody>
-          <tr><td>example-user-1</td><td>Rucio</td><td class="af-num">4,102</td><td class="af-num">12</td><td class="af-sub">1 minute ago</td></tr>
-          <tr><td>example-user-2</td><td>HTCondor</td><td class="af-num">873</td><td class="af-num">0</td><td class="af-sub">14 minutes ago</td></tr>
-          <tr><td>example-user-3</td><td>AMI</td><td class="af-num">96</td><td class="af-num">3</td><td class="af-sub">2 hours ago</td></tr>
+          <tr>
+            <td>example-user-1</td>
+            <td>Rucio</td>
+            <td class="af-num">4,102</td>
+            <td class="af-num">12</td>
+            <td class="af-sub">1 minute ago</td>
+          </tr>
+          <tr>
+            <td>example-user-2</td>
+            <td>HTCondor</td>
+            <td class="af-num">873</td>
+            <td class="af-num">0</td>
+            <td class="af-sub">14 minutes ago</td>
+          </tr>
+          <tr>
+            <td>example-user-3</td>
+            <td>AMI</td>
+            <td class="af-num">96</td>
+            <td class="af-num">3</td>
+            <td class="af-sub">2 hours ago</td>
+          </tr>
         </tbody>
       </table>
     </div>
@@ -82,7 +122,9 @@ import Stage from '../Stage.astro';
         Row actions (<code>af-act</code>) are small buttons at the right edge. More than two go into a menu.
       </li>
       <li>Header is unfilled, 13px, secondary colour and sentence case. Rows are 44px, compact rows 32px.</li>
-      <li>Cells do not wrap, except free text such as a report summary (<code>af-wrap</code>), which wraps so the table fits its box.</li>
+      <li>
+        Cells do not wrap, except free text such as a report summary (<code>af-wrap</code>), which wraps so the table fits its box.
+      </li>
       <li>Under 600px the table scrolls sideways inside its box; the page does not.</li>
       <li>
         A list the broker pages has a pager below the table (<code>Pager</code>): Previous, "Page 2 of 3", Next. A list that fits on one page shows no pager.

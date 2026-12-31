@@ -45,8 +45,7 @@ const since = computed(() => formatEpochSeconds(Date.now() / 1000 - props.retent
   </p>
   <ul v-if="services.length > 0" class="af-sub lint__observed" data-af-observed>
     <li v-for="s in services" :key="s.service">
-      <code>{{ s.service }}</code
-      >:
+      <code>{{ s.service }}</code>:
       <template v-if="s.last_observed !== null">
         observed
         <span :title="formatEpochSeconds(s.last_observed)">{{

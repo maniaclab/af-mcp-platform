@@ -21,8 +21,7 @@ defineProps<{ message: PageMessage }>();
       aria-hidden="true"
     ></span>
     <div>
-      <b>{{ message.title }}</b
-      >{{ message.body }}
+      <b>{{ message.title }}</b>{{ message.body }}
     </div>
     <a
       v-if="message.action"

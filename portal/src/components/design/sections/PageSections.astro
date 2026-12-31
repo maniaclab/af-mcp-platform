@@ -26,15 +26,13 @@ const EXPIRING: PageMessageData = {
       <nav class="af-nav" aria-label="Primary navigation, page pattern example">
         <div class="af-nav-group">
           <ul role="list">
-            {
-              NAV.map((p) => (
-                <li>
-                  <a href="#pattern" aria-current={p === 'Tokens' ? 'page' : undefined}>
-                    {p}{' '}
-                  </a>
-                </li>
-              ))
-            }
+            {NAV.map((p) => (
+              <li>
+                <a href="#pattern" aria-current={p === 'Tokens' ? 'page' : undefined}>
+                  {p}{' '}
+                </a>
+              </li>
+            ))}
           </ul>
         </div>
       </nav>
@@ -45,7 +43,10 @@ const EXPIRING: PageMessageData = {
           <h4>Tokens</h4>
           <p>For clients that can't sign in with a browser.</p>
         </div>
-        <button type="button" class="btn"><Plus class="af-icon" size={16} aria-hidden="true" />New token</button>
+        <button type="button" class="btn">
+          <Plus class="af-icon" size={16} aria-hidden="true" />
+          New token
+        </button>
       </div>
       <PageMessage message={EXPIRING} />
       <section class="af-sect" aria-labelledby="pattern-tokens">
@@ -58,21 +59,35 @@ const EXPIRING: PageMessageData = {
                 <th scope="col">Name</th>
                 <th scope="col">Status</th>
                 <th scope="col">Last used</th>
-                <th scope="col"><span class="sr-only">Actions</span></th>
+                <th scope="col">
+                  <span class="sr-only">Actions</span>
+                </th>
               </tr>
             </thead>
             <tbody>
               <tr>
                 <td>claude-desktop-laptop</td>
-                <td><StatusMark tone="ok" label="Active" /></td>
+                <td>
+                  <StatusMark tone="ok" label="Active" />
+                </td>
                 <td class="af-sub">2 hours ago</td>
-                <td class="af-act"><button type="button" class="btn af-danger" data-variant="outline" data-size="sm">Revoke</button></td>
+                <td class="af-act">
+                  <button type="button" class="btn af-danger" data-variant="outline" data-size="sm">
+                    Revoke
+                  </button>
+                </td>
               </tr>
               <tr>
                 <td>gemini-cli-workstation</td>
-                <td><StatusMark tone="warn" label="Expires in 5 days" /></td>
+                <td>
+                  <StatusMark tone="warn" label="Expires in 5 days" />
+                </td>
                 <td class="af-sub">Yesterday</td>
-                <td class="af-act"><button type="button" class="btn af-danger" data-variant="outline" data-size="sm">Revoke</button></td>
+                <td class="af-act">
+                  <button type="button" class="btn af-danger" data-variant="outline" data-size="sm">
+                    Revoke
+                  </button>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -81,11 +96,26 @@ const EXPIRING: PageMessageData = {
     </div>
   </div>
   <SpecTable columns={['Part', 'Rule']} caption="The parts of a page">
-    <tr><td>1. Maintenance bar</td><td>Only while maintenance is on: the slim information bar above everything.</td></tr>
-    <tr><td>2. Page header</td><td>Title (24px), one line saying what the page is for, and at most one primary button on the right.</td></tr>
-    <tr><td>3. Banner slot</td><td>Empty when nothing is wrong. Otherwise the single most urgent message for this page: a banner for a problem or warning, a hint (a quiet note) for information. Problem beats warning beats hint.</td></tr>
-    <tr><td>4. Sections</td><td>Full width, stacked, 32px apart (24px on a compact page). Each has a 16px title and one main component: a table, a key-value list, a row of stats or a copy field.</td></tr>
-    <tr><td>Sidebar</td><td>Same on every page. Accent marker on the current page.</td></tr>
+    <tr>
+      <td>1. Maintenance bar</td>
+      <td>Only while maintenance is on: the slim information bar above everything.</td>
+    </tr>
+    <tr>
+      <td>2. Page header</td>
+      <td>Title (24px), one line saying what the page is for, and at most one primary button on the right.</td>
+    </tr>
+    <tr>
+      <td>3. Banner slot</td>
+      <td>Empty when nothing is wrong. Otherwise the single most urgent message for this page: a banner for a problem or warning, a hint (a quiet note) for information. Problem beats warning beats hint.</td>
+    </tr>
+    <tr>
+      <td>4. Sections</td>
+      <td>Full width, stacked, 32px apart (24px on a compact page). Each has a 16px title and one main component: a table, a key-value list, a row of stats or a copy field.</td>
+    </tr>
+    <tr>
+      <td>Sidebar</td>
+      <td>Same on every page. Accent marker on the current page.</td>
+    </tr>
   </SpecTable>
   <p class="af-help">
     The example is built from the real page classes (<code>af-page</code>, <code>af-page-head</code>, <code>af-sect</code>, <code>af-nav</code>) and components; the shell's sidebar and drawer themselves live in <code>Base.astro</code>. A data page also shows a problem banner when its own data fails to load.
@@ -96,9 +126,13 @@ const EXPIRING: PageMessageData = {
   <Fragment slot="definition"> What each page is for, its one primary action, when its banner or hint appears and which component carries it. </Fragment>
   <SpecTable columns={['Page', 'Job', 'Primary action', 'Banner slot', 'Main components', 'Density']} caption="Each page's job, action, banner and components">
     <tr>
-      <td>Landing <code>/</code></td>
+      <td>
+        Landing <code>/</code>
+      </td>
       <td>Say what the platform is; sign in.</td>
-      <td>Sign in (<code>af-btn-xl</code>)</td>
+      <td>
+        Sign in (<code>af-btn-xl</code>)
+      </td>
       <td>Maintenance bar only</td>
       <td>Headline, particle canvas, gateway diagram, benefits</td>
       <td>Spacious</td>
@@ -107,7 +141,7 @@ const EXPIRING: PageMessageData = {
       <td>Overview</td>
       <td>Is my access working? How do I connect a client?</td>
       <td>None; Copy on the endpoint</td>
-      <td> In priority order: grid proxy expired (problem); a service misconfigured (problem) or unavailable (warning); a service rejected a linked credential (warning); proxy expiring (warning); a token expiring within 7 days (warning). Then hints: no account linked; N services not linked. </td>
+      <td>In priority order: grid proxy expired (problem); a service misconfigured (problem) or unavailable (warning); a service rejected a linked credential (warning); proxy expiring (warning); a token expiring within 7 days (warning). Then hints: no account linked; N services not linked.</td>
       <td>Status rows, stats, copy field, particle canvas in the header</td>
       <td>Comfortable</td>
     </tr>
@@ -115,7 +149,7 @@ const EXPIRING: PageMessageData = {
       <td>Services</td>
       <td>Which backends and methods can I reach?</td>
       <td>None</td>
-      <td> Misconfigured (problem), unavailable (warning), a credential rejected (warning, with a re-link action when they share one identity). Hint: N services not linked, with an action when they share one account. </td>
+      <td>Misconfigured (problem), unavailable (warning), a credential rejected (warning, with a re-link action when they share one identity). Hint: N services not linked, with an action when they share one account.</td>
       <td>Search, filter, service rows (not a table)</td>
       <td>Comfortable</td>
     </tr>

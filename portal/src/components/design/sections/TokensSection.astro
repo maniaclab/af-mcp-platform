@@ -18,13 +18,19 @@ const DO_VALUES = ['border: 1px solid var(--color-af-border);', 'padding: var(--
       <td>
         A role, with its value. Colours, shadows, fonts, the type scale and radii are in <code>@theme</code>; spacing, control heights and motion in <code>:root</code>; the dark values in <code>.dark</code>.
       </td>
-      <td><code>--color-af-border</code>, defined once in <code>global.css</code></td>
-      <td>Every component and page, by name. Only <code>global.css</code> holds a literal colour.</td>
+      <td>
+        <code>--color-af-border</code>, defined once in <code>global.css</code>
+      </td>
+      <td>
+        Every component and page, by name. Only <code>global.css</code> holds a literal colour.
+      </td>
     </tr>
     <tr>
       <td>2. Bridge</td>
       <td>Basecoat's own variables, set from the tokens so Basecoat follows the theme.</td>
-      <td><code>--border: var(--color-af-border)</code></td>
+      <td>
+        <code>--border: var(--color-af-border)</code>
+      </td>
       <td>Basecoat's stylesheet only.</td>
     </tr>
     <tr>
@@ -32,7 +38,9 @@ const DO_VALUES = ['border: 1px solid var(--color-af-border);', 'padding: var(--
       <td>
         A class that combines tokens: Basecoat's, re-themed through the bridge, plus <code>af-</code> extensions in <code>components.css</code>.
       </td>
-      <td><code>.btn[data-variant="outline"]</code></td>
+      <td>
+        <code>.btn[data-variant="outline"]</code>
+      </td>
       <td>Pages.</td>
     </tr>
   </SpecTable>

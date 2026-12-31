@@ -174,8 +174,7 @@ function meHasPermission(permission: string): boolean {
         <template v-if="matchedGroups.length > 0">
           You belong to
           <span v-for="(g, i) in matchedGroups" :key="g">
-            <code>{{ g }}</code
-            ><span v-if="i < matchedGroups.length - 1">, </span>
+            <code>{{ g }}</code><span v-if="i < matchedGroups.length - 1">, </span>
           </span>
           — recognized groups, plus the baseline every signed-in user gets.
         </template>

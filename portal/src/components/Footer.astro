@@ -11,13 +11,16 @@ const appVersion = import.meta.env.PUBLIC_APP_VERSION || 'dev';
 
 <footer class="af-footer" aria-label="Site footer">
   <div class="af-wrap af-footer__in">
-    <span
-      ><a data-af-brand-link="facilityUrl" class="af-footer__facility"
-        ><span data-af-brand="facilityName">{DEFAULT_BRANDING.facilityName}</span></a
-      > · MCP Platform</span
-    >
+    <span>
+      <a data-af-brand-link="facilityUrl" class="af-footer__facility">
+        <span data-af-brand="facilityName">{DEFAULT_BRANDING.facilityName}</span>
+      </a>{' '}
+      · MCP Platform
+    </span>
     <span>v{appVersion}</span>
-    <a href="/design/" class="af-footer__link">Design</a>
+    <a href="/design/" class="af-footer__link">
+      Design
+    </a>
     <a
       href="https://giordonstark.com/"
       class="af-footer__link"
