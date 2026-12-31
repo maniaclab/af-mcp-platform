@@ -53,6 +53,11 @@ if TYPE_CHECKING:
 
     from af_mcp_broker.audit import AuditRecord
 
+# Every redeem re-checks its subject against the app's principal directory;
+# app_directory answers it from the test, as an enabled member.
+pytestmark = pytest.mark.usefixtures("app_directory")
+
+
 _REDEEM = "/v1/credentials/krb5/redeem"
 _TARGET = "krb5-backend"
 

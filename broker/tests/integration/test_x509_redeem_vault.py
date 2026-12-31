@@ -43,6 +43,11 @@ if TYPE_CHECKING:
 
     from fastapi.testclient import TestClient
 
+# Every redeem re-checks its subject against the app's principal directory;
+# app_directory answers it from the test, as an enabled member.
+pytestmark = pytest.mark.usefixtures("app_directory")
+
+
 _REDEEM = "/v1/credentials/x509/redeem"
 _UNLOCK = "/v1/x509/proxy"
 
