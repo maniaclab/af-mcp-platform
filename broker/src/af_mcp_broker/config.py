@@ -547,6 +547,11 @@ class VaultKvPaths(BaseModel):
         return f"{self.root}/token-registry"
 
     @property
+    def client_authorizations(self) -> str:
+        """Stored MCP client approvals: ``{prefix}/by-principal/{subject}``."""
+        return f"{self.root}/client-authorizations"
+
+    @property
     def principal_cache(self) -> str:
         """Persisted principal cache: ``{prefix}/{principal_id}``."""
         return f"{self.root}/principal-cache"
