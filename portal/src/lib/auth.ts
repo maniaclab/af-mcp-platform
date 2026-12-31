@@ -325,12 +325,34 @@ export async function getAccessToken(): Promise<string | null> {
   return renewAccessToken();
 }
 
+/** Where the callback lands when there is no usable return path. */
+const DEFAULT_RETURN_PATH = '/overview/';
+
+/**
+ * Returns *raw* as a path on the portal's own origin, or DEFAULT_RETURN_PATH
+ * when it is anything else. The return path round-trips through Keycloak in
+ * the OIDC `state`, so callback.astro must not follow it blindly: only a
+ * path that starts with a single `/` is kept. A backslash or a control
+ * character is refused outright, since browsers read `/\host` as `//host`
+ * and strip tabs and newlines before parsing (`/\t/host`); the final origin
+ * check catches any other form that would leave the portal.
+ */
+export function safeReturnPath(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//')) {
+    return DEFAULT_RETURN_PATH;
+  }
+  if (raw.includes('\\') || /[\u0000-\u001f\u007f]/.test(raw)) return DEFAULT_RETURN_PATH;
+  const url = new URL(raw, window.location.origin);
+  if (url.origin !== window.location.origin) return DEFAULT_RETURN_PATH;
+  return url.pathname + url.search + url.hash;
+}
+
 /**
  * Completes the Authorization Code exchange after Keycloak redirects back to
- * /callback. Returns the return path stashed by login(), defaulting to
- * '/overview/' (the authenticated dashboard, not the public '/' landing
- * page, which never triggers a login) for a callback reached some other way
- * (e.g. a stale bookmark).
+ * /callback. Returns the return path stashed by login(), checked by
+ * safeReturnPath(), defaulting to '/overview/' (the authenticated dashboard,
+ * not the public '/' landing page, which never triggers a login) for a
+ * callback reached some other way (e.g. a stale bookmark).
  */
 export async function handleCallback(): Promise<string> {
   const manager = await getUserManager();
@@ -339,5 +361,5 @@ export async function handleCallback(): Promise<string> {
   }
   const user = await manager.signinRedirectCallback();
   const state = user.state as AuthState | undefined;
-  return state?.returnUrl || '/overview/';
+  return safeReturnPath(state?.returnUrl);
 }
