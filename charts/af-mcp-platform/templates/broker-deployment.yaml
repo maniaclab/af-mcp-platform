@@ -27,6 +27,9 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "af-mcp-platform.serviceAccountName" . }}
+      # Vault's Kubernetes auth is the one reader of the service account's
+      # token, so it is mounted only when a Vault-backed store is selected.
+      automountServiceAccountToken: {{ eq (include "af-mcp-platform.needsVault" .) "true" }}
       securityContext:
         {{- include "af-mcp-platform.broker.podSecurityContext" . | nindent 8 }}
       containers:

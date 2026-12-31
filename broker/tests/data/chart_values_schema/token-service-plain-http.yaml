@@ -1,0 +1,7 @@
+# The broker sends user secrets to a token service, so plain http needs an
+# explicit acknowledgement.
+broker:
+  identityProviders:
+    - type: krb5-token
+      alias: krb5-example
+      serviceUrl: "http://krb5-token-service.example.svc.cluster.local:8080"

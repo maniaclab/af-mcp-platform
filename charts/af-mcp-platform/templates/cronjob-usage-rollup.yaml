@@ -2,6 +2,8 @@
 # The usage retention rollup (docs/observability.md, broker usage/rollup.py):
 # folds raw usage rows older than broker.usage.retentionDays UTC days into the
 # daily rollup and deletes them, in one transaction under a Postgres advisory
-# lock, so a retried or overlapping run counts each row once.
-{{ include "af-mcp-platform.broker.cronJob" (dict "root" $ "name" "usage-rollup" "schedule" .Values.broker.usage.rollupSchedule "args" (list "usage" "rollup")) }}
+# lock, so a retried or overlapping run counts each row once. It reads only
+# the usage store, so it gets only that store's settings, and no service
+# account token: it never logs in to Vault.
+{{ include "af-mcp-platform.broker.cronJob" (dict "root" $ "name" "usage-rollup" "schedule" .Values.broker.usage.rollupSchedule "args" (list "usage" "rollup") "env" (include "af-mcp-platform.broker.usageRollupEnv" $) "onlyEnv" true "serviceAccountToken" false) }}
 {{- end }}

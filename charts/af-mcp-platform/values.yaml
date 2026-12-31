@@ -13,6 +13,10 @@ image:
     repository: af-mcp-platform-broker
     # Tag of the broker image; defaults to .Chart.AppVersion when empty.
     tag: ""
+    # Digest that pins the broker image, as "sha256:<64 hex digits>"; when
+    # set, the image is pulled as <registry>/<repository>@<digest> and the tag
+    # is ignored.
+    digest: ""
     # Kubernetes imagePullPolicy of the broker container.
     pullPolicy: IfNotPresent
   portal:
@@ -20,6 +24,10 @@ image:
     repository: af-mcp-platform-portal
     # Tag of the portal image; defaults to .Chart.AppVersion when empty.
     tag: ""
+    # Digest that pins the portal image, as "sha256:<64 hex digits>"; when
+    # set, the image is pulled as <registry>/<repository>@<digest> and the tag
+    # is ignored.
+    digest: ""
     # Kubernetes imagePullPolicy of the portal container.
     pullPolicy: IfNotPresent
 
@@ -32,7 +40,9 @@ nameOverride: ""
 # Replaces the whole generated resource name (release name plus chart name).
 fullnameOverride: ""
 
-# The ServiceAccount the broker, portal and token-sweep pods run as.
+# The ServiceAccount the broker pods and the broker's CronJobs run as. Its
+# token is mounted only into the pods that log in to Vault with it (Vault's
+# Kubernetes auth); the portal pods run with no ServiceAccount token.
 serviceAccount:
   # Whether the chart renders the ServiceAccount; false uses an existing one.
   create: true
@@ -104,9 +114,15 @@ broker:
   # because the directory reports only direct memberships) may use the portal,
   # /v1 and /mcp; everyone else gets a 403 naming these groups. Spell each
   # entry the way the broker sees group names (bare names, or full paths when
-  # broker.groupFullPath is true). Empty means every authenticated Keycloak
-  # user is a member. Rendered comma-separated as ACCESS_GROUPS.
+  # broker.groupFullPath is true). Rendered comma-separated as ACCESS_GROUPS.
+  # The chart refuses to render with an empty list unless openToAllUsers is
+  # true.
   accessGroups: []
+
+  # Whether every authenticated Keycloak user may use the platform, with no
+  # access group. Set it to true only with an empty accessGroups: the chart
+  # refuses the two together.
+  openToAllUsers: false
 
   # Keycloak user fields joined with spaces into the name the platform shows
   # for a person: af_whoami, the admin user search and maintenance status, and
@@ -354,7 +370,7 @@ broker:
   #   targets: ["condor-mcp"]
   #   # Base URL of the condor-token-service deployment (the broker appends
   #   # /v1/token). audience defaults to "condor-token-service".
-  #   serviceUrl: "http://condor-token-service.condor-token.svc.cluster.local:8080"
+  #   serviceUrl: "https://condor-token-service.condor-token.svc.cluster.local:8080"
   # - type: krb5-token
   #   alias: krb5
   #   displayName: "CERN Kerberos ticket"
@@ -364,7 +380,7 @@ broker:
   #   targets: []
   #   # Base URL of the krb5-token-service deployment (the broker appends
   #   # /v1/mint). audience defaults to "krb5-token-service".
-  #   serviceUrl: "http://krb5-token-service.krb5-token.svc.cluster.local:8080"
+  #   serviceUrl: "https://krb5-token-service.krb5-token.svc.cluster.local:8080"
   # - type: x509
   #   alias: x509
   #   displayName: "Grid certificate (x509)"
@@ -382,13 +398,25 @@ broker:
   #   # /v1/mint); required. Needs the shared Vault connection
   #   # (broker.oauth21.tokenStore.vault). Multiple x509 entries with
   #   # different serviceUrl/voms are supported.
-  #   serviceUrl: "http://voms-token-service.voms-token.svc.cluster.local:8080"
+  #   serviceUrl: "https://voms-token-service.voms-token.svc.cluster.local:8080"
   #   # VOMS attribute set (required; the experiment's VO name) and proxy
   #   # validity (HH:MM) forwarded on every mint; audience must match the
   #   # service's EXPECTED_AUDIENCE.
   #   voms: "examplevo"
   #   valid: "192:00"
   #   audience: "voms-token-service"
+
+  # The token services named by the serviceUrl of a condor-token, krb5-token,
+  # x509 or servicex-token entry above. The broker sends them its signed
+  # identity tokens and user secrets (a Globus passphrase, a Kerberos password
+  # or keytab, a ServiceX refresh token), so every serviceUrl must be https.
+  tokenServices:
+    # Whether the chart accepts http:// serviceUrls. Set it to true only when
+    # the traffic between the broker and the token services is encrypted
+    # below HTTP: by the pod network between nodes (for example Calico
+    # WireGuard or Cilium transparent encryption) or by a service mesh with
+    # mutual TLS.
+    allowPlaintextHttp: false
 
   # AF Broker Identity Token — the broker's own RS256 signing
   # key for the short-TTL identity-assertion JWTs it mints for AF-native
@@ -1057,6 +1085,20 @@ portal:
     # Optional accent colour for the dark theme, as "#rrggbb". If omitted it is
     # derived by lightening accentColor until it reads clearly on the dark page.
     accentColorDark: ""
+
+  # Strict-Transport-Security header the portal's nginx sends on every
+  # response, so a browser reaches hosts.portal only over https once it has
+  # seen it. The broker's own host (hosts.mcp) is not covered: the chart does
+  # not control the broker's response headers.
+  hsts:
+    # Whether the portal's nginx sends the Strict-Transport-Security header.
+    enabled: true
+    # Seconds a browser remembers to use https only. The default, one day, is
+    # short so that a broken certificate is recoverable; raise it (one year is
+    # 31536000) once https is known to work.
+    maxAge: 86400
+    # Whether the header also covers every subdomain of hosts.portal.
+    includeSubDomains: false
 
 # ---------------------------------------------------------------------------
 # Public hostnames

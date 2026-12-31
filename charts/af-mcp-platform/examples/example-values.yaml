@@ -63,7 +63,7 @@ broker:
       alias: examplevo-x509
       displayName: "ExampleVO grid certificate"
       enables: "VOMS proxy minting for x509 services"
-      serviceUrl: "http://voms-token-service.voms-token.svc.cluster.local:8080"
+      serviceUrl: "https://voms-token-service.voms-token.svc.cluster.local:8080"
       voms: "examplevo"
       valid: "192:00"
       audience: "voms-token-service"

@@ -133,7 +133,8 @@ The chart value `broker.accessGroups` (a list) renders the comma-separated
 
 - A principal is a member when it holds **any** listed group, compared exactly
   and without regard to case.
-- **An empty list admits every authenticated principal.** This is the default.
+- **An empty list admits every authenticated principal.** The chart renders
+  an empty list only with `broker.openToAllUsers: true`.
 - Write group names as the broker sees them: bare names by default, full paths
   (`/example/af`) when `broker.groupFullPath` is true.
 - The directory reports only the groups a user belongs to **directly**, so a

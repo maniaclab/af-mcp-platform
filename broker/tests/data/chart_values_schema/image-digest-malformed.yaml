@@ -1,0 +1,4 @@
+# An image digest is sha256:<64 hex digits>, never a tag.
+image:
+  broker:
+    digest: "latest"

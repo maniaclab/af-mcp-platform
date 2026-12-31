@@ -246,7 +246,7 @@ broker:
     - type: x509
       alias: x509
       targets: ["my-x509-service"]
-      serviceUrl: "http://voms-token-service.voms-token.svc.cluster.local:8080"
+      serviceUrl: "https://voms-token-service.voms-token.svc.cluster.local:8080"
       voms: "examplevo"
       valid: "192:00"
       displayName: "Grid certificate (x509)"
@@ -347,7 +347,7 @@ broker:
       alias: condor
       displayName: "HTCondor"
       targets: ["condor-mcp"]
-      serviceUrl: "http://condor-token-service.condor-token.svc.cluster.local:8080"
+      serviceUrl: "https://condor-token-service.condor-token.svc.cluster.local:8080"
 ```
 
 | Field | Default | Meaning |
@@ -380,7 +380,7 @@ broker:
       displayName: "CERN Kerberos ticket"
       enables: "Kerberos-authenticated access"
       targets: ["my-krb5-service"]     # auth_type: krb5 services
-      serviceUrl: "http://krb5-token-service.krb5-token.svc.cluster.local:8080"
+      serviceUrl: "https://krb5-token-service.krb5-token.svc.cluster.local:8080"
 ```
 
 | Field | Default | Meaning |
@@ -474,7 +474,7 @@ broker:
       alias: servicex
       displayName: "ServiceX access token"
       targets: ["servicex-mcp"]
-      serviceUrl: "http://servicex-token-service.servicex-token.svc.cluster.local:8080"
+      serviceUrl: "https://servicex-token-service.servicex-token.svc.cluster.local:8080"
       externalLoginUrl: "https://servicex.example.org/profile"
 ```
 

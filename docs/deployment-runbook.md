@@ -262,7 +262,7 @@ members platform admins ([Admin Capabilities](admin.md)). Two more values name
 groups:
 
 - `broker.accessGroups`: the groups whose members may use the platform at all
-  (empty admits every authenticated user; see step 7).
+  (required unless `broker.openToAllUsers` is true; see step 7).
 - `broker.groupFullPath`: `false` (default) matches a group by its name
   (`users`); `true` matches its full path (`/example/users`). Use `true` when
   names alone are ambiguous in your realm. The keys of `group_permissions` must
@@ -626,12 +626,13 @@ permission that no group grants, and names the service and the permission.
   When the value is empty, the chart uses `https://<hosts.mcp>`, whether or
   not the ingress is enabled; it never uses `broker.publicOrigin`, which can
   be the portal origin. Set it when the JWKS is served from another origin.
-- **`broker.accessGroups`.** Empty admits every authenticated Keycloak user,
-  including a first-time social login with no groups, to the gateway's own tools
-  and to PAT creation. List the groups that make someone a member of the
+- **`broker.accessGroups`.** List the groups that make someone a member of the
   platform. A user who holds any of them (exact, case-insensitive match; direct
   memberships only, so list subgroups too) is admitted; everyone else gets a
-  `403` that names the groups. See
+  `403` that names the groups. The chart refuses an empty list unless
+  `broker.openToAllUsers` is true, which admits every authenticated Keycloak
+  user, including a first-time social login with no groups, to the gateway's
+  own tools and to PAT creation. See
   [Platform membership](auth.md#platform-membership-access_groups).
 - **The `admin` and platform permissions.** Until `entitlements.group_permissions`
   grants `admin` and the `platform:*` permissions to a group, nobody is an
@@ -814,6 +815,8 @@ The "Caught by" column says where each combination is refused. A render failure 
 
 | Condition | Required | Caught by |
 | --- | --- | --- |
+| `broker.accessGroups` empty | `broker.openToAllUsers: true`; the two together are refused too | chart render |
+| a `serviceUrl` in `broker.identityProviders` that starts with `http://` | `broker.tokenServices.allowPlaintextHttp: true` | chart render |
 | `broker.replicaCount` above 1 | `broker.sharedState.url` or `existingSecret.name`, or `allowPerReplicaState: true` | chart render (`values.schema.json`, with a template check as backstop) and broker start |
 | any Vault-backed store, or an x509, krb5-token or servicex-token provider | `broker.vault.kvRoot`, `broker.oauth21.tokenStore.vault.addr` and `authRole` | chart render |
 | `broker.usage.backend: postgres`, `broker.maintenanceMode.backend: postgres`, `broker.feedback.enabled`, a `broker.notifications.channels` entry or `broker.reports.daily.enabled` | `broker.postgres.existingSecret.name` | chart render and broker start |
@@ -999,6 +1002,71 @@ af-mcp-platform:
 
 All errors are reported together, and types are checked too
 (`replicaCount: abc` fails).
+
+#### Access groups are required
+
+The chart refuses to render while `broker.accessGroups` is empty, because an
+empty list admits every authenticated user in the Keycloak realm. The render
+fails with:
+
+```text
+- at '/broker': 'anyOf' failed
+  - at '/broker/accessGroups': minItems: got 0, want 1
+  - at '/broker/openToAllUsers': value must be true
+```
+
+- To restrict the platform, list its groups in `broker.accessGroups`
+  ([Three values to decide](#three-values-to-decide)).
+- To keep admitting every authenticated user, set
+  `broker.openToAllUsers: true`. The chart refuses it together with a
+  non-empty `broker.accessGroups`.
+
+The broker itself is unchanged: `ACCESS_GROUPS` unset still admits every
+authenticated user.
+
+#### Token-service URLs must be https
+
+The broker sends a Globus passphrase, a Kerberos password or keytab, or a
+ServiceX refresh token to the token services, and its signed identity tokens
+to all of them. The chart now refuses a `serviceUrl` of a `condor-token`,
+`krb5-token`, `x509` or `servicex-token` entry in `broker.identityProviders`
+that does not start with `https://`:
+
+```text
+- at '/broker/identityProviders/0/serviceUrl': 'http://voms-token-service.voms-token.svc.cluster.local:8080' does not match pattern '^https://'
+```
+
+- Serve the token service over TLS and change the URL to `https://`.
+- Or, only when that traffic is encrypted below HTTP, keep the `http://` URL
+  and set `broker.tokenServices.allowPlaintextHttp: true`. Two setups
+  qualify: a pod network that encrypts traffic between nodes (for example
+  Calico WireGuard, `wireguardEnabled` and `wireguardEnabledV6` in the
+  `FelixConfiguration`, or Cilium transparent encryption), and a service mesh
+  with mutual TLS. Enable the encryption before setting the value. On Calico,
+  every node carries a `projectcalico.org/WireguardPublicKey` annotation once
+  WireGuard is active.
+
+#### Pods carry only the credentials they use
+
+No values change is needed for these.
+
+- The portal pods no longer run as the chart's ServiceAccount and mount no
+  ServiceAccount token. The broker pods and the broker's jobs mount it only
+  when a Vault-backed store is selected, since Vault's Kubernetes auth is its
+  only reader; the usage-rollup job never mounts it.
+- The usage-rollup job gets only the usage store and Postgres settings, and
+  the token-sweep job only the token registry and Vault settings, plus
+  `broker.env` in both. Neither receives the Keycloak admin client secret or
+  any other broker Secret. The credmon-sync and daily-report jobs keep the
+  broker's whole environment: both read the Keycloak directory.
+- The portal sends `Strict-Transport-Security: max-age=86400` on every
+  response (`portal.hsts`). Raise `portal.hsts.maxAge` once https works for
+  `hosts.portal`, or set `portal.hsts.enabled: false` to send no header. The
+  header does not cover `hosts.mcp`, whose responses come from the broker; set
+  HTTP Strict Transport Security (HSTS) for that host in the ingress
+  controller.
+- `image.broker.digest` and `image.portal.digest` pin an image by digest
+  (`sha256:<64 hex digits>`) in place of its tag.
 
 #### Migrate stored PATs to `permission_grant`
 

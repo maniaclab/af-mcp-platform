@@ -83,7 +83,7 @@ broker:
     - type: krb5-token
       alias: krb5-example
       targets: []
-      serviceUrl: "http://krb5-token-service.example.svc.cluster.local:8080"
+      serviceUrl: "https://krb5-token-service.example.svc.cluster.local:8080"
       displayName: "CERN Kerberos ticket (example)"
       enables: "Example Kerberos-authenticated access"
     # Exercises the x509 identityProviders branch (first-class x509 entries,

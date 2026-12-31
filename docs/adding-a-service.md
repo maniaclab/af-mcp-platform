@@ -711,7 +711,7 @@ rucio-mcp is one more target of the same entry.
        - type: x509
          alias: x509
          targets: ["ami", "rucio"]
-         serviceUrl: http://voms-token-service.my-namespace.svc.cluster.local:8080
+         serviceUrl: https://voms-token-service.my-namespace.svc.cluster.local:8080
          voms: "<vo>"
    ```
 
@@ -841,7 +841,7 @@ and [Example: the ami-mcp side of an x509 backend](mcp-design.md#example-the-ami
          displayName: "Grid certificate (x509)"
          enables: "VOMS proxy minting for x509 backends"
          targets: ["ami"]
-         serviceUrl: http://voms-token-service.my-namespace.svc.cluster.local:8080
+         serviceUrl: https://voms-token-service.my-namespace.svc.cluster.local:8080
          voms: "<vo>"
    ```
 
