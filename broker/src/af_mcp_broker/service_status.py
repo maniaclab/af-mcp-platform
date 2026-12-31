@@ -5,7 +5,12 @@ from typing import TYPE_CHECKING, Literal
 import structlog
 from pydantic import BaseModel, ConfigDict
 
-from af_mcp_broker.authorization import groups_granting_any
+from af_mcp_broker.authorization import (
+    ActionType,
+    get_action_type,
+    get_principal_permissions,
+    groups_granting_any,
+)
 from af_mcp_broker.constants import BUILTIN_SERVICE_NAME
 from af_mcp_broker.logging import current_request_id
 from af_mcp_broker.service_registry import (
@@ -98,6 +103,48 @@ NO_ROUTABLE_TOOLS_DETAIL = (
     "No routable tools: the service advertises tools the gateway cannot "
     "route ({advertised} advertised, 0 routable). Contact {contact}."
 )
+
+
+class PermissionGrant(BaseModel):
+    """One permission a principal holds, with the service targets that require it; the shape of ``GET /v1/permissions``'s grants and the consent screen's ``available_permissions``."""
+
+    model_config = ConfigDict(frozen=True)
+
+    permission: str
+    targets: list[str]
+    action_types: list[ActionType]
+
+
+def permission_grants(
+    principal: Principal, policy: EntitlementPolicy, registry: ServiceRegistry
+) -> list[PermissionGrant]:
+    """Build per-permission grants from the principal's permissions.
+
+    For each granted permission we list the targets that require it, per the
+    service registry's ``required_permission`` (services.yaml is the sole
+    source of truth for that mapping -- see issue #60). A dict-form
+    required_permission can require different permissions for different
+    tools, so a service can legitimately appear as a target under more than
+    one grant (see ``ServiceSpec.all_required_permissions``). The action
+    type is the permission's own (no target, so no target_action_types
+    override applies).
+    """
+    caps = get_principal_permissions(principal, policy)
+    grants: list[PermissionGrant] = []
+    for cap in sorted(caps):
+        targets = sorted(
+            spec.name
+            for spec in registry.all_services()
+            if cap in spec.all_required_permissions()
+        )
+        grants.append(
+            PermissionGrant(
+                permission=cap,
+                targets=targets,
+                action_types=[get_action_type("", "", cap, policy)],
+            )
+        )
+    return grants
 
 
 class ExcludedTool(BaseModel):

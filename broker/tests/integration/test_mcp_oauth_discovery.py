@@ -7,16 +7,16 @@ Covers the ground rules laid out for this issue:
 * the authorization-server metadata advertises CIMD support
 * an unauthenticated /mcp request returns 401 carrying a WWW-Authenticate
   whose resource_metadata pointer actually resolves
-* a full authorize -> Keycloak callback -> token round trip yields a working
-  PAT that then authenticates against /mcp
-* that PAT appears in GET /v1/tokens with a sensible name
+* a full authorize -> portal consent -> token round trip yields a working
+  permission PAT that authenticates against /mcp with exactly the approved
+  permissions
+* that PAT appears in GET /v1/tokens with a sensible name and its client
 * a PAT from bootstrap is still rejected on /v1
-* PKCE and state are validated (a tampered or replayed state is rejected)
-* the callback enforces the `mcp-gateway` audience gate (issue #245): the
-  login exchange's access token must verify against the broker's
-  resource-server audience, or the flow ends in `access_denied` with no PAT
-  minted and no auth code stored -- fail-closed when the access token is
-  missing, garbage, expired, or lacks the audience
+* the consent ticket is single use, expires, and binds whoever approves it
+* a denial, the allowlist, and a permission the user does not hold are
+  refused without a code
+* revoking an app revokes its PATs
+* PKCE and the code's client binding are validated
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ import asyncio
 import json
 import time
 from typing import TYPE_CHECKING, Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 import httpx2
 import jwt
@@ -43,67 +43,47 @@ from af_mcp_broker.api import mcp_oauth
 from af_mcp_broker.api.auth import keycloak_dependency
 from af_mcp_broker.app import app
 from af_mcp_broker.mcp_auth_codes import McpAuthCodeRecord
-from af_mcp_broker.oauth_state import build_mcp_authorize_state, generate_pkce_pair
+from af_mcp_broker.oauth_state import generate_pkce_pair
 from af_mcp_broker.token_registry import _MAX_MINTS_PER_HOUR
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests.conftest import RsaKey
+    from conftest import RsaKey
+
 JWKS_URI = "https://keycloak.test/realms/connect/protocol/openid-connect/certs"
 BROKER_ORIGIN = "https://mcp.af.example.org"
-LOGIN_CLIENT_ID = "mcp-login-client"
-LOGIN_CLIENT_SECRET = "mcp-login-secret"
+PORTAL_ORIGIN = "https://mcp-portal.af.example.org"
 MCP_CLIENT_ID = "https://93.184.216.34/.well-known/oauth-client"
 MCP_REDIRECT_URI = "http://localhost:54321/callback"
 MCP_VERIFIER, MCP_CHALLENGE = generate_pkce_pair()
-# Settings.oidc_audience's default -- the resource-server audience the
-# bootstrap callback verifies the login exchange's access token against
-# (issue #245), same as conftest's AUDIENCE.
-GATEWAY_AUDIENCE = "mcp-gateway"
+SUBJECT = "kc-sub-abc123"
 
 
-class _FakeMcpOAuthHttpClient:
-    """Fake httpx2 client serving the MCP client's CIMD document and Keycloak's token endpoint, for monkeypatching ``af_mcp_broker.api.mcp_oauth.get_http_client``."""
+def _cimd_http_client(cimd_doc: dict[str, Any]) -> httpx2.AsyncClient:
+    """An outbound client serving the MCP client's CIMD document at ``MCP_CLIENT_ID`` and 404 for anything else (startup JWKS priming included)."""
 
-    def __init__(
-        self,
-        cimd_doc: dict[str, Any],
-        id_token: str,
-        access_token: str | None = None,
-    ) -> None:
-        self.cimd_doc = cimd_doc
-        self.id_token = id_token
-        # None simulates a Keycloak response with no access_token at all --
-        # the key is omitted from the token-endpoint response entirely.
-        self.access_token = access_token
-        self.token_calls: list[dict[str, Any]] = []
-        self.token_status_code = 200
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if str(request.url) == MCP_CLIENT_ID:
+            return httpx2.Response(200, json=cimd_doc)
+        return httpx2.Response(404)
 
-    async def get(self, url: str, **_: Any) -> httpx2.Response:
-        return httpx2.Response(
-            200, json=self.cimd_doc, request=httpx2.Request("GET", url)
-        )
+    return httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
 
-    async def post(self, url: str, data: dict[str, Any], **_: Any) -> httpx2.Response:
-        self.token_calls.append({"url": url, "data": data})
-        body: dict[str, Any] = {"id_token": self.id_token}
-        if self.access_token is not None:
-            body["access_token"] = self.access_token
-        return httpx2.Response(
-            self.token_status_code,
-            json=body,
-            request=httpx2.Request("POST", url),
-        )
+
+def _serve_cimd(
+    monkeypatch: pytest.MonkeyPatch, cimd_doc: dict[str, Any] | None = None
+) -> None:
+    client = _cimd_http_client(cimd_doc or _cimd_doc())
+    monkeypatch.setattr("af_mcp_broker.app.build_http_client", lambda _stack: client)
 
 
 def _configure_env(monkeypatch: pytest.MonkeyPatch, fernet_key: str) -> None:
     monkeypatch.setenv("OIDC_ISSUER", ISSUER)
     monkeypatch.setenv("BROKER_STATE_KEY", fernet_key)
     monkeypatch.setenv("BROKER_PUBLIC_ORIGIN", BROKER_ORIGIN)
-    monkeypatch.setenv("TOKEN_MINT_CLIENT_ID", LOGIN_CLIENT_ID)
-    monkeypatch.setenv("TOKEN_MINT_CLIENT_SECRET", LOGIN_CLIENT_SECRET)
+    monkeypatch.setenv("PORTAL_URL", PORTAL_ORIGIN)
 
 
 def _cimd_doc() -> dict[str, Any]:
@@ -263,6 +243,34 @@ def test_mcp_401_carries_resolvable_resource_metadata(
 # ---------------------------------------------------------------------------
 
 
+def _authorize_params(**overrides: str) -> dict[str, str]:
+    params = {
+        "response_type": "code",
+        "client_id": MCP_CLIENT_ID,
+        "redirect_uri": MCP_REDIRECT_URI,
+        "state": "client-state-1",
+        "code_challenge": MCP_CHALLENGE,
+        "code_challenge_method": "S256",
+    }
+    params.update(overrides)
+    return params
+
+
+def _authorize(client: Any, **overrides: str) -> Any:
+    return client.get(
+        "/v1/oauth/authorize",
+        params=_authorize_params(**overrides),
+        follow_redirects=False,
+    )
+
+
+def _ticket_from(authorize_resp: Any) -> str:
+    assert authorize_resp.status_code == 302, authorize_resp.text
+    location = authorize_resp.headers["location"]
+    assert location.startswith(f"{PORTAL_ORIGIN}/authorize?ticket=")
+    return parse_qs(urlparse(location).query)["ticket"][0]
+
+
 def test_authorize_never_calls_keycloak_dependency(
     monkeypatch: pytest.MonkeyPatch,
     app_client_factory: Callable[..., Any],
@@ -280,389 +288,403 @@ def test_authorize_never_calls_keycloak_dependency(
     the way api/router.py's mcp_oauth.router inclusion regressed to in
     b98af52. This test removes that override for this one call, so an actual
     credential-less request is what drives the response: it must 302 to
-    Keycloak, not 401 "Not authenticated".
+    the portal's consent page, not 401 "Not authenticated".
     """
 
-    fernet_key = Fernet.generate_key().decode()
-    _configure_env(monkeypatch, fernet_key)
-    fake_client = _FakeMcpOAuthHttpClient(_cimd_doc(), id_token="unused")
-    monkeypatch.setattr(
-        "af_mcp_broker.app.build_http_client", lambda _stack: fake_client
-    )
-    _, mcp_challenge = generate_pkce_pair()
+    _configure_env(monkeypatch, Fernet.generate_key().decode())
+    _serve_cimd(monkeypatch)
 
     with app_client_factory() as (client, _state):
         client.app.dependency_overrides.pop(keycloak_dependency, None)
-        resp = client.get(
-            "/v1/oauth/authorize",
-            params={
-                "response_type": "code",
-                "client_id": MCP_CLIENT_ID,
-                "redirect_uri": MCP_REDIRECT_URI,
-                "state": "client-state-1",
-                "code_challenge": mcp_challenge,
-                "code_challenge_method": "S256",
-            },
-            follow_redirects=False,
+        resp = _authorize(client)
+
+    assert _ticket_from(resp)
+
+
+def test_authorize_mints_nothing_and_sends_the_browser_to_consent(
+    monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., Any]
+) -> None:
+    _configure_env(monkeypatch, Fernet.generate_key().decode())
+    _serve_cimd(monkeypatch)
+
+    with app_client_factory() as (client, _):
+        resp = _authorize(client)
+        stored = asyncio.run(
+            client.app.state.broker.token_registry.list_for_principal(SUBJECT)
         )
-    assert resp.status_code == 302, resp.text
-    assert resp.headers["location"].startswith(ISSUER)
+
+    ticket = _ticket_from(resp)
+    assert "code=" not in resp.headers["location"]
+    # The ticket is opaque: nothing about the client is readable in the URL.
+    assert "93.184.216.34" not in ticket
+    assert stored == []
+
+
+def test_authorize_without_a_state_key_is_503(
+    monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., Any]
+) -> None:
+    monkeypatch.setenv("BROKER_PUBLIC_ORIGIN", BROKER_ORIGIN)
+    _serve_cimd(monkeypatch)
+
+    with app_client_factory() as (client, _):
+        resp = _authorize(client)
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"] == "MCP OAuth bootstrap is not configured"
+
+
+def test_the_keycloak_login_callback_route_is_gone(
+    monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., Any]
+) -> None:
+    _configure_env(monkeypatch, Fernet.generate_key().decode())
+
+    with app_client_factory() as (client, _):
+        resp = client.get(
+            "/v1/oauth/keycloak-login/callback",
+            params={"code": "c", "state": "s"},
+        )
+
+    assert resp.status_code == 404
 
 
 # ---------------------------------------------------------------------------
-# Full authorize -> Keycloak callback -> token round trip
+# The allowlist and the per-host limit
 # ---------------------------------------------------------------------------
 
 
-def test_full_bootstrap_round_trip_yields_working_pat(
+def test_authorize_refuses_an_unlisted_client_before_fetching_it(
+    monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., Any]
+) -> None:
+    _configure_env(monkeypatch, Fernet.generate_key().decode())
+    monkeypatch.setenv(
+        "MCP_OAUTH_ALLOWED_CLIENT_IDS",
+        json.dumps(["https://claude.ai/oauth/claude-code-client-metadata"]),
+    )
+    fetched: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        fetched.append(str(request.url))
+        return httpx2.Response(200, json=_cimd_doc())
+
+    outbound = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    monkeypatch.setattr("af_mcp_broker.app.build_http_client", lambda _stack: outbound)
+
+    with app_client_factory() as (client, _):
+        fetched.clear()
+        resp = _authorize(client)
+
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "client_id is not allowed on this deployment"
+    assert MCP_CLIENT_ID not in fetched
+
+
+def test_authorize_accepts_a_listed_client(
+    monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., Any]
+) -> None:
+    _configure_env(monkeypatch, Fernet.generate_key().decode())
+    monkeypatch.setenv("MCP_OAUTH_ALLOWED_CLIENT_IDS", json.dumps([MCP_CLIENT_ID]))
+    _serve_cimd(monkeypatch)
+
+    with app_client_factory() as (client, _):
+        assert _ticket_from(_authorize(client))
+
+
+def test_authorize_past_the_per_host_limit_is_429(
+    monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., Any]
+) -> None:
+    _configure_env(monkeypatch, Fernet.generate_key().decode())
+    _serve_cimd(monkeypatch)
+
+    with app_client_factory() as (client, _):
+        statuses = [_authorize(client).status_code for _ in range(61)]
+
+    assert statuses[:60] == [302] * 60
+    assert statuses[60] == 429
+
+
+# ---------------------------------------------------------------------------
+# Full authorize -> consent -> token round trip
+# ---------------------------------------------------------------------------
+
+
+def _mcp_post(client: Any, pat: str, method: str, params: dict[str, Any]) -> Any:
+    return client.post(
+        "/mcp/",
+        json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+        headers={
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {pat}",
+        },
+    )
+
+
+def _rpc_result(resp: Any) -> dict[str, Any]:
+    """Return the JSON-RPC result of a streamable-HTTP response, JSON or SSE."""
+    assert resp.status_code == 200, resp.text
+    if resp.headers["content-type"].startswith("text/event-stream"):
+        data = [
+            line.removeprefix("data:").strip()
+            for line in resp.text.splitlines()
+            if line.startswith("data:")
+        ]
+        return json.loads(data[-1])["result"]
+    return resp.json()["result"]
+
+
+@pytest.fixture
+def consent_client(
     monkeypatch: pytest.MonkeyPatch,
     app_client_factory: Callable[..., Any],
-    sig_key: RsaKey,
-    prime_jwks: Callable[[list[dict[str, Any]]], None],
     static_principal_cache: tuple[Any, Any],
     make_principal: Callable[..., Any],
-) -> None:
-    fernet_key = Fernet.generate_key().decode()
-    _configure_env(monkeypatch, fernet_key)
+    sig_key: RsaKey,
+    prime_jwks: Callable[[list[dict[str, Any]]], None],
+) -> Any:
+    """Yield ``(client, state)`` with the bootstrap configured and the caller set to ``SUBJECT`` in the atlas group, whose PATs resolve through the static directory."""
+    _configure_env(monkeypatch, Fernet.generate_key().decode())
+    # A real Keycloak JWKS, so the check that a PAT is refused on /v1 reaches
+    # the token validation rather than a JWKS fetch failure.
     prime_jwks([sig_key.jwk])
-
-    subject = "kc-sub-abc123"
-    now = int(time.time())
-    id_token = sig_key.sign(
-        {
-            "sub": subject,
-            "iss": ISSUER,
-            "aud": LOGIN_CLIENT_ID,
-            "iat": now,
-            "exp": now + 300,
-        }
-    )
-    # An entitled user's access token: Keycloak stamped the broker's
-    # resource-server audience on it (issue #245's gate lets this through).
-    access_token = sig_key.sign(
-        {
-            "sub": subject,
-            "iss": ISSUER,
-            "aud": GATEWAY_AUDIENCE,
-            "iat": now,
-            "exp": now + 300,
-        }
-    )
-    fake_client = _FakeMcpOAuthHttpClient(
-        _cimd_doc(), id_token, access_token=access_token
-    )
-    monkeypatch.setattr(
-        "af_mcp_broker.app.build_http_client", lambda _stack: fake_client
-    )
-
-    mcp_verifier, mcp_challenge = generate_pkce_pair()
-
+    _serve_cimd(monkeypatch)
+    cache, directory = static_principal_cache
+    directory.groups_by_subject[SUBJECT] = ["atlas"]
     # The lifespan hands the principal cache to /mcp's AsgiAuthMiddleware, which
-    # resolves a PAT's authority through it -- build it as a directory-backed
-    # cache that needs no real Keycloak, same seam
-    # test_mcp_middleware_identity.py's own PAT tests use.
+    # resolves a PAT's authority through it.
     monkeypatch.setattr(
         "af_mcp_broker.app.build_principal_cache",
-        lambda *_args, **_kwargs: static_principal_cache[0],
+        lambda *_args, **_kwargs: cache,
     )
-
     with app_client_factory() as (client, state):
-        authorize_resp: Any = client.get(
-            "/v1/oauth/authorize",
-            params={
-                "response_type": "code",
-                "client_id": MCP_CLIENT_ID,
-                "redirect_uri": MCP_REDIRECT_URI,
-                "state": "client-state-1",
-                "code_challenge": mcp_challenge,
-                "code_challenge_method": "S256",
-            },
-            follow_redirects=False,
-        )
-        assert authorize_resp.status_code == 302, authorize_resp.text
-        kc_location = authorize_resp.headers["location"]
-        assert kc_location.startswith(f"{ISSUER}/protocol/openid-connect/auth?")
-        kc_query = parse_qs(urlparse(kc_location).query)
-        assert kc_query["client_id"] == [LOGIN_CLIENT_ID]
-        # The login leg asks Keycloak for the broker audience explicitly --
-        # redundant while the scope is attached as Default on the login
-        # client, but load-bearing if that's ever flipped to Optional.
-        assert kc_query["scope"] == [f"openid {GATEWAY_AUDIENCE}"]
-        broker_state = kc_query["state"][0]
-
-        # TestClient's cookie jar won't carry a `Secure` cookie back over
-        # the plain-http testserver, so extract and re-set it explicitly --
-        # same workaround test_oauth21.py's own callback tests already use
-        # for the sibling NONCE_COOKIE_NAME cookie.
-        nonce_cookie = authorize_resp.cookies.get("mcp_oauth_state_nonce")
-        assert nonce_cookie is not None
-        client.cookies.set(
-            "mcp_oauth_state_nonce",
-            nonce_cookie,
-            path="/v1/oauth/keycloak-login/callback",
-        )
-
-        callback_resp: Any = client.get(
-            "/v1/oauth/keycloak-login/callback",
-            params={"code": "keycloak-auth-code-1", "state": broker_state},
-            follow_redirects=False,
-        )
-        assert callback_resp.status_code == 302, callback_resp.text
-        mcp_location = callback_resp.headers["location"]
-        assert mcp_location.startswith(f"{MCP_REDIRECT_URI}?")
-        mcp_query = parse_qs(urlparse(mcp_location).query)
-        assert mcp_query["state"] == ["client-state-1"]
-        mcp_code = mcp_query["code"][0]
-
-        # Keycloak's token endpoint was actually called, with the broker's
-        # own PKCE verifier and confidential-client secret.
-        assert len(fake_client.token_calls) == 1
-        sent = fake_client.token_calls[0]["data"]
-        assert sent["client_id"] == LOGIN_CLIENT_ID
-        assert sent["client_secret"] == LOGIN_CLIENT_SECRET
-        assert sent["code"] == "keycloak-auth-code-1"
-
-        token_resp: Any = client.post(
-            "/v1/oauth/token",
-            data={
-                "grant_type": "authorization_code",
-                "code": mcp_code,
-                "redirect_uri": MCP_REDIRECT_URI,
-                "client_id": MCP_CLIENT_ID,
-                "code_verifier": mcp_verifier,
-            },
-        )
-        assert token_resp.status_code == 200, token_resp.text
-        token_body = token_resp.json()
-        assert token_body["token_type"] == "Bearer"
-        pat = token_body["access_token"]
-        assert pat.startswith("mcp_pat_")
-
-        # The PAT authenticates against /mcp (no 401 for a missing/invalid
-        # bearer this time -- AsgiAuthMiddleware recognizes the mcp_pat_
-        # prefix and resolves it via the PAT store + principal cache).
-        mcp_resp: Any = client.post(
-            "/mcp/",
-            json={
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": "2025-06-18",
-                    "capabilities": {},
-                    "clientInfo": {"name": "t", "version": "0"},
-                },
-            },
-            headers={
-                "Accept": "application/json, text/event-stream",
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {pat}",
-            },
-        )
-        assert mcp_resp.status_code != 401, mcp_resp.text
-
-        # The PAT appears in GET /v1/tokens (still gated by the fixture's
-        # keycloak_dependency override -- this checks the *listing*, not the
-        # bearer used to reach it) with a sensible name derived from the
-        # MCP client's CIMD client_name. The override always answers with
-        # state["principal"], so point it at the bootstrap principal to list
-        # *their* tokens rather than the fixture's unrelated default.
-        state["principal"] = make_principal(subject=subject)
-        listing: Any = client.get("/v1/tokens")
-        assert listing.status_code == 200, listing.text
-        names = [row["name"] for row in listing.json()]
-        assert "Test MCP Client" in names
-
-        # A PAT minted via bootstrap must still be rejected on /v1 --
-        # restore real keycloak_dependency validation for this one check
-        # (the fixture otherwise overrides it to always succeed).
-
-        app.dependency_overrides.pop(keycloak_dependency, None)
-        v1_resp: Any = client.get(
-            "/v1/tokens", headers={"Authorization": f"Bearer {pat}"}
-        )
-        assert v1_resp.status_code == 401, v1_resp.text
+        state["principal"] = make_principal(subject=SUBJECT, groups=["atlas"])
+        yield client, state
 
 
-# ---------------------------------------------------------------------------
-# The mcp-gateway audience gate on the Keycloak callback (issue #245)
-# ---------------------------------------------------------------------------
+def _approve(client: Any, ticket: str, **overrides: Any) -> Any:
+    body: dict[str, Any] = {
+        "ticket": ticket,
+        "decision": "approve",
+        "permissions": ["read_data"],
+        "expires_in_days": 7,
+    }
+    body.update(overrides)
+    return client.post("/v1/oauth/consent", json=body)
 
 
-def _drive_bootstrap_callback(client: Any) -> Any:
-    """Drive /v1/oauth/authorize through the Keycloak callback and return the callback response.
-
-    Shared plumbing for the entitlement-gate tests below -- assumes the test
-    already configured the env (``_configure_env``) and monkeypatched
-    ``get_http_client`` with a ``_FakeMcpOAuthHttpClient``.
-    """
-    _, mcp_challenge = generate_pkce_pair()
-    authorize_resp: Any = client.get(
-        "/v1/oauth/authorize",
-        params={
-            "response_type": "code",
-            "client_id": MCP_CLIENT_ID,
-            "redirect_uri": MCP_REDIRECT_URI,
-            "state": "client-state-1",
-            "code_challenge": mcp_challenge,
-            "code_challenge_method": "S256",
-        },
-        follow_redirects=False,
-    )
-    assert authorize_resp.status_code == 302, authorize_resp.text
-    broker_state = parse_qs(urlparse(authorize_resp.headers["location"]).query)[
-        "state"
-    ][0]
-    # Same Secure-cookie workaround as the round-trip test above.
-    nonce_cookie = authorize_resp.cookies.get("mcp_oauth_state_nonce")
-    assert nonce_cookie is not None
-    client.cookies.set(
-        "mcp_oauth_state_nonce",
-        nonce_cookie,
-        path="/v1/oauth/keycloak-login/callback",
-    )
-    return client.get(
-        "/v1/oauth/keycloak-login/callback",
-        params={"code": "keycloak-auth-code-1", "state": broker_state},
-        follow_redirects=False,
-    )
-
-
-def _assert_bootstrap_denied(callback_resp: Any, client: Any) -> None:
-    """Assert the callback refused the login: ``access_denied`` redirect back to the MCP client, no authorization code stored, nonce cookie cleared."""
-    assert callback_resp.status_code == 302, callback_resp.text
-    location = callback_resp.headers["location"]
-    assert location.startswith(f"{MCP_REDIRECT_URI}?")
-    query = parse_qs(urlparse(location).query)
-    assert query["error"] == ["access_denied"]
+def _code_from(redirect_url: str) -> str:
+    assert redirect_url.startswith(f"{MCP_REDIRECT_URI}?")
+    query = parse_qs(urlparse(redirect_url).query)
     assert query["state"] == ["client-state-1"]
-    assert "code" not in query
-    # No auth code issued means no PAT can ever be redeemed from this login
-    # (the redirect carries no "code" -- asserted above).
-    set_cookie = callback_resp.headers.get("set-cookie", "")
-    assert "mcp_oauth_state_nonce=" in set_cookie
-    assert "Max-Age=0" in set_cookie
+    return query["code"][0]
 
 
-def _valid_login_id_token(sig_key: RsaKey) -> str:
-    """Return an id_token that passes ``_verify_keycloak_id_token`` -- the denial tests pair it with a *failing* access token, so a pass would prove the gate leaks regardless of check ordering."""
-    now = int(time.time())
-    return sig_key.sign(
-        {
-            "sub": "kc-sub-unentitled",
-            "iss": ISSUER,
-            "aud": LOGIN_CLIENT_ID,
-            "iat": now,
-            "exp": now + 300,
-        }
+def test_full_bootstrap_round_trip_yields_a_permission_pat(consent_client) -> None:
+    client, _ = consent_client
+
+    ticket = _ticket_from(_authorize(client))
+
+    shown = client.get("/v1/oauth/consent", params={"ticket": ticket})
+    assert shown.status_code == 200, shown.text
+    screen = shown.json()
+    assert screen["client_id"] == MCP_CLIENT_ID
+    assert screen["client_id_host"] == "93.184.216.34"
+    assert screen["client_name"] == "Test MCP Client"
+    assert screen["redirect_uri"] == MCP_REDIRECT_URI
+    assert screen["redirect_host"] == "localhost"
+    assert screen["redirect_is_loopback"] is True
+    assert screen["redirect_host_matches_client"] is False
+    assert screen["previous_approval"] is None
+    assert screen["default_expires_in_days"] == 90
+    assert screen["max_expires_in_days"] == 90
+    assert screen["expires_at"].endswith("Z")
+    offered = {g["permission"] for g in screen["available_permissions"]}
+    assert {"read_data", "submit_jobs"} <= offered
+    assert set(screen["available_permissions"][0]) == {
+        "permission",
+        "targets",
+        "action_types",
+    }
+
+    decided = _approve(client, ticket)
+    assert decided.status_code == 200, decided.text
+    code = _code_from(decided.json()["redirect_url"])
+
+    token_resp = _token_request(client, code)
+    assert token_resp.status_code == 200, token_resp.text
+    token_body = token_resp.json()
+    assert token_body["token_type"] == "Bearer"
+    assert token_body["expires_in"] == 7 * 86400
+    pat = token_body["access_token"]
+    assert pat.startswith("mcp_pat_")
+
+    # The PAT carries exactly the approved grant on /mcp: the user's atlas
+    # group grants much more, the PAT only read_data.
+    whoami = _rpc_result(
+        _mcp_post(client, pat, "tools/call", {"name": "af_whoami", "arguments": {}})
+    )
+    assert whoami["structuredContent"]["permissions"] == ["read_data"]
+
+    [row] = client.get("/v1/tokens").json()
+    assert row["name"] == "Test MCP Client"
+    assert row["client_id"] == MCP_CLIENT_ID
+    assert row["permission_grant"] == ["read_data"]
+
+    [app_row] = client.get("/v1/oauth/authorizations").json()["authorizations"]
+    assert app_row["client_id"] == MCP_CLIENT_ID
+    assert app_row["permissions"] == ["read_data"]
+    assert app_row["expires_in_days"] == 7
+    assert app_row["live_token_count"] == 1
+
+    # A repeat shows the stored approval to pre-fill the form.
+    again = client.get(
+        "/v1/oauth/consent", params={"ticket": _ticket_from(_authorize(client))}
+    ).json()
+    assert again["previous_approval"]["permissions"] == ["read_data"]
+    assert again["previous_approval"]["expires_in_days"] == 7
+
+    # A PAT minted via bootstrap is still rejected on /v1.
+    app.dependency_overrides.pop(keycloak_dependency, None)
+    v1_resp = client.get("/v1/tokens", headers={"Authorization": f"Bearer {pat}"})
+    assert v1_resp.status_code == 401, v1_resp.text
+
+
+def test_deny_returns_access_denied_and_mints_nothing(consent_client) -> None:
+    client, _ = consent_client
+    ticket = _ticket_from(_authorize(client))
+
+    decided = client.post(
+        "/v1/oauth/consent", json={"ticket": ticket, "decision": "deny"}
     )
 
+    assert decided.status_code == 200, decided.text
+    query = parse_qs(urlparse(decided.json()["redirect_url"]).query)
+    assert query == {"error": ["access_denied"], "state": ["client-state-1"]}
+    assert client.get("/v1/oauth/authorizations").json() == {"authorizations": []}
+    # The ticket is consumed by a denial too.
+    assert _approve(client, ticket).status_code == 400
 
-def test_keycloak_callback_denies_access_token_without_gateway_audience(
-    monkeypatch: pytest.MonkeyPatch,
-    app_client_factory: Callable[..., Any],
-    sig_key: RsaKey,
-    prime_jwks: Callable[[list[dict[str, Any]]], None],
+
+def test_a_replayed_ticket_is_refused(consent_client) -> None:
+    client, _ = consent_client
+    ticket = _ticket_from(_authorize(client))
+    assert _approve(client, ticket).status_code == 200
+
+    replay = _approve(client, ticket)
+    shown = client.get("/v1/oauth/consent", params={"ticket": ticket})
+
+    assert replay.status_code == 400
+    assert replay.json()["detail"] == "consent ticket was already used"
+    assert shown.status_code == 400
+    assert shown.json()["detail"] == "consent ticket was already used"
+
+
+def test_an_expired_ticket_is_refused(
+    consent_client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A real login by a user Keycloak won't mint `mcp-gateway` for: the access token is valid in every respect except the audience."""
-    _configure_env(monkeypatch, Fernet.generate_key().decode())
-    prime_jwks([sig_key.jwk])
-    now = int(time.time())
-    access_token = sig_key.sign(
-        {
-            "sub": "kc-sub-unentitled",
-            "iss": ISSUER,
-            "aud": "account",
-            "iat": now,
-            "exp": now + 300,
-        }
-    )
-    fake_client = _FakeMcpOAuthHttpClient(
-        _cimd_doc(), _valid_login_id_token(sig_key), access_token=access_token
-    )
+    client, _ = consent_client
+    ticket = _ticket_from(_authorize(client))
+    # Every replica's ticket store reads the same wall clock; move it past
+    # the ticket's ten minutes.
+    later = time.time() + 601
     monkeypatch.setattr(
-        "af_mcp_broker.app.build_http_client", lambda _stack: fake_client
+        client.app.state.broker.consent_ticket_store, "_clock", lambda: later
     )
 
-    with app_client_factory() as (client, _):
-        callback_resp = _drive_bootstrap_callback(client)
-        _assert_bootstrap_denied(callback_resp, client)
+    shown = client.get("/v1/oauth/consent", params={"ticket": ticket})
+    decided = _approve(client, ticket)
+
+    for resp in (shown, decided):
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "consent ticket is invalid or expired"
 
 
-def test_keycloak_callback_denies_missing_access_token(
-    monkeypatch: pytest.MonkeyPatch,
-    app_client_factory: Callable[..., Any],
-    sig_key: RsaKey,
-    prime_jwks: Callable[[list[dict[str, Any]]], None],
+def test_a_garbage_ticket_is_refused(consent_client) -> None:
+    client, _ = consent_client
+
+    resp = client.get("/v1/oauth/consent", params={"ticket": "not-a-ticket"})
+
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "consent ticket is invalid or expired"
+
+
+def test_the_approver_not_the_link_author_owns_the_pat(
+    consent_client, make_principal: Callable[..., Any]
 ) -> None:
-    """Fail closed: a token response with no access_token at all is a denial, not a pass."""
-    _configure_env(monkeypatch, Fernet.generate_key().decode())
-    prime_jwks([sig_key.jwk])
-    fake_client = _FakeMcpOAuthHttpClient(
-        _cimd_doc(), _valid_login_id_token(sig_key), access_token=None
-    )
-    monkeypatch.setattr(
-        "af_mcp_broker.app.build_http_client", lambda _stack: fake_client
-    )
+    """The ticket names nobody: whoever's JWT approves it gets the code, scoped to their own permissions."""
+    client, state = consent_client
+    ticket = _ticket_from(_authorize(client))
+    state["principal"] = make_principal(subject="kc-sub-other", groups=["escape"])
 
-    with app_client_factory() as (client, _):
-        callback_resp = _drive_bootstrap_callback(client)
-        _assert_bootstrap_denied(callback_resp, client)
+    code = _code_from(_approve(client, ticket).json()["redirect_url"])
+    assert _token_request(client, code).status_code == 200
+
+    registry = client.app.state.broker.token_registry
+    [record] = asyncio.run(registry.list_for_principal("kc-sub-other"))
+    assert record.client_id == MCP_CLIENT_ID
+    assert asyncio.run(registry.list_for_principal(SUBJECT)) == []
 
 
-def test_keycloak_callback_denies_garbage_access_token(
-    monkeypatch: pytest.MonkeyPatch,
-    app_client_factory: Callable[..., Any],
-    sig_key: RsaKey,
-    prime_jwks: Callable[[list[dict[str, Any]]], None],
+def test_a_permission_not_held_is_refused_and_the_ticket_stays_open(
+    consent_client,
 ) -> None:
-    _configure_env(monkeypatch, Fernet.generate_key().decode())
-    prime_jwks([sig_key.jwk])
-    fake_client = _FakeMcpOAuthHttpClient(
-        _cimd_doc(), _valid_login_id_token(sig_key), access_token="not-a-jwt"
+    client, _ = consent_client
+    ticket = _ticket_from(_authorize(client))
+
+    refused = _approve(client, ticket, permissions=["read_data", "admin"])
+    empty = _approve(client, ticket, permissions=[])
+    too_long = _approve(client, ticket, expires_in_days=91)
+    accepted = _approve(client, ticket)
+
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == (
+        "Cannot grant permissions you don't currently hold: admin"
     )
-    monkeypatch.setattr(
-        "af_mcp_broker.app.build_http_client", lambda _stack: fake_client
-    )
-
-    with app_client_factory() as (client, _):
-        callback_resp = _drive_bootstrap_callback(client)
-        _assert_bootstrap_denied(callback_resp, client)
+    assert empty.status_code == 400
+    assert too_long.status_code == 400
+    assert accepted.status_code == 200
 
 
-def test_keycloak_callback_denies_expired_access_token(
-    monkeypatch: pytest.MonkeyPatch,
-    app_client_factory: Callable[..., Any],
-    sig_key: RsaKey,
-    prime_jwks: Callable[[list[dict[str, Any]]], None],
+def test_a_client_dropped_from_the_allowlist_is_refused_at_consent(
+    consent_client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Even with the right audience, an expired access token is refused -- the gate is the full /v1 bearer verification, not an aud-claim peek."""
-    _configure_env(monkeypatch, Fernet.generate_key().decode())
-    prime_jwks([sig_key.jwk])
-    now = int(time.time())
-    access_token = sig_key.sign(
-        {
-            "sub": "kc-sub-unentitled",
-            "iss": ISSUER,
-            "aud": GATEWAY_AUDIENCE,
-            "iat": now - 600,
-            "exp": now - 300,
-        }
-    )
-    fake_client = _FakeMcpOAuthHttpClient(
-        _cimd_doc(), _valid_login_id_token(sig_key), access_token=access_token
-    )
+    client, _ = consent_client
+    ticket = _ticket_from(_authorize(client))
+    settings = client.app.state.broker.settings
     monkeypatch.setattr(
-        "af_mcp_broker.app.build_http_client", lambda _stack: fake_client
+        settings, "mcp_oauth_allowed_client_ids", ["https://other.example/meta.json"]
     )
 
-    with app_client_factory() as (client, _):
-        callback_resp = _drive_bootstrap_callback(client)
-        _assert_bootstrap_denied(callback_resp, client)
+    shown = client.get("/v1/oauth/consent", params={"ticket": ticket})
+    decided = _approve(client, ticket)
+
+    for resp in (shown, decided):
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "client_id is not allowed on this deployment"
+
+
+def test_revoking_an_app_revokes_its_pats(consent_client) -> None:
+    client, _ = consent_client
+    pats = []
+    for _ in range(2):
+        code = _code_from(
+            _approve(client, _ticket_from(_authorize(client))).json()["redirect_url"]
+        )
+        pats.append(_token_request(client, code).json()["access_token"])
+
+    revoked = client.delete(f"/v1/oauth/authorizations/{quote(MCP_CLIENT_ID, safe='')}")
+    again = client.delete(f"/v1/oauth/authorizations/{quote(MCP_CLIENT_ID, safe='')}")
+
+    assert revoked.status_code == 200, revoked.text
+    assert revoked.json() == {"client_id": MCP_CLIENT_ID, "revoked_token_count": 2}
+    assert again.status_code == 404
+    assert client.get("/v1/oauth/authorizations").json() == {"authorizations": []}
+    for pat in pats:
+        resp = _mcp_post(client, pat, "tools/list", {})
+        assert resp.status_code == 401, resp.text
 
 
 # ---------------------------------------------------------------------------
-# PKCE / state tamper and replay rejection
+# PKCE and redirect_uri validation at authorize
 # ---------------------------------------------------------------------------
 
 
@@ -670,10 +692,7 @@ def test_authorize_rejects_unregistered_redirect_uri(
     monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., Any]
 ) -> None:
     _configure_env(monkeypatch, Fernet.generate_key().decode())
-    fake_client = _FakeMcpOAuthHttpClient(_cimd_doc(), "unused")
-    monkeypatch.setattr(
-        "af_mcp_broker.app.build_http_client", lambda _stack: fake_client
-    )
+    _serve_cimd(monkeypatch)
     _, mcp_challenge = generate_pkce_pair()
 
     with app_client_factory() as (client, _):
@@ -697,10 +716,7 @@ def test_authorize_rejects_missing_pkce(
     monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., Any]
 ) -> None:
     _configure_env(monkeypatch, Fernet.generate_key().decode())
-    fake_client = _FakeMcpOAuthHttpClient(_cimd_doc(), "unused")
-    monkeypatch.setattr(
-        "af_mcp_broker.app.build_http_client", lambda _stack: fake_client
-    )
+    _serve_cimd(monkeypatch)
 
     with app_client_factory() as (client, _):
         resp: Any = client.get(
@@ -721,96 +737,6 @@ def test_authorize_rejects_missing_pkce(
     assert query["error"] == ["invalid_request"]
 
 
-def test_keycloak_callback_rejects_tampered_state(
-    monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., Any]
-) -> None:
-    _configure_env(monkeypatch, Fernet.generate_key().decode())
-
-    with app_client_factory() as (client, _):
-        # With the nonce cookie present, the state token itself is what is judged.
-        client.cookies.set(
-            "mcp_oauth_state_nonce", "n", path="/v1/oauth/keycloak-login/callback"
-        )
-        resp: Any = client.get(
-            "/v1/oauth/keycloak-login/callback",
-            params={"code": "some-code", "state": "not-a-real-state-token"},
-        )
-
-    assert resp.status_code == 400
-    assert resp.json()["detail"] == "state token is invalid or expired"
-
-
-def test_keycloak_callback_rejects_replayed_state_after_expiry(
-    monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., Any]
-) -> None:
-    fernet_key = Fernet.generate_key().decode()
-    _configure_env(monkeypatch, fernet_key)
-    cipher = Fernet(fernet_key.encode())
-    now = int(time.time())
-    payload = {
-        "iss": BROKER_ORIGIN,
-        "aud": BROKER_ORIGIN,
-        "pkce_verifier": "v",
-        "mcp_client_id": MCP_CLIENT_ID,
-        "mcp_redirect_uri": MCP_REDIRECT_URI,
-        "mcp_state": "s",
-        "mcp_code_challenge": "c",
-        "mcp_client_name": "",
-        "nonce": "n",
-        "iat": now - 400,
-        "exp": now - 100,
-    }
-    expired_state = cipher.encrypt_at_time(
-        json.dumps(payload).encode(), now - 400
-    ).decode()
-
-    with app_client_factory() as (client, _):
-        client.cookies.set(
-            "mcp_oauth_state_nonce", "n", path="/v1/oauth/keycloak-login/callback"
-        )
-        resp: Any = client.get(
-            "/v1/oauth/keycloak-login/callback",
-            params={"code": "some-code", "state": expired_state},
-        )
-
-    assert resp.status_code == 400
-    assert resp.json()["detail"] == "state token is invalid or expired"
-
-
-def test_keycloak_callback_rejects_nonce_cookie_mismatch(
-    monkeypatch: pytest.MonkeyPatch,
-    app_client_factory: Callable[..., Any],
-) -> None:
-    fernet_key = Fernet.generate_key().decode()
-    _configure_env(monkeypatch, fernet_key)
-    cipher = Fernet(fernet_key.encode())
-    state = build_mcp_authorize_state(
-        cipher,
-        iss=ISSUER,
-        pkce_verifier="v",
-        mcp_client_id=MCP_CLIENT_ID,
-        mcp_redirect_uri=MCP_REDIRECT_URI,
-        mcp_state="s",
-        mcp_code_challenge="c",
-        mcp_client_name="",
-        nonce="real-nonce",
-    )
-
-    with app_client_factory() as (client, _):
-        client.cookies.set(
-            "mcp_oauth_state_nonce",
-            "wrong-nonce",
-            path="/v1/oauth/keycloak-login/callback",
-        )
-        resp: Any = client.get(
-            "/v1/oauth/keycloak-login/callback",
-            params={"code": "some-code", "state": state},
-        )
-
-    assert resp.status_code == 400
-    assert resp.json()["detail"] == "OAuth state nonce does not match cookie"
-
-
 def test_token_rejects_pkce_mismatch(
     monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., Any]
 ) -> None:
@@ -825,6 +751,8 @@ def test_token_rejects_pkce_mismatch(
                 redirect_uri=MCP_REDIRECT_URI,
                 code_challenge="expected-challenge",
                 client_name=None,
+                permissions=frozenset({"read_data"}),
+                expires_in_days=30,
             )
         )
         resp: Any = client.post(
@@ -862,6 +790,8 @@ def _bootstrap_code(client: Any) -> str:
             redirect_uri=MCP_REDIRECT_URI,
             code_challenge=MCP_CHALLENGE,
             client_name=None,
+            permissions=frozenset({"read_data"}),
+            expires_in_days=30,
         )
     )
 

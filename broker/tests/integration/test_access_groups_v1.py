@@ -55,6 +55,9 @@ def gated_client(
     [
         pytest.param("GET", "/v1/identities", id="identities"),
         pytest.param("POST", "/v1/tokens", id="mint-pat"),
+        pytest.param("GET", "/v1/oauth/consent?ticket=t", id="consent-screen"),
+        pytest.param("POST", "/v1/oauth/consent", id="consent-decision"),
+        pytest.param("GET", "/v1/oauth/authorizations", id="connected-apps"),
     ],
 )
 def test_non_member_is_403_on_authenticated_routes(gated_client, method, url):

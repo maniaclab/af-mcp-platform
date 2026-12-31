@@ -49,7 +49,10 @@ def _call(client, method: str, path: str):
     kwargs = _REQUEST_KWARGS.get((method, path), {})
     return client.request(
         method,
-        _V1 + path.replace("{lookup_id}", "tok-unknown"),
+        _V1
+        + path.replace("{lookup_id}", "tok-unknown").replace(
+            "{client_id}", "https%3A%2F%2Fclient.example%2Fmeta.json"
+        ),
         params={"subject": "sub-x"},
         **kwargs,
     )

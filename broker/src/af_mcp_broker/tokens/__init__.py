@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from af_mcp_broker.tokens.errors import (
+    ClientAuthorizationNotFoundError,
+    InvalidApprovalError,
     TokenError,
     TokenGrantError,
     TokenMintRateLimitedError,
@@ -15,6 +17,8 @@ from af_mcp_broker.tokens.errors import (
 from af_mcp_broker.tokens.service import TokenService
 
 __all__ = [
+    "ClientAuthorizationNotFoundError",
+    "InvalidApprovalError",
     "TokenError",
     "TokenGrantError",
     "TokenMintRateLimitedError",

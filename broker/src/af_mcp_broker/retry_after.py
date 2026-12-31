@@ -30,6 +30,7 @@ class RateLimiter(StrEnum):
     CREDENTIAL_SERVICE = "credential_service"
     TOOL_RATE_LIMIT = "tool_rate_limit"
     FEEDBACK_SUBMIT = "feedback_submit"
+    MCP_OAUTH_AUTHORIZE = "mcp_oauth_authorize"
 
 
 # Used when a rate-limiting backend answers 429 without a usable

@@ -35,6 +35,17 @@ class TokenGrantError(TokenError):
         self.missing = missing
 
 
+class InvalidApprovalError(TokenError):
+    """An MCP client approval on the consent screen is malformed: no permission, or an expiry out of range."""
+
+
+class ClientAuthorizationNotFoundError(TokenError):
+    """The principal has no stored approval of this MCP client."""
+
+    def __init__(self) -> None:
+        super().__init__("No authorization for this client")
+
+
 class TokenNameConflictError(TokenError):
     """The requested name is already used by one of the caller's live PATs."""
 

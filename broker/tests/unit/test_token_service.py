@@ -20,6 +20,7 @@ from af_mcp_broker.authorization import (
     PLATFORM_USERS_READ,
     EntitlementPolicy,
 )
+from af_mcp_broker.client_authorizations import InMemoryClientAuthorizationBackend
 from af_mcp_broker.pat import PAT_PREFIX
 from af_mcp_broker.shared_state import InMemorySharedState
 from af_mcp_broker.token_registry import (
@@ -30,6 +31,8 @@ from af_mcp_broker.token_registry import (
 )
 from af_mcp_broker.tokens import service as service_module
 from af_mcp_broker.tokens.errors import (
+    ClientAuthorizationNotFoundError,
+    InvalidApprovalError,
     TokenGrantError,
     TokenMintRateLimitedError,
     TokenNameConflictError,
@@ -49,6 +52,7 @@ if TYPE_CHECKING:
 ADMIN_GROUP = "token-admins"
 USER_GROUP = "atlas"
 DEFAULT_EXPIRY_DAYS = 90
+CLIENT_ID = "https://client.example/oauth/client-metadata.json"
 
 
 @pytest.fixture
@@ -64,7 +68,9 @@ def service(registry: TokenRegistry) -> TokenService:
             USER_GROUP: ["read_data"],
         }
     )
-    return TokenService(registry, policy, DEFAULT_EXPIRY_DAYS)
+    return TokenService(
+        registry, policy, DEFAULT_EXPIRY_DAYS, InMemoryClientAuthorizationBackend()
+    )
 
 
 @pytest.fixture
@@ -103,6 +109,24 @@ async def _mint(service: TokenService, principal: Principal, name: str) -> str:
         permissions=None,
     )
     return minted.lookup_id
+
+
+async def _mint_for_client(
+    service: TokenService,
+    subject: str,
+    client_name: str | None,
+    *,
+    client_id: str = CLIENT_ID,
+    permissions: frozenset[str] = frozenset({"read_data"}),
+    expires_in_days: int = 30,
+) -> str:
+    return await service.mint_for_client(
+        subject,
+        client_id=client_id,
+        client_name=client_name,
+        permissions=permissions,
+        expires_in_days=expires_in_days,
+    )
 
 
 async def _seed_expired(
@@ -254,7 +278,7 @@ class TestClientMint:
     async def test_mints_a_token_named_after_the_client(
         self, service: TokenService, user: Principal, audited: list[AuditRecord]
     ) -> None:
-        plaintext = await service.mint_for_client(user.subject, "Claude Code")
+        plaintext = await _mint_for_client(service, user.subject, "Claude Code")
 
         assert plaintext.startswith(PAT_PREFIX)
         [summary] = await service.list_own(user)
@@ -267,7 +291,7 @@ class TestClientMint:
     async def test_audits_the_mint_as_from_the_oauth_bootstrap(
         self, service: TokenService, user: Principal, audited: list[AuditRecord]
     ) -> None:
-        plaintext = await service.mint_for_client(user.subject, "Claude Code")
+        plaintext = await _mint_for_client(service, user.subject, "Claude Code")
 
         [summary] = await service.list_own(user)
         [record] = audited
@@ -279,15 +303,40 @@ class TestClientMint:
         assert record.token_id == summary.lookup_id
         assert record.args_summary == (
             f"lookup_id={summary.lookup_id} name='Claude Code' "
-            "never_expires=False via=oauth_bootstrap"
+            f"never_expires=False via=oauth_bootstrap client_id={CLIENT_ID}"
         )
         assert plaintext not in record.args_summary
+
+    async def test_mints_a_permission_pat_with_the_approved_grant_and_expiry(
+        self,
+        service: TokenService,
+        registry: TokenRegistry,
+        user: Principal,
+        audited: list[AuditRecord],
+    ) -> None:
+        before = time.time()
+
+        await _mint_for_client(
+            service,
+            user.subject,
+            "Claude Code",
+            permissions=frozenset({"read_data", "submit_jobs"}),
+            expires_in_days=7,
+        )
+
+        [record] = await registry.list_for_principal(user.subject)
+        assert record.permission_grant == frozenset({"read_data", "submit_jobs"})
+        assert record.client_id == CLIENT_ID
+        assert record.expires_at == pytest.approx(before + 7 * 86400, abs=5)
+        [summary] = await service.list_own(user)
+        assert summary.client_id == CLIENT_ID
+        assert summary.permission_grant == ["read_data", "submit_jobs"]
 
     async def test_a_clashing_client_name_falls_back_to_the_dated_default(
         self, service: TokenService, user: Principal, audited: list[AuditRecord]
     ) -> None:
-        await service.mint_for_client(user.subject, "Claude Code")
-        await service.mint_for_client(user.subject, "Claude Code")
+        await _mint_for_client(service, user.subject, "Claude Code")
+        await _mint_for_client(service, user.subject, "Claude Code")
 
         names = [s.name for s in await service.list_own(user)]
         assert len(names) == 2
@@ -307,7 +356,7 @@ class TestClientMint:
             await registry.record_mint(user.subject)
 
         with pytest.raises(TokenMintRateLimitedError) as excinfo:
-            await service.mint_for_client(user.subject, None)
+            await _mint_for_client(service, user.subject, None)
 
         assert excinfo.value.detail.startswith("Too many tokens minted")
         assert excinfo.value.retry_after_seconds > 0
@@ -318,7 +367,7 @@ class TestClientMint:
         self, service: TokenService, user: Principal, audited: list[AuditRecord]
     ) -> None:
         for _ in range(_MAX_MINTS_PER_HOUR):
-            await service.mint_for_client(user.subject, None)
+            await _mint_for_client(service, user.subject, None)
 
         with pytest.raises(TokenMintRateLimitedError):
             await _mint(service, user, "one-too-many")
@@ -330,7 +379,7 @@ class TestClientMint:
             await _mint(service, user, f"t{i}")
 
         with pytest.raises(TokenMintRateLimitedError):
-            await service.mint_for_client(user.subject, None)
+            await _mint_for_client(service, user.subject, None)
 
 
 class TestOwnerRevokeAndDelete:
@@ -563,3 +612,179 @@ class TestAdminViews:
     ) -> None:
         with pytest.raises(TokenPermissionRequiredError):
             await service.active_token_counts(user, [user.subject])
+
+
+class TestClientAuthorizations:
+    """The approvals the MCP OAuth consent step stores, and revoking an app with every PAT it was minted."""
+
+    async def test_an_approval_within_the_callers_permissions_validates(
+        self, service: TokenService, user: Principal
+    ) -> None:
+        grant = service.validate_approval(user, ["read_data"], DEFAULT_EXPIRY_DAYS)
+
+        assert grant == frozenset({"read_data"})
+
+    async def test_an_approval_beyond_the_callers_permissions_is_refused(
+        self, service: TokenService, user: Principal
+    ) -> None:
+        with pytest.raises(TokenGrantError) as excinfo:
+            service.validate_approval(user, ["read_data", "admin"], 30)
+
+        assert excinfo.value.detail == (
+            "Cannot grant permissions you don't currently hold: admin"
+        )
+
+    async def test_an_approval_with_no_permission_is_refused(
+        self, service: TokenService, user: Principal
+    ) -> None:
+        with pytest.raises(InvalidApprovalError) as excinfo:
+            service.validate_approval(user, [], 30)
+
+        assert excinfo.value.detail == "Choose at least one permission to approve."
+
+    @pytest.mark.parametrize("days", [0, DEFAULT_EXPIRY_DAYS + 1])
+    async def test_an_approval_outside_the_expiry_range_is_refused(
+        self, service: TokenService, user: Principal, days: int
+    ) -> None:
+        with pytest.raises(InvalidApprovalError) as excinfo:
+            service.validate_approval(user, ["read_data"], days)
+
+        assert excinfo.value.detail == (
+            f"expires_in_days must be between 1 and {DEFAULT_EXPIRY_DAYS}."
+        )
+
+    async def test_approving_stores_the_choice_and_a_repeat_overwrites_it(
+        self, service: TokenService, user: Principal
+    ) -> None:
+        await service.approve_client(
+            user,
+            client_id=CLIENT_ID,
+            client_name="Claude Code",
+            permissions=frozenset({"read_data"}),
+            expires_in_days=30,
+        )
+        await service.approve_client(
+            user,
+            client_id=CLIENT_ID,
+            client_name="Claude Code",
+            permissions=frozenset({"read_data"}),
+            expires_in_days=7,
+        )
+
+        previous = await service.previous_approval(user, CLIENT_ID)
+        assert previous is not None
+        assert previous.permissions == ["read_data"]
+        assert previous.expires_in_days == 7
+        [listed] = (await service.list_client_authorizations(user)).authorizations
+        assert listed.client_id == CLIENT_ID
+        assert listed.client_id_host == "client.example"
+        assert listed.client_name == "Claude Code"
+        assert listed.live_token_count == 0
+
+    async def test_no_previous_approval_is_none(
+        self, service: TokenService, user: Principal
+    ) -> None:
+        assert await service.previous_approval(user, CLIENT_ID) is None
+
+    async def test_the_listing_counts_only_the_clients_live_tokens(
+        self,
+        service: TokenService,
+        user: Principal,
+        audited: list[AuditRecord],
+    ) -> None:
+        await service.approve_client(
+            user,
+            client_id=CLIENT_ID,
+            client_name=None,
+            permissions=frozenset({"read_data"}),
+            expires_in_days=30,
+        )
+        await _mint_for_client(service, user.subject, "a")
+        revoked = await _mint_for_client(service, user.subject, "b")
+        [revoked_row] = [s for s in await service.list_own(user) if s.name == "b"]
+        await service.revoke_own(user, revoked_row.lookup_id)
+        await _mint_for_client(
+            service, user.subject, "other", client_id="https://other.example/c"
+        )
+        await _mint(service, user, "portal")
+
+        [listed] = (await service.list_client_authorizations(user)).authorizations
+
+        assert revoked.startswith(PAT_PREFIX)
+        assert listed.live_token_count == 1
+
+    async def test_revoking_an_app_revokes_its_tokens_and_forgets_it(
+        self,
+        service: TokenService,
+        user: Principal,
+        other: Principal,
+        audited: list[AuditRecord],
+    ) -> None:
+        await service.approve_client(
+            user,
+            client_id=CLIENT_ID,
+            client_name=None,
+            permissions=frozenset({"read_data"}),
+            expires_in_days=30,
+        )
+        await _mint_for_client(service, user.subject, "a")
+        await _mint_for_client(service, user.subject, "b")
+        await _mint_for_client(service, other.subject, "theirs")
+        portal = await _mint(service, user, "portal")
+        audited.clear()
+
+        revoked = await service.revoke_client_authorization(user, CLIENT_ID)
+
+        assert revoked.client_id == CLIENT_ID
+        assert revoked.revoked_token_count == 2
+        assert await service.previous_approval(user, CLIENT_ID) is None
+        active = [s for s in await service.list_own(user) if s.revoked_at is None]
+        assert [s.lookup_id for s in active] == [portal]
+        [theirs] = await service.list_own(other)
+        assert theirs.revoked_at is None
+        assert [r.action for r in audited] == ["token.revoked", "token.revoked"]
+
+    async def test_revoking_an_app_never_approved_is_not_found(
+        self, service: TokenService, user: Principal
+    ) -> None:
+        with pytest.raises(ClientAuthorizationNotFoundError):
+            await service.revoke_client_authorization(user, CLIENT_ID)
+
+    async def test_an_admin_lists_and_revokes_another_subjects_app(
+        self,
+        service: TokenService,
+        user: Principal,
+        admin: Principal,
+        audited: list[AuditRecord],
+    ) -> None:
+        await service.approve_client(
+            user,
+            client_id=CLIENT_ID,
+            client_name=None,
+            permissions=frozenset({"read_data"}),
+            expires_in_days=30,
+        )
+        await _mint_for_client(service, user.subject, "a")
+        audited.clear()
+
+        listed = await service.list_client_authorizations_of(admin, user.subject)
+        revoked = await service.revoke_client_authorization_of(
+            admin, user.subject, CLIENT_ID
+        )
+
+        assert [a.client_id for a in listed.authorizations] == [CLIENT_ID]
+        assert revoked.revoked_token_count == 1
+        [record] = audited
+        assert record.subject == admin.subject
+        assert record.args_summary.endswith(f"subject={user.subject} by_admin=true")
+
+    async def test_the_admin_views_need_their_permissions(
+        self, service: TokenService, user: Principal, other: Principal
+    ) -> None:
+        with pytest.raises(TokenPermissionRequiredError) as listing:
+            await service.list_client_authorizations_of(other, user.subject)
+        with pytest.raises(TokenPermissionRequiredError) as revoking:
+            await service.revoke_client_authorization_of(other, user.subject, CLIENT_ID)
+
+        assert listing.value.permission == PLATFORM_USERS_READ
+        assert revoking.value.permission == PLATFORM_TOKENS_REVOKE

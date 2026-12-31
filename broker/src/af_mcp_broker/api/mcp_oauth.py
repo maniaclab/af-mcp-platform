@@ -4,41 +4,38 @@
 way to obtain one is the portal's ``POST /v1/tokens`` -- which requires an
 already-authenticated Keycloak session, i.e. a human copy-pasting a token
 into a client config. This module is the bootstrap for clients with no
-credential: an MCP client can point at ``/v1/oauth/authorize``, get
-redirected through a real Keycloak login, and come back with a working PAT.
+credential: an MCP client can point at ``/v1/oauth/authorize``, send the
+user through the portal's consent page, and come back with a working PAT.
 
 The broker is emphatically **not** becoming an identity provider here -- see
 issue #144's "the broker is not an authorization server in the identity
-sense" resolution. It delegates authentication to Keycloak and mints its own
-credential once Keycloak has vouched for the human:
+sense" resolution. The user authenticates to the portal with Keycloak, and
+the consent API is ordinary JWT-authenticated ``/v1``:
 
-    MCP client --/authorize--> broker --redirect--> Keycloak login
-    Keycloak --code--> broker's own callback (as Keycloak's OAuth client)
-    broker exchanges that code, checks the access token carries the
-    `mcp-gateway` audience (issue #245), learns `sub`, mints an MCP-facing
-    auth code
-    broker --redirect w/ that code--> MCP client
-    MCP client --code + PKCE verifier--> broker's /token
-    broker mints a PAT, returns it as `access_token`
+    MCP client --/v1/oauth/authorize--> broker
+      allowlist, per-host limit, CIMD fetch, redirect_uri, PKCE checks
+      broker --302--> portal /authorize?ticket=<encrypted request>
+    portal (Keycloak login) --GET /v1/oauth/consent--> broker
+      the screen: who the client is, where it returns, what it may do
+    user approves or denies --POST /v1/oauth/consent--> broker
+      approve: store the approval, mint an MCP auth code
+      <- redirect_url back to the MCP client (code, or access_denied)
+    MCP client --code + PKCE verifier--> broker's /v1/oauth/token
+      broker mints a permission PAT, returns it as `access_token`
 
-Two independent PKCE/state pairs are in flight simultaneously and must not be
-confused:
-
-* The MCP client's own ``code_challenge``/``state`` (their exchange with
-  *this* broker, standard OAuth 2.1 client behaviour) -- carried inside the
-  encrypted state token below across the round trip to Keycloak and back,
-  since nothing else survives that hop.
-* The broker's own ``code_challenge``/``state`` (its exchange with
-  *Keycloak*, where the broker itself is the OAuth client) -- reuses
-  ``oauth_state.py``'s existing Fernet-cipher/nonce-cookie machinery
-  (``McpAuthorizePayload``/``build_mcp_authorize_state``/
-  ``decrypt_mcp_authorize_state``), the same shape ``api/oauth21.py`` already
-  uses for the (unrelated) backend-account-linking flow.
+The consent ticket names no user. The user is bound only at
+``POST /v1/oauth/consent``, by their JWT, so ``keycloak_dependency``'s
+audience check and ``require_platform_member`` apply unchanged, and a
+crafted authorize link can never mint a PAT without the user seeing and
+approving the client. The ticket is single use
+(``mcp_auth_codes.ConsentTicketStore``).
 
 Client registration is CIMD (``cimd_client.py``), mirroring rucio-mcp's
 in-house reference implementation: ``client_id`` is an https URL the broker
 dereferences at authorize time, self-referential, carrying the client's
 ``redirect_uris`` -- no ``/register`` endpoint, no per-client database.
+``Settings.mcp_oauth_allowed_client_ids`` optionally limits which clients
+may start the flow at all.
 
 The PAT minted at ``/token`` is transported in the ``access_token`` field
 because that is the shape OAuth clients understand -- see issue #144's
@@ -51,10 +48,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
-from typing import TYPE_CHECKING, Annotated, Any
-from urllib.parse import urlencode
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Annotated, Any, Literal
+from urllib.parse import quote, urlencode, urlparse
 
-import httpx2
 import jwt
 import structlog
 from fastapi import (
@@ -62,69 +59,64 @@ from fastapi import (
     Depends,
     Form,
     HTTPException,
+    Path,
     Query,
     Request,
     Response,
     status,
 )
 from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import BaseModel, ConfigDict
 
+from af_mcp_broker.api.auth import keycloak_dependency
+from af_mcp_broker.api.errors import RateLimitedHTTPException
 from af_mcp_broker.broker_state import get_broker_state, get_state_settings
 from af_mcp_broker.cimd_client import (
     CimdError,
+    is_allowed_client,
+    is_loopback_host,
     redirect_uri_matches,
-    resolve_cimd_client,
 )
 from af_mcp_broker.config import (
     Settings,  # noqa: TC001 -- FastAPI resolves the dependency annotations at runtime
 )
-from af_mcp_broker.identity import decode_broker_bearer, get_jwks
 from af_mcp_broker.mcp_auth_codes import McpAuthCodeRecord
-from af_mcp_broker.oauth_state import (
-    MCP_NONCE_COOKIE_NAME,
-    MCP_NONCE_COOKIE_PATH,
-    STATE_TOKEN_TTL_SECONDS,
-    StateTokenError,
-    build_mcp_authorize_state,
-    decrypt_mcp_authorize_state,
-    generate_nonce,
-    generate_pkce_pair,
+from af_mcp_broker.oauth_state import StateTokenError
+from af_mcp_broker.principal import (
+    Principal,
 )
 from af_mcp_broker.retry_after import (
     RateLimiter,
     log_rate_limited,
     retry_at_timestamp,
 )
+from af_mcp_broker.service_status import PermissionGrant, permission_grants
 from af_mcp_broker.shared_state import SharedStateUnavailableError
 from af_mcp_broker.tokens import TokenMintRateLimitedError
+from af_mcp_broker.tokens.views import (
+    ClientAuthorizationsResponse,
+    PreviousApproval,
+    RevokeClientAuthorizationResponse,
+    client_id_host,
+)
 
 if TYPE_CHECKING:
-    from cryptography.fernet import Fernet
-
-    from af_mcp_broker.mcp_auth_codes import McpAuthCodeStore
+    from af_mcp_broker.mcp_auth_codes import ConsentTicketStore, McpAuthCodeStore
+    from af_mcp_broker.oauth_state import ConsentTicket
 
 log = structlog.get_logger(__name__)
 
+# The credential-less bootstrap routes: /oauth/authorize and /oauth/token.
 router = APIRouter(tags=["mcp-oauth"])
+# The JWT-authenticated consent and connected-apps routes the portal calls.
+consent_router = APIRouter(tags=["mcp-oauth"])
 
-# PKCE code_challenge_method this broker accepts from MCP clients and always
-# uses itself against Keycloak -- "plain" is deliberately not supported (RFC
-# 7636 §4.2 allows it, but it defeats the point of PKCE against an attacker
-# who can observe the authorize request).
+# PKCE code_challenge_method this broker accepts from MCP clients -- "plain"
+# is deliberately not supported (RFC 7636 §4.2 allows it, but it defeats the
+# point of PKCE against an attacker who can observe the authorize request).
 _CODE_CHALLENGE_METHOD = "S256"
 
-# Scope requested from Keycloak for the login exchange: `openid` yields an
-# id_token carrying `sub` (who logged in), and `mcp-gateway` asks for the
-# broker's resource-server audience on the accompanying access token -- the
-# same audience identity.py's keycloak_dependency validates every /v1 bearer
-# against. The callback refuses to proceed (access_denied) when that audience
-# is missing (issue #245), so a plain Keycloak login by a user Keycloak won't
-# mint the audience for cannot bootstrap a PAT. Operators attach the
-# `mcp-gateway` client scope to the login client as a *Default* scope (see
-# docs/auth.md's operator setup reference), which makes this explicit request
-# redundant -- it is kept so the flow still works if that attachment is ever
-# flipped to Optional.
-_KEYCLOAK_LOGIN_SCOPE = "openid mcp-gateway"
+_NOT_CONFIGURED = "MCP OAuth bootstrap is not configured"
 
 
 def _oauth_error_redirect(redirect_uri: str, error: str, state: str) -> Response:
@@ -138,55 +130,29 @@ def _bad_request(detail: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
 
-def _state_cipher(request: Request) -> Fernet:
-    cipher = get_broker_state(request).oauth21_state_cipher
-    if cipher is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="MCP OAuth bootstrap is not configured",
-        )
-    return cipher
-
-
 def _auth_code_store(request: Request) -> McpAuthCodeStore:
     store = get_broker_state(request).mcp_auth_code_store
     if store is None:
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="MCP OAuth bootstrap is not configured",
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_NOT_CONFIGURED
         )
     return store
 
 
-def _require_keycloak_login_configured(settings: Settings) -> None:
-    if not settings.keycloak_login_client_id:
+def _consent_tickets(request: Request) -> ConsentTicketStore:
+    store = get_broker_state(request).consent_ticket_store
+    if store is None:
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="MCP OAuth bootstrap is not configured",
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_NOT_CONFIGURED
         )
+    return store
 
 
-def _keycloak_authorization_endpoint(settings: Settings) -> str:
-    """Keycloak's standard OIDC authorization endpoint -- Keycloak's ``/protocol/openid-connect/*`` paths are a fixed convention already relied on elsewhere in this codebase, not something discovered per deployment. Front-channel (a browser redirect), so it stays on ``oidc_issuer``, never ``oidc_backchannel_url``."""
-    return f"{settings.oidc_issuer.rstrip('/')}/protocol/openid-connect/auth"
-
-
-def _keycloak_token_endpoint(settings: Settings) -> str:
-    """Back-channel (the broker POSTs the code exchange itself), so it follows ``oidc_backchannel_url`` -- unlike the authorization endpoint above."""
-    return f"{settings.oidc_backchannel_url.rstrip('/')}/protocol/openid-connect/token"
-
-
-def _keycloak_login_redirect_uri(settings: Settings) -> str:
-    """Return the broker's own callback URL for the Keycloak login leg.
-
-    On ``broker_public_origin``, not request-relative, for the same reason
-    ``api/oauth21.py``'s ``_callback_url`` is: it must match what Keycloak has
-    registered for this client and share an origin with the host-only nonce
-    cookie set at authorize time.
-    """
-    return (
-        f"{settings.broker_public_origin.rstrip('/')}/v1/oauth/keycloak-login/callback"
-    )
+def _require_allowed_client(client_id: str, settings: Settings) -> None:
+    """Refuse *client_id* when the deployment allows only listed clients and it is not one."""
+    if not is_allowed_client(client_id, settings.mcp_oauth_allowed_client_ids):
+        log.info("mcp_oauth.client_refused", client_id=client_id)
+        raise _bad_request("client_id is not allowed on this deployment")
 
 
 def _b64url_no_pad(data: bytes) -> str:
@@ -200,71 +166,9 @@ def _pkce_challenge_matches(verifier: str, challenge: str) -> bool:
     )
 
 
-async def _access_token_denial_reason(
-    access_token: str | None, settings: Settings, http_client: httpx2.AsyncClient
-) -> str | None:
-    """Return why the login exchange's access token fails the broker-audience gate, or None when it passes.
-
-    The bootstrap's entitlement check (issue #245): the id_token proves *who*
-    logged in, but only the access token carries the `mcp-gateway` audience
-    Keycloak's client-scope filter mints exclusively for entitled users --
-    verified with the same decode `identity.get_principal` applies to every
-    /v1 bearer (`decode_broker_bearer`), so this path cannot drift from the
-    platform's one audience gate. Fails closed: a token response with no
-    access token at all is a denial, not a pass -- which is also the symptom
-    of the operator forgetting to attach the `mcp-gateway` client scope to
-    the login client (see docs/auth.md's operator setup reference).
-
-    The returned reason is safe to log: it never contains token material.
-    """
-    if not access_token:
-        return "token response carries no access_token"
-    keys = await get_jwks(settings, http_client)
-    try:
-        decode_broker_bearer(access_token, keys, settings)
-    except jwt.InvalidAudienceError:
-        return "access token lacks the broker audience"
-    except (jwt.InvalidTokenError, ValueError) as exc:
-        return f"access token failed verification: {exc}"
-    return None
-
-
-async def _verify_keycloak_id_token(
-    id_token: str, settings: Settings, http_client: httpx2.AsyncClient
-) -> str:
-    """Verify *id_token*'s signature/issuer/expiry and return its `sub` claim.
-
-    Audience is the broker's own login client id, not `settings.oidc_audience`
-    (the resource-server audience `identity.get_principal` validates a normal
-    bearer against) -- this id_token proves who logged in via the broker's
-    *login* client, a different relying party than the resource server.
-    Entitlement to the platform is checked separately, against the exchange's
-    access token -- see `_access_token_denial_reason`.
-    """
-    keys = await get_jwks(settings, http_client)
-    header = jwt.get_unverified_header(id_token)
-    kid = header.get("kid")
-    key_data = next((k for k in keys if k.get("kid") == kid), None)
-    if key_data is None and kid is None and len(keys) == 1:
-        key_data = keys[0]
-    if key_data is None:
-        raise _bad_request("Keycloak id_token key not found in JWKS")
-    try:
-        public_key = jwt.algorithms.RSAAlgorithm.from_jwk(key_data)  # type: ignore[arg-type]
-        claims = jwt.decode(
-            id_token,
-            public_key,  # type: ignore[arg-type]
-            algorithms=["RS256"],
-            audience=settings.keycloak_login_client_id,
-            issuer=settings.oidc_issuer,
-            options={"verify_exp": True},
-        )
-    except jwt.InvalidTokenError as exc:
-        raise _bad_request(f"Keycloak id_token is invalid: {exc}") from exc
-    sub = claims.get("sub")
-    if not sub:
-        raise _bad_request("Keycloak id_token has no sub claim")
-    return str(sub)
+def _iso_z(epoch: float) -> str:
+    """Render *epoch* as a whole-second UTC ISO 8601 time with a ``Z`` suffix."""
+    return datetime.fromtimestamp(epoch, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 # ---------------------------------------------------------------------------
@@ -286,23 +190,33 @@ async def authorize(
     code_challenge: Annotated[str | None, Query()] = None,
     code_challenge_method: Annotated[str | None, Query()] = None,
 ) -> Response:
-    """Resolve the MCP client's CIMD ``client_id``, then redirect the browser to Keycloak.
+    """Validate the MCP client's authorization request, then send the browser to the portal's consent page.
 
     No credential is required (or possible) here -- this is the *start* of
     authentication, not a request this broker can already authorize.
     ``client_id``/``redirect_uri`` are validated against the client's CIMD
     document before anything else, since nothing else in this handler may
-    safely redirect the browser to an unvalidated URI.
+    safely redirect the browser to an unvalidated URI. Nothing is minted
+    here: the consent page decides.
     """
-    _require_keycloak_login_configured(settings)
+    tickets = _consent_tickets(request)
 
     if not client_id or not redirect_uri:
         raise _bad_request("client_id and redirect_uri are required")
 
-    try:
-        cimd_client = await resolve_cimd_client(
-            client_id, client=get_broker_state(request).http_client
+    _require_allowed_client(client_id, settings)
+
+    retry_after_seconds = await tickets.admit(client_id_host(client_id))
+    if retry_after_seconds is not None:
+        raise RateLimitedHTTPException(
+            "Too many authorization requests for this client host. "
+            f"Try again in {retry_after_seconds}s.",
+            limiter=RateLimiter.MCP_OAUTH_AUTHORIZE,
+            retry_after_seconds=retry_after_seconds,
         )
+
+    try:
+        cimd_client = await get_broker_state(request).cimd_resolver.resolve(client_id)
     except CimdError as exc:
         raise _bad_request(f"Invalid client_id: {exc}") from exc
 
@@ -320,158 +234,229 @@ async def authorize(
     if code_challenge_method != _CODE_CHALLENGE_METHOD or not code_challenge:
         return _oauth_error_redirect(redirect_uri, "invalid_request", state)
 
-    cipher = _state_cipher(request)
-    broker_verifier, broker_challenge = generate_pkce_pair()
-    nonce = generate_nonce()
-    mcp_state_token = build_mcp_authorize_state(
-        cipher,
-        iss=settings.oauth21_effective_state_issuer,
-        pkce_verifier=broker_verifier,
-        mcp_client_id=client_id,
-        mcp_redirect_uri=redirect_uri,
+    ticket = tickets.issue(
+        client_id=client_id,
+        client_name=cimd_client.client_name,
+        redirect_uri=redirect_uri,
         mcp_state=state,
-        mcp_code_challenge=code_challenge,
-        mcp_client_name=cimd_client.client_name or "",
-        nonce=nonce,
+        code_challenge=code_challenge,
     )
-
-    query = urlencode(
-        {
-            "client_id": settings.keycloak_login_client_id,
-            "redirect_uri": _keycloak_login_redirect_uri(settings),
-            "response_type": "code",
-            "scope": _KEYCLOAK_LOGIN_SCOPE,
-            "code_challenge": broker_challenge,
-            "code_challenge_method": _CODE_CHALLENGE_METHOD,
-            "state": mcp_state_token,
-        }
-    )
-    response = RedirectResponse(
-        url=f"{_keycloak_authorization_endpoint(settings)}?{query}",
+    # PORTAL_URL is the chart's hosts.portal; empty, the path is host-relative
+    # (the local-dev portal proxies /v1 to the broker, so both share a host).
+    portal = settings.portal_url.rstrip("/")
+    return RedirectResponse(
+        url=f"{portal}/authorize?ticket={quote(ticket, safe='')}",
         status_code=status.HTTP_302_FOUND,
     )
-    response.set_cookie(
-        MCP_NONCE_COOKIE_NAME,
-        nonce,
-        max_age=STATE_TOKEN_TTL_SECONDS,
-        httponly=True,
-        secure=True,
-        samesite="lax",
-        path=MCP_NONCE_COOKIE_PATH,
-    )
-    return response
 
 
-@router.get(
-    "/oauth/keycloak-login/callback",
-    name="mcp_oauth_keycloak_login_callback",
-    summary="Receive the Keycloak login result and hand an MCP auth code back to the client",
-)
-async def keycloak_login_callback(
-    request: Request,
-    state: str,
-    settings: Annotated[Settings, Depends(get_state_settings)],
-    code: str | None = None,
-    error: str | None = None,
-) -> Response:
-    """Complete the broker's own login to Keycloak, then redirect the MCP client back with a broker-minted authorization code.
+# ---------------------------------------------------------------------------
+# Consent (the portal's /authorize page)
+# ---------------------------------------------------------------------------
 
-    Carries no Authorization header (this is a third-party redirect back into
-    a not-yet-authenticated flow) -- authenticated instead by possession of a
-    ``state`` token that decrypts under the broker's own key, has not
-    expired, is self-audienced, and whose embedded nonce matches the
-    ``MCP_NONCE_COOKIE_NAME`` cookie set by ``/oauth/authorize`` in the same
-    browser -- exactly the pattern ``api/oauth21.py``'s callback already
-    uses for the unrelated backend-linking flow.
-    """
-    cipher = _state_cipher(request)
-    cookie_nonce = request.cookies.get(MCP_NONCE_COOKIE_NAME)
-    if cookie_nonce is None:
-        raise _bad_request("Missing OAuth state nonce cookie")
 
+class ConsentRequestResponse(BaseModel):
+    """What the consent screen shows about a pending authorization request."""
+
+    model_config = ConfigDict(frozen=True)
+
+    # The client's identity is its client_id URL and that URL's host;
+    # client_name is only what the client says about itself (None when its
+    # document has none).
+    client_id: str
+    client_id_host: str
+    client_name: str | None
+    # Where the browser goes after a decision: the user should recognise it.
+    redirect_uri: str
+    redirect_host: str
+    redirect_is_loopback: bool
+    redirect_host_matches_client: bool
+    # Every permission the caller holds, the same shape as GET /v1/permissions.
+    available_permissions: list[PermissionGrant]
+    # The caller's stored approval of this client, to pre-fill the form.
+    previous_approval: PreviousApproval | None
+    default_expires_in_days: int
+    max_expires_in_days: int
+    # When the ticket expires; the decision must be posted before.
+    expires_at: str
+
+
+class ConsentDecisionRequest(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    ticket: str
+    decision: Literal["approve", "deny"]
+    # Required to approve; ignored for a denial.
+    permissions: list[str] | None = None
+    expires_in_days: int | None = None
+
+
+class ConsentDecisionResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    # The MCP client's redirect_uri with code and state (approve) or
+    # error=access_denied and state (deny); the portal navigates there.
+    redirect_url: str
+
+
+def _open_ticket(tickets: ConsentTicketStore, token: str) -> ConsentTicket:
     try:
-        payload = decrypt_mcp_authorize_state(
-            cipher, state, expected_iss=settings.oauth21_effective_state_issuer
-        )
+        return tickets.open(token)
     except StateTokenError as exc:
-        raise _bad_request(str(exc)) from exc
+        raise _bad_request("consent ticket is invalid or expired") from exc
 
-    if payload.nonce != cookie_nonce:
-        raise _bad_request("OAuth state nonce does not match cookie")
 
-    if error is not None:
-        log.warning("mcp_oauth.keycloak_login_failed", error=error)
-        response = _oauth_error_redirect(
-            payload.mcp_redirect_uri, "access_denied", payload.mcp_state
+def _consent_store_unavailable(exc: SharedStateUnavailableError) -> HTTPException:
+    # Fail closed: without the shared store a ticket could be used twice.
+    log.warning("mcp_oauth.consent_refused_shared_state_unavailable", error=str(exc))
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="The authorization request could not be verified; try again.",
+    )
+
+
+@consent_router.get(
+    "/oauth/consent",
+    response_model=ConsentRequestResponse,
+    summary="Describe a pending MCP client authorization for the consent screen",
+)
+async def get_consent(
+    request: Request,
+    principal: Annotated[Principal, Depends(keycloak_dependency)],
+    settings: Annotated[Settings, Depends(get_state_settings)],
+    ticket: Annotated[str, Query()],
+) -> ConsentRequestResponse:
+    """Return what the consent screen shows for *ticket*; nothing is decided or consumed."""
+    tickets = _consent_tickets(request)
+    pending = _open_ticket(tickets, ticket)
+    try:
+        used = await tickets.is_used(pending)
+    except SharedStateUnavailableError as exc:
+        raise _consent_store_unavailable(exc) from exc
+    if used:
+        raise _bad_request("consent ticket was already used")
+    _require_allowed_client(pending.client_id, settings)
+
+    state = get_broker_state(request)
+    client_host = client_id_host(pending.client_id)
+    redirect_host = urlparse(pending.redirect_uri).hostname or ""
+    return ConsentRequestResponse(
+        client_id=pending.client_id,
+        client_id_host=client_host,
+        client_name=pending.client_name,
+        redirect_uri=pending.redirect_uri,
+        redirect_host=redirect_host,
+        redirect_is_loopback=is_loopback_host(redirect_host),
+        redirect_host_matches_client=redirect_host == client_host,
+        available_permissions=permission_grants(
+            principal, state.entitlement_policy, state.service_registry
+        ),
+        previous_approval=await state.tokens.previous_approval(
+            principal, pending.client_id
+        ),
+        default_expires_in_days=settings.pat_default_expiry_days,
+        max_expires_in_days=settings.pat_default_expiry_days,
+        expires_at=_iso_z(pending.exp),
+    )
+
+
+@consent_router.post(
+    "/oauth/consent",
+    response_model=ConsentDecisionResponse,
+    summary="Approve or deny a pending MCP client authorization",
+)
+async def post_consent(
+    request: Request,
+    body: ConsentDecisionRequest,
+    principal: Annotated[Principal, Depends(keycloak_dependency)],
+    settings: Annotated[Settings, Depends(get_state_settings)],
+) -> ConsentDecisionResponse:
+    """Record the caller's decision on *ticket* and return where to send the browser.
+
+    The caller is whoever's JWT this is: the ticket names nobody. An approval
+    is validated before the ticket is consumed, so a correctable mistake
+    (no permission chosen, one not held) leaves the request open; once
+    consumed, a ticket cannot be decided again.
+    """
+    tickets = _consent_tickets(request)
+    pending = _open_ticket(tickets, body.ticket)
+    _require_allowed_client(pending.client_id, settings)
+    service = get_broker_state(request).tokens
+
+    grant: frozenset[str] = frozenset()
+    expires_in_days = 0
+    if body.decision == "approve":
+        if body.expires_in_days is None:
+            raise _bad_request("expires_in_days is required to approve")
+        expires_in_days = body.expires_in_days
+        grant = service.validate_approval(
+            principal, body.permissions or [], expires_in_days
         )
-        response.delete_cookie(MCP_NONCE_COOKIE_NAME, path=MCP_NONCE_COOKIE_PATH)
-        return response
-
-    if code is None:
-        raise _bad_request("Missing code or error in callback")
 
     try:
-        resp = await get_broker_state(request).http_client.post(
-            _keycloak_token_endpoint(settings),
-            data={
-                "grant_type": "authorization_code",
-                "code": code,
-                "redirect_uri": _keycloak_login_redirect_uri(settings),
-                "code_verifier": payload.pkce_verifier,
-                "client_id": settings.keycloak_login_client_id,
-                "client_secret": settings.keycloak_login_client_secret.get_secret_value(),
-            },
-            timeout=10.0,
-        )
-        resp.raise_for_status()
-        token_response = resp.json()
-        id_token = token_response["id_token"]
-    except (httpx2.HTTPError, KeyError) as exc:
-        log.warning("mcp_oauth.keycloak_token_exchange_failed", error=str(exc))
-        response = _oauth_error_redirect(
-            payload.mcp_redirect_uri, "server_error", payload.mcp_state
-        )
-        response.delete_cookie(MCP_NONCE_COOKIE_NAME, path=MCP_NONCE_COOKIE_PATH)
-        return response
+        first_use = await tickets.consume(pending)
+    except SharedStateUnavailableError as exc:
+        raise _consent_store_unavailable(exc) from exc
+    if not first_use:
+        raise _bad_request("consent ticket was already used")
 
-    # The mcp-gateway audience gate (issue #245) -- see
-    # _access_token_denial_reason. Refused here, before the id_token is even
-    # looked at: no auth code is stored, so no PAT can ever be redeemed from
-    # this login. access_denied, not server_error -- the platform worked; the
-    # user is not entitled, symmetric with the TokenAudienceError a JWT
-    # caller gets on /mcp.
-    http_client = get_broker_state(request).http_client
-    denial_reason = await _access_token_denial_reason(
-        token_response.get("access_token"), settings, http_client
+    if body.decision == "deny":
+        log.info(
+            "mcp_oauth.consent.denied",
+            subject=principal.subject,
+            client_id=pending.client_id,
+        )
+        query = urlencode({"error": "access_denied", "state": pending.mcp_state})
+        return ConsentDecisionResponse(redirect_url=f"{pending.redirect_uri}?{query}")
+
+    await service.approve_client(
+        principal,
+        client_id=pending.client_id,
+        client_name=pending.client_name,
+        permissions=grant,
+        expires_in_days=expires_in_days,
     )
-    if denial_reason is not None:
-        log.warning("mcp_oauth.bootstrap_not_entitled", reason=denial_reason)
-        response = _oauth_error_redirect(
-            payload.mcp_redirect_uri, "access_denied", payload.mcp_state
-        )
-        response.delete_cookie(MCP_NONCE_COOKIE_NAME, path=MCP_NONCE_COOKIE_PATH)
-        return response
-
-    principal_id = await _verify_keycloak_id_token(id_token, settings, http_client)
-
-    auth_code_store = _auth_code_store(request)
-    mcp_code = auth_code_store.put(
+    code = _auth_code_store(request).put(
         McpAuthCodeRecord(
-            principal_id=principal_id,
-            client_id=payload.mcp_client_id,
-            redirect_uri=payload.mcp_redirect_uri,
-            code_challenge=payload.mcp_code_challenge,
-            client_name=payload.mcp_client_name or None,
+            principal_id=principal.subject,
+            client_id=pending.client_id,
+            redirect_uri=pending.redirect_uri,
+            code_challenge=pending.code_challenge,
+            client_name=pending.client_name,
+            permissions=grant,
+            expires_in_days=expires_in_days,
         )
     )
+    query = urlencode({"code": code, "state": pending.mcp_state})
+    return ConsentDecisionResponse(redirect_url=f"{pending.redirect_uri}?{query}")
 
-    log.info("mcp_oauth.keycloak_login_succeeded", subject=principal_id)
-    query = urlencode({"code": mcp_code, "state": payload.mcp_state})
-    response = RedirectResponse(
-        url=f"{payload.mcp_redirect_uri}?{query}", status_code=status.HTTP_302_FOUND
+
+@consent_router.get(
+    "/oauth/authorizations",
+    response_model=ClientAuthorizationsResponse,
+    summary="List the MCP clients the caller has approved",
+)
+async def list_authorizations(
+    request: Request,
+    principal: Annotated[Principal, Depends(keycloak_dependency)],
+) -> ClientAuthorizationsResponse:
+    return await get_broker_state(request).tokens.list_client_authorizations(principal)
+
+
+@consent_router.delete(
+    "/oauth/authorizations/{client_id:path}",
+    response_model=RevokeClientAuthorizationResponse,
+    summary="Revoke an approved MCP client and every PAT minted for it",
+)
+async def revoke_authorization(
+    request: Request,
+    principal: Annotated[Principal, Depends(keycloak_dependency)],
+    client_id: Annotated[str, Path()],
+) -> RevokeClientAuthorizationResponse:
+    """Forget the caller's approval of *client_id* (URL-encoded) and revoke its live PATs; 404 when there is none."""
+    return await get_broker_state(request).tokens.revoke_client_authorization(
+        principal, client_id
     )
-    response.delete_cookie(MCP_NONCE_COOKIE_NAME, path=MCP_NONCE_COOKIE_PATH)
-    return response
 
 
 _UNVERIFIED_ISS_MAX = 256
@@ -575,7 +560,6 @@ def _missing_token_parameter(
 )
 async def token(
     request: Request,
-    settings: Annotated[Settings, Depends(get_state_settings)],
     grant_type: Annotated[str | None, Form()] = None,
     code: Annotated[str | None, Form()] = None,
     redirect_uri: Annotated[str | None, Form()] = None,
@@ -586,9 +570,10 @@ async def token(
 ) -> Response:
     """Validate the redeemed code, PKCE verifier, and client/redirect_uri match, then mint and return a PAT as ``access_token``.
 
-    The PAT is minted here -- on redemption -- not eagerly at the Keycloak
-    callback, so a code that is never redeemed (browser closed, network
-    failure) never produces an unclaimed credential. The mint shares
+    The PAT is minted here -- on redemption -- not eagerly at consent, so a
+    code that is never redeemed (browser closed, network failure) never
+    produces an unclaimed credential. It is a permission PAT with the grant
+    and lifetime the user approved. The mint shares
     ``POST /v1/tokens``'s rate limit; past it the answer is a 429 and the
     code is already spent, so the client restarts the flow after the wait.
 
@@ -664,7 +649,11 @@ async def token(
     # but POST /v1/tokens's rate limit and audit record.
     try:
         pat = await get_broker_state(request).tokens.mint_for_client(
-            record.principal_id, record.client_name
+            record.principal_id,
+            client_id=record.client_id,
+            client_name=record.client_name,
+            permissions=record.permissions,
+            expires_in_days=record.expires_in_days,
         )
     except TokenMintRateLimitedError as exc:
         # RFC 6749 section 5.2 has no rate-limit error for the token
@@ -692,6 +681,6 @@ async def token(
         {
             "access_token": pat,
             "token_type": "Bearer",
-            "expires_in": settings.pat_default_expiry_days * 86400,
+            "expires_in": record.expires_in_days * 86400,
         }
     )

@@ -191,14 +191,16 @@
           },
           "additionalProperties": false
         },
-        "tokenMint": {
+        "mcpOAuth": {
           "type": "object",
           "properties": {
-            "clientId": {
-              "type": "string"
-            },
-            "existingClientSecretSecret": {
-              "type": "string"
+            "allowedClientIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^https://"
+              },
+              "uniqueItems": true
             }
           },
           "additionalProperties": false
@@ -1643,57 +1645,6 @@
               }
             },
             "required": [
-              "publicOrigin",
-              "oauth21"
-            ]
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "tokenMint": {
-                "properties": {
-                  "clientId": {
-                    "minLength": 1
-                  }
-                },
-                "required": [
-                  "clientId"
-                ]
-              }
-            },
-            "required": [
-              "tokenMint"
-            ]
-          },
-          "then": {
-            "properties": {
-              "tokenMint": {
-                "properties": {
-                  "existingClientSecretSecret": {
-                    "minLength": 1
-                  }
-                },
-                "required": [
-                  "existingClientSecretSecret"
-                ]
-              },
-              "publicOrigin": {
-                "minLength": 1
-              },
-              "oauth21": {
-                "properties": {
-                  "existingStateKeySecret": {
-                    "minLength": 1
-                  }
-                },
-                "required": [
-                  "existingStateKeySecret"
-                ]
-              }
-            },
-            "required": [
-              "tokenMint",
               "publicOrigin",
               "oauth21"
             ]

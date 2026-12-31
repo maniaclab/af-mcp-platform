@@ -8,7 +8,11 @@ from typing import TYPE_CHECKING
 import pytest
 from cryptography.fernet import Fernet
 
-from af_mcp_broker.mcp_auth_codes import McpAuthCodeRecord, McpAuthCodeStore
+from af_mcp_broker.mcp_auth_codes import (
+    ConsentTicketStore,
+    McpAuthCodeRecord,
+    McpAuthCodeStore,
+)
 
 if TYPE_CHECKING:
     from af_mcp_broker.shared_state import (
@@ -33,6 +37,8 @@ def _record(**overrides: object) -> McpAuthCodeRecord:
         "redirect_uri": "http://localhost:12345/callback",
         "code_challenge": "challenge-abc",
         "client_name": "Test Client",
+        "permissions": frozenset({"read_data", "submit_jobs"}),
+        "expires_in_days": 30,
     }
     kwargs.update(overrides)
     return McpAuthCodeRecord(**kwargs)  # type: ignore[arg-type]
@@ -45,6 +51,20 @@ def _store(
     issuer: str = ISSUER,
 ) -> McpAuthCodeStore:
     return McpAuthCodeStore(
+        Fernet(key),
+        shared_state,
+        issuer=issuer,
+        clock=clock or time.time,
+    )
+
+
+def _tickets(
+    key: bytes,
+    shared_state: SharedState,
+    clock: _Clock | None = None,
+    issuer: str = ISSUER,
+) -> ConsentTicketStore:
+    return ConsentTicketStore(
         Fernet(key),
         shared_state,
         issuer=issuer,

@@ -64,21 +64,19 @@ if TYPE_CHECKING:
 
 
 def build_state_cipher(settings: Settings) -> Fernet | None:
-    """Return the Fernet cipher for in-flight OAuth 2.1 state, or None when neither flow that needs it is configured.
+    """Return the Fernet cipher for in-flight OAuth state, or None when no ``broker_state_key`` is set.
 
-    The cipher is shared by two independent flows that both encrypt in-flight
-    OAuth 2.1 state (oauth_state.py): backend-account-linking
-    (oauth21-direct identity_providers) and the MCP OAuth discovery bootstrap
-    flow (issue #140, api/mcp_oauth.py). Either configuring this cipher on
-    its own -- Settings._validate_oauth21_config/_validate_mcp_oauth_config
-    already refused to construct *settings* if either is configured without
-    broker_state_key.
+    The cipher is shared by two independent flows that both encrypt
+    in-flight state (oauth_state.py): backend-account-linking (oauth21-direct
+    identity_providers) and the MCP OAuth bootstrap (issue #140,
+    api/mcp_oauth.py). Settings._validate_oauth21_config already refused to
+    construct *settings* if an oauth21-direct entry is configured without
+    broker_state_key; the MCP OAuth bootstrap is available exactly when the
+    key is set.
     """
-    has_oauth21_provider = any(
-        cfg.type == "oauth21-direct" for cfg in settings.identity_providers
-    )
-    if has_oauth21_provider or settings.keycloak_login_client_id:
-        return Fernet(settings.broker_state_key.get_secret_value().encode())
+    key = settings.broker_state_key.get_secret_value()
+    if key:
+        return Fernet(key.encode())
     return None
 
 

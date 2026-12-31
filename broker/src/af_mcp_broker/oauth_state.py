@@ -45,16 +45,6 @@ _NONCE_BYTES = 16
 NONCE_COOKIE_NAME = "oauth_state_nonce"
 NONCE_COOKIE_PATH = "/v1/oauth/callback/"
 
-# Sibling cookie for the MCP OAuth discovery bootstrap flow (issue #140,
-# api/mcp_oauth.py) -- same CSRF-defence shape as NONCE_COOKIE_NAME/
-# NONCE_COOKIE_PATH above (a host-only nonce cookie set at authorize time and
-# checked at callback time), kept as its own name/path rather than reused
-# because it protects a different flow with a different payload shape
-# (McpAuthorizePayload below, not StatePayload) and a different callback
-# path.
-MCP_NONCE_COOKIE_NAME = "mcp_oauth_state_nonce"
-MCP_NONCE_COOKIE_PATH = "/v1/oauth/keycloak-login/callback"
-
 _STATE_PAYLOAD_FIELDS = (
     "iss",
     "aud",
@@ -300,94 +290,104 @@ def decrypt_state_token(
 
 
 # ---------------------------------------------------------------------------
-# MCP OAuth discovery bootstrap state (issue #140, api/mcp_oauth.py) --
-# sibling to StatePayload/build_state_token/decrypt_state_token above,
-# sharing the same Fernet cipher, TTL, and nonce-cookie CSRF pattern, but
-# carrying a different payload shape: at authorize time there is no
-# authenticated principal yet (that is the entire point of this flow), and
-# what must survive the round trip to Keycloak and back is the *MCP client's*
-# pending authorization request (its own redirect_uri/state/PKCE challenge),
-# not an already-known subject/backend-alias/portal-return-path.
+# MCP OAuth consent ticket (api/mcp_oauth.py) -- carries a validated MCP
+# authorization request from /v1/oauth/authorize, through the portal's
+# consent page, to POST /v1/oauth/consent. Same cipher and iss/aud binding as
+# the state token above, but no user: at authorize time nobody has
+# authenticated, and the user is bound only when they approve, by their JWT.
+# Single use is enforced by mcp_auth_codes.ConsentTicketStore.
 # ---------------------------------------------------------------------------
 
-_MCP_AUTHORIZE_PAYLOAD_FIELDS = (
+# Long enough for a portal login plus reading the consent screen.
+CONSENT_TICKET_TTL_SECONDS = 600
+
+# 128-bit random ticket id; keys the single-use marker.
+_TICKET_ID_BYTES = 16
+
+_CONSENT_TICKET_FIELDS = (
     "iss",
     "aud",
-    "pkce_verifier",
-    "mcp_client_id",
-    "mcp_redirect_uri",
+    "ticket_id",
+    "client_id",
+    "client_name",
+    "redirect_uri",
     "mcp_state",
-    "mcp_code_challenge",
-    "mcp_client_name",
-    "nonce",
+    "code_challenge",
     "iat",
     "exp",
 )
 
 
 @dataclass(frozen=True)
-class McpAuthorizePayload:
-    iss: str
-    aud: str
-    # The broker's OWN PKCE verifier for its authorization_code exchange with
-    # Keycloak below -- unrelated to mcp_code_challenge, which is the MCP
-    # client's PKCE challenge for its exchange with the broker at /v1/oauth/token.
-    pkce_verifier: str
-    mcp_client_id: str
-    mcp_redirect_uri: str
+class ConsentTicket:
+    ticket_id: str
+    # The MCP client's CIMD URL, validated at authorize time.
+    client_id: str
+    # The name the client's CIMD document declares; None when it has none.
+    client_name: str | None
+    # Validated against the client's CIMD document at authorize time.
+    redirect_uri: str
+    # The MCP client's own ``state``, echoed back on the redirect.
     mcp_state: str
-    mcp_code_challenge: str
-    # "" (never None -- the payload round-trips through JSON) when the CIMD
-    # document had no client_name.
-    mcp_client_name: str
-    nonce: str
+    # The MCP client's PKCE S256 challenge for its /v1/oauth/token call.
+    code_challenge: str
     iat: int
     exp: int
 
 
-def build_mcp_authorize_state(
+def build_consent_ticket(
     cipher: Fernet,
     *,
     iss: str,
-    pkce_verifier: str,
-    mcp_client_id: str,
-    mcp_redirect_uri: str,
+    client_id: str,
+    client_name: str | None,
+    redirect_uri: str,
     mcp_state: str,
-    mcp_code_challenge: str,
-    mcp_client_name: str,
-    nonce: str,
+    code_challenge: str,
+    now: int | None = None,
 ) -> str:
-    """Encrypt an in-flight MCP OAuth bootstrap authorize request into an opaque token -- the `state` the broker sends to Keycloak as its own OAuth client."""
+    """Encrypt a validated MCP authorization request into an opaque consent ticket, valid for ``CONSENT_TICKET_TTL_SECONDS``."""
     return encrypt_claims(
         cipher,
         {
-            "pkce_verifier": pkce_verifier,
-            "mcp_client_id": mcp_client_id,
-            "mcp_redirect_uri": mcp_redirect_uri,
+            "ticket_id": secrets.token_urlsafe(_TICKET_ID_BYTES),
+            "client_id": client_id,
+            # "" (never None -- the payload round-trips through JSON).
+            "client_name": client_name or "",
+            "redirect_uri": redirect_uri,
             "mcp_state": mcp_state,
-            "mcp_code_challenge": mcp_code_challenge,
-            "mcp_client_name": mcp_client_name,
-            "nonce": nonce,
+            "code_challenge": code_challenge,
         },
         iss=iss,
-        ttl_seconds=STATE_TOKEN_TTL_SECONDS,
+        ttl_seconds=CONSENT_TICKET_TTL_SECONDS,
+        now=now,
     )
 
 
-def decrypt_mcp_authorize_state(
-    cipher: Fernet, token: str, *, expected_iss: str
-) -> McpAuthorizePayload:
-    """Decrypt and validate a state token minted by ``build_mcp_authorize_state``.
+def decrypt_consent_ticket(
+    cipher: Fernet, token: str, *, expected_iss: str, now: int | None = None
+) -> ConsentTicket:
+    """Decrypt and validate a ticket minted by ``build_consent_ticket``.
 
-    Same failure modes as ``decrypt_state_token`` (see its docstring): Fernet
-    TTL/HMAC failure, malformed JSON, missing fields, a mismatched
-    ``iss``/``aud``, or an already-past ``exp`` all raise ``StateTokenError``.
+    Same failure modes as ``decrypt_state_token``: any invalid, expired,
+    malformed or foreign ticket raises ``StateTokenError``. Whether the
+    ticket was already used is not checked here.
     """
     data = decrypt_claims(
         cipher,
         token,
-        fields=_MCP_AUTHORIZE_PAYLOAD_FIELDS,
+        fields=_CONSENT_TICKET_FIELDS,
         expected_iss=expected_iss,
-        ttl_seconds=STATE_TOKEN_TTL_SECONDS,
+        ttl_seconds=CONSENT_TICKET_TTL_SECONDS,
+        now=now,
     )
-    return McpAuthorizePayload(**{k: data[k] for k in _MCP_AUTHORIZE_PAYLOAD_FIELDS})
+    return ConsentTicket(
+        ticket_id=data["ticket_id"],
+        client_id=data["client_id"],
+        client_name=data["client_name"] or None,
+        redirect_uri=data["redirect_uri"],
+        mcp_state=data["mcp_state"],
+        code_challenge=data["code_challenge"],
+        iat=data["iat"],
+        exp=data["exp"],
+    )

@@ -47,35 +47,13 @@ spec:
               protocol: TCP
           env:
             {{- include "af-mcp-platform.broker.env" . | nindent 12 }}
-            # Confidential Keycloak client credentials (TOKEN_MINT_CLIENT_ID/
-            # TOKEN_MINT_CLIENT_SECRET) the broker's own /v1/oauth/authorize
-            # authenticates as when it stands in for an MCP client during the
-            # OAuth discovery bootstrap flow (issue #140, api/mcp_oauth.py --
-            # Settings.keycloak_login_client_id/_secret). Deployment-only, not
-            # part of the shared af-mcp-platform.broker.env template: the
-            # token-sweep CronJob's entrypoint (token_sweep.py) never imports
-            # api/mcp_oauth.py, so there's no reason for its pod spec to carry
-            # this credential -- Settings() tolerates it being absent there
-            # (Settings._validate_mcp_oauth_config only requires
-            # broker_state_key/broker_public_origin when this client id is
-            # actually set, same "half-configured must fail loudly, absent is
-            # a valid degraded state" shape as oauth21-direct's validation).
-            # These env var names come from the RFC 8693 token-exchange
-            # design that issue #144 step 2a replaced with broker-issued
-            # PATs; TOKEN_MINT_CLIENT_ID/SECRET serve a
-            # different grant type (authorization_code instead of
-            # token-exchange) rather than adding a second env var pair for
-            # the same "confidential client + sealed secret" shape.
-            {{- if .Values.broker.tokenMint.clientId }}
-            - name: TOKEN_MINT_CLIENT_ID
-              value: {{ .Values.broker.tokenMint.clientId | quote }}
-            {{- end }}
-            {{- if .Values.broker.tokenMint.existingClientSecretSecret }}
-            - name: TOKEN_MINT_CLIENT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.broker.tokenMint.existingClientSecretSecret | quote }}
-                  key: token-mint-client-secret
+            # Clients allowed to start the MCP OAuth bootstrap flow
+            # (api/mcp_oauth.py). Deployment-only, not part of the shared
+            # af-mcp-platform.broker.env template: no other pod serves
+            # /v1/oauth/authorize. Unset allows any client.
+            {{- with .Values.broker.mcpOAuth.allowedClientIds }}
+            - name: MCP_OAUTH_ALLOWED_CLIENT_IDS
+              value: {{ toJson . | quote }}
             {{- end }}
             # AF Broker Identity Token signing (issue #162), shared with the
             # credmon-sync job (_broker-pod.tpl). Not part of the shared

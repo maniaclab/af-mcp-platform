@@ -1,4 +1,4 @@
-"""Builders for the identity-side subsystems: the dev auth bypass, the principal cache, the token registry and the MCP OAuth bootstrap code store."""
+"""Builders for the identity-side subsystems: the dev auth bypass, the principal cache, the token registry and the MCP OAuth bootstrap code and consent ticket stores."""
 
 from __future__ import annotations
 
@@ -7,8 +7,9 @@ from typing import TYPE_CHECKING
 
 import structlog
 
+from af_mcp_broker.client_authorizations import build_client_authorization_backend
 from af_mcp_broker.identity import build_dev_principal, issuer_is_local
-from af_mcp_broker.mcp_auth_codes import McpAuthCodeStore
+from af_mcp_broker.mcp_auth_codes import ConsentTicketStore, McpAuthCodeStore
 from af_mcp_broker.principal_cache import PrincipalCache, build_principal_cache_backend
 from af_mcp_broker.principal_directory import (
     KeycloakPrincipalDirectory,
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
     import httpx2
     from cryptography.fernet import Fernet
 
+    from af_mcp_broker.client_authorizations import ClientAuthorizationBackend
     from af_mcp_broker.config import Settings
     from af_mcp_broker.principal import Principal
     from af_mcp_broker.shared_state import SharedState
@@ -171,10 +173,11 @@ def build_user_search(principal_cache: PrincipalCache | None) -> UserSearch:
 
 @dataclass(frozen=True)
 class TokenRegistries:
-    """The token registry facade and the backend it wraps (the aggregator's PAT validation reads the backend directly)."""
+    """The token registry facade and the backend it wraps (the aggregator's PAT validation reads the backend directly), and the store of approved MCP clients, which follows the same backend selection."""
 
     backend: TokenRegistryBackend
     registry: TokenRegistry
+    client_authorizations: ClientAuthorizationBackend
 
 
 def build_token_registry(
@@ -187,7 +190,9 @@ def build_token_registry(
     """
     backend = build_token_registry_backend(settings, vaults)
     return TokenRegistries(
-        backend=backend, registry=TokenRegistry(backend, shared_state)
+        backend=backend,
+        registry=TokenRegistry(backend, shared_state),
+        client_authorizations=build_client_authorization_backend(settings, vaults),
     )
 
 
@@ -196,8 +201,8 @@ def build_mcp_auth_code_store(
 ) -> McpAuthCodeStore | None:
     """Build the MCP OAuth discovery bootstrap code store (issue #140), or None when there is no state cipher.
 
-    Short-lived, single-use authorization codes minted by the Keycloak-login
-    callback and redeemed at /v1/oauth/token. Codes are self-contained under
+    Short-lived, single-use authorization codes minted when the user approves
+    a client on the consent screen and redeemed at /v1/oauth/token. Codes are self-contained under
     the same Fernet cipher as the rest of the flow's state, and single use is
     enforced through the shared store -- see mcp_auth_codes.py's module
     docstring. None whenever the cipher is (api/mcp_oauth.py's routes 503 on
@@ -206,6 +211,23 @@ def build_mcp_auth_code_store(
     if state_cipher is None:
         return None
     return McpAuthCodeStore(
+        state_cipher,
+        shared_state,
+        issuer=settings.oauth21_effective_state_issuer,
+    )
+
+
+def build_consent_ticket_store(
+    settings: Settings, state_cipher: Fernet | None, shared_state: SharedState
+) -> ConsentTicketStore | None:
+    """Build the MCP OAuth consent ticket store, or None when there is no state cipher.
+
+    Tickets are encrypted under the same cipher and issuer as the codes, and
+    single use goes through the shared store -- see mcp_auth_codes.py.
+    """
+    if state_cipher is None:
+        return None
+    return ConsentTicketStore(
         state_cipher,
         shared_state,
         issuer=settings.oauth21_effective_state_issuer,

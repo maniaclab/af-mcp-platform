@@ -323,7 +323,7 @@ class ServiceSpec:
         values, "__none__" excluded (it's an open-access opt-in, not a real
         permission a group needs to grant). Used where the exact tool being
         called doesn't matter: the "your access" grants list
-        (api/permissions.py's _grants_for), a service's coarse availability
+        (service_status.py's permission_grants), a service's coarse availability
         status (service_status.py's service_status), and app.py's startup check that every
         declared permission is reachable by at least one group.
         """

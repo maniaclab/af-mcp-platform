@@ -31,8 +31,9 @@ def _declared_v1_paths() -> set[str]:
         module = importlib.import_module(f"{api_package.__name__}.{module_info.name}")
         for value in vars(module).values():
             if isinstance(value, APIRouter):
+                # path_format, as OpenAPI lists it: without a `:path` convertor.
                 paths.update(
-                    f"/v1{route.path}"
+                    f"/v1{route.path_format}"
                     for route in value.routes
                     if isinstance(route, APIRoute)
                 )

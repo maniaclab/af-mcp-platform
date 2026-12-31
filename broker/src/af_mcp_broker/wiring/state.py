@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from af_mcp_broker.backend_client import ToolListingCache
 from af_mcp_broker.broker_state import BrokerState
+from af_mcp_broker.cimd_client import CimdResolver
 from af_mcp_broker.credentials.redeem import CredentialRedeemService
 from af_mcp_broker.tokens import TokenService
 from af_mcp_broker.usage import UsageService
@@ -16,6 +17,7 @@ if TYPE_CHECKING:
     from fastmcp import FastMCP
     from starlette.types import ASGIApp
 
+    from af_mcp_broker.client_authorizations import ClientAuthorizationBackend
     from af_mcp_broker.config import Settings
     from af_mcp_broker.credentials import (
         BrokerTokenIssuer,
@@ -26,7 +28,7 @@ if TYPE_CHECKING:
     from af_mcp_broker.feedback import FeedbackService
     from af_mcp_broker.lint_observations import LintObservationStore
     from af_mcp_broker.maintenance import MaintenanceModeStore
-    from af_mcp_broker.mcp_auth_codes import McpAuthCodeStore
+    from af_mcp_broker.mcp_auth_codes import ConsentTicketStore, McpAuthCodeStore
     from af_mcp_broker.principal import Principal
     from af_mcp_broker.principal_cache import PrincipalCache
     from af_mcp_broker.shared_state import SharedState
@@ -48,9 +50,11 @@ def build_broker_state(
     x509_provider: X509Provider | None,
     oauth21_state_cipher: Fernet | None,
     token_registry: TokenRegistry,
+    client_authorizations: ClientAuthorizationBackend,
     principal_cache: PrincipalCache | None,
     user_search: UserSearch,
     mcp_auth_code_store: McpAuthCodeStore | None,
+    consent_ticket_store: ConsentTicketStore | None,
     broker_token_issuer: BrokerTokenIssuer | None,
     usage_store: UsageStore,
     maintenance_mode_store: MaintenanceModeStore,
@@ -63,7 +67,7 @@ def build_broker_state(
     dev_bypass_principal: Principal | None,
     metrics_port: int | None,
 ) -> BrokerState:
-    """Flatten the lifespan's built subsystems (and the groups they come in) into one ``BrokerState``, with a cold tool-listing cache, the usage service over *usage_store*, the PAT service over *token_registry* and the credential service over the credential registry and the identity targets."""
+    """Flatten the lifespan's built subsystems (and the groups they come in) into one ``BrokerState``, with a cold tool-listing cache, the usage service over *usage_store*, the PAT service over *token_registry* and *client_authorizations*, a CIMD resolver over *http_client* and the credential service over the credential registry and the identity targets."""
     return BrokerState(
         settings=settings,
         http_client=http_client,
@@ -98,10 +102,13 @@ def build_broker_state(
             token_registry,
             catalog.entitlement_policy,
             settings.pat_default_expiry_days,
+            client_authorizations,
         ),
         principal_cache=principal_cache,
         user_search=user_search,
         mcp_auth_code_store=mcp_auth_code_store,
+        consent_ticket_store=consent_ticket_store,
+        cimd_resolver=CimdResolver(http_client),
         broker_token_issuer=broker_token_issuer,
         usage_store=usage_store,
         usage=UsageService(usage_store, catalog.entitlement_policy),

@@ -14,6 +14,12 @@ back to the dated default name on a clash). Both build their record the
 same way, through ``_new_record``, are held to one mint rate limit per
 subject, and write the same ``token.minted`` audit record, whose ``via``
 tells them apart.
+
+The bootstrap mints only for a client the user approved on the consent
+screen, so this service also keeps those approvals
+(``client_authorizations.py``): it validates and stores them, lists them
+with their live PAT counts, and revokes an app together with every PAT
+minted for it.
 """
 
 from __future__ import annotations
@@ -31,6 +37,7 @@ from af_mcp_broker.authorization import (
     PLATFORM_USERS_READ,
     get_principal_permissions,
 )
+from af_mcp_broker.client_authorizations import ClientAuthorization
 from af_mcp_broker.logging import current_request_id
 from af_mcp_broker.pat import mint_pat
 from af_mcp_broker.token_registry import (
@@ -40,6 +47,8 @@ from af_mcp_broker.token_registry import (
     default_token_name,
 )
 from af_mcp_broker.tokens.errors import (
+    ClientAuthorizationNotFoundError,
+    InvalidApprovalError,
     TokenGrantError,
     TokenMintRateLimitedError,
     TokenNameConflictError,
@@ -50,12 +59,17 @@ from af_mcp_broker.tokens.errors import (
 )
 from af_mcp_broker.tokens.views import (
     ClearTokensResponse,
+    ClientAuthorizationsResponse,
     DeleteTokenResponse,
     MintTokenResponse,
+    PreviousApproval,
     RevokeAllTokensResponse,
+    RevokeClientAuthorizationResponse,
     RevokeTokenResponse,
     TokenSummary,
     iso,
+    to_authorization_summary,
+    to_previous_approval,
     to_summary,
 )
 
@@ -63,6 +77,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from af_mcp_broker.authorization import EntitlementPolicy
+    from af_mcp_broker.client_authorizations import ClientAuthorizationBackend
     from af_mcp_broker.principal import Principal
     from af_mcp_broker.token_registry import TokenRegistry
 
@@ -82,6 +97,7 @@ def _new_record(
     expires_at: float | None,
     note: str | None,
     permission_grant: frozenset[str] | None = None,
+    client_id: str | None = None,
 ) -> TokenRecord:
     """Return a fresh (never used, never revoked) record for a PAT just minted with ``pat.mint_pat``."""
     return TokenRecord(
@@ -95,6 +111,7 @@ def _new_record(
         last_used_at=None,
         note=note,
         permission_grant=permission_grant,
+        client_id=client_id,
     )
 
 
@@ -106,10 +123,12 @@ class TokenService:
         registry: TokenRegistry,
         policy: EntitlementPolicy,
         default_expiry_days: int,
+        client_authorizations: ClientAuthorizationBackend,
     ) -> None:
         self._registry = registry
         self._policy = policy
         self._default_expiry_days = default_expiry_days
+        self._client_authorizations = client_authorizations
 
     # -- minting ------------------------------------------------------------
 
@@ -140,12 +159,7 @@ class TokenService:
         # consult this check at all.
         permission_grant: frozenset[str] | None = None
         if permissions is not None:
-            requested = frozenset(permissions)
-            current_caps = get_principal_permissions(principal, self._policy)
-            missing = sorted(requested - current_caps)
-            if missing:
-                raise TokenGrantError(missing)
-            permission_grant = requested
+            permission_grant = self._check_grant(principal, permissions)
 
         plaintext, lookup_id, secret_hash = mint_pat()
         now = time.time()
@@ -207,17 +221,28 @@ class TokenService:
             else None,
         )
 
-    async def mint_for_client(self, subject: str, client_name: str | None) -> str:
-        """Mint a fresh PAT for *subject* at the end of the MCP OAuth bootstrap and return its plaintext.
+    async def mint_for_client(
+        self,
+        subject: str,
+        *,
+        client_id: str,
+        client_name: str | None,
+        permissions: frozenset[str],
+        expires_in_days: int,
+    ) -> str:
+        """Mint a fresh permission PAT for *subject* at the end of the MCP OAuth bootstrap and return its plaintext.
 
-        Takes the subject Keycloak vouched for, not a ``Principal``: the
-        bootstrap has only the login's ``sub``. Always mints a *new* PAT
-        (issue #140's "create a new PAT per successful bootstrap rather than
-        reusing one" decision) -- never looks up or reuses an existing
-        record for this principal. The name prefers the MCP client's own
-        CIMD ``client_name`` (issue #140's "sensible default name"), falling
-        back to the standard dated default when absent. Held to the same
-        mint rate limit as ``mint``, and refused before anything is minted.
+        Takes the subject that approved the client on the consent screen, not
+        a ``Principal``: the token endpoint has only the code's record.
+        *permissions* and *expires_in_days* are what that approval chose, and
+        the record carries *client_id* so revoking the app finds this PAT.
+        Always mints a *new* PAT (issue #140's "create a new PAT per
+        successful bootstrap rather than reusing one" decision) -- never
+        looks up or reuses an existing record for this principal. The name
+        prefers the MCP client's own CIMD ``client_name`` (issue #140's
+        "sensible default name"), falling back to the standard dated default
+        when absent. Held to the same mint rate limit as ``mint``, and
+        refused before anything is minted.
         """
         await self._check_mint_rate_limit(subject)
 
@@ -229,8 +254,10 @@ class TokenService:
             secret_hash,
             name=client_name or default_token_name(lookup_id, now),
             created_at=now,
-            expires_at=now + self._default_expiry_days * 86400,
+            expires_at=now + expires_in_days * 86400,
             note=_BOOTSTRAP_NOTE,
+            permission_grant=permissions,
+            client_id=client_id,
         )
         try:
             await self._registry.put(record)
@@ -243,8 +270,13 @@ class TokenService:
                 record, name=default_token_name(lookup_id, now)
             )
             await self._registry.put(record)
-        logger.info("mcp_oauth.pat_minted", lookup_id=lookup_id, subject=subject)
-        # The bootstrap has only the login's subject, so no POSIX uid.
+        logger.info(
+            "mcp_oauth.pat_minted",
+            lookup_id=lookup_id,
+            subject=subject,
+            client_id=client_id,
+        )
+        # The bootstrap has only the approver's subject, so no POSIX uid.
         await self._record_mint(
             subject,
             None,
@@ -252,8 +284,143 @@ class TokenService:
             name=record.name,
             expires_at=record.expires_at,
             via="oauth_bootstrap",
+            client_id=client_id,
         )
         return plaintext
+
+    # -- MCP client approvals -------------------------------------------------
+
+    def validate_approval(
+        self, principal: Principal, permissions: list[str], expires_in_days: int
+    ) -> frozenset[str]:
+        """Check an approval *principal* is about to give an MCP client and return its grant.
+
+        The grant must name at least one permission, every one of which
+        *principal* currently holds (the same advisory check as ``mint``),
+        and the lifetime runs from one day to the configured default: the
+        consent screen never offers a never-expiring PAT.
+        """
+        if not permissions:
+            raise InvalidApprovalError("Choose at least one permission to approve.")
+        if not 1 <= expires_in_days <= self._default_expiry_days:
+            raise InvalidApprovalError(
+                f"expires_in_days must be between 1 and {self._default_expiry_days}."
+            )
+        return self._check_grant(principal, permissions)
+
+    async def approve_client(
+        self,
+        principal: Principal,
+        *,
+        client_id: str,
+        client_name: str | None,
+        permissions: frozenset[str],
+        expires_in_days: int,
+    ) -> None:
+        """Store *principal*'s approval of *client_id*, replacing an earlier one; *permissions* comes from ``validate_approval``."""
+        await self._client_authorizations.put(
+            ClientAuthorization(
+                subject=principal.subject,
+                client_id=client_id,
+                client_name=client_name,
+                permissions=permissions,
+                expires_in_days=expires_in_days,
+                approved_at=time.time(),
+            )
+        )
+        logger.info(
+            "mcp_oauth.consent.approved",
+            subject=principal.subject,
+            client_id=client_id,
+            permission_count=len(permissions),
+            expires_in_days=expires_in_days,
+        )
+
+    async def previous_approval(
+        self, principal: Principal, client_id: str
+    ) -> PreviousApproval | None:
+        """Return *principal*'s stored approval of *client_id* for the consent screen, or None."""
+        authorization = await self._client_authorizations.get(
+            principal.subject, client_id
+        )
+        return to_previous_approval(authorization) if authorization else None
+
+    async def list_client_authorizations(
+        self, principal: Principal
+    ) -> ClientAuthorizationsResponse:
+        """List the MCP clients *principal* has approved, each with its live PAT count."""
+        return await self._authorizations_of(principal.subject)
+
+    async def revoke_client_authorization(
+        self, principal: Principal, client_id: str
+    ) -> RevokeClientAuthorizationResponse:
+        """Forget *principal*'s approval of *client_id* and revoke every live PAT minted for it."""
+        return await self._revoke_client(principal, principal.subject, client_id)
+
+    async def list_client_authorizations_of(
+        self, principal: Principal, subject: str
+    ) -> ClientAuthorizationsResponse:
+        """List *subject*'s approved MCP clients (``platform:users:read``)."""
+        self._require(principal, PLATFORM_USERS_READ)
+        return await self._authorizations_of(subject)
+
+    async def revoke_client_authorization_of(
+        self, principal: Principal, subject: str, client_id: str
+    ) -> RevokeClientAuthorizationResponse:
+        """Revoke *subject*'s approval of *client_id* and its PATs (``platform:tokens:revoke``)."""
+        self._require(principal, PLATFORM_TOKENS_REVOKE)
+        return await self._revoke_client(principal, subject, client_id)
+
+    async def _authorizations_of(self, subject: str) -> ClientAuthorizationsResponse:
+        authorizations = await self._client_authorizations.list_for_subject(subject)
+        tokens = await self._registry.list_for_principal(subject)
+        now = time.time()
+        return ClientAuthorizationsResponse(
+            authorizations=[
+                to_authorization_summary(
+                    authorization,
+                    sum(
+                        1
+                        for t in tokens
+                        if t.client_id == authorization.client_id and t.is_active(now)
+                    ),
+                )
+                for authorization in authorizations
+            ]
+        )
+
+    async def _revoke_client(
+        self, actor: Principal, subject: str, client_id: str
+    ) -> RevokeClientAuthorizationResponse:
+        """Delete *subject*'s approval of *client_id*, then revoke its live PATs, auditing each as *actor*."""
+        if not await self._client_authorizations.delete(subject, client_id):
+            raise ClientAuthorizationNotFoundError
+        now = time.time()
+        revoked = 0
+        for record in await self._registry.list_for_principal(subject):
+            if record.client_id != client_id or not record.is_active(now):
+                continue
+            if await self._registry.revoke(subject, record.lookup_id) is None:
+                continue
+            revoked += 1
+            if actor.subject == subject:
+                await self._audit(
+                    actor,
+                    "token.revoked",
+                    record.lookup_id,
+                    args_summary=f"lookup_id={record.lookup_id}",
+                )
+            else:
+                await self._audit_admin_revocation(actor, record.lookup_id, subject)
+        logger.info(
+            "client_authorization.revoked",
+            subject=subject,
+            client_id=client_id,
+            revoked_token_count=revoked,
+        )
+        return RevokeClientAuthorizationResponse(
+            client_id=client_id, revoked_token_count=revoked
+        )
 
     # -- the owner's own tokens ---------------------------------------------
 
@@ -385,6 +552,22 @@ class TokenService:
         if owner_principal_id != principal.subject:
             raise TokenNotOwnedError
 
+    def _check_grant(
+        self, principal: Principal, permissions: list[str]
+    ) -> frozenset[str]:
+        """Return *permissions* as a grant, refusing any *principal* does not currently hold.
+
+        Advisory only, for a clear error naming the offending permissions:
+        enforcement is the intersection ``get_principal_permissions``
+        performs against the principal's current permissions on every
+        request, which does not consult this check.
+        """
+        requested = frozenset(permissions)
+        missing = sorted(requested - get_principal_permissions(principal, self._policy))
+        if missing:
+            raise TokenGrantError(missing)
+        return requested
+
     def _require(self, principal: Principal, permission: str) -> None:
         """Refuse *principal* unless it holds *permission*."""
         if permission not in get_principal_permissions(principal, self._policy):
@@ -419,16 +602,16 @@ class TokenService:
         name: str,
         expires_at: float | None,
         via: str,
+        client_id: str | None = None,
     ) -> None:
-        """Count a stored PAT against *subject*'s mint cap and write its ``token.minted`` record; *via* names the mint path (``api`` or ``oauth_bootstrap``)."""
+        """Count a stored PAT against *subject*'s mint cap and write its ``token.minted`` record; *via* names the mint path (``api`` or ``oauth_bootstrap``), and *client_id* the MCP client a bootstrap PAT was minted for."""
         await self._registry.record_mint(subject)
+        args_summary = f"lookup_id={lookup_id} name={name!r} never_expires={expires_at is None} via={via}"
+        if client_id is not None:
+            args_summary += f" client_id={client_id}"
         # Log lookup_id-only — never the token itself.
         await self._write_audit(
-            subject,
-            uid,
-            "token.minted",
-            lookup_id,
-            args_summary=f"lookup_id={lookup_id} name={name!r} never_expires={expires_at is None} via={via}",
+            subject, uid, "token.minted", lookup_id, args_summary=args_summary
         )
 
     async def _audit(

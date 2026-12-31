@@ -11,6 +11,8 @@ from fastmcp import FastMCP
 from af_mcp_broker.authorization import EntitlementPolicy
 from af_mcp_broker.backend_client import ToolListingCache
 from af_mcp_broker.broker_state import BrokerState
+from af_mcp_broker.cimd_client import CimdResolver
+from af_mcp_broker.client_authorizations import InMemoryClientAuthorizationBackend
 from af_mcp_broker.config import Settings
 from af_mcp_broker.credentials import CredentialCache, CredentialRegistry
 from af_mcp_broker.credentials.redeem import CredentialRedeemService
@@ -66,6 +68,7 @@ def make_broker_state(**overrides: Any) -> BrokerState:
         "principal_cache": None,
         "user_search": UserSearch(None),
         "mcp_auth_code_store": None,
+        "consent_ticket_store": None,
         "broker_token_issuer": None,
         "usage_store": InMemoryUsageStore(),
         "maintenance_mode_store": InMemoryMaintenanceModeStore(),
@@ -94,8 +97,10 @@ def make_broker_state(**overrides: Any) -> BrokerState:
             fields["token_registry"],
             fields["entitlement_policy"],
             fields["settings"].pat_default_expiry_days,
+            InMemoryClientAuthorizationBackend(),
         ),
     )
+    fields.setdefault("cimd_resolver", CimdResolver(fields["http_client"]))
     # Likewise over the effective registry, targets and audiences.
     fields.setdefault(
         "credential_redeem",

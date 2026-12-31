@@ -80,6 +80,8 @@ from af_mcp_broker.retry_after import (
     retry_at_timestamp,
 )
 from af_mcp_broker.tokens import (
+    ClientAuthorizationNotFoundError,
+    InvalidApprovalError,
     TokenError,
     TokenGrantError,
     TokenMintRateLimitedError,
@@ -108,6 +110,7 @@ from af_mcp_broker.wiring.credentials import (
 )
 from af_mcp_broker.wiring.http_client import build_http_client
 from af_mcp_broker.wiring.identity import (
+    build_consent_ticket_store,
     build_dev_bypass_principal,
     build_mcp_auth_code_store,
     build_principal_cache,
@@ -267,6 +270,9 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
         mcp_auth_code_store = build_mcp_auth_code_store(
             settings, oauth21_state_cipher, shared_state
         )
+        consent_ticket_store = build_consent_ticket_store(
+            settings, oauth21_state_cipher, shared_state
+        )
         token_registries = build_token_registry(settings, vaults, shared_state)
         principal_cache = build_principal_cache(
             settings,
@@ -364,9 +370,11 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
             x509_provider=x509_provider,
             oauth21_state_cipher=oauth21_state_cipher,
             token_registry=token_registries.registry,
+            client_authorizations=token_registries.client_authorizations,
             principal_cache=principal_cache,
             user_search=user_search,
             mcp_auth_code_store=mcp_auth_code_store,
+            consent_ticket_store=consent_ticket_store,
             broker_token_issuer=broker_token_issuer,
             usage_store=usage_store,
             maintenance_mode_store=maintenance_mode_store,
@@ -781,6 +789,8 @@ _TOKEN_ERROR_STATUS: dict[type[TokenError], int] = {
     TokenGrantError: status.HTTP_400_BAD_REQUEST,
     TokenNameConflictError: status.HTTP_409_CONFLICT,
     TokenStillActiveError: status.HTTP_409_CONFLICT,
+    InvalidApprovalError: status.HTTP_400_BAD_REQUEST,
+    ClientAuthorizationNotFoundError: status.HTTP_404_NOT_FOUND,
 }
 
 

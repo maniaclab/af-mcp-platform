@@ -19,7 +19,8 @@ tokens the leaked one itself created (GitHub disallows this by default for
 the same reason). A PAT is therefore always traceable back to an
 interactive Keycloak login -- whether initiated from the portal (this
 endpoint) or the OAuth discovery bootstrap flow (``api/mcp_oauth.py``,
-issue #140), which also authenticates via Keycloak first. See
+issue #140), whose consent step the user approves in the portal with
+their Keycloak JWT. See
 ``pat_auth.py``'s module
 docstring for where PATs *are* accepted (``/mcp``, via
 ``mcp/middleware/identity_mw.py``'s ``AsgiAuthMiddleware``).

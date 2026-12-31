@@ -217,6 +217,19 @@ async def test_add_permission_grant_absent_by_default(
     assert rows[0].permission_grant is None
 
 
+async def test_add_stores_and_returns_client_id(
+    backend: TokenRegistryBackend,
+) -> None:
+    client_id = "https://client.example/oauth/client-metadata.json"
+    await backend.add(
+        _make_record(lookup_id="lookup-1", principal_id="p1", client_id=client_id)
+    )
+
+    [row] = await backend.list_for_principal("p1")
+
+    assert row.client_id == client_id
+
+
 # ---------------------------------------------------------------------------
 # Records in the capability-era on-disk format. A
 # scoped record still keyed ``capability_grant`` must fail CLOSED: decoding
@@ -269,6 +282,13 @@ def test_record_from_fields_legacy_null_grant_stays_unscoped() -> None:
 
     assert record.permission_grant is None
     assert logs == []
+
+
+def test_record_from_fields_without_client_id_decodes_as_none() -> None:
+    """A record stored before PATs carried the minting client has no ``client_id`` key; it decodes as a portal-minted PAT would."""
+    record = _record_from_fields(_legacy_fields(permission_grant=None))
+
+    assert record.client_id is None
 
 
 def test_record_from_fields_migrated_record_decodes_normally() -> None:

@@ -749,24 +749,37 @@ def test_oauth21_provider_with_its_settings_renders() -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_token_mint_client_without_its_settings_is_rejected() -> None:
+def test_the_removed_token_mint_client_is_unknown_to_the_schema() -> None:
+    """The MCP OAuth bootstrap needs no Keycloak client; a leftover broker.tokenMint fails the install instead of configuring nothing."""
     result = _render_minimal("broker.tokenMint.clientId=example-client")
 
-    _assert_rejected_naming(
-        result,
-        ["publicOrigin", "existingStateKeySecret", "existingClientSecretSecret"],
-    )
+    _assert_rejected_naming(result, ["additional properties 'tokenMint' not allowed"])
 
 
-def test_token_mint_client_with_its_settings_renders() -> None:
+def test_allowed_mcp_oauth_clients_render_as_a_json_list() -> None:
+    allowed = ["https://client.example.org/oauth/client-metadata.json"]
     result = _render_minimal(
-        "broker.tokenMint.clientId=example-client",
-        "broker.tokenMint.existingClientSecretSecret=example-client-secret",
-        *_PUBLIC_ORIGIN,
-        *_STATE_KEY,
+        set_jsons=(f"broker.mcpOAuth.allowedClientIds={json.dumps(allowed)}",)
     )
 
     assert result.returncode == 0, result.stderr
+    env = _broker_env(result.stdout)
+    assert json.loads(str(env["MCP_OAUTH_ALLOWED_CLIENT_IDS"]["value"])) == allowed
+
+
+def test_no_allowed_mcp_oauth_clients_renders_no_env() -> None:
+    result = _render_minimal()
+
+    assert result.returncode == 0, result.stderr
+    assert "MCP_OAUTH_ALLOWED_CLIENT_IDS" not in _broker_env(result.stdout)
+
+
+def test_an_allowed_mcp_oauth_client_must_be_an_https_url() -> None:
+    result = _render_minimal(
+        set_jsons=('broker.mcpOAuth.allowedClientIds=["client.example.org"]',)
+    )
+
+    _assert_rejected_naming(result, ["allowedClientIds"])
 
 
 @pytest.mark.parametrize(

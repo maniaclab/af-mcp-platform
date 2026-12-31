@@ -270,7 +270,7 @@ that Secret's `client-secret` key. <ALIAS> is the alias uppercased with every
 non-alphanumeric character replaced by "_" -- it must stay in lockstep with
 OAuth21DirectProviderConfig.client_secret_env_var (broker config.py), which
 reads it back. Part of the shared broker env (not deployment-only like
-TOKEN_MINT_CLIENT_SECRET) because every pod that parses IDENTITY_PROVIDERS
+MCP_OAUTH_ALLOWED_CLIENT_IDS) because every pod that parses IDENTITY_PROVIDERS
 runs the same startup validation, which refuses a confidential provider
 whose secret is missing.
 */}}
@@ -290,8 +290,8 @@ whose secret is missing.
 True when at least one broker.identityProviders entry is type
 "oauth21-direct" — gates OAUTH21_CLIENT_ID/OAUTH21_STATE_ISSUER env wiring,
 which only matters for that provider type. BROKER_STATE_KEY is NOT gated on
-this (see its own site below) — it also protects the plain MCP OAuth login
-bootstrap flow's state, needed whenever tokenMint.clientId is configured,
+this (see its own site below) — it also encrypts the MCP OAuth bootstrap
+flow's consent tickets and codes, and setting it turns that flow on,
 independent of identityProviders.
 */}}
 {{- define "af-mcp-platform.hasOAuth21Provider" -}}
@@ -479,10 +479,9 @@ startup refusal (Settings._validate_replica_state_config) for the chart path.
 {{- end }}
 {{- end }}
 # BROKER_STATE_KEY protects both the oauth21-direct linking flow's state
-# AND the plain MCP OAuth login bootstrap flow's state (broker Settings
-# validation requires it whenever tokenMint.clientId/keycloak_login_client_id
-# is configured, not only when an oauth21-direct provider is present) —
-# rendered independently of hasOAuth21Provider above.
+# AND the MCP OAuth bootstrap flow's consent tickets and codes (the broker
+# serves that flow whenever the key is set, not only when an oauth21-direct
+# provider is present) — rendered independently of hasOAuth21Provider above.
 {{- if .Values.broker.oauth21.existingStateKeySecret }}
 - name: BROKER_STATE_KEY
   valueFrom:
