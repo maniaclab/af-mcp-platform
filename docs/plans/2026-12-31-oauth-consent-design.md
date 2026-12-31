@@ -47,7 +47,7 @@ MCP client --GET /v1/oauth/authorize--> broker
   -> response_type / PKCE checks (errors redirect to the client, as today)
   -> consent ticket = encrypt({ticket_id, client_id, client_name,
        redirect_uri, mcp_state, code_challenge, iat, exp = iat + 600})
-broker --302--> https://<hosts.portal>/authorize?ticket=<ticket>
+broker --302--> https://<hosts.portal>/authorize/?ticket=<ticket>
 
 portal /authorize: portal OIDC login if needed, then
   GET /v1/oauth/consent?ticket=<ticket>          (Keycloak JWT)

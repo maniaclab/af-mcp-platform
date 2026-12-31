@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * AuthorizePage.vue — the consent screen an MCP client's OAuth login lands
- * on (/authorize?ticket=…). The broker's GET /v1/oauth/authorize checks the
+ * on (/authorize/?ticket=…). The broker's GET /v1/oauth/authorize checks the
  * client and sends the user here with an encrypted, single-use ticket; this
  * page shows who is asking and for what, and posts the user's decision to
  * POST /v1/oauth/consent. The broker answers with the client's redirect URL

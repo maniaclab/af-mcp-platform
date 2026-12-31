@@ -267,7 +267,7 @@ def _authorize(client: Any, **overrides: str) -> Any:
 def _ticket_from(authorize_resp: Any) -> str:
     assert authorize_resp.status_code == 302, authorize_resp.text
     location = authorize_resp.headers["location"]
-    assert location.startswith(f"{PORTAL_ORIGIN}/authorize?ticket=")
+    assert location.startswith(f"{PORTAL_ORIGIN}/authorize/?ticket=")
     return parse_qs(urlparse(location).query)["ticket"][0]
 
 

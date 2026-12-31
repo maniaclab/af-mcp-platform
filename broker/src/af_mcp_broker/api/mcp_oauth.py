@@ -14,7 +14,7 @@ the consent API is ordinary JWT-authenticated ``/v1``:
 
     MCP client --/v1/oauth/authorize--> broker
       allowlist, per-host limit, CIMD fetch, redirect_uri, PKCE checks
-      broker --302--> portal /authorize?ticket=<encrypted request>
+      broker --302--> portal /authorize/?ticket=<encrypted request>
     portal (Keycloak login) --GET /v1/oauth/consent--> broker
       the screen: who the client is, where it returns, what it may do
     user approves or denies --POST /v1/oauth/consent--> broker
@@ -243,9 +243,11 @@ async def authorize(
     )
     # PORTAL_URL is the chart's hosts.portal; empty, the path is host-relative
     # (the local-dev portal proxies /v1 to the broker, so both share a host).
+    # The trailing slash is the static page's own path: without it the
+    # portal's nginx answers with one more redirect to /authorize/.
     portal = settings.portal_url.rstrip("/")
     return RedirectResponse(
-        url=f"{portal}/authorize?ticket={quote(ticket, safe='')}",
+        url=f"{portal}/authorize/?ticket={quote(ticket, safe='')}",
         status_code=status.HTTP_302_FOUND,
     )
 
