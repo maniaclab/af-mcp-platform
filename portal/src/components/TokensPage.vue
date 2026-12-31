@@ -23,6 +23,7 @@ import { getBrokerOrigin } from '../lib/auth';
 import { useLoadState } from '../lib/useLoadState';
 import AsyncState from './ui/AsyncState.vue';
 import ConfirmDialog from './ui/ConfirmDialog.vue';
+import ConnectedApps from './ConnectedApps.vue';
 import MintTokenDialog from './MintTokenDialog.vue';
 import TokenCliSnippets from './TokenCliSnippets.vue';
 import TokenList from './TokenList.vue';
@@ -245,6 +246,9 @@ async function handleClear() {
         </div>
       </AsyncState>
     </section>
+
+    <!-- Revoking an app revokes its tokens, so the list above reloads. -->
+    <ConnectedApps @revoked="loadTokens" />
 
     <div class="alert af-note info">
       <span class="af-mark info" aria-hidden="true"></span>
