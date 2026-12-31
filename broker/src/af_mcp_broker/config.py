@@ -92,6 +92,13 @@ _REMOVED_ENV_VARS = {
 # separate id-to-alias mapping.
 # ---------------------------------------------------------------------------
 
+# An alias becomes a Vault KV path segment and, for oauth21-direct, part of
+# the OAUTH21_CLIENT_SECRET_<ALIAS> env var name, so it is held to lowercase
+# words joined by "-". charts/af-mcp-platform/values.schema.json carries the
+# same pattern for broker.identityProviders[].alias.
+IDENTITY_PROVIDER_ALIAS_PATTERN = r"^[a-z0-9][a-z0-9-]*$"
+IdentityProviderAlias = Annotated[str, Field(pattern=IDENTITY_PROVIDER_ALIAS_PATTERN)]
+
 
 class KeycloakBrokeredProviderConfig(BaseModel):
     """A Keycloak IdP the broker retrieves a stored brokered token from (``OIDCProvider`` — see ``GET /realms/<realm>/broker/<alias>/token``).
@@ -100,7 +107,7 @@ class KeycloakBrokeredProviderConfig(BaseModel):
     """
 
     type: Literal["keycloak-brokered"] = "keycloak-brokered"
-    alias: str
+    alias: IdentityProviderAlias
     targets: list[str] = Field(default_factory=list)
 
     # Portal-facing metadata for GET /v1/identities. Optional so a minimal
@@ -259,7 +266,7 @@ class OAuth21DirectProviderConfig(BaseModel):
     """A backend OAuth 2.1 authorization server the broker acts as a direct client to (``OAuth21Provider``) — see docs/auth.md for why this differs from the Keycloak-brokered path above."""
 
     type: Literal["oauth21-direct"] = "oauth21-direct"
-    alias: str
+    alias: IdentityProviderAlias
     targets: list[str] = Field(default_factory=list)
     authorization_endpoint: AnyHttpUrl
     token_endpoint: AnyHttpUrl
@@ -299,7 +306,7 @@ class OAuth21DirectProviderConfig(BaseModel):
 
     @property
     def client_secret_env_var(self) -> str:
-        """Environment variable holding this provider's client secret: ``OAUTH21_CLIENT_SECRET_<ALIAS>``, with the alias uppercased and every non-alphanumeric character replaced by ``_`` (aliases may contain ``-``/``.``, env var names may not)."""
+        """Environment variable holding this provider's client secret: ``OAUTH21_CLIENT_SECRET_<ALIAS>``, with the alias uppercased and every non-alphanumeric character replaced by ``_`` (aliases may contain ``-``, env var names may not)."""
         return (
             "OAUTH21_CLIENT_SECRET_" + re.sub(r"[^A-Za-z0-9]", "_", self.alias).upper()
         )
@@ -352,7 +359,7 @@ class BrokerIssuedProviderConfig(BaseModel):
     """
 
     type: Literal["broker-issued"] = "broker-issued"
-    alias: str
+    alias: IdentityProviderAlias
     targets: list[str] = Field(default_factory=list)
 
     # Portal-facing metadata for GET /v1/identities. Optional so a minimal
@@ -373,7 +380,7 @@ class CondorTokenProviderConfig(BaseModel):
     """
 
     type: Literal["condor-token"] = "condor-token"
-    alias: str
+    alias: IdentityProviderAlias
     targets: list[str] = Field(default_factory=list)
     service_url: AnyHttpUrl
     audience: str = "condor-token-service"
@@ -402,7 +409,7 @@ class KrbTokenProviderConfig(BaseModel):
     """
 
     type: Literal["krb5-token"] = "krb5-token"
-    alias: str
+    alias: IdentityProviderAlias
     targets: list[str] = Field(default_factory=list)
     service_url: AnyHttpUrl
     audience: str = "krb5-token-service"
@@ -433,7 +440,7 @@ class X509ProviderConfig(BaseModel):
     """
 
     type: Literal["x509"] = "x509"
-    alias: str
+    alias: IdentityProviderAlias
     targets: list[str] = Field(default_factory=list)
     service_url: AnyHttpUrl
     voms: str
@@ -466,7 +473,7 @@ class ServiceXTokenProviderConfig(BaseModel):
     """
 
     type: Literal["servicex-token"] = "servicex-token"
-    alias: str
+    alias: IdentityProviderAlias
     targets: list[str] = Field(default_factory=list)
     service_url: AnyHttpUrl
     audience: str = "servicex-token-service"
@@ -1594,6 +1601,23 @@ class Settings(BaseSettings):
         return value
 
     @model_validator(mode="after")
+    def _validate_unique_identity_provider_aliases(self) -> Settings:
+        """Refuse two ``identity_providers`` entries with the same alias -- the alias keys the wired providers, the Vault paths and ``GET /v1/identities``, so the later entry would silently replace the earlier one."""
+        aliases = [p.alias for p in self.identity_providers]
+        duplicates = sorted({alias for alias in aliases if aliases.count(alias) > 1})
+        if duplicates:
+            log.error(
+                "config.identity_providers_invalid",
+                reason="duplicate identity provider alias",
+                aliases=duplicates,
+            )
+            raise ValueError(
+                f"identity_providers aliases {duplicates} are used by more "
+                "than one entry -- each entry needs its own alias."
+            )
+        return self
+
+    @model_validator(mode="after")
     def _validate_oauth21_config(self) -> Settings:
         """Fail startup loudly when an ``oauth21-direct`` identity provider is configured but the settings it depends on are not — a half-configured OAuth21Provider would otherwise fail at first request instead of at boot."""
         if not any(p.type == "oauth21-direct" for p in self.identity_providers):
@@ -1632,7 +1656,10 @@ class Settings(BaseSettings):
             )
         # Two aliases differing only in non-alphanumeric characters map to
         # the same secret env var; sharing one secret between two backend
-        # ASes is never intended, so refuse rather than guess.
+        # ASes is never intended, so refuse rather than guess. While
+        # IDENTITY_PROVIDER_ALIAS_PATTERN admits "-" as its only
+        # non-alphanumeric character and aliases are unique, no two aliases
+        # map to the same variable; this check guards a wider pattern.
         secret_env_vars = [
             p.client_secret_env_var for p in oauth21_providers if p.confidential
         ]

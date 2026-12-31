@@ -52,8 +52,8 @@ class VaultPathSegmentError(BrokerError):
 
 # Characters a caller-supplied KV path segment may hold. Keycloak subjects are
 # UUIDs, or ``f:<storage provider id>:<external id>`` for a federated user the
-# realm does not import; identity-provider aliases are words joined by "-",
-# "_" or "."; PAT lookup ids are hex.
+# realm does not import; identity-provider aliases are lowercase words joined
+# by "-" (config.IDENTITY_PROVIDER_ALIAS_PATTERN); PAT lookup ids are hex.
 _SAFE_PATH_SEGMENT = re.compile(r"[A-Za-z0-9._:@-]+")
 
 
