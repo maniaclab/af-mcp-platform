@@ -1,0 +1,3 @@
+# No access groups and no explicit opt-in would admit every realm user.
+broker:
+  accessGroups: []

@@ -33,9 +33,11 @@ each entry must set the field.
 | `image.registry` | string | `"ghcr.io/maniaclab"` | no | Container registry (with any organisation path) both images are pulled from. |
 | `image.broker.repository` | string | `"af-mcp-platform-broker"` | no | Name of the broker image within the registry. |
 | `image.broker.tag` | string | `""` | no | Tag of the broker image; defaults to .Chart.AppVersion when empty. |
+| `image.broker.digest` | string | `""` | no | Digest that pins the broker image, as "sha256:<64 hex digits>"; when set, the image is pulled as <registry>/<repository>@<digest> and the tag is ignored. |
 | `image.broker.pullPolicy` | `Always`, `IfNotPresent`, `Never` | `"IfNotPresent"` | no | Kubernetes imagePullPolicy of the broker container. |
 | `image.portal.repository` | string | `"af-mcp-platform-portal"` | no | Name of the portal image within the registry. |
 | `image.portal.tag` | string | `""` | no | Tag of the portal image; defaults to .Chart.AppVersion when empty. |
+| `image.portal.digest` | string | `""` | no | Digest that pins the portal image, as "sha256:<64 hex digits>"; when set, the image is pulled as <registry>/<repository>@<digest> and the tag is ignored. |
 | `image.portal.pullPolicy` | `Always`, `IfNotPresent`, `Never` | `"IfNotPresent"` | no | Kubernetes imagePullPolicy of the portal container. |
 
 ## 📋 `imagePullSecrets`
@@ -85,6 +87,7 @@ each entry must set the field.
 | `broker.replicaCount` | integer | `2` | no | Number of broker pods. More than one needs broker.sharedState (or sharedState.allowPerReplicaState) so the replicas agree on shared state. |
 | `broker.builtinServiceName` | string | `""` | no | Name of the builtin gateway service -- the entry the registry self-registers for the broker's own af_* methods (af_whoami, af_usage, ...), used as its catalog identity and its audit/usage `mcp_service` label. |
 | `broker.accessGroups` | array | `[]` | no | Groups that gate the whole platform: a user holding ANY listed group (case insensitive, exact match -- a subgroup member must be listed explicitly, because the directory reports only direct memberships) may use the portal, /v1 and /mcp; everyone else gets a 403 naming these groups. |
+| `broker.openToAllUsers` | boolean | `false` | no | Whether every authenticated Keycloak user may use the platform, with no access group. |
 | `broker.displayNameAttributes` | array | `[firstName, lastName]` | no | Keycloak user fields joined with spaces into the name the platform shows for a person: af_whoami, the admin user search and maintenance status, and the feedback triage pages. |
 | `broker.mcpStatelessHttp` | boolean | `true` | no | Whether the /mcp aggregator runs Streamable HTTP statelessly. |
 | `broker.resources.requests.cpu` | string | `"100m"` | no | CPU and memory requests and limits of the broker container. |
@@ -122,6 +125,7 @@ each entry must set the field.
 | `broker.identityProviders[].voms` | string |  | when `type` is `"x509"` | VOMS attribute set (the experiment's VO name) forwarded on every proxy mint (`x509`). |
 | `broker.identityProviders[].valid` | string |  | no | Proxy validity as `HH:MM` forwarded on every proxy mint (`x509`); the broker's default is `192:00`. |
 | `broker.identityProviders[].externalLoginUrl` | string |  | no | Where the portal sends a user to get their ServiceX token (`servicex-token`); unset hides that link. |
+| `broker.tokenServices.allowPlaintextHttp` | boolean | `false` | no | Whether the chart accepts http:// serviceUrls. |
 | `broker.identityToken.existingSigningKeySecret` | string | `""` | no | Name of a pre-existing Secret providing the RS256 private key PEM. |
 | `broker.identityToken.existingAdditionalPublicKeysSecret` | string | `""` | no | Optional pre-existing Secret of ADDITIONAL public key PEMs published in the JWKS alongside the active key, for rotation overlap: publish the successor key here before switching signing to it, and keep the retiring key here until every token it signed has expired. |
 | `broker.identityToken.issuer` | string | `""` | no | `iss` claim minted into every token. Consumers verify it against the origin that serves the broker's JWKS, the MCP host. |
@@ -258,6 +262,9 @@ each entry must set the field.
 | `portal.branding.facilityUrl` | string | `""` | no | Optional http(s) URL of the facility's website. |
 | `portal.branding.accentColor` | string | `""` | no | Optional accent colour as "#rrggbb", e.g. "#800000". |
 | `portal.branding.accentColorDark` | string | `""` | no | Optional accent colour for the dark theme, as "#rrggbb". |
+| `portal.hsts.enabled` | boolean | `true` | no | Whether the portal's nginx sends the Strict-Transport-Security header. |
+| `portal.hsts.maxAge` | integer | `86400` | no | Seconds a browser remembers to use https only. |
+| `portal.hsts.includeSubDomains` | boolean | `false` | no | Whether the header also covers every subdomain of hosts.portal. |
 
 ## 📋 `hosts`
 

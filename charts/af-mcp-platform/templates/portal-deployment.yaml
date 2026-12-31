@@ -21,7 +21,10 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      serviceAccountName: {{ include "af-mcp-platform.serviceAccountName" . }}
+      # nginx serves static files and calls neither the Kubernetes API nor
+      # Vault, so the pod runs as the namespace's default ServiceAccount with
+      # no token mounted.
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         # nginxinc/nginx-unprivileged's built-in nginx user/group.
@@ -47,15 +50,20 @@ spec:
             # nginx.conf.template is rendered by the base image's
             # docker-entrypoint.d envsubst-on-templates.sh at container start
             # (writes to /etc/nginx/conf.d/, see the nginx-conf volume below).
-            # NGINX_ENVSUBST_FILTER restricts substitution to just these two
+            # NGINX_ENVSUBST_FILTER restricts substitution to just these
             # names — without it, envsubst would also try to expand nginx's
             # own `$uri` in the template and blank it out.
             - name: NGINX_ENVSUBST_FILTER
-              value: "^(BROKER_ORIGIN|OIDC_ORIGIN)$"
+              value: "^(BROKER_ORIGIN|OIDC_ORIGIN|STRICT_TRANSPORT_SECURITY)$"
             - name: BROKER_ORIGIN
               value: {{ required "portal.brokerOrigin must be set (e.g. via your deploying HelmRelease values)" .Values.portal.brokerOrigin | quote }}
             - name: OIDC_ORIGIN
               value: {{ include "af-mcp-platform.portal.oidcOrigin" . | quote }}
+            # The Strict-Transport-Security value (portal.hsts); empty when
+            # disabled, and nginx's add_header sends no header with an empty
+            # value.
+            - name: STRICT_TRANSPORT_SECURITY
+              value: {{ include "af-mcp-platform.portal.hsts" . | quote }}
           livenessProbe:
             httpGet:
               path: /

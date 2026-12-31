@@ -12,6 +12,8 @@ portal:
   brokerOrigin: "https://mcp.example.com"
 
 broker:
+  # Every authenticated realm user may use the platform: no access group.
+  openToAllUsers: true
   # The broker refuses to start without its Keycloak admin service account.
   keycloakAdmin:
     clientId: "example-keycloak-admin-client"
@@ -28,7 +30,7 @@ broker:
     - type: krb5-token
       alias: krb5-example
       targets: ["example_krb5_service"]
-      serviceUrl: "http://krb5-token-service.example.svc.cluster.local:8080"
+      serviceUrl: "https://krb5-token-service.example.svc.cluster.local:8080"
       displayName: "CERN Kerberos ticket (example)"
   oauth21:
     tokenStore:

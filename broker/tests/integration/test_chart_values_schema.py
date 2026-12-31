@@ -60,6 +60,10 @@ def _helm_template(
         ("access-groups-empty-entry", ["accessGroups"]),
         ("access-groups-comma-entry", ["accessGroups"]),
         ("access-groups-not-a-list", ["accessGroups"]),
+        ("access-groups-empty", ["accessGroups", "openToAllUsers"]),
+        ("open-to-all-with-groups", ["accessGroups"]),
+        ("token-service-plain-http", ["serviceUrl"]),
+        ("image-digest-malformed", ["digest"]),
         ("bad-backend", ["tokenRegistry", "backend"]),
         ("empty-services", ["aggregator", "services"]),
         ("empty-policy", ["entitlements", "group_permissions"]),
@@ -86,6 +90,39 @@ def test_bad_values_are_rejected_by_the_schema(
     assert "values don't meet the specifications of the schema" in result.stderr
     for fragment in fragments:
         assert fragment in result.stderr
+
+
+def test_open_to_all_users_renders_without_access_groups() -> None:
+    """The explicit opt-in admits every realm user: the broker gets no ACCESS_GROUPS."""
+    result = _helm_template(
+        sets=("broker.openToAllUsers=true",), set_jsons=("broker.accessGroups=[]",)
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "ACCESS_GROUPS" not in result.stdout
+
+
+def test_plain_http_token_service_renders_when_acknowledged() -> None:
+    result = _helm_template(
+        _BAD_VALUES / "token-service-plain-http.yaml",
+        sets=("broker.tokenServices.allowPlaintextHttp=true",),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "http://krb5-token-service.example.svc.cluster.local:8080" in result.stdout
+
+
+_DIGEST = "sha256:" + "0123456789abcdef" * 4
+
+
+@pytest.mark.parametrize("component", ["broker", "portal"])
+def test_an_image_digest_replaces_the_tag(component: str) -> None:
+    result = _helm_template(sets=(f"image.{component}.digest={_DIGEST}",))
+
+    assert result.returncode == 0, result.stderr
+    image = f"ghcr.io/maniaclab/af-mcp-platform-{component}"
+    assert f'image: "{image}@{_DIGEST}"' in result.stdout
+    assert f'image: "{image}:sha-test"' not in result.stdout
 
 
 def test_the_removed_admin_group_is_unknown_to_the_schema() -> None:

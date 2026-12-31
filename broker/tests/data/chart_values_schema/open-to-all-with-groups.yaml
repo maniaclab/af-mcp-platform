@@ -1,0 +1,3 @@
+# Opening the platform to every user contradicts a list of access groups.
+broker:
+  openToAllUsers: true

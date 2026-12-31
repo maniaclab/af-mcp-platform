@@ -10,9 +10,7 @@
 # not fix it. A sweep pass is a handful of Vault round trips
 # per uid, so its deadline is shorter than the other jobs': generous enough
 # to tolerate a slow Vault without masking a genuinely hung run.
-{{- $env := "" }}
-{{- if .Values.tokenSweep.graceSeconds }}
-{{- $env = printf "- name: TOKEN_SWEEP_GRACE_SECONDS\n  value: %s" (.Values.tokenSweep.graceSeconds | toString | quote) }}
-{{- end }}
-{{ include "af-mcp-platform.broker.cronJob" (dict "root" $ "name" "token-sweep" "schedule" .Values.tokenSweep.schedule "args" (list "token" "sweep") "env" $env "activeDeadlineSeconds" 300) }}
+# It reads only the Vault token registry, so it gets only that store's
+# settings.
+{{ include "af-mcp-platform.broker.cronJob" (dict "root" $ "name" "token-sweep" "schedule" .Values.tokenSweep.schedule "args" (list "token" "sweep") "env" (include "af-mcp-platform.broker.tokenSweepEnv" $) "onlyEnv" true "activeDeadlineSeconds" 300) }}
 {{- end }}

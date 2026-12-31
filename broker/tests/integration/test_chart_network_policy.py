@@ -322,7 +322,7 @@ class TestOtherUrlSources:
                         "displayName": "HTCondor",
                         "enables": "HTCondor",
                         "targets": [],
-                        "serviceUrl": "http://token.tokens.svc.cluster.local:8081",
+                        "serviceUrl": "https://token.tokens.svc.cluster.local:8081",
                     }
                 ],
             },
@@ -849,7 +849,7 @@ class TestJwksIngress:
         "displayName": "HTCondor",
         "enables": "HTCondor",
         "targets": [],
-        "serviceUrl": "http://token.tokens.svc.cluster.local:8081",
+        "serviceUrl": "https://token.tokens.svc.cluster.local:8081",
     }
 
     def _overlay(
@@ -951,10 +951,12 @@ class TestJwksIngress:
             _identity_provider(
                 "condor-token",
                 targets=["hub"],
-                serviceUrl="http://other.tokens.svc:8080",
+                serviceUrl="https://other.tokens.svc:8080",
             ),
             _identity_provider(
-                "krb5-token", targets=["hub"], serviceUrl="http://other.tokens.svc:8080"
+                "krb5-token",
+                targets=["hub"],
+                serviceUrl="https://other.tokens.svc:8080",
             ),
             _identity_provider("keycloak-brokered", targets=["hub"]),
         ],
@@ -985,7 +987,7 @@ class TestJwksIngress:
             services=[_service("https://api.example.org/mcp")],
             providers=[
                 _identity_provider(
-                    type_, serviceUrl="http://tok.tokens.svc:8080", voms="atlas"
+                    type_, serviceUrl="https://tok.tokens.svc:8080", voms="atlas"
                 )
             ],
             endpoints={"tok.tokens.svc": {"podSelector": {"app": "tok"}}},

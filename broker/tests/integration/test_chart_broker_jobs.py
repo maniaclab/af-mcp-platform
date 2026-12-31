@@ -8,12 +8,24 @@ from typing import Any
 
 import pytest
 import yaml
+from config_chart_env_support import _clear_settings_env
+
+from af_mcp_broker.config import Settings
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _CHART = _REPO_ROOT / "charts" / "af-mcp-platform"
 _CI_VALUES = sorted((_CHART / "ci").glob("*-values.yaml"))
 _BASE_VALUES = _CHART / "ci" / "test-values.yaml"
 _CREDMON_VALUES = _CHART / "ci" / "credmon-values.yaml"
+# Every store in-memory: nothing reads Vault.
+_MINIMAL_VALUES = (
+    _REPO_ROOT
+    / "broker"
+    / "tests"
+    / "data"
+    / "chart_values_schema"
+    / "minimal-base.yaml"
+)
 
 _POSTGRES = (
     "broker.postgres.existingSecret.name=example-dsn",
@@ -240,3 +252,138 @@ def test_the_sweep_job_runs_the_sweep_command_through_the_job_helper() -> None:
     assert "command" not in container
     assert container["args"] == ["af-mcp-broker", "token", "sweep"]
     assert _env(container)["TOKEN_SWEEP_GRACE_SECONDS"] == "3600"
+
+
+# --- what each job's pod carries ------------------------------------------------
+
+# Every Secret-backed setting the broker can carry, on top of the CI values'
+# Keycloak admin client, oauth21-direct client secret, state key, shared state
+# URL and token-mint client: a notification channel's webhook and the OTLP
+# collector's headers.
+_EVERY_SECRET = (
+    *_POSTGRES,
+    "broker.notifications.channels[0].name=slack-ops",
+    "broker.notifications.channels[0].type=slack",
+    "broker.notifications.channels[0].webhookSecret.name=af-notify",
+    "broker.notifications.channels[0].webhookSecret.key=slack-ops",
+    "broker.tracing.enabled=true",
+    "broker.otlp.endpoint=https://otlp.example.com",
+    "broker.otlp.headers.existingSecret.name=otlp-headers",
+    "broker.env.LOG_LEVEL=debug",
+)
+_PLACEHOLDER_DSN = "postgresql://broker@postgres.example.com/af"
+
+
+def _parse_settings(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> Settings:
+    """Parse a job container's rendered *env* the way its ``Settings()`` does, each Secret read as a placeholder."""
+    values = {
+        name: value
+        if isinstance(value, str)
+        else (_PLACEHOLDER_DSN if name == "POSTGRES_DSN" else "placeholder")
+        for name, value in env.items()
+    }
+    _clear_settings_env(monkeypatch, values)
+    return Settings(_env_file=None)
+
+
+def test_the_rollup_job_gets_only_the_usage_store_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The rollup reads the Postgres usage store and nothing else: no other Secret reaches its pod."""
+    env = _env(_container(_render(*_ROLLUP, *_EVERY_SECRET)[_ROLLUP_JOB]))
+
+    assert set(env) == {
+        "USAGE_STORE_BACKEND",
+        "USAGE_RETENTION_DAYS",
+        "POSTGRES_DSN",
+        "POSTGRES_POOL_MAX_SIZE",
+        "LOG_LEVEL",
+    }
+    settings = _parse_settings(env, monkeypatch)
+    assert settings.usage_store_backend == "postgres"
+    assert settings.postgres is not None
+
+
+def test_the_sweep_job_gets_only_the_vault_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The sweep reads the Vault token registry and nothing else: no Secret reaches its pod."""
+    env = _env(
+        _container(_render("tokenSweep.graceSeconds=3600", *_EVERY_SECRET)[_SWEEP_JOB])
+    )
+
+    assert set(env) == {
+        "TOKEN_REGISTRY_BACKEND",
+        "VAULT_ADDR",
+        "VAULT_AUTH_MOUNT",
+        "VAULT_AUTH_ROLE",
+        "VAULT_KV_MOUNT",
+        "VAULT_KV_ROOT",
+        "TOKEN_SWEEP_GRACE_SECONDS",
+        "LOG_LEVEL",
+    }
+    settings = _parse_settings(env, monkeypatch)
+    assert settings.token_registry_backend == "vault"
+    assert settings.vault_addr == "https://vault.example.com"
+
+
+@pytest.mark.parametrize(
+    ("sets", "values", "cronjob"),
+    [
+        ((), _CREDMON_VALUES, _CREDMON_JOB),
+        (
+            (
+                *_EVERY_SECRET,
+                "broker.reports.daily.enabled=true",
+                "broker.reports.daily.channels[0]=slack-ops",
+            ),
+            _BASE_VALUES,
+            ("CronJob", "af-mcp-platform-broker-daily-report"),
+        ),
+    ],
+    ids=["credmon-sync", "daily-report"],
+)
+def test_the_directory_reading_jobs_keep_the_keycloak_admin_client(
+    sets: tuple[str, ...], values: Path, cronjob: tuple[str, str]
+) -> None:
+    """The credmon sync resolves each user through the directory, and the daily report names users from it."""
+    env = _env(_container(_render(*sets, values=values)[cronjob]))
+
+    assert "KEYCLOAK_ADMIN_CLIENT_SECRET" in env
+
+
+@pytest.mark.parametrize(
+    ("sets", "cronjob", "mounted"),
+    [
+        (_ROLLUP, _ROLLUP_JOB, False),
+        ((), _SWEEP_JOB, True),
+    ],
+    ids=["usage-rollup", "token-sweep"],
+)
+def test_a_job_mounts_the_service_account_token_only_for_vault(
+    sets: tuple[str, ...], cronjob: tuple[str, str], mounted: bool
+) -> None:
+    """Vault's Kubernetes auth is the one reader of the token; the rollup never talks to Vault."""
+    pod = _pod(_render(*sets)[cronjob])["spec"]
+
+    assert pod["automountServiceAccountToken"] is mounted
+
+
+def test_the_credmon_job_mounts_the_service_account_token() -> None:
+    pod = _pod(_render(values=_CREDMON_VALUES)[_CREDMON_JOB])["spec"]
+
+    assert pod["automountServiceAccountToken"] is True
+
+
+@pytest.mark.parametrize(
+    ("values", "mounted"),
+    [(_BASE_VALUES, True), (_MINIMAL_VALUES, False)],
+    ids=["vault", "no-vault"],
+)
+def test_the_broker_mounts_the_service_account_token_only_for_vault(
+    values: Path, mounted: bool
+) -> None:
+    docs = _render(values=values)
+    pod = docs[("Deployment", "af-mcp-platform-broker")]["spec"]["template"]["spec"]
+
+    assert pod["automountServiceAccountToken"] is mounted

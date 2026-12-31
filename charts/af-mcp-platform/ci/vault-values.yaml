@@ -11,6 +11,8 @@ portal:
   brokerOrigin: "https://mcp.example.com"
 
 broker:
+  # Every authenticated realm user may use the platform: no access group.
+  openToAllUsers: true
   # The broker refuses to start without its Keycloak admin service account.
   keycloakAdmin:
     clientId: "example-keycloak-admin-client"

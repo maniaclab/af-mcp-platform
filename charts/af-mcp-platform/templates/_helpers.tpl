@@ -109,17 +109,31 @@ app.kubernetes.io/component: portal
 {{- end }}
 
 {{/*
+Image reference of one of the chart's images, from a dict: root (the chart's
+root context) and image (its image.broker or image.portal values). A digest
+pins the image and replaces the tag.
+*/}}
+{{- define "af-mcp-platform.image" -}}
+{{- $image := .image -}}
+{{- if $image.digest }}
+{{- printf "%s/%s@%s" .root.Values.image.registry $image.repository $image.digest }}
+{{- else }}
+{{- printf "%s/%s:%s" .root.Values.image.registry $image.repository ($image.tag | default .root.Chart.AppVersion) }}
+{{- end }}
+{{- end }}
+
+{{/*
 Broker image reference.
 */}}
 {{- define "af-mcp-platform.broker.image" -}}
-{{- printf "%s/%s:%s" .Values.image.registry .Values.image.broker.repository (.Values.image.broker.tag | default .Chart.AppVersion) }}
+{{- include "af-mcp-platform.image" (dict "root" . "image" .Values.image.broker) }}
 {{- end }}
 
 {{/*
 Portal image reference.
 */}}
 {{- define "af-mcp-platform.portal.image" -}}
-{{- printf "%s/%s:%s" .Values.image.registry .Values.image.portal.repository (.Values.image.portal.tag | default .Chart.AppVersion) }}
+{{- include "af-mcp-platform.image" (dict "root" . "image" .Values.image.portal) }}
 {{- end }}
 
 {{/*
@@ -132,6 +146,19 @@ var consumed by nginx.conf.template's envsubst.
 {{- $issuer := required "oidc.issuer must be set (e.g. via your deploying HelmRelease values)" .Values.oidc.issuer -}}
 {{- $u := urlParse $issuer -}}
 {{- printf "%s://%s" $u.scheme $u.host -}}
+{{- end }}
+
+{{/*
+Strict-Transport-Security header value the portal's nginx sends
+(portal.hsts), or nothing when it is disabled.
+*/}}
+{{- define "af-mcp-platform.portal.hsts" -}}
+{{- with .Values.portal.hsts -}}
+{{- if .enabled -}}
+{{- printf "max-age=%d" (int .maxAge) -}}
+{{- if .includeSubDomains }}; includeSubDomains{{ end -}}
+{{- end -}}
+{{- end -}}
 {{- end }}
 
 {{/*
@@ -322,15 +349,17 @@ belongs in that list.
 
 {{/*
 Broker container environment variables — shared verbatim between the broker
-Deployment (broker-deployment.yaml) and the token-sweep CronJob
-(cronjob-token-sweep.yaml). The sweep CLI (token_sweep.py) builds a Settings
-instance from the environment exactly like app.py's lifespan does, so it
-needs the identical env: the same Vault connection (shared by
+Deployment (broker-deployment.yaml) and the CronJobs that read the broker's
+whole configuration (credmon-sync, daily-report; see
+af-mcp-platform.broker.cronJob). Those job commands build a Settings
+instance from the environment exactly like app.py's lifespan does, so they
+need the identical env: the same Vault connection (shared by
 oauth21.tokenStore, tokenRegistry, and principalCache — see config.py's
 _validate_vault_config), and the same oauth21-direct identityProviders
 validation requirements (Settings() raises at construction time otherwise).
-Callers pipe this through `nindent` at whatever depth their container's
-`env:` list sits at.
+The usage-rollup and token-sweep jobs read one store each and get only its
+settings. Callers pipe this through `nindent` at whatever depth their
+container's `env:` list sits at.
 */}}
 {{/*
 Whether a shared cross-replica state store is configured (url or secret).
@@ -498,24 +527,7 @@ startup refusal (Settings._validate_replica_state_config) for the chart path.
 # effective value is visible on the pod.
 - name: USAGE_RETENTION_DAYS
   value: {{ .Values.broker.usage.retentionDays | quote }}
-{{- with .Values.broker.postgres.existingSecret }}
-{{- if .name }}
-# asyncpg DSN of the platform's one Postgres database, read by every feature
-# that keeps state there -- with Crunchy PGO, typically the `uri` key of the
-# operator-generated `<cluster>-pguser-<user>` secret (see
-# broker.postgres.existingSecret in values.yaml). values.schema.json refuses
-# a feature that needs it while it is unset.
-- name: POSTGRES_DSN
-  valueFrom:
-    secretKeyRef:
-      name: {{ .name | quote }}
-      key: {{ .key | quote }}
-# Most connections the process's one pool to that database opens (see
-# broker.postgres.pool.maxSize in values.yaml).
-- name: POSTGRES_POOL_MAX_SIZE
-  value: {{ $.Values.broker.postgres.pool.maxSize | quote }}
-{{- end }}
-{{- end }}
+{{- include "af-mcp-platform.broker.postgresEnv" . }}
 # Maintenance-mode backend -- always set, same visibility rationale as
 # TOKEN_STORE_BACKEND above.
 - name: MAINTENANCE_MODE_BACKEND
@@ -673,37 +685,7 @@ failing the render says so before anything is deployed.
 - name: USAGE_EVENTS_OTLP_ENABLED
   value: "true"
 {{- end }}
-{{- /*
-Vault connection settings are shared by all Vault-backed stores above (one
-VaultKV instance, per config.py/app.py) — rendered once whenever any of
-them needs it, not duplicated per-backend. An x509 or
-krb5-token identityProviders entry also implies a Vault-backed store (see
-af-mcp-platform.identityProvidersNeedVault above) even when no backend
-selector is "vault". The gate is af-mcp-platform.needsVault.
-*/}}
-{{- if eq (include "af-mcp-platform.needsVault" .) "true" }}
-{{- if .Values.broker.oauth21.tokenStore.vault.addr }}
-- name: VAULT_ADDR
-  value: {{ .Values.broker.oauth21.tokenStore.vault.addr | quote }}
-{{- end }}
-{{- if .Values.broker.oauth21.tokenStore.vault.authMount }}
-- name: VAULT_AUTH_MOUNT
-  value: {{ .Values.broker.oauth21.tokenStore.vault.authMount | quote }}
-{{- end }}
-{{- if .Values.broker.oauth21.tokenStore.vault.authRole }}
-- name: VAULT_AUTH_ROLE
-  value: {{ .Values.broker.oauth21.tokenStore.vault.authRole | quote }}
-{{- end }}
-{{- if .Values.broker.oauth21.tokenStore.vault.kvMount }}
-- name: VAULT_KV_MOUNT
-  value: {{ .Values.broker.oauth21.tokenStore.vault.kvMount | quote }}
-{{- end }}
-# Root under the KV mount from which the broker derives every Vault-backed
-# store's path prefix (broker VaultKvPaths). Required: two releases sharing one
-# KV mount are told apart by it.
-- name: VAULT_KV_ROOT
-  value: {{ required "broker.vault.kvRoot is required when a Vault-backed store is configured" .Values.broker.vault.kvRoot | quote }}
-{{- end }}
+{{- include "af-mcp-platform.broker.vaultEnv" . }}
 # Keycloak admin service account (issue #144) -- resolves every
 # authenticated request's current groups/uid/gid/unixname via the Admin REST
 # API. Required: values.schema.json enforces both keys, and the broker
@@ -734,7 +716,78 @@ selector is "vault". The gate is af-mcp-platform.needsVault.
 # name (issue #148) -- always set, same rationale as above.
 - name: PRINCIPAL_DIRECTORY_GROUP_FULL_PATH
   value: {{ .Values.broker.groupFullPath | quote }}
-# Extra env vars from values (key: value pairs)
+{{- include "af-mcp-platform.broker.extraEnv" . }}
+{{- end }}
+
+{{/*
+The platform database's DSN and pool size (POSTGRES_DSN,
+POSTGRES_POOL_MAX_SIZE), when broker.postgres.existingSecret is set. Part of
+af-mcp-platform.broker.env, and the usage-rollup job's own env.
+*/}}
+{{- define "af-mcp-platform.broker.postgresEnv" -}}
+{{- with .Values.broker.postgres.existingSecret }}
+{{- if .name }}
+# asyncpg DSN of the platform's one Postgres database, read by every feature
+# that keeps state there -- with Crunchy PGO, typically the `uri` key of the
+# operator-generated `<cluster>-pguser-<user>` secret (see
+# broker.postgres.existingSecret in values.yaml). values.schema.json refuses
+# a feature that needs it while it is unset.
+- name: POSTGRES_DSN
+  valueFrom:
+    secretKeyRef:
+      name: {{ .name | quote }}
+      key: {{ .key | quote }}
+# Most connections the process's one pool to that database opens (see
+# broker.postgres.pool.maxSize in values.yaml).
+- name: POSTGRES_POOL_MAX_SIZE
+  value: {{ $.Values.broker.postgres.pool.maxSize | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+The Vault connection (VAULT_*), when a Vault-backed store is selected. Part
+of af-mcp-platform.broker.env, and the token-sweep job's own env.
+*/}}
+{{- define "af-mcp-platform.broker.vaultEnv" -}}
+{{- /*
+Vault connection settings are shared by all Vault-backed stores (one
+VaultKV instance, per config.py/app.py) — rendered once whenever any of
+them needs it, not duplicated per-backend. An x509 or
+krb5-token identityProviders entry also implies a Vault-backed store (see
+af-mcp-platform.identityProvidersNeedVault above) even when no backend
+selector is "vault". The gate is af-mcp-platform.needsVault.
+*/}}
+{{- if eq (include "af-mcp-platform.needsVault" .) "true" }}
+{{- if .Values.broker.oauth21.tokenStore.vault.addr }}
+- name: VAULT_ADDR
+  value: {{ .Values.broker.oauth21.tokenStore.vault.addr | quote }}
+{{- end }}
+{{- if .Values.broker.oauth21.tokenStore.vault.authMount }}
+- name: VAULT_AUTH_MOUNT
+  value: {{ .Values.broker.oauth21.tokenStore.vault.authMount | quote }}
+{{- end }}
+{{- if .Values.broker.oauth21.tokenStore.vault.authRole }}
+- name: VAULT_AUTH_ROLE
+  value: {{ .Values.broker.oauth21.tokenStore.vault.authRole | quote }}
+{{- end }}
+{{- if .Values.broker.oauth21.tokenStore.vault.kvMount }}
+- name: VAULT_KV_MOUNT
+  value: {{ .Values.broker.oauth21.tokenStore.vault.kvMount | quote }}
+{{- end }}
+# Root under the KV mount from which the broker derives every Vault-backed
+# store's path prefix (broker VaultKvPaths). Required: two releases sharing one
+# KV mount are told apart by it.
+- name: VAULT_KV_ROOT
+  value: {{ required "broker.vault.kvRoot is required when a Vault-backed store is configured" .Values.broker.vault.kvRoot | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
+Extra env vars from values (broker.env, key: value pairs). Part of
+af-mcp-platform.broker.env, and of every job's env.
+*/}}
+{{- define "af-mcp-platform.broker.extraEnv" -}}
 {{- range $key, $val := .Values.broker.env }}
 - name: {{ $key | quote }}
   value: {{ $val | quote }}

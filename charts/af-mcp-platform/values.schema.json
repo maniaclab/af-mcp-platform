@@ -31,6 +31,10 @@
             "tag": {
               "type": "string"
             },
+            "digest": {
+              "type": "string",
+              "pattern": "^(sha256:[a-f0-9]{64})?$"
+            },
             "pullPolicy": {
               "enum": [
                 "Always",
@@ -50,6 +54,10 @@
             },
             "tag": {
               "type": "string"
+            },
+            "digest": {
+              "type": "string",
+              "pattern": "^(sha256:[a-f0-9]{64})?$"
             },
             "pullPolicy": {
               "enum": [
@@ -144,6 +152,9 @@
             "minLength": 1,
             "pattern": "^[^,\\s](?:[^,]*[^,\\s])?$"
           }
+        },
+        "openToAllUsers": {
+          "type": "boolean"
         },
         "displayNameAttributes": {
           "type": "array",
@@ -433,6 +444,15 @@
               }
             ]
           }
+        },
+        "tokenServices": {
+          "type": "object",
+          "properties": {
+            "allowPlaintextHttp": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
         },
         "identityToken": {
           "type": "object",
@@ -1670,6 +1690,83 @@
               "oauth21"
             ]
           }
+        },
+        {
+          "anyOf": [
+            {
+              "properties": {
+                "accessGroups": {
+                  "minItems": 1
+                }
+              },
+              "required": [
+                "accessGroups"
+              ]
+            },
+            {
+              "properties": {
+                "openToAllUsers": {
+                  "const": true
+                }
+              },
+              "required": [
+                "openToAllUsers"
+              ]
+            }
+          ]
+        },
+        {
+          "if": {
+            "properties": {
+              "openToAllUsers": {
+                "const": true
+              }
+            },
+            "required": [
+              "openToAllUsers"
+            ]
+          },
+          "then": {
+            "properties": {
+              "accessGroups": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "not": {
+              "properties": {
+                "tokenServices": {
+                  "properties": {
+                    "allowPlaintextHttp": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "allowPlaintextHttp"
+                  ]
+                }
+              },
+              "required": [
+                "tokenServices"
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "identityProviders": {
+                "items": {
+                  "properties": {
+                    "serviceUrl": {
+                      "pattern": "^https://"
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       ]
     },
@@ -1929,6 +2026,22 @@
             },
             "accentColorDark": {
               "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "hsts": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "maxAge": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "includeSubDomains": {
+              "type": "boolean"
             }
           },
           "additionalProperties": false

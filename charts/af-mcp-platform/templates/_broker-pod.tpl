@@ -202,9 +202,37 @@ NetworkPolicy (networkpolicy.yaml).
 {{- end }}
 
 {{/*
+The usage-rollup job's whole env: the usage store, its retention and the
+platform database (usage/rollup.py reads nothing else).
+*/}}
+{{- define "af-mcp-platform.broker.usageRollupEnv" -}}
+- name: USAGE_STORE_BACKEND
+  value: {{ .Values.broker.usage.backend | replace "-" "_" | quote }}
+- name: USAGE_RETENTION_DAYS
+  value: {{ .Values.broker.usage.retentionDays | quote }}
+{{- include "af-mcp-platform.broker.postgresEnv" . }}
+{{- end }}
+
+{{/*
+The token-sweep job's whole env: the token registry backend, the Vault
+connection it lives behind and the sweep's grace window (token_sweep.py
+reads nothing else).
+*/}}
+{{- define "af-mcp-platform.broker.tokenSweepEnv" -}}
+- name: TOKEN_REGISTRY_BACKEND
+  value: {{ .Values.broker.tokenRegistry.backend | replace "-" "_" | quote }}
+{{- include "af-mcp-platform.broker.vaultEnv" . }}
+{{- if .Values.tokenSweep.graceSeconds }}
+- name: TOKEN_SWEEP_GRACE_SECONDS
+  value: {{ .Values.tokenSweep.graceSeconds | toString | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
 A CronJob that runs one broker command in the broker's image, with the
 broker's settings, Secrets, service account, configuration files and egress.
-Takes a dict:
+The service account's token is mounted only when a Vault-backed store is
+selected: Vault's Kubernetes auth is its one reader. Takes a dict:
 
   root      the chart's root context ($)
   name      the CronJob's name suffix and container name, e.g. daily-report
@@ -214,6 +242,11 @@ Takes a dict:
 and, optionally:
 
   env                    more env entries for the container (a YAML list)
+  onlyEnv                true: the container gets only `env` and broker.env's
+                         extra entries, not the broker's settings and Secrets,
+                         for a command that reads one store
+  serviceAccountToken    false: never mount the service account's token, for
+                         a command that does not log in to Vault
   volumeMounts           more volume mounts for the container (a YAML list)
   volumes                the volumes those mounts name (a YAML list)
   activeDeadlineSeconds  how long one run may take (default 600)
@@ -252,6 +285,7 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           serviceAccountName: {{ include "af-mcp-platform.serviceAccountName" $root }}
+          automountServiceAccountToken: {{ and (eq (include "af-mcp-platform.needsVault" $root) "true") (dig "serviceAccountToken" true .) }}
           securityContext:
             {{- include "af-mcp-platform.broker.podSecurityContext" $root | nindent 12 }}
           containers:
@@ -265,12 +299,19 @@ spec:
               args:
                 {{- toYaml (prepend .args "af-mcp-broker") | nindent 16 }}
               env:
+                {{- if .onlyEnv }}
+                {{- .env | trim | nindent 16 }}
+                {{- with include "af-mcp-platform.broker.extraEnv" $root | trim }}
+                {{- . | nindent 16 }}
+                {{- end }}
+                {{- else }}
                 {{- include "af-mcp-platform.broker.env" $root | nindent 16 }}
                 {{- with include "af-mcp-platform.broker.credmonEnv" $root | trim }}
                 {{- . | nindent 16 }}
                 {{- end }}
                 {{- with .env }}
                 {{- . | trim | nindent 16 }}
+                {{- end }}
                 {{- end }}
               resources:
                 requests:

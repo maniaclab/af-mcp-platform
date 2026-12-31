@@ -11,7 +11,7 @@
     "CREDMON_USER_DOMAIN": "example.org",
     "DISPLAY_NAME_ATTRIBUTES": "firstName,lastName",
     "FEEDBACK_ENABLED": "false",
-    "IDENTITY_PROVIDERS": "[{\"alias\":\"krb5-example\",\"audience\":\"krb5-token-service\",\"display_name\":\"CERN Kerberos ticket (example)\",\"enables\":\"\",\"service_url\":\"http://krb5-token-service.example.svc.cluster.local:8080\",\"targets\":[\"example_krb5_service\"],\"type\":\"krb5-token\"}]",
+    "IDENTITY_PROVIDERS": "[{\"alias\":\"krb5-example\",\"audience\":\"krb5-token-service\",\"display_name\":\"CERN Kerberos ticket (example)\",\"enables\":\"\",\"service_url\":\"https://krb5-token-service.example.svc.cluster.local:8080\",\"targets\":[\"example_krb5_service\"],\"type\":\"krb5-token\"}]",
     "KEYCLOAK_ADMIN_CLIENT_ID": "example-keycloak-admin-client",
     "KEYCLOAK_ADMIN_CLIENT_SECRET": "<secret:example-keycloak-admin-client-secret/keycloak-admin-client-secret>",
     "MAINTENANCE_MODE_BACKEND": "in_memory",
@@ -84,7 +84,7 @@
         "audience": "krb5-token-service",
         "display_name": "CERN Kerberos ticket (example)",
         "enables": "",
-        "service_url": "http://krb5-token-service.example.svc.cluster.local:8080/",
+        "service_url": "https://krb5-token-service.example.svc.cluster.local:8080/",
         "targets": [
           "example_krb5_service"
         ],
