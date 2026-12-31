@@ -94,9 +94,10 @@ _REMOVED_ENV_VARS = {
 
 # An alias becomes a Vault KV path segment and, for oauth21-direct, part of
 # the OAUTH21_CLIENT_SECRET_<ALIAS> env var name, so it is held to lowercase
-# words joined by "-". charts/af-mcp-platform/values.schema.json carries the
-# same pattern for broker.identityProviders[].alias.
-IDENTITY_PROVIDER_ALIAS_PATTERN = r"^[a-z0-9][a-z0-9-]*$"
+# alphanumeric words joined by single "-" or by single "_", never both in one
+# alias. charts/af-mcp-platform/values.schema.json carries the same pattern
+# for broker.identityProviders[].alias.
+IDENTITY_PROVIDER_ALIAS_PATTERN = r"^([a-z0-9]+(-[a-z0-9]+)*|[a-z0-9]+(_[a-z0-9]+)*)$"
 IdentityProviderAlias = Annotated[str, Field(pattern=IDENTITY_PROVIDER_ALIAS_PATTERN)]
 
 
@@ -1656,10 +1657,10 @@ class Settings(BaseSettings):
             )
         # Two aliases differing only in non-alphanumeric characters map to
         # the same secret env var; sharing one secret between two backend
-        # ASes is never intended, so refuse rather than guess. While
-        # IDENTITY_PROVIDER_ALIAS_PATTERN admits "-" as its only
-        # non-alphanumeric character and aliases are unique, no two aliases
-        # map to the same variable; this check guards a wider pattern.
+        # ASes is never intended, so refuse rather than guess.
+        # IDENTITY_PROVIDER_ALIAS_PATTERN admits both "-" and "_", so two
+        # distinct aliases such as "cern-gitlab" and "cern_gitlab" reach this
+        # check.
         secret_env_vars = [
             p.client_secret_env_var for p in oauth21_providers if p.confidential
         ]

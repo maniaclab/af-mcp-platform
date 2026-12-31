@@ -1,5 +1,5 @@
-# An identity provider alias outside lowercase words joined by "-".
+# An identity provider alias that mixes "-" and "_" separators.
 broker:
   identityProviders:
     - type: keycloak-brokered
-      alias: Example_VO.oidc
+      alias: example-vo_oidc

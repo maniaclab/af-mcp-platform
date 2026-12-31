@@ -158,9 +158,14 @@ def test_identity_providers_oauth21_direct_ok_when_state_key_and_client_id_set()
         "cern-gitlab",
         "indico-cern",
         "atlas-oidc",
+        "rucio-mcp-escape",
+        "cern_gitlab",
+        "rucio_mcp_escape",
     ],
 )
-def test_identity_provider_alias_accepts_lowercase_words_joined_by_hyphens(alias):
+def test_identity_provider_alias_accepts_lowercase_words_joined_by_one_separator(
+    alias,
+):
     settings = Settings(identity_providers=[{**_KEYCLOAK_ENTRY, "alias": alias}])
 
     assert [p.alias for p in settings.identity_providers] == [alias]
@@ -180,7 +185,21 @@ def test_identity_provider_alias_accepts_lowercase_words_joined_by_hyphens(alias
 )
 @pytest.mark.parametrize(
     "alias",
-    ["", "-leading", "Upper", "dotted.alias", "under_score", "a/b", ".."],
+    [
+        "",
+        "-leading",
+        "trailing-",
+        "double--dash",
+        "_leading",
+        "trailing_",
+        "double__underscore",
+        "a-b_c",
+        "a_b-c",
+        "Upper",
+        "dotted.alias",
+        "a/b",
+        "..",
+    ],
 )
 def test_identity_provider_alias_outside_the_pattern_is_refused(
     model: type[BaseModel], alias: str
@@ -381,12 +400,11 @@ def test_oauth21_direct_client_secret_is_not_accepted_from_json():
 def test_oauth21_direct_raises_when_two_confidential_aliases_share_env_var(
     monkeypatch,
 ):
-    # "jupyter-hub" and "jupyter_hub" would both map to the same env var;
-    # silently sharing one secret between two providers is never intended.
-    # The alias pattern admits "-" as its only non-alphanumeric character,
-    # so the second alias is refused before any env var is derived.
+    # "jupyter-hub" and "jupyter_hub" are both valid aliases and both map to
+    # the same env var; silently sharing one secret between two providers is
+    # never intended.
     monkeypatch.setenv("OAUTH21_CLIENT_SECRET_JUPYTER_HUB", "s3cret")
-    with pytest.raises(ValidationError, match="string_pattern_mismatch"):
+    with pytest.raises(ValueError, match="OAUTH21_CLIENT_SECRET_JUPYTER_HUB"):
         Settings(
             broker_state_key="fake-key",
             broker_public_origin=_PUBLIC_ORIGIN,
