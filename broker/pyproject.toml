@@ -228,8 +228,8 @@ root_package = "af_mcp_broker"
 #                    runnable as python -m).
 #   2. wiring        the builders the lifespan calls: glue that needs several
 #                    subsystems at once (a builder that needs one subsystem
-#                    lives beside it), and the credmon-sync job, which builds
-#                    the same subsystems.
+#                    lives beside it), and the credmon-sync and offboarding
+#                    jobs, which build the same subsystems.
 #   3. edges         api (/v1 routers), mcp (aggregator + ASGI/FastMCP
 #                    middleware) and reports (the scheduled reports __main__
 #                    runs as CronJob commands). Independent: anything two of
@@ -246,7 +246,8 @@ root_package = "af_mcp_broker"
 #                    subsystem it holds; construction stays in wiring.
 #   6. features      services built on the subsystems below that the edges share:
 #                    credential monitor, backend client, service status, lint
-#                    observations, maintenance gate store, the PAT service.
+#                    observations, maintenance gate store, the PAT service,
+#                    the offboarding sweep.
 #      notifications named notification channels: per-type formatting, the
 #                    outbox a feature writes in its own transaction, and the
 #                    worker that delivers it. Below the features that notify.
@@ -271,7 +272,7 @@ layers = [
   "pat_auth",
   "identity",
   "broker_state",
-  "credmon | backend_client | service_status | lint_observations | maintenance | user_search | feedback | tokens",
+  "credmon | backend_client | service_status | lint_observations | maintenance | user_search | feedback | tokens | offboarding",
   "notifications",
   "credentials | service_registry",
   "metering",

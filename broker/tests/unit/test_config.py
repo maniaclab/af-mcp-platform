@@ -535,6 +535,17 @@ def test_token_sweep_grace_seconds_defaults_to_seven_days():
     assert Settings().token_sweep_grace_seconds == 7 * 24 * 60 * 60
 
 
+def test_offboarding_defaults_to_a_fourteen_day_dry_run():
+    settings = Settings()
+    assert settings.offboarding_grace_days == 14
+    assert settings.offboarding_dry_run is True
+
+
+def test_offboarding_grace_days_must_not_be_negative():
+    with pytest.raises(ValueError, match="offboarding_grace_days"):
+        Settings(offboarding_grace_days=-1)
+
+
 # ---------------------------------------------------------------------------
 # /mcp aggregator transport mode (issue #128)
 # ---------------------------------------------------------------------------

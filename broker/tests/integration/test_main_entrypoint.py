@@ -53,6 +53,7 @@ def test_report_daily_runs_the_report_and_exits_with_its_code(
         (["usage", "rollup"], "run_usage_rollup"),
         (["token", "sweep"], "run_token_sweep"),
         (["credmon", "sync"], "run_credmon_sync"),
+        (["offboarding", "sweep"], "run_offboarding_sweep"),
     ],
 )
 def test_a_job_command_runs_its_job_and_exits_with_its_code(
