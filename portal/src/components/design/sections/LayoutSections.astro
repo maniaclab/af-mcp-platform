@@ -36,8 +36,20 @@ const CONTROLS = [
   </p>
   <h3>Density</h3>
   <SpecTable columns={['Mode', 'Table row', 'Cell text', 'Section gap', 'Pages']} caption="Comfortable and compact density">
-    <tr><td>Comfortable</td><td>44px</td><td>14px</td><td>32px</td><td>Overview, Services, Identities, Tokens, Usage</td></tr>
-    <tr><td>Compact</td><td>32px</td><td>13px</td><td>24px</td><td>Entitlements, Admin</td></tr>
+    <tr>
+      <td>Comfortable</td>
+      <td>44px</td>
+      <td>14px</td>
+      <td>32px</td>
+      <td>Overview, Services, Identities, Tokens, Usage</td>
+    </tr>
+    <tr>
+      <td>Compact</td>
+      <td>32px</td>
+      <td>13px</td>
+      <td>24px</td>
+      <td>Entitlements, Admin</td>
+    </tr>
   </SpecTable>
   <p class="af-help">Operators scan many rows at once, so their pages are compact. Physics users check a handful of items, so theirs are comfortable. A compact table may sit inside a comfortable page for a secondary checklist.</p>
 </DesignSection>
@@ -45,10 +57,30 @@ const CONTROLS = [
 <DesignSection id="grid">
   <Fragment slot="definition"> A fixed sidebar and one content column. Content is a single column of full-width sections stacked top to bottom. Side-by-side cards are the exception, not the default. </Fragment>
   <SpecTable columns={['Viewport', 'Sidebar', 'Content margin', 'Content max width']} caption="Layout by viewport width">
-    <tr><td>1136px and up</td><td>220px, fixed</td><td>32px</td><td>1120px</td></tr>
-    <tr><td>860 to 1135px</td><td>220px, fixed</td><td>24px</td><td>fluid, up to 1120px</td></tr>
-    <tr><td>600 to 859px</td><td>A drawer opened from a 52px top bar</td><td>24px</td><td>fluid</td></tr>
-    <tr><td>Under 600px</td><td>A drawer opened from a 52px top bar</td><td>16px</td><td>fluid</td></tr>
+    <tr>
+      <td>1136px and up</td>
+      <td>220px, fixed</td>
+      <td>32px</td>
+      <td>1120px</td>
+    </tr>
+    <tr>
+      <td>860 to 1135px</td>
+      <td>220px, fixed</td>
+      <td>24px</td>
+      <td>fluid, up to 1120px</td>
+    </tr>
+    <tr>
+      <td>600 to 859px</td>
+      <td>A drawer opened from a 52px top bar</td>
+      <td>24px</td>
+      <td>fluid</td>
+    </tr>
+    <tr>
+      <td>Under 600px</td>
+      <td>A drawer opened from a 52px top bar</td>
+      <td>16px</td>
+      <td>fluid</td>
+    </tr>
   </SpecTable>
   <DoDont>
     <div slot="do" class="af-page compact">
@@ -65,6 +97,8 @@ const CONTROLS = [
     <DontExamples slot="dont" kind="three-cards" />
     <Fragment slot="dont-note">default to a row of three equal cards. It gives every item the same weight whether or not it matters.</Fragment>
   </DoDont>
-  <p class="af-help">Page content is 960px wide by default (<code>--af-page-max</code> on <code>.af-page</code>), left-aligned inside the column. A page whose main content is a wide table or chart adds <code>af-wide</code> to lift that cap: Services, Tokens, Usage and Admin do (Entitlements has no <code>.af-page</code> root, so it is already uncapped); Overview and Identities do not.</p>
+  <p class="af-help">
+    Page content is 960px wide by default (<code>--af-page-max</code> on <code>.af-page</code>), left-aligned inside the column. A page whose main content is a wide table or chart adds <code>af-wide</code> to lift that cap: Services, Tokens, Usage and Admin do (Entitlements has no <code>.af-page</code> root, so it is already uncapped); Overview and Identities do not.
+  </p>
   <p class="af-help">Wide tables scroll inside their own box, never the page. Used on every signed-in page. The landing page has no sidebar: the same column, text capped at 720px, regions 64px apart.</p>
 </DesignSection>

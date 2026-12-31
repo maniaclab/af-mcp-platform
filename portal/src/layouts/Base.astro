@@ -403,7 +403,9 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
       )
     }
 
-    <a href="#main-content" class="skip-link">Skip to content</a>
+    <a href="#main-content" class="skip-link">
+      Skip to content
+    </a>
 
     <div class="af-shell">
       <aside class="af-sidebar" id="af-sidebar">
@@ -420,34 +422,32 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
         </div>
 
         <nav class="af-nav" aria-label="Primary navigation">
-          {
-            navGroups.map((group) => (
-              <div class="af-nav-group">
-                {group.label && <p class="af-nav-label">{group.label}</p>}
-                <ul role="list">
-                  {group.items.map(({ href, label, icon, badge, adminOnly, feedbackNav }) => {
-                    const isActive = currentPath.startsWith(href.replace(/\/$/, ''));
-                    const Icon = icons[icon];
-                    return (
-                      <li
-                        hidden={adminOnly || feedbackNav !== undefined}
-                        data-af-admin-nav={adminOnly || undefined}
-                        data-af-feedback-nav={feedbackNav}
-                      >
-                        <a href={href} aria-current={isActive ? 'page' : undefined}>
-                          <Icon class="af-icon" size={16} aria-hidden="true" />
-                          <span class="af-sidebar__label">{label}</span>
-                          {badge && (
-                            <span class="af-sidebar__badge" data-af-nav-badge={href} hidden />
-                          )}
-                        </a>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))
-          }
+          {navGroups.map((group) => (
+            <div class="af-nav-group">
+              {group.label && <p class="af-nav-label">{group.label}</p>}
+              <ul role="list">
+                {group.items.map(({ href, label, icon, badge, adminOnly, feedbackNav }) => {
+                  const isActive = currentPath.startsWith(href.replace(/\/$/, ''));
+                  const Icon = icons[icon];
+                  return (
+                    <li
+                      hidden={adminOnly || feedbackNav !== undefined}
+                      data-af-admin-nav={adminOnly || undefined}
+                      data-af-feedback-nav={feedbackNav}
+                    >
+                      <a href={href} aria-current={isActive ? 'page' : undefined}>
+                        <Icon class="af-icon" size={16} aria-hidden="true" />
+                        <span class="af-sidebar__label">{label}</span>
+                        {badge && (
+                          <span class="af-sidebar__badge" data-af-nav-badge={href} hidden />
+                        )}
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
         </nav>
 
         <div class="af-sidebar__foot">

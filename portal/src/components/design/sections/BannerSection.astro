@@ -42,7 +42,9 @@ const HINT: PageMessageData = {
     </div>
     <div class="alert af-banner ok" role="status">
       <span class="af-mark ok" aria-hidden="true"></span>
-      <div><b>CERN account linked</b>Rucio, AMI and PanDA now work for your account.</div>
+      <div>
+        <b>CERN account linked</b>Rucio, AMI and PanDA now work for your account.
+      </div>
     </div>
   </Stage>
   <Stage label="Notes: inline, beside the thing they explain">
@@ -65,12 +67,46 @@ const HINT: PageMessageData = {
     </div>
   </Stage>
   <SpecTable columns={['', 'Banner', 'Hint', 'Note']} caption="Banner, hint and note compared">
-    <tr><td>Where</td><td>Directly under the page header.</td><td>The banner slot, when no banner shows.</td><td>Inside a section or dialog.</td></tr>
-    <tr><td>How many</td><td>One per page. Problem beats warning.</td><td>One, and never with a banner.</td><td>As needed, but rarely more than one per section.</td></tr>
-    <tr><td>Fill</td><td>Solid status colour.</td><td>Tinted information colour with a border.</td><td>Tinted status colour with a border.</td></tr>
-    <tr><td>Action</td><td>At most one button, naming the fix.</td><td>At most one button.</td><td>A link in the sentence.</td></tr>
-    <tr><td>Announced as</td><td><code>role="alert"</code> for a problem or warning; <code>role="status"</code> for information (an account just linked, maintenance).</td><td><code>role="status"</code></td><td><code>role="status"</code>, or <code>role="alert"</code> for a warning or failure.</td></tr>
-    <tr><td>Colour</td><td colspan="3">A status colour in every case, so the facility accent is never a message.</td></tr>
+    <tr>
+      <td>Where</td>
+      <td>Directly under the page header.</td>
+      <td>The banner slot, when no banner shows.</td>
+      <td>Inside a section or dialog.</td>
+    </tr>
+    <tr>
+      <td>How many</td>
+      <td>One per page. Problem beats warning.</td>
+      <td>One, and never with a banner.</td>
+      <td>As needed, but rarely more than one per section.</td>
+    </tr>
+    <tr>
+      <td>Fill</td>
+      <td>Solid status colour.</td>
+      <td>Tinted information colour with a border.</td>
+      <td>Tinted status colour with a border.</td>
+    </tr>
+    <tr>
+      <td>Action</td>
+      <td>At most one button, naming the fix.</td>
+      <td>At most one button.</td>
+      <td>A link in the sentence.</td>
+    </tr>
+    <tr>
+      <td>Announced as</td>
+      <td>
+        <code>role="alert"</code> for a problem or warning; <code>role="status"</code> for information (an account just linked, maintenance).
+      </td>
+      <td>
+        <code>role="status"</code>
+      </td>
+      <td>
+        <code>role="status"</code>, or <code>role="alert"</code> for a warning or failure.
+      </td>
+    </tr>
+    <tr>
+      <td>Colour</td>
+      <td colspan="3">A status colour in every case, so the facility accent is never a message.</td>
+    </tr>
   </SpecTable>
   <p class="af-help">Used on: Overview, Services, Identities, Tokens, Admin (banners); the maintenance bar on every page. Hints: Overview and Services.</p>
 </DesignSection>

@@ -83,7 +83,10 @@ const PROXY_WARNING: PageMessageData = {
     </ul>
   </div>
   <Stage label="The accent in use" row>
-    <button type="button" class="btn"><Plus class="af-icon" size={16} aria-hidden="true" />New token</button>
+    <button type="button" class="btn">
+      <Plus class="af-icon" size={16} aria-hidden="true" />
+      New token
+    </button>
     <div>
       <div class="field" data-orientation="horizontal">
         <input id="colour-checked" type="checkbox" class="input" checked />
@@ -93,7 +96,11 @@ const PROXY_WARNING: PageMessageData = {
     <nav class="af-nav" aria-label="Current page marker, example">
       <div class="af-nav-group">
         <ul role="list">
-          <li><a href="#colour" aria-current="page">Tokens</a></li>
+          <li>
+            <a href="#colour" aria-current="page">
+              Tokens
+            </a>
+          </li>
         </ul>
       </div>
     </nav>
@@ -102,34 +109,40 @@ const PROXY_WARNING: PageMessageData = {
 
   <h3>Status</h3>
   <SpecTable columns={['Meaning', 'Mark', 'Token', 'Banner fill', 'Use when']} caption="Status meanings, marks, tokens and banner fills">
-    {
-      STATUS.map((s) => (
-        <tr>
-          <td>{s.tone === 'ok' ? 'OK' : s.tone === 'warn' ? 'Warning' : s.tone === 'bad' ? 'Problem' : 'Information'}</td>
-          <td>
-            <StatusMark tone={s.tone} label={s.word} />
-          </td>
-          <td>
-            <code>{s.token}</code>
-          </td>
-          <td>
-            <span class={`design-chip design-fill--${s.tone}`} role="img" aria-label={`${s.tone} banner fill`} />
-          </td>
-          <td>{s.use}</td>
-        </tr>
-      ))
-    }
+    {STATUS.map((s) => (
+      <tr>
+        <td>{s.tone === 'ok' ? 'OK' : s.tone === 'warn' ? 'Warning' : s.tone === 'bad' ? 'Problem' : 'Information'}</td>
+        <td>
+          <StatusMark tone={s.tone} label={s.word} />
+        </td>
+        <td>
+          <code>{s.token}</code>
+        </td>
+        <td>
+          <span class={`design-chip design-fill--${s.tone}`} role="img" aria-label={`${s.tone} banner fill`} />
+        </td>
+        <td>{s.use}</td>
+      </tr>
+    ))}
     <tr>
       <td>In progress</td>
-      <td><StatusMark tone="busy" label="Minting proxy" /></td>
-      <td><code>--color-af-text-secondary</code></td>
+      <td>
+        <StatusMark tone="busy" label="Minting proxy" />
+      </td>
+      <td>
+        <code>--color-af-text-secondary</code>
+      </td>
       <td>none</td>
       <td>Waiting on the system.</td>
     </tr>
     <tr>
       <td>Off</td>
-      <td><StatusMark tone="off" label="Not linked" /></td>
-      <td><code>--color-af-text-secondary</code></td>
+      <td>
+        <StatusMark tone="off" label="Not linked" />
+      </td>
+      <td>
+        <code>--color-af-text-secondary</code>
+      </td>
       <td>none</td>
       <td>Absent by choice, not an error. "Not linked" is this mark: it never raises a banner, at most a hint.</td>
     </tr>
@@ -142,7 +155,11 @@ const PROXY_WARNING: PageMessageData = {
   <DoDont>
     <Fragment slot="do">
       <PageMessage message={PROXY_WARNING} />
-      <div><button type="button" class="btn">New token</button></div>
+      <div>
+        <button type="button" class="btn">
+          New token
+        </button>
+      </div>
     </Fragment>
     <Fragment slot="do-note">keep messages in status colours and actions in the accent. Try the yellow accent above: the warning still reads as a warning because of its shape, title and position.</Fragment>
     <DontExamples slot="dont" kind="accent-banner" />

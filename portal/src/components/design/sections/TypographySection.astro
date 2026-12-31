@@ -68,7 +68,9 @@ const FONTS = [
     </p>
     <ul>
       <li>Weights in use: 400 for text, 500 for labels and buttons, 600 for headings. No others.</li>
-      <li>Number columns are right-aligned with tabular numerals (<code>af-num</code>).</li>
+      <li>
+        Number columns are right-aligned with tabular numerals (<code>af-num</code>).
+      </li>
       <li>Capital I, lowercase l and 1 are drawn differently, which matters for hostnames, token names and dataset IDs.</li>
       <li>Self-hosted and open-licensed (OFL). No letter-spacing is added to text; if a page feels tight, loosen row height and padding instead.</li>
       <li>Help text is capped at 80 characters per line, empty-state text at 52.</li>
@@ -78,11 +80,23 @@ const FONTS = [
     <div slot="do" class="table-container af-box">
       <table class="table">
         <thead>
-          <tr><th>Service</th><th class="af-num">Calls</th><th class="af-num">Errors</th></tr>
+          <tr>
+            <th>Service</th>
+            <th class="af-num">Calls</th>
+            <th class="af-num">Errors</th>
+          </tr>
         </thead>
         <tbody>
-          <tr><td>Rucio</td><td class="af-num">1,284</td><td class="af-num">11</td></tr>
-          <tr><td>AMI</td><td class="af-num">317</td><td class="af-num">0</td></tr>
+          <tr>
+            <td>Rucio</td>
+            <td class="af-num">1,284</td>
+            <td class="af-num">11</td>
+          </tr>
+          <tr>
+            <td>AMI</td>
+            <td class="af-num">317</td>
+            <td class="af-num">0</td>
+          </tr>
         </tbody>
       </table>
     </div>

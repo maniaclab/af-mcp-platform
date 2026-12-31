@@ -21,24 +21,22 @@ const MODES: { value: 'auto' | 'dark' | 'light'; label: string; Icon: typeof Sun
 ---
 
 <div class="theme-toggle" role="radiogroup" aria-label="Theme" data-theme-toggle>
-  {
-    MODES.map(({ value, label, Icon }) => (
-      <button
-        type="button"
-        class="btn theme-toggle__option"
-        data-variant="ghost"
-        data-size="icon-sm"
-        role="radio"
-        aria-checked="false"
-        aria-label={label}
-        title={label}
-        tabindex="-1"
-        data-theme-value={value}
-      >
-        <Icon class="af-icon" size={16} aria-hidden="true" />
-      </button>
-    ))
-  }
+  {MODES.map(({ value, label, Icon }) => (
+    <button
+      type="button"
+      class="btn theme-toggle__option"
+      data-variant="ghost"
+      data-size="icon-sm"
+      role="radio"
+      aria-checked="false"
+      aria-label={label}
+      title={label}
+      tabindex="-1"
+      data-theme-value={value}
+    >
+      <Icon class="af-icon" size={16} aria-hidden="true" />
+    </button>
+  ))}
 </div>
 
 <style>

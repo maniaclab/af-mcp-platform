@@ -56,10 +56,18 @@ const SHADOWS = [
     <div slot="do" class="table-container af-box">
       <table class="table">
         <thead>
-          <tr><th>Account</th><th>Status</th></tr>
+          <tr>
+            <th>Account</th>
+            <th>Status</th>
+          </tr>
         </thead>
         <tbody>
-          <tr><td>CERN SSO</td><td><StatusMark tone="ok" label="Linked" /></td></tr>
+          <tr>
+            <td>CERN SSO</td>
+            <td>
+              <StatusMark tone="ok" label="Linked" />
+            </td>
+          </tr>
         </tbody>
       </table>
     </div>
@@ -79,12 +87,18 @@ const SHADOWS = [
     </tr>
     <tr>
       <td>Raised</td>
-      <td><code>--shadow-af-1</code></td>
-      <td>The chart tooltip (through Basecoat's <code>--shadow-xl</code>), the open navigation drawer. No scrim.</td>
+      <td>
+        <code>--shadow-af-1</code>
+      </td>
+      <td>
+        The chart tooltip (through Basecoat's <code>--shadow-xl</code>), the open navigation drawer. No scrim.
+      </td>
     </tr>
     <tr>
       <td>Overlay</td>
-      <td><code>--shadow-af-2</code> + <code>--color-af-scrim</code></td>
+      <td>
+        <code>--shadow-af-2</code> + <code>--color-af-scrim</code>
+      </td>
       <td>Dialogs. Scrim behind, focus trapped.</td>
     </tr>
   </SpecTable>

@@ -11,15 +11,33 @@ import StatusMark from '../ui/StatusMark.vue';
 
 <div class="design-dd">
   <div class="design-dd__side">
-    <div class="design-stage"><div class="design-stage__body"><slot name="do" /></div></div>
+    <div class="design-stage">
+      <div class="design-stage__body">
+        <slot name="do" />
+      </div>
+    </div>
     <p class="design-verdict">
-      <StatusMark tone="ok"><b>Do</b></StatusMark><span><slot name="do-note" /></span>
+      <StatusMark tone="ok">
+        <b>Do</b>
+      </StatusMark>
+      <span>
+        <slot name="do-note" />
+      </span>
     </p>
   </div>
   <div class="design-dd__side">
-    <div class="design-stage"><div class="design-stage__body"><slot name="dont" /></div></div>
+    <div class="design-stage">
+      <div class="design-stage__body">
+        <slot name="dont" />
+      </div>
+    </div>
     <p class="design-verdict">
-      <StatusMark tone="bad"><b>Don't</b></StatusMark><span><slot name="dont-note" /></span>
+      <StatusMark tone="bad">
+        <b>Don't</b>
+      </StatusMark>
+      <span>
+        <slot name="dont-note" />
+      </span>
     </p>
   </div>
 </div>

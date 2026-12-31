@@ -27,8 +27,7 @@ defineEmits<{ signOut: [] }>();
       <b id="no-access-title">No access to this platform</b>
       {{ message }}
       <template v-if="identity">
-        Signed in as <strong>{{ identity }}</strong
-        >.
+        Signed in as <strong>{{ identity }}</strong>.
       </template>
       Contact <SupportContact /> if you think this is a mistake.
     </div>

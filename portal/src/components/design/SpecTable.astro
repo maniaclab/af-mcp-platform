@@ -17,8 +17,14 @@ const { columns, caption } = Astro.props;
   <table class="af-compact table">
     <caption class="sr-only">{caption}</caption>
     <thead>
-      <tr>{columns.map((c) => <th scope="col">{c}</th>)}</tr>
+      <tr>
+        {columns.map((c) => (
+          <th scope="col">{c}</th>
+        ))}
+      </tr>
     </thead>
-    <tbody><slot /></tbody>
+    <tbody>
+      <slot />
+    </tbody>
   </table>
 </div>
