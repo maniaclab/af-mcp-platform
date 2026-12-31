@@ -769,6 +769,14 @@ class TestIngressSources:
 
         assert [r["ports"] for r in ingress] == [[{"protocol": "TCP", "port": 8081}]]
 
+    def test_portal_denies_all_egress(self, tmp_path: Path) -> None:
+        # nginx serves static files and proxies nothing, so the portal pod
+        # opens no connection of its own, not even a DNS lookup.
+        spec = _policies(tmp_path, {})["af-mcp-platform-portal"]["spec"]
+
+        assert spec["policyTypes"] == ["Ingress", "Egress"]
+        assert not spec.get("egress")
+
     def test_source_without_a_selector_is_rejected_by_the_schema(
         self, tmp_path: Path
     ) -> None:
