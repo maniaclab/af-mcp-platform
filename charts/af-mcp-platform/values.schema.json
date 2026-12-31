@@ -284,7 +284,8 @@
               "alias": {
                 "type": "string",
                 "minLength": 1,
-                "description": "The entry's id, also its id on `GET /v1/identities`; for `keycloak-brokered` it must equal the IdP alias in the Keycloak realm."
+                "pattern": "^[a-z0-9][a-z0-9-]*$",
+                "description": "The entry's id, also its id on `GET /v1/identities`; for `keycloak-brokered` it must equal the IdP alias in the Keycloak realm. Lowercase letters, digits and `-`, starting with a letter or digit, and unique across entries."
               },
               "targets": {
                 "type": "array",
