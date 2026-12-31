@@ -676,10 +676,13 @@ false`; the chart then renders no NetworkPolicy objects.
   `networkPolicy.ingress.broker.sources` (API and MCP on 8080, metrics on 9090)
   and `networkPolicy.ingress.portal.sources` (8081) are lists of
   `{namespaceSelector, podSelector, ports}`, each with at least one selector.
-  The defaults are the stock `ingress-nginx` namespace and a `monitoring`
-  namespace; a list you set replaces the default. Set them to your ingress
-  controller's namespace and labels and your Prometheus namespace. The chart's
-  own `helm test` pod is always allowed on 8080.
+  The defaults are the stock `ingress-nginx` controller pods, and on the
+  metrics port the pods labeled `app.kubernetes.io/name: prometheus` in a
+  `monitoring` namespace, the label that the Prometheus Operator (and so
+  kube-prometheus-stack) puts on its Prometheus pods. A list you set replaces
+  the default. Set them to your ingress controller's namespace and labels and
+  your Prometheus namespace and labels. The chart's own `helm test` pod is
+  always allowed on 8080.
 - **Whose forwarded headers the broker believes.** The broker takes the
   request scheme and client address from `X-Forwarded-Proto` and
   `X-Forwarded-For` when the connecting peer is in `broker.trustedProxyIps`.
@@ -1011,6 +1014,23 @@ start with one, or with a shared alias, and logs
 3. For a `keycloak-brokered` entry outside the pattern, rename the identity
    provider in the Keycloak realm first, then set the same alias in your
    values: the alias must equal the realm's identity-provider alias.
+
+#### Metrics ingress selects the Prometheus pods
+
+For a deployment that keeps the default `networkPolicy.ingress.broker.sources`.
+The metrics source (port 9090) used to admit every pod in the `monitoring`
+namespace; it now admits only the pods labeled
+`app.kubernetes.io/name: prometheus` there. If your Prometheus pods lack that
+label, the broker's metrics stop being scraped after the upgrade. Check with:
+
+```bash
+kubectl get pods -n monitoring -l app.kubernetes.io/name=prometheus
+```
+
+If it lists none of your Prometheus pods, set
+`networkPolicy.ingress.broker.sources` to the ingress source and a metrics
+source whose `podSelector` carries your Prometheus pods' labels (see
+[Network policy values](#network-policy-values)).
 
 #### MCP OAuth sign-in asks for the user's consent
 

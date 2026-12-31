@@ -777,6 +777,23 @@ class TestIngressSources:
         assert spec["policyTypes"] == ["Ingress", "Egress"]
         assert not spec.get("egress")
 
+    def test_default_metrics_source_selects_the_prometheus_pods(
+        self, tmp_path: Path
+    ) -> None:
+        ingress = _broker_ingress(tmp_path, {"networkPolicy": _NO_JWKS})
+
+        [metrics] = [
+            r for r in ingress if r["ports"] == [{"protocol": "TCP", "port": 9090}]
+        ]
+        assert metrics["from"] == [
+            {
+                "namespaceSelector": {"matchLabels": {_NAMESPACE_LABEL: "monitoring"}},
+                "podSelector": {
+                    "matchLabels": {"app.kubernetes.io/name": "prometheus"}
+                },
+            }
+        ]
+
     def test_source_without_a_selector_is_rejected_by_the_schema(
         self, tmp_path: Path
     ) -> None:

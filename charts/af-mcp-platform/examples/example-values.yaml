@@ -116,8 +116,8 @@ networkPolicy:
             port: 30443
   ingress:
     broker:
-      # Replaces the default list: the ingress controller (namespace and pod
-      # labels paired in one source) and the Prometheus namespace.
+      # Replaces the default list: the ingress controller and the Prometheus
+      # pods (namespace and pod labels paired in each source).
       sources:
         - namespaceSelector:
             matchLabels:
@@ -129,4 +129,7 @@ networkPolicy:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
           ports: [9090]
