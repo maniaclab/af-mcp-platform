@@ -35,6 +35,7 @@ from af_mcp_broker.credentials.views import (
     iso,
     krb5_expires_at,
 )
+from af_mcp_broker.identity import require_current_member
 from af_mcp_broker.logging import (
     bind_parent_request_id,
     bind_subject,
@@ -196,6 +197,43 @@ def _bind_parent_request_id(claims: dict[str, Any]) -> None:
     """
     if rid := claims.get("rid"):
         bind_parent_request_id(rid)
+
+
+async def _verify_redeem_token(request: Request) -> dict[str, Any]:
+    """Return the claims of the broker identity token a redeem request carries, once its subject is re-checked.
+
+    The token's signature, issuer and expiry prove only who it was minted
+    for. A credmon top token stays valid for hours, so the subject is
+    checked again here against the principal directory, never the token's
+    claims: still enabled, and still a platform member
+    (``identity.require_current_member``). The audience is checked by the
+    redeem flow itself.
+    """
+    state = get_broker_state(request)
+    issuer = state.broker_token_issuer
+    if issuer is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Broker identity tokens are not configured",
+        )
+
+    auth = request.headers.get("authorization", "")
+    if not auth.lower().startswith("bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing Bearer token in Authorization header",
+        )
+    claims = issuer.verify(auth[7:].strip())
+    if claims is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired broker identity token",
+        )
+
+    bind_subject(claims["sub"])
+    _bind_parent_request_id(claims)
+    await require_current_member(claims["sub"], state.settings, state.principal_cache)
+    return claims
 
 
 def _alias_for_target(request: Request, target: str) -> str | None:
@@ -619,29 +657,8 @@ async def redeem_x509_proxy(request: Request) -> ProxyRedeemResponse:
     request over in-cluster TLS, and audited as a distinct credential-release
     event. Backends must never persist the PEM (see docs/auth.md).
     """
-    issuer = get_broker_state(request).broker_token_issuer
-    if issuer is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Broker identity tokens are not configured",
-        )
-
-    auth = request.headers.get("authorization", "")
-    if not auth.lower().startswith("bearer "):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing Bearer token in Authorization header",
-        )
-    claims = issuer.verify(auth[7:].strip())
-    if claims is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired broker identity token",
-        )
-
+    claims = await _verify_redeem_token(request)
     subject: str = claims["sub"]
-    bind_subject(subject)
-    _bind_parent_request_id(claims)
     token_aud: str = claims["aud"]
     jti = claims.get("jti", "")
 
@@ -675,29 +692,8 @@ async def redeem_krb5_ticket(request: Request) -> KrbTicketRedeemResponse:
     no way to obtain one, so a caller with nothing renewable/reminted still
     gets the same actionable 404 as before.
     """
-    issuer = get_broker_state(request).broker_token_issuer
-    if issuer is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Broker identity tokens are not configured",
-        )
-
-    auth = request.headers.get("authorization", "")
-    if not auth.lower().startswith("bearer "):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing Bearer token in Authorization header",
-        )
-    claims = issuer.verify(auth[7:].strip())
-    if claims is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired broker identity token",
-        )
-
+    claims = await _verify_redeem_token(request)
     subject: str = claims["sub"]
-    bind_subject(subject)
-    _bind_parent_request_id(claims)
     token_aud: str = claims["aud"]
     jti = claims.get("jti", "")
 
@@ -730,29 +726,8 @@ async def redeem_servicex_token(request: Request) -> ServiceXRedeemResponse:
     exactly what that method is built for. A still-valid token is served as
     is when that redeem is not possible.
     """
-    issuer = get_broker_state(request).broker_token_issuer
-    if issuer is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Broker identity tokens are not configured",
-        )
-
-    auth = request.headers.get("authorization", "")
-    if not auth.lower().startswith("bearer "):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing Bearer token in Authorization header",
-        )
-    claims = issuer.verify(auth[7:].strip())
-    if claims is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired broker identity token",
-        )
-
+    claims = await _verify_redeem_token(request)
     subject: str = claims["sub"]
-    bind_subject(subject)
-    _bind_parent_request_id(claims)
     token_aud: str = claims["aud"]
     jti = claims.get("jti", "")
 

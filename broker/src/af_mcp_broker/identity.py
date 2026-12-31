@@ -363,6 +363,43 @@ def require_platform_member(principal: Principal, settings: Settings) -> None:
     )
 
 
+async def require_current_member(
+    subject: str, settings: Settings, principal_cache: PrincipalCache | None
+) -> None:
+    """Raise unless *subject* is still enabled in the directory and still a platform member.
+
+    For a self-contained token that outlives the request it was minted in --
+    a broker identity token presented at a credential redeem route -- whose
+    subject must be checked again when it is used, the way ``get_principal``
+    and ``pat_auth.resolve_pat_principal`` check theirs on every request:
+    groups come from *principal_cache*, never from the token. A subject the
+    directory refuses (deleted or disabled) raises ``InvalidTokenError``, an
+    unanswerable directory ``PrincipalDirectoryUnavailableError``, and a
+    non-member ``require_platform_member``'s ``NotAPlatformMemberError``.
+    """
+    if principal_cache is None:
+        raise PrincipalDirectoryUnavailableError(_DIRECTORY_UNAVAILABLE_DETAIL)
+    try:
+        attributes = await principal_cache.get(subject)
+    except PrincipalRejectedError as exc:
+        logger.info("identity.subject_rejected", subject=subject, reason=exc.reason)
+        raise InvalidTokenError(_INVALID_TOKEN_DETAIL) from exc
+    except PrincipalUnavailableError as exc:
+        raise PrincipalDirectoryUnavailableError(_DIRECTORY_UNAVAILABLE_DETAIL) from exc
+    principal = Principal(
+        subject=subject,
+        email=attributes.email,
+        uid=attributes.uid,
+        gid=attributes.gid,
+        unixname=attributes.unixname,
+        groups=list(attributes.groups),
+        # No bearer to keep: this principal exists only for the membership
+        # check below.
+        raw_token=SecretStr(""),
+    )
+    require_platform_member(principal, settings)
+
+
 async def get_principal(
     token: str,
     settings: Settings,

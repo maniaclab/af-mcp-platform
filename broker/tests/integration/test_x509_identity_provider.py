@@ -43,6 +43,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+# Every redeem re-checks its subject against the app's principal directory;
+# app_directory answers it from the test, as an enabled member.
+pytestmark = pytest.mark.usefixtures("app_directory")
+
+
 _SERVICE_URL = "http://voms-token-service.af-mcp.svc:8080"
 
 _X509_BACKENDS_YAML = (

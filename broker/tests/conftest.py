@@ -60,6 +60,7 @@ from af_mcp_broker.principal_cache import (
     PrincipalCache,
 )
 from af_mcp_broker.principal_directory import (
+    KeycloakPrincipalDirectory,
     PrincipalAttributes,
     PrincipalDirectory,
     PrincipalDisabledError,
@@ -768,6 +769,34 @@ def policy():
     return load_policy(str(SHIPPED_POLICY))
 
 
+class StaticDirectory(PrincipalDirectory):
+    """A test-controlled ``PrincipalDirectory``; see ``static_principal_cache`` for its knobs."""
+
+    def __init__(self) -> None:
+        self.groups_by_subject: dict[str, list[str]] = {}
+        self.posix_by_subject: dict[str, dict[str, int | str]] = {}
+        self.display_names_by_subject: dict[str, str] = {}
+        self.resolve_calls: list[str] = []
+        self.unavailable_subjects: set[str] = set()
+        self.disabled_subjects: set[str] = set()
+
+    async def resolve(self, principal_id: str) -> PrincipalAttributes:
+        self.resolve_calls.append(principal_id)
+        if principal_id in self.disabled_subjects:
+            raise PrincipalDisabledError(principal_id)
+        if principal_id in self.unavailable_subjects:
+            raise RuntimeError(f"directory unavailable for {principal_id!r} (test)")
+        posix = self.posix_by_subject.get(principal_id, {})
+        return PrincipalAttributes(
+            uid=posix.get("uid"),
+            gid=posix.get("gid"),
+            unixname=posix.get("unixname"),
+            groups=list(self.groups_by_subject.get(principal_id, [])),
+            email="",
+            display_name=self.display_names_by_subject.get(principal_id, ""),
+        )
+
+
 @pytest.fixture
 def static_principal_cache() -> tuple[Any, Any]:
     """A real ``PrincipalCache`` in front of a test-controlled ``PrincipalDirectory``, for tests exercising the directory-backed groups/POSIX resolution (issue #144 steps 3 and 3b) without a real Keycloak.
@@ -784,32 +813,7 @@ def static_principal_cache() -> tuple[Any, Any]:
     falling back to a stale value unless the test wants that specifically.
     """
 
-    class _StaticDirectory(PrincipalDirectory):
-        def __init__(self) -> None:
-            self.groups_by_subject: dict[str, list[str]] = {}
-            self.posix_by_subject: dict[str, dict[str, int | str]] = {}
-            self.display_names_by_subject: dict[str, str] = {}
-            self.resolve_calls: list[str] = []
-            self.unavailable_subjects: set[str] = set()
-            self.disabled_subjects: set[str] = set()
-
-        async def resolve(self, principal_id: str) -> PrincipalAttributes:
-            self.resolve_calls.append(principal_id)
-            if principal_id in self.disabled_subjects:
-                raise PrincipalDisabledError(principal_id)
-            if principal_id in self.unavailable_subjects:
-                raise RuntimeError(f"directory unavailable for {principal_id!r} (test)")
-            posix = self.posix_by_subject.get(principal_id, {})
-            return PrincipalAttributes(
-                uid=posix.get("uid"),
-                gid=posix.get("gid"),
-                unixname=posix.get("unixname"),
-                groups=list(self.groups_by_subject.get(principal_id, [])),
-                email="",
-                display_name=self.display_names_by_subject.get(principal_id, ""),
-            )
-
-    directory = _StaticDirectory()
+    directory = StaticDirectory()
     cache = PrincipalCache(
         directory,
         backend=InMemoryPrincipalCacheBackend(),
@@ -818,6 +822,25 @@ def static_principal_cache() -> tuple[Any, Any]:
         heartbeat_interval_seconds=3600.0,
     )
     return cache, directory
+
+
+@pytest.fixture
+def app_directory(monkeypatch: pytest.MonkeyPatch) -> StaticDirectory:
+    """Answer the booted app's Keycloak principal directory from a ``StaticDirectory`` instead of the network.
+
+    For tests of routes that resolve a subject through the app's own principal
+    cache, such as the credential redeem routes. Every subject is an enabled
+    member with no groups until the test changes the returned directory.
+    """
+    directory = StaticDirectory()
+
+    async def _resolve(
+        _self: KeycloakPrincipalDirectory, principal_id: str
+    ) -> PrincipalAttributes:
+        return await directory.resolve(principal_id)
+
+    monkeypatch.setattr(KeycloakPrincipalDirectory, "resolve", _resolve)
+    return directory
 
 
 @pytest.fixture

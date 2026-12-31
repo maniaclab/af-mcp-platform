@@ -21,6 +21,7 @@ from af_mcp_broker.identity import (
     TokenAudienceError,
     TokenExpiredError,
     get_principal,
+    require_current_member,
 )
 from af_mcp_broker.pat import mint_pat
 from af_mcp_broker.pat_auth import LastUsedTracker, resolve_pat_principal
@@ -710,3 +711,63 @@ async def test_pat_of_a_member_is_admitted(settings, static_principal_cache):
     )
 
     assert principal.subject == "user-123"
+
+
+# --- re-checking a subject that a self-contained token asserts ---------------
+
+
+async def test_current_member_is_admitted(settings, static_principal_cache):
+    cache, directory = static_principal_cache
+    directory.groups_by_subject["user-123"] = ["/example/af"]
+    gated = settings.model_copy(update={"access_groups": ["/example/af"]})
+
+    await require_current_member("user-123", gated, cache)
+
+
+async def test_subject_no_longer_a_member_is_refused(settings, static_principal_cache):
+    cache, directory = static_principal_cache
+    directory.groups_by_subject["user-123"] = ["/example/other"]
+    gated = settings.model_copy(update={"access_groups": ["/example/af"]})
+
+    with pytest.raises(NotAPlatformMemberError):
+        await require_current_member("user-123", gated, cache)
+
+
+async def test_subject_disabled_in_the_directory_is_refused_as_invalid(
+    settings, static_principal_cache
+):
+    cache, directory = static_principal_cache
+    directory.disabled_subjects.add("user-123")
+
+    with (
+        structlog.testing.capture_logs() as logs,
+        pytest.raises(InvalidTokenError) as exc,
+    ):
+        await require_current_member("user-123", settings, cache)
+
+    assert not isinstance(exc.value, PrincipalDirectoryUnavailableError)
+    assert exc.value.detail == "Invalid or expired token"
+    rejected = [e for e in logs if e["event"] == "identity.subject_rejected"]
+    assert rejected == [
+        {
+            "event": "identity.subject_rejected",
+            "log_level": "info",
+            "subject": "user-123",
+            "reason": "disabled",
+        }
+    ]
+
+
+async def test_subject_with_unreachable_directory_is_unavailable(
+    settings, static_principal_cache
+):
+    cache, directory = static_principal_cache
+    directory.unavailable_subjects.add("user-123")
+
+    with pytest.raises(PrincipalDirectoryUnavailableError):
+        await require_current_member("user-123", settings, cache)
+
+
+async def test_subject_without_a_configured_directory_is_unavailable(settings):
+    with pytest.raises(PrincipalDirectoryUnavailableError):
+        await require_current_member("user-123", settings, None)

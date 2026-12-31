@@ -778,6 +778,13 @@ with that token. The three routes share one contract (the routes are in
   bearer is the broker identity token the backend received or, when credmon is
   enabled, a credmon top token ([The AP credmon](#the-ap-credmon)); never a
   Keycloak token.
+- The token's subject is checked again at every redeem, never from the
+  token's claims: the subject must still be enabled in Keycloak and still be a
+  platform member (`broker.accessGroups`), resolved through the principal
+  cache like every other request. A user who is disabled, deleted or removed
+  from the access groups stops redeeming within one principal-cache refresh
+  (`PRINCIPAL_CACHE_REFRESH_SECONDS`), even with a token that has not
+  expired.
 - The token's `aud` (the service's `effective_audience`) must map to a
   configured target of that kind. The map is by audience, so a service whose
   `audience` differs from its target name still resolves. A credmon top token's
@@ -813,12 +820,12 @@ Responses a backend must handle:
 
 | Status | Meaning |
 |--------|---------|
-| 401 | No bearer, or the broker identity token is invalid or expired. |
-| 403 | The token's `aud` is not a configured target of this kind (all three routes). A credmon top token gets 403 when credmon is not enabled. |
+| 401 | No bearer, the broker identity token is invalid or expired, or its subject is disabled or deleted in Keycloak. |
+| 403 | The token's subject is not a platform member (`detail.error` is `not_a_platform_member`), or the token's `aud` is not a configured target of this kind (all three routes). A credmon top token gets 403 when credmon is not enabled. |
 | 404 | The broker holds no credential to release for this caller; the detail says how the user links or renews it. |
 | 422 | x509 only: voms-token-service rejected the automatic renewal of an expired proxy; the detail is relayed from it. |
 | 502 | The broker could not renew or redeem the credential upstream (all three routes); retry later. |
-| 503 | The broker has no identity-token signing key configured. |
+| 503 | The broker has no identity-token signing key configured, or it cannot reach Keycloak to check the token's subject and has no recent answer cached; retry later. |
 
 ### 🔧 Example: the ami-mcp side of an x509 backend
 
