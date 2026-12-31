@@ -282,6 +282,10 @@ broker:
   [Authentication](auth.md#x509-proxies-link-renewal-and-re-link); the backend
   side is in
   [Worked example: an x509 backend](adding-a-service.md#worked-example-an-x509-backend-ami-mcp).
+- **Storage:** each entry keeps its own Vault record per user, at
+  `<kvRoot>/x509/<subject>/x509/<alias>`: the Globus passphrase, the POSIX
+  identity and the current proxy. Linking one entry does not link or change
+  another, so a user with two entries links each once.
 - **Unlink:** 501. `DELETE /v1/x509/proxy` clears the stored proxy and keeps the
   link. `DELETE /v1/x509/passphrase` deletes only the stored passphrase, leaving
   any valid proxy to expire (the link becomes `until-expiry`).

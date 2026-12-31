@@ -403,9 +403,10 @@ HTTP 500. It needs `create`, `read` and `update` on
 `data/<kvRoot>/client-authorizations/*` and nothing on `metadata`. Three stores
 need more than read and write on their own prefix:
 
-- **`x509`** holds one record per user at
-  `<kvMount>/data/<kvRoot>/x509/<subject>/x509`: the Globus passphrase, the
-  POSIX identity captured at link time, and the current proxy with its expiry.
+- **`x509`** holds one record per user and `x509` entry at
+  `<kvMount>/data/<kvRoot>/x509/<subject>/x509/<alias>`: the Globus
+  passphrase, the POSIX identity captured at link time, and the current proxy
+  with its expiry.
   It needs `create`, `update` and `read` on `data/<kvRoot>/x509/*`
   (check-and-set writes) and `delete` on `metadata/<kvRoot>/x509/*` (unlinking
   destroys every version). It is the most sensitive store; grant exactly this
@@ -1195,6 +1196,28 @@ If it lists none of your Prometheus pods, set
 `networkPolicy.ingress.broker.sources` to the ingress source and a metrics
 source whose `podSelector` carries your Prometheus pods' labels (see
 [Network policy values](#network-policy-values)).
+
+#### x509 records are kept per entry
+
+For a deployment with an `x509` entry in `broker.identityProviders`. Each
+`x509` entry keeps its own Vault record per user, at
+`<kvRoot>/x509/<subject>/x509/<alias>`, instead of one record at
+`<kvRoot>/x509/<subject>/x509` that every `x509` entry read and overwrote.
+
+- No change to the Vault policy is needed: the grants on
+  `data/<kvRoot>/x509/*` and `metadata/<kvRoot>/x509/*` in
+  [Narrower policies per store](#narrower-policies-per-store) cover the new
+  paths.
+- Users do not re-link the default entry: the entry that targets the first
+  `auth_type: x509` service (the one `/v1/x509/proxy` uses when no `target` is
+  given) moves a user's existing record to its own path the first time it reads
+  it, then deletes the old record. Each move logs
+  `x509_store.legacy_record.migrated` with `subject` and `alias`.
+- Any other `x509` entry starts unlinked, and its users link it once. It never
+  takes over the old record, which holds the default entry's passphrase and
+  proxy.
+- A broker of an earlier release does not find a moved record. After a
+  rollback, affected users link again.
 
 #### MCP OAuth sign-in asks for the user's consent
 
