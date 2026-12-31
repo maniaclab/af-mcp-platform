@@ -441,13 +441,17 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Trust X-Forwarded-{Proto,For,Host} from the fronting proxy so ``request.url``
+# Trust X-Forwarded-{Proto,For} from the fronting proxy so ``request.url``
 # reports the client-visible scheme (https) instead of the container-local one
 # (http). Load-bearing for /.well-known/cimd, whose self-referential
-# ``client_id`` must equal the URL the fetcher used. ``trusted_hosts="*"`` is
-# acceptable because the broker pod's HTTP port is only reachable inside the
-# cluster via its Service — reaching it already implies cluster-network access.
-app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
+# ``client_id`` must equal the URL the fetcher used. Which peers are believed
+# is ``trusted_proxy_ips`` (default "*": the broker pod's HTTP port is only
+# reachable inside the cluster via its Service, and the chart's NetworkPolicy
+# narrows that to the ingress controller and the JWKS clients). Read at import
+# time like instrument_fastapi below: middleware is fixed before the app starts.
+app.add_middleware(
+    ProxyHeadersMiddleware, trusted_hosts=get_settings().trusted_proxy_ips
+)
 
 # Mount the MCP aggregator at /mcp. Requests to /mcp/** are handled entirely
 # by the aggregator sub-application; the FastAPI router and its dependencies

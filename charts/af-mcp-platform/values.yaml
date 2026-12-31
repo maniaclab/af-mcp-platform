@@ -277,6 +277,16 @@ broker:
   # from this setting — only `authorization_servers`/`issuer` come from here.
   publicOrigin: ""
 
+  # Peers whose X-Forwarded-Proto and X-Forwarded-For headers the broker
+  # believes, as IP addresses or CIDRs, or ["*"] for every peer (rendered as
+  # TRUSTED_PROXY_IPS). The forwarded scheme makes the URLs the broker serves
+  # about itself (/.well-known/cimd, the protected-resource metadata, the
+  # OAuth 2.1 link URL) carry https, so the ingress controller must be
+  # trusted. ["*"] is the default because the controller's pod address is not
+  # known ahead of time; networkPolicy.ingress.broker limits who reaches the
+  # API port. To narrow it, list the pod CIDR the ingress controller runs in.
+  trustedProxyIps: ["*"]
+
   # Identity providers — one entry per identity provider the broker can link
   # a user's account to, either Keycloak's stored-broker-token pattern
   # (type: keycloak-brokered, e.g. a VO IAM) or the broker acting as a

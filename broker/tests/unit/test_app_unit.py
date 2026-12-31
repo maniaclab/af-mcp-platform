@@ -10,6 +10,7 @@ from typing import Any
 import pydantic
 import structlog
 import structlog.testing
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 import af_mcp_broker.app as app_module
 from af_mcp_broker.config import (
@@ -145,6 +146,15 @@ async def test_unsafe_vault_path_segment_is_a_client_error() -> None:
 
     assert response.status_code == 400
     assert b"refusing Vault KV path segment" in response.body
+
+
+def test_proxy_headers_trust_the_configured_proxy_ips() -> None:
+    (proxy_headers,) = [
+        m for m in app_module.app.user_middleware if m.cls is ProxyHeadersMiddleware
+    ]
+    assert proxy_headers.kwargs["trusted_hosts"] == (
+        app_module.get_settings().trusted_proxy_ips
+    )
 
 
 def test_app_not_instrumented_by_default() -> None:

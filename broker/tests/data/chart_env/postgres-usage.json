@@ -25,6 +25,7 @@
     "SUPPORT_URL": "",
     "TOKEN_REGISTRY_BACKEND": "in_memory",
     "TOKEN_STORE_BACKEND": "in_memory",
+    "TRUSTED_PROXY_IPS": "*",
     "USAGE_BATCH_INTERVAL_MS": "1000",
     "USAGE_BATCH_MAX": "100",
     "USAGE_RETENTION_DAYS": "365",
@@ -118,6 +119,9 @@
     "token_store_backend": "in_memory",
     "token_sweep_grace_seconds": 604800,
     "tracing_enabled": false,
+    "trusted_proxy_ips": [
+      "*"
+    ],
     "usage_batch_interval_ms": 1000,
     "usage_batch_max": 100,
     "usage_events_otlp_enabled": false,

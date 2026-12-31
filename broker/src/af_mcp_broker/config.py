@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 from functools import lru_cache
@@ -902,6 +903,19 @@ class Settings(BaseSettings):
     # port (tests); a negative value disables the metrics server.
     metrics_port: int = 9090
 
+    # Peers whose X-Forwarded-Proto/X-Forwarded-For the broker believes
+    # (uvicorn's ProxyHeadersMiddleware, app.py): addresses or CIDRs, or a
+    # lone "*" for every peer. The forwarded scheme is load-bearing: the
+    # self-referential URLs the broker serves (/.well-known/cimd's client_id,
+    # the RFC 9728 `resource`, the OAuth 2.1 link URL) must carry the
+    # client-visible https. "*" is the default because the ingress
+    # controller's pod address is not known ahead of time; the chart's
+    # NetworkPolicy limits who reaches the API port. A deployment that knows
+    # its proxies' pod CIDR narrows it here.
+    trusted_proxy_ips: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["*"]
+    )
+
     # User-facing portal, used in unlock hints and identity-linking redirects.
     # No default: the portal hostname is the deployer's own (PORTAL_URL).
     # Left empty, hints and redirects carry host-relative portal paths.
@@ -1514,6 +1528,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "access_groups",
+        "trusted_proxy_ips",
         "display_name_attributes",
         "feedback_notify_channels",
         "feedback_notify_events",
@@ -1526,6 +1541,27 @@ class Settings(BaseSettings):
             value = value.split(",")
         if isinstance(value, list):
             return [entry.strip() for entry in value if entry.strip()]
+        return value
+
+    @field_validator("trusted_proxy_ips")
+    @classmethod
+    def _validate_trusted_proxy_ips(cls, value: list[str]) -> list[str]:
+        if value == ["*"]:
+            return value
+        try:
+            for entry in value:
+                # strict, as uvicorn parses it: a CIDR with host bits set
+                # would otherwise be silently trusted as nothing.
+                ipaddress.ip_network(entry)
+        except ValueError:
+            valid = False
+        else:
+            valid = bool(value)
+        if not valid:
+            raise ValueError(
+                "trusted_proxy_ips (TRUSTED_PROXY_IPS) must be a lone '*' or "
+                "a comma-separated list of IP addresses and CIDRs."
+            )
         return value
 
     @field_validator("support_url")

@@ -37,6 +37,8 @@ broker:
   # path exercised below (an oauth21-direct identityProviders entry requires
   # it, per the broker's own startup validation).
   publicOrigin: "https://portal.example.com"
+  # A narrowed proxy list renders as a comma-separated TRUSTED_PROXY_IPS.
+  trustedProxyIps: ["10.42.0.0/16", "fd00:10:42::/56"]
   identityProviders:
     - type: keycloak-brokered
       alias: idp-oidc-example
