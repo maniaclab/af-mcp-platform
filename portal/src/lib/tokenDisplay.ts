@@ -130,3 +130,16 @@ export function permissionGrantIdentifiers(permissionGrant: string[] | null): st
   if (permissionGrant === null || permissionGrant.length === 0) return undefined;
   return [...permissionGrant].sort().join(', ');
 }
+
+/**
+ * The host of an MCP client's client ID (its metadata document URL), the
+ * part the token list and the consent page show as the client's identity;
+ * the value itself when it does not parse as a URL.
+ */
+export function clientHost(clientId: string): string {
+  try {
+    return new URL(clientId).host;
+  } catch {
+    return clientId;
+  }
+}

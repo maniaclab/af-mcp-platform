@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   EXPIRY_WARNING_DAYS,
+  clientHost,
   NOTE_MAX_LENGTH,
   expiresIn,
   expiresSoon,
@@ -184,5 +185,19 @@ describe('permissionGrantIdentifiers', () => {
   it('is undefined when there is no permission list to show', () => {
     expect(permissionGrantIdentifiers(null)).toBeUndefined();
     expect(permissionGrantIdentifiers([])).toBeUndefined();
+  });
+});
+
+describe('clientHost', () => {
+  it('is the host of a client ID metadata document URL', () => {
+    expect(clientHost('https://client.example.org/oauth/metadata.json')).toBe('client.example.org');
+  });
+
+  it('keeps a non-default port', () => {
+    expect(clientHost('https://client.example.org:8443/meta')).toBe('client.example.org:8443');
+  });
+
+  it('is the value itself when it is not a URL', () => {
+    expect(clientHost('not a url')).toBe('not a url');
   });
 });

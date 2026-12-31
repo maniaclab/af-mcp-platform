@@ -108,6 +108,21 @@ describe('TokenList', () => {
     expect(wrapper.find('button[aria-label="Delete dead"]').exists()).toBe(false);
   });
 
+  it('says which app minted a token that has a client ID', () => {
+    const clientId = 'https://client.example.org/oauth/metadata.json';
+    const wrapper = mountList([token({ client_id: clientId })]);
+
+    const minted = wrapper.get('[data-testid="minted-by"]');
+    expect(minted.text()).toBe('Minted by client.example.org');
+    expect(minted.attributes('title')).toBe(clientId);
+  });
+
+  it('says nothing about an app for a token created on the Tokens page', () => {
+    const wrapper = mountList([token({ client_id: null })]);
+
+    expect(wrapper.find('[data-testid="minted-by"]').exists()).toBe(false);
+  });
+
   it('names its table by the label it is given', () => {
     const wrapper = mountList([token({})], { label: "Ada's issued tokens" });
 
