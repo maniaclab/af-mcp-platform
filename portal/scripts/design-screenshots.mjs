@@ -33,6 +33,7 @@ const PAGES = {
   catalog: '/catalog/',
   identities: '/identities/',
   tokens: '/tokens/',
+  authorize: '/authorize/',
   usage: '/usage/',
   entitlements: '/entitlements/',
   admin: '/admin/',
