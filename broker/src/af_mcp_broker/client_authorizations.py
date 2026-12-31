@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, assert_never
 
 from af_mcp_broker.config import InMemoryBackendConfig, VaultBackendConfig
 from af_mcp_broker.constants import MAX_CAS_RETRIES
-from af_mcp_broker.vault_kv import CasConflictError, VaultError
+from af_mcp_broker.vault_kv import CasConflictError, VaultError, kv_path_segment
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -135,7 +135,7 @@ class VaultClientAuthorizationBackend(ClientAuthorizationBackend):
         self._kv_path_prefix = kv_path_prefix.strip("/")
 
     def _subject_path(self, subject: str) -> str:
-        return f"{self._kv_path_prefix}/by-principal/{subject}"
+        return f"{self._kv_path_prefix}/by-principal/{kv_path_segment(subject)}"
 
     async def _entry(self, subject: str) -> dict[str, Any]:
         current = await self._vault_kv.get(self._subject_path(subject))

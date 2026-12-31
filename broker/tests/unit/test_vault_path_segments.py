@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from vault_fakes import FakeVault, make_vault_kv
 
+from af_mcp_broker.client_authorizations import VaultClientAuthorizationBackend
 from af_mcp_broker.credentials.krb5_vault import Krb5VaultStore
 from af_mcp_broker.credentials.servicex_vault import VaultServiceXStore
 from af_mcp_broker.credentials.vault import VaultTokenStore
@@ -78,6 +79,9 @@ def _store_calls(vault_kv: VaultKV) -> dict[str, Callable[[str], Awaitable[Any]]
     registry = VaultTokenRegistryBackend(
         vault_kv=vault_kv, kv_path_prefix="mcp/token-registry"
     )
+    approvals = VaultClientAuthorizationBackend(
+        vault_kv=vault_kv, kv_path_prefix="mcp/client-authorizations"
+    )
     return {
         "oauth_subject": lambda seg: token_store.get(seg, "atlas-oidc"),
         "oauth_alias": lambda seg: token_store.get("sub-abc", seg),
@@ -87,6 +91,7 @@ def _store_calls(vault_kv: VaultKV) -> dict[str, Callable[[str], Awaitable[Any]]
         "principal_cache": principals.get,
         "token_registry_principal": registry.list_for_principal,
         "token_registry_owner": registry.owner_principal_id,
+        "client_authorizations": approvals.list_for_subject,
     }
 
 
@@ -99,6 +104,7 @@ _STORE_CALL_NAMES = [
     "principal_cache",
     "token_registry_principal",
     "token_registry_owner",
+    "client_authorizations",
 ]
 
 
