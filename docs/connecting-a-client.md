@@ -89,6 +89,10 @@ To approve, choose the permissions the client may use (only ones you hold)
 and how many days its token lasts (at most the default lifetime). The client
 receives a PAT restricted to those permissions, as described in
 [Restrict a token to some permissions](#restrict-a-token-to-some-permissions).
+You can also name the token and add a note, for example the project or
+computer the session runs on, so you can tell several sessions of the same
+client apart on the Tokens page. The name must differ from the names of your
+other live tokens; left empty, the token gets a generated name.
 The portal remembers your choice for the next sign-in of the same client.
 Your facility may allow only some clients to sign in this way.
 
@@ -608,8 +612,9 @@ Mint request fields, all optional:
 
 - `name`: up to 200 characters. Must differ, ignoring case, from the names of
   your other live (not revoked, not expired) tokens. Default:
-  `mcp-<YYYYMMDD>-<prefix>`; a token from OAuth discovery is named after the
-  client when the client gives its name.
+  `mcp-<YYYYMMDD>-<prefix>`; a token from OAuth discovery gets the name you
+  enter on the **Authorize** page, which starts as the client's name when the
+  client gives one.
 - `note`: free text up to 256 characters, for your own reference.
 - `expires_in_days`: 1 to 3650. Default: 90, unless your facility changed it.
 - `never_expires`: `true` for a token without expiry. Not together with

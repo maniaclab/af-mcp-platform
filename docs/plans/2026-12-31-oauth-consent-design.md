@@ -93,21 +93,31 @@ never accepted on `/v1`.
   "previous_approval": null,
   "default_expires_in_days": 90,
   "max_expires_in_days": 90,
+  "default_token_name": "Claude Code",
   "expires_at": "2026-12-31T21:10:00Z"
 }
 ```
 
 `previous_approval`, when present:
 `{"permissions": [...], "expires_in_days": 30, "approved_at": "<ISO 8601>"}`.
-`client_name` may be null. 400 `{"detail": ...}` for an invalid, expired or
+`client_name` may be null. `default_token_name` is the PAT name the form
+starts with: `client_name` when none of the caller's live PATs has it
+(ignoring case), else null, and the PAT then gets the dated default. 400 `{"detail": ...}` for an invalid, expired or
 already-used ticket, or for a client no longer in `allowedClientIds`; 403
 for a non-member (existing behavior).
 
 ### `POST /v1/oauth/consent`
 
 Request: `{"ticket": "...", "decision": "approve" | "deny",
-"permissions": ["..."], "expires_in_days": 30}`; `permissions` and
-`expires_in_days` are required for `approve` and ignored for `deny`.
+"permissions": ["..."], "expires_in_days": 30, "name": "...", "note": "..."}`;
+`permissions` and `expires_in_days` are required for `approve` and ignored for
+`deny`. `name` and `note` are optional, limited as in `POST /v1/tokens` (422
+past 200 and 256 characters), and ignored for `deny`; blank or absent, the PAT
+gets the default name and the automatic note. A `name` that one of the
+caller's live PATs has, ignoring case, is a 409 `Token name '<name>' is
+already in use.` and the ticket is not consumed. The auth code carries the
+name and note to `/v1/oauth/token`; a name another PAT took in between falls
+back to the dated default.
 `permissions` must be non-empty and a subset of the caller's current
 permissions (400 naming the offending permission, as `POST /v1/tokens`);
 `expires_in_days` is between 1 and `pat_default_expiry_days`.
@@ -144,9 +154,10 @@ selection (`TOKEN_REGISTRY_BACKEND`: `in_memory` or `vault`), keyed by
 `TokenRecord` gains `client_id: str | None` (None for portal-minted PATs and
 for bootstrap PATs minted before this release, which have no such field).
 
-The MCP auth code (`mcp_auth_codes.py`) gains `permissions` and
-`expires_in_days`; `TokenService.mint_for_client` takes `client_id`,
-`permissions` and `expires_in_days` and mints a permission PAT with them.
+The MCP auth code (`mcp_auth_codes.py`) gains `permissions`,
+`expires_in_days`, `token_name` and `token_note`;
+`TokenService.mint_for_client` takes `client_id`, `permissions`,
+`expires_in_days`, `name` and `note` and mints a permission PAT with them.
 
 ## Consent screen (portal `/authorize`)
 
