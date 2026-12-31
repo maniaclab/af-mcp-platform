@@ -324,6 +324,7 @@ describe('AdminPage', () => {
         revoked_at: null,
         last_used_at: null,
         permission_grant: null,
+        client_id: null,
       },
     ]);
     grantPermissions(['platform:users:read']);

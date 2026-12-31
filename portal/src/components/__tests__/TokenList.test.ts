@@ -26,6 +26,7 @@ function token(overrides: Partial<TokenSummary>): TokenSummary {
     revoked_at: null,
     last_used_at: null,
     permission_grant: null,
+    client_id: null,
     ...overrides,
   };
 }
