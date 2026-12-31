@@ -423,6 +423,11 @@ A value other than `read` or `state_change` stops the broker at startup.
 | `servicex` | A broker identity token; the backend redeems the caller's ServiceX token from the broker. | `servicex-token`, listing the service; the broker refuses to start otherwise. |
 | `none` | No per-user credential. | None. |
 
+A `bearer` backend bound to a `keycloak-brokered` or `oauth21-direct` entry
+receives the user's upstream token unchanged and can use it with any service
+that accepts that token. Binding a backend to such an entry is therefore a
+decision to trust it with the user's upstream identity.
+
 What a backend receives and how it verifies and redeems it is in
 [MCP Design Guide: What a backend receives and may trust](mcp-design.md#what-a-backend-receives-and-may-trust).
 
