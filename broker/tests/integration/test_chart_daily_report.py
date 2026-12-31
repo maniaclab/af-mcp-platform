@@ -1,4 +1,4 @@
-"""The daily status report's CronJob (issue #662), rendered live with ``helm``: present only when enabled, run with the broker's image, settings, Secrets and configuration files, given the broker's egress, and refused when its channels are wrong."""
+"""The daily status report's CronJob (issue #662), rendered live with ``helm``: present only when enabled, run with the broker's image and configuration files and the settings the report reads, given the broker's egress, and refused when its channels are wrong."""
 
 from __future__ import annotations
 
@@ -120,7 +120,7 @@ def _env(container: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def test_the_job_pod_has_the_broker_s_image_env_secrets_and_files() -> None:
+def test_the_job_pod_has_the_broker_s_image_settings_and_files() -> None:
     docs = _render(*_ENABLED, "broker.reports.daily.includeUsers=true")
     deployment = docs[("Deployment", "af-mcp-platform-broker")]
     broker_pod = deployment["spec"]["template"]["spec"]
@@ -133,9 +133,8 @@ def test_the_job_pod_has_the_broker_s_image_env_secrets_and_files() -> None:
     assert job_pod["securityContext"] == broker_pod["securityContext"]
     assert job_pod["serviceAccountName"] == broker_pod["serviceAccountName"]
     job_env, broker_env = _env(job), _env(broker)
-    # Every setting and Secret the shared env renders reaches the job; the
-    # Deployment adds only what serving needs (the signing key, the login
-    # client).
+    # The job's settings are the broker's own, but only those the report
+    # reads (issue #753; test_chart_broker_jobs.py pins the set).
     assert {
         name: value for name, value in broker_env.items() if name in job_env
     } == job_env
@@ -146,9 +145,10 @@ def test_the_job_pod_has_the_broker_s_image_env_secrets_and_files() -> None:
         "secretKeyRef": {"name": "example-dsn", "key": "uri"}
     }
     assert job_env["POSTGRES_POOL_MAX_SIZE"] == "10"
-    assert job_env["NOTIFICATION_MAILGUN_API_KEY_ADMINS_MAIL"] == {
-        "secretKeyRef": {"name": "mailgun", "key": "api-key"}
-    }
+    # The replicas deliver what the report enqueues: no channel credential.
+    assert "NOTIFICATION_MAILGUN_API_KEY_ADMINS_MAIL" in broker_env
+    assert "NOTIFICATION_MAILGUN_API_KEY_ADMINS_MAIL" not in job_env
+    # includeUsers: the report names users from the directory.
     assert "KEYCLOAK_ADMIN_CLIENT_SECRET" in job_env
     assert job["volumeMounts"] == broker["volumeMounts"][:2]
     assert job_pod["volumes"] == broker_pod["volumes"][:2]

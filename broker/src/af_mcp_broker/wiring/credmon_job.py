@@ -1,7 +1,7 @@
 """``af-mcp-broker credmon sync``: one HTCondor credmon cycle (docs/credmon.md, issue #663).
 
-Run by the chart's credmon-sync CronJob with the broker's own environment.
-It builds the storer from ``Settings`` with the builders the broker's
+Run by the chart's credmon-sync CronJob with the broker's settings the
+storer reads (the chart's af-mcp-platform.broker.credmonSyncEnv). It builds the storer from ``Settings`` with the builders the broker's
 lifespan uses (so it stores the same kinds for the same users), runs one
 ``timer`` cycle and exits. The cycle takes the credmon lease in Vault, the
 same lease ``POST /v1/admin/credmon/sync`` takes on a broker replica, so a

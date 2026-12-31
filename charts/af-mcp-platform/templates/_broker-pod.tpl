@@ -1,8 +1,8 @@
 {{/*
 Pieces of the broker's pod spec shared by the broker Deployment and the
 CronJobs that run a broker command (af-mcp-broker <command>) with the
-broker's image, settings and Secrets, so a job always sees the configuration
-the replicas see.
+broker's image and the settings and Secrets the command reads, so a job
+always sees the configuration the replicas see.
 */}}
 
 {{/*
@@ -229,8 +229,76 @@ reads nothing else).
 {{- end }}
 
 {{/*
+What a job's Settings decide Vault use from (Settings.uses_vault, mirrored by
+af-mcp-platform.needsVault): the store backend selectors, beside
+IDENTITY_PROVIDERS (af-mcp-platform.broker.catalogEnv), and the Vault
+connection when it is used. Part of the credmon-sync and daily-report jobs'
+env, so they reach the Vault the replicas use.
+*/}}
+{{- define "af-mcp-platform.broker.jobVaultEnv" }}
+- name: TOKEN_STORE_BACKEND
+  value: {{ .Values.broker.oauth21.tokenStore.backend | replace "-" "_" | quote }}
+- name: TOKEN_REGISTRY_BACKEND
+  value: {{ .Values.broker.tokenRegistry.backend | replace "-" "_" | quote }}
+- name: PRINCIPAL_CACHE_BACKEND
+  value: {{ .Values.broker.principalCache.backend | replace "-" "_" | quote }}
+- name: MAINTENANCE_MODE_BACKEND
+  value: {{ .Values.broker.maintenanceMode.backend | replace "-" "_" | quote }}
+{{- include "af-mcp-platform.broker.vaultEnv" . }}
+{{- end }}
+
+{{/*
+The credmon-sync job's whole env (wiring/credmon_job.py reads nothing else):
+the service catalog and identity providers, the access groups, Vault, the
+directory, the credmon settings and the identity-token signing settings. No
+oauth21-direct client secret, state key, notification credential or
+Postgres DSN: the storer builds only the credmon kinds' providers and never
+delivers a notification.
+*/}}
+{{- define "af-mcp-platform.broker.credmonSyncEnv" -}}
+{{- include "af-mcp-platform.broker.catalogEnv" . }}
+{{- include "af-mcp-platform.broker.accessGroupsEnv" . }}
+{{- include "af-mcp-platform.broker.jobVaultEnv" . }}
+{{- include "af-mcp-platform.broker.directoryEnv" . }}
+{{- with include "af-mcp-platform.broker.credmonEnv" . }}
+{{ . }}
+{{- end }}
+{{- include "af-mcp-platform.broker.identityTokenEnv" . }}
+{{- end }}
+
+{{/*
+The daily-report job's whole env (reports/run.py and reports/sources.py read
+nothing else): the report's settings, the channels it enqueues to, the
+platform database, the stores it reads (usage, feedback, maintenance mode,
+the shared state store, Vault) and the service registry; the directory only
+when the report names users, and the credmon settings only when credmon is
+on. No channel credential: the replicas deliver what the report enqueues.
+*/}}
+{{- define "af-mcp-platform.broker.dailyReportEnv" -}}
+{{- include "af-mcp-platform.broker.reportDailyEnv" . }}
+{{- include "af-mcp-platform.broker.notificationChannelsEnv" . }}
+{{- include "af-mcp-platform.broker.postgresEnv" . }}
+- name: USAGE_STORE_BACKEND
+  value: {{ .Values.broker.usage.backend | replace "-" "_" | quote }}
+- name: FEEDBACK_ENABLED
+  value: {{ .Values.broker.feedback.enabled | quote }}
+- name: MAINTENANCE_MODE_CACHE_TTL_SECONDS
+  value: {{ .Values.broker.maintenanceMode.cacheTtlSeconds | quote }}
+{{- include "af-mcp-platform.broker.sharedStateEnv" . }}
+{{- include "af-mcp-platform.broker.catalogEnv" . }}
+{{- include "af-mcp-platform.broker.jobVaultEnv" . }}
+{{- if .Values.broker.reports.daily.includeUsers }}
+{{- include "af-mcp-platform.broker.directoryEnv" . }}
+{{- end }}
+{{- with include "af-mcp-platform.broker.credmonEnv" . }}
+{{ . }}
+{{- end }}
+{{- end }}
+
+{{/*
 A CronJob that runs one broker command in the broker's image, with the
-broker's settings, Secrets, service account, configuration files and egress.
+broker's settings and Secrets (or, with onlyEnv, the ones it reads), service
+account, configuration files and egress.
 The service account's token is mounted only when a Vault-backed store is
 selected: Vault's Kubernetes auth is its one reader. Takes a dict:
 
@@ -244,7 +312,7 @@ and, optionally:
   env                    more env entries for the container (a YAML list)
   onlyEnv                true: the container gets only `env` and broker.env's
                          extra entries, not the broker's settings and Secrets,
-                         for a command that reads one store
+                         for a command that reads only some of them
   serviceAccountToken    false: never mount the service account's token, for
                          a command that does not log in to Vault
   volumeMounts           more volume mounts for the container (a YAML list)

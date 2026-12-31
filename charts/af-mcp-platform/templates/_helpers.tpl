@@ -348,18 +348,17 @@ belongs in that list.
 {{- end }}
 
 {{/*
-Broker container environment variables — shared verbatim between the broker
-Deployment (broker-deployment.yaml) and the CronJobs that read the broker's
-whole configuration (credmon-sync, daily-report; see
-af-mcp-platform.broker.cronJob). Those job commands build a Settings
-instance from the environment exactly like app.py's lifespan does, so they
-need the identical env: the same Vault connection (shared by
-oauth21.tokenStore, tokenRegistry, and principalCache — see config.py's
-_validate_vault_config), and the same oauth21-direct identityProviders
-validation requirements (Settings() raises at construction time otherwise).
-The usage-rollup and token-sweep jobs read one store each and get only its
-settings. Callers pipe this through `nindent` at whatever depth their
-container's `env:` list sits at.
+Broker container environment variables, for the broker Deployment
+(broker-deployment.yaml). The CronJobs (af-mcp-platform.broker.cronJob) get
+only the settings their command reads, built from the same pieces (the
+*Env helpers this env includes) so a job sees the values the replicas see:
+af-mcp-platform.broker.credmonSyncEnv, dailyReportEnv, tokenSweepEnv and
+usageRollupEnv. What only the server reads -- the oauth21-direct client
+secrets, BROKER_STATE_KEY, each notification channel's credential -- reaches
+the Deployment alone; the broker refuses to start without it
+(Settings.validate_server_settings, called by app.py's lifespan), while the
+jobs' Settings never require it (issue #753). Callers pipe this through
+`nindent` at whatever depth their container's `env:` list sits at.
 */}}
 {{/*
 Whether a shared cross-replica state store is configured (url or secret).
@@ -384,19 +383,12 @@ startup refusal (Settings._validate_replica_state_config) for the chart path.
 {{- end }}
 
 {{- define "af-mcp-platform.broker.env" -}}
-# OIDC settings — names must match broker Settings fields. Issuer is the
-# shared top-level `oidc.issuer` (also consumed by the portal); audience is
+# OIDC settings — names must match broker Settings fields. The issuer and
+# back-channel URL are part of the directory settings below; audience is
 # broker-specific.
-- name: OIDC_ISSUER
-  value: {{ .Values.oidc.issuer | quote }}
 - name: OIDC_AUDIENCE
   value: {{ .Values.broker.oidc.audience | quote }}
-# Omitted when empty so the broker's back-channel calls use OIDC_ISSUER
-# instead (see broker.oidc.internalUrl comment in values.yaml).
-{{- if .Values.broker.oidc.internalUrl }}
-- name: OIDC_INTERNAL_URL
-  value: {{ .Values.broker.oidc.internalUrl | quote }}
-{{- end }}
+{{- include "af-mcp-platform.broker.directoryEnv" . }}
 # Portal base URL for unlock hints and identity-linking redirects
 - name: PORTAL_URL
   value: {{ printf "https://%s" .Values.hosts.portal | quote }}
@@ -409,23 +401,7 @@ startup refusal (Settings._validate_replica_state_config) for the chart path.
   value: {{ .Values.broker.mcpStatelessHttp | quote }}
 - name: MCP_REPLICA_COUNT
   value: {{ .Values.broker.replicaCount | quote }}
-# Shared cross-replica state store (see broker.sharedState in values.yaml).
-{{- if .Values.broker.sharedState.existingSecret.name }}
-- name: SHARED_STATE_URL
-  valueFrom:
-    secretKeyRef:
-      name: {{ .Values.broker.sharedState.existingSecret.name | quote }}
-      key: {{ .Values.broker.sharedState.existingSecret.key | quote }}
-{{- else if .Values.broker.sharedState.url }}
-- name: SHARED_STATE_URL
-  value: {{ .Values.broker.sharedState.url | quote }}
-{{- end }}
-{{- if include "af-mcp-platform.sharedState.configured" . }}
-# Namespace of every key and pub/sub channel on the store; defaults to the
-# release name so releases sharing one store never see each other's state.
-- name: SHARED_STATE_KEY_PREFIX
-  value: {{ .Values.broker.sharedState.keyPrefix | default (printf "%s:" .Release.Name) | quote }}
-{{- end }}
+{{- include "af-mcp-platform.broker.sharedStateEnv" . }}
 {{- if .Values.broker.sharedState.allowPerReplicaState }}
 - name: ALLOW_PER_REPLICA_STATE
   value: "true"
@@ -452,22 +428,7 @@ startup refusal (Settings._validate_replica_state_config) for the chart path.
 # FastAPI's /docs, /redoc and /openapi.json; off unless enabled.
 - name: EXPOSE_API_DOCS
   value: {{ .Values.broker.exposeApiDocs | quote }}
-# Name of the builtin gateway service (issue #240) -- the broker's own af_*
-# methods' catalog/audit identity. Omitted so the broker's pydantic default
-# (gateway_service) applies unless a facility overrides it.
-{{- if .Values.broker.builtinServiceName }}
-- name: BUILTIN_SERVICE_NAME
-  value: {{ .Values.broker.builtinServiceName | quote }}
-{{- end }}
-# Identity providers (issue #66 PR4) — one entry per
-# keycloak-brokered or oauth21-direct provider the broker can
-# link a user's account to. Omitted entirely when none are
-# configured so the broker's pydantic default (empty list,
-# degraded but valid) applies.
-{{- if .Values.broker.identityProviders }}
-- name: IDENTITY_PROVIDERS
-  value: {{ include "af-mcp-platform.identityProviders" . | quote }}
-{{- end }}
+{{- include "af-mcp-platform.broker.catalogEnv" . }}
 # Confidential oauth21-direct client secrets, one env var per provider with
 # existingClientSecretSecret set (see af-mcp-platform.oauth21ClientSecretEnv).
 {{- include "af-mcp-platform.oauth21ClientSecretEnv" . }}
@@ -552,37 +513,8 @@ startup refusal (Settings._validate_replica_state_config) for the chart path.
 - name: FEEDBACK_NOTIFY_INCLUDE_REPORTER
   value: {{ .Values.broker.feedback.notify.includeReporter | quote }}
 {{- end }}
+{{- include "af-mcp-platform.broker.notificationChannelsEnv" . }}
 {{- with .Values.broker.notifications.channels }}
-{{- /*
-NOTIFICATION_CHANNELS carries each channel's name and type, and a mailgun
-channel's non-secret settings; the credential is read from its own Secret:
-a webhook URL into NOTIFICATION_WEBHOOK_URL_<NAME>, a Mailgun API key into
-NOTIFICATION_MAILGUN_API_KEY_<NAME>. <NAME> is the name uppercased with "-"
-replaced by "_" -- it must stay in lockstep with
-NotificationChannelConfig.webhook_env_var and .api_key_env_var (broker
-config.py). The mailgun default API base URL is Mailgun's US region, as
-MAILGUN_US_API_BASE_URL is (broker config.py); the egress rule
-(af-mcp-platform.netpol.urls) uses the same default.
-*/}}
-{{- $channels := list }}
-{{- range . }}
-{{- if eq .type "mailgun" }}
-{{- $channels = append $channels (dict
-      "name" .name
-      "type" .type
-      "mailgun" (dict
-        "domain" .mailgun.domain
-        "api_base_url" (.mailgun.apiBaseUrl | default "https://api.mailgun.net")
-        "from" .mailgun.from
-        "to" .mailgun.to
-      )
-    ) }}
-{{- else }}
-{{- $channels = append $channels (dict "name" .name "type" .type) }}
-{{- end }}
-{{- end }}
-- name: NOTIFICATION_CHANNELS
-  value: {{ toJson $channels | quote }}
 {{- range . }}
 {{- $suffix := .name | replace "-" "_" | upper }}
 {{- if eq .type "mailgun" }}
@@ -600,45 +532,8 @@ MAILGUN_US_API_BASE_URL is (broker config.py); the egress rule
 {{- end }}
 {{- end }}
 {{- end }}
-{{- with .Values.broker.reports.daily }}
-{{- if .enabled }}
-{{- /*
-The broker refuses these at boot too (Settings._validate_notification_config);
-failing the render says so before anything is deployed.
-*/}}
-{{- if not .channels }}
-{{- fail "broker.reports.daily.channels must name at least one of broker.notifications.channels when broker.reports.daily.enabled is true" }}
-{{- end }}
-{{- $defined := list }}
-{{- range $.Values.broker.notifications.channels }}
-{{- $defined = append $defined .name }}
-{{- end }}
-{{- range .channels }}
-{{- if not (has . $defined) }}
-{{- fail (printf "broker.reports.daily.channels names %q, which is not defined in broker.notifications.channels" .) }}
-{{- end }}
-{{- end }}
-# The daily status report (broker.reports.daily): its channels, whether it
-# names the most active users, and the gateway host its subject names.
-- name: REPORT_DAILY_CHANNELS
-  value: {{ join "," .channels | quote }}
-- name: REPORT_DAILY_INCLUDE_USERS
-  value: {{ .includeUsers | quote }}
-- name: REPORT_GATEWAY_HOST
-  value: {{ $.Values.hosts.mcp | default "" | quote }}
-{{- end }}
-{{- end }}
-{{- if .Values.broker.accessGroups }}
-# Platform access groups -- a principal holding any of them is a member; the
-# rest get a 403 on /v1 and /mcp. Only rendered when non-empty; unset admits
-# every authenticated principal.
-- name: ACCESS_GROUPS
-  value: {{ join "," .Values.broker.accessGroups | quote }}
-{{- end }}
-# Keycloak user fields the platform joins into a person's display name --
-# always set, same visibility rationale as POSIX_UID_ATTRIBUTE below.
-- name: DISPLAY_NAME_ATTRIBUTES
-  value: {{ join "," .Values.broker.displayNameAttributes | quote }}
+{{- include "af-mcp-platform.broker.reportDailyEnv" . }}
+{{- include "af-mcp-platform.broker.accessGroupsEnv" . }}
 # The support contact user-facing "Contact ..." messages name (support.*) --
 # always set, so the rendered env shows when it is unset.
 - name: SUPPORT_NAME
@@ -692,6 +587,27 @@ failing the render says so before anything is deployed.
   value: "true"
 {{- end }}
 {{- include "af-mcp-platform.broker.vaultEnv" . }}
+{{- include "af-mcp-platform.broker.extraEnv" . }}
+{{- end }}
+
+{{/*
+The Keycloak directory the broker resolves a user's groups, POSIX identity
+and display name from: the realm (OIDC_ISSUER, OIDC_INTERNAL_URL), the admin
+service account and the user-profile attributes it reads. Part of
+af-mcp-platform.broker.env, the credmon-sync job's env (the storer resolves
+each user's unixname from it) and, when it names users
+(broker.reports.daily.includeUsers), the daily-report job's env.
+*/}}
+{{- define "af-mcp-platform.broker.directoryEnv" }}
+# Issuer is the shared top-level `oidc.issuer` (also consumed by the portal).
+- name: OIDC_ISSUER
+  value: {{ .Values.oidc.issuer | quote }}
+# Omitted when empty so the broker's back-channel calls use OIDC_ISSUER
+# instead (see broker.oidc.internalUrl comment in values.yaml).
+{{- if .Values.broker.oidc.internalUrl }}
+- name: OIDC_INTERNAL_URL
+  value: {{ .Values.broker.oidc.internalUrl | quote }}
+{{- end }}
 # Keycloak admin service account (issue #144) -- resolves every
 # authenticated request's current groups/uid/gid/unixname via the Admin REST
 # API. Required: values.schema.json enforces both keys, and the broker
@@ -710,7 +626,7 @@ failing the render says so before anything is deployed.
 {{- end }}
 # Keycloak user-profile attribute keys for the PAT path's POSIX identity
 # resolution (issue #148) -- always set, same visibility rationale as
-# TOKEN_STORE_BACKEND above, since a misconfigured value here is exactly the
+# TOKEN_STORE_BACKEND, since a misconfigured value here is exactly the
 # kind of thing an operator needs visible in `kubectl describe pod`.
 - name: POSIX_UID_ATTRIBUTE
   value: {{ .Values.broker.posixAttributes.uid | quote }}
@@ -722,13 +638,161 @@ failing the render says so before anything is deployed.
 # name (issue #148) -- always set, same rationale as above.
 - name: PRINCIPAL_DIRECTORY_GROUP_FULL_PATH
   value: {{ .Values.broker.groupFullPath | quote }}
-{{- include "af-mcp-platform.broker.extraEnv" . }}
+# Keycloak user fields the platform joins into a person's display name --
+# always set, same visibility rationale as POSIX_UID_ATTRIBUTE above.
+- name: DISPLAY_NAME_ATTRIBUTES
+  value: {{ join "," .Values.broker.displayNameAttributes | quote }}
+{{- end }}
+
+{{/*
+The shared cross-replica state store (SHARED_STATE_URL,
+SHARED_STATE_KEY_PREFIX), when one is configured. Part of
+af-mcp-platform.broker.env, and the daily-report job's env: the report reads
+each service's status from it.
+*/}}
+{{- define "af-mcp-platform.broker.sharedStateEnv" }}
+# Shared cross-replica state store (see broker.sharedState in values.yaml).
+{{- if .Values.broker.sharedState.existingSecret.name }}
+- name: SHARED_STATE_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.broker.sharedState.existingSecret.name | quote }}
+      key: {{ .Values.broker.sharedState.existingSecret.key | quote }}
+{{- else if .Values.broker.sharedState.url }}
+- name: SHARED_STATE_URL
+  value: {{ .Values.broker.sharedState.url | quote }}
+{{- end }}
+{{- if include "af-mcp-platform.sharedState.configured" . }}
+# Namespace of every key and pub/sub channel on the store; defaults to the
+# release name so releases sharing one store never see each other's state.
+- name: SHARED_STATE_KEY_PREFIX
+  value: {{ .Values.broker.sharedState.keyPrefix | default (printf "%s:" .Release.Name) | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
+The service catalog's settings: the builtin service's name and the identity
+providers (BUILTIN_SERVICE_NAME, IDENTITY_PROVIDERS). Plain values, no
+Secret: an oauth21-direct entry's client secret is rendered separately
+(af-mcp-platform.oauth21ClientSecretEnv). Part of af-mcp-platform.broker.env,
+and the credmon-sync and daily-report jobs' env.
+*/}}
+{{- define "af-mcp-platform.broker.catalogEnv" }}
+# Name of the builtin gateway service (issue #240) -- the broker's own af_*
+# methods' catalog/audit identity. Omitted so the broker's pydantic default
+# (gateway_service) applies unless a facility overrides it.
+{{- if .Values.broker.builtinServiceName }}
+- name: BUILTIN_SERVICE_NAME
+  value: {{ .Values.broker.builtinServiceName | quote }}
+{{- end }}
+# Identity providers (issue #66 PR4) — one entry per
+# keycloak-brokered or oauth21-direct provider the broker can
+# link a user's account to. Omitted entirely when none are
+# configured so the broker's pydantic default (empty list,
+# degraded but valid) applies.
+{{- if .Values.broker.identityProviders }}
+- name: IDENTITY_PROVIDERS
+  value: {{ include "af-mcp-platform.identityProviders" . | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
+NOTIFICATION_CHANNELS, each channel's name, type and non-secret settings,
+when channels are defined; each channel's credential is rendered beside it in
+af-mcp-platform.broker.env. Part of that env, and the daily-report job's env:
+the report enqueues to the channels, and only the replicas deliver.
+*/}}
+{{- define "af-mcp-platform.broker.notificationChannelsEnv" -}}
+{{- with .Values.broker.notifications.channels }}
+{{- /*
+NOTIFICATION_CHANNELS carries each channel's name and type, and a mailgun
+channel's non-secret settings; the credential is read from its own Secret:
+a webhook URL into NOTIFICATION_WEBHOOK_URL_<NAME>, a Mailgun API key into
+NOTIFICATION_MAILGUN_API_KEY_<NAME>. <NAME> is the name uppercased with "-"
+replaced by "_" -- it must stay in lockstep with
+NotificationChannelConfig.webhook_env_var and .api_key_env_var (broker
+config.py). The mailgun default API base URL is Mailgun's US region, as
+MAILGUN_US_API_BASE_URL is (broker config.py); the egress rule
+(af-mcp-platform.netpol.urls) uses the same default.
+*/}}
+{{- $channels := list }}
+{{- range . }}
+{{- if eq .type "mailgun" }}
+{{- $channels = append $channels (dict
+      "name" .name
+      "type" .type
+      "mailgun" (dict
+        "domain" .mailgun.domain
+        "api_base_url" (.mailgun.apiBaseUrl | default "https://api.mailgun.net")
+        "from" .mailgun.from
+        "to" .mailgun.to
+      )
+    ) }}
+{{- else }}
+{{- $channels = append $channels (dict "name" .name "type" .type) }}
+{{- end }}
+{{- end }}
+- name: NOTIFICATION_CHANNELS
+  value: {{ toJson $channels | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
+The daily status report's settings (REPORT_DAILY_*, REPORT_GATEWAY_HOST),
+when it is enabled. Part of af-mcp-platform.broker.env, and the daily-report
+job's env.
+*/}}
+{{- define "af-mcp-platform.broker.reportDailyEnv" -}}
+{{- with .Values.broker.reports.daily }}
+{{- if .enabled }}
+{{- /*
+The broker refuses these at boot too (Settings._validate_notification_config);
+failing the render says so before anything is deployed.
+*/}}
+{{- if not .channels }}
+{{- fail "broker.reports.daily.channels must name at least one of broker.notifications.channels when broker.reports.daily.enabled is true" }}
+{{- end }}
+{{- $defined := list }}
+{{- range $.Values.broker.notifications.channels }}
+{{- $defined = append $defined .name }}
+{{- end }}
+{{- range .channels }}
+{{- if not (has . $defined) }}
+{{- fail (printf "broker.reports.daily.channels names %q, which is not defined in broker.notifications.channels" .) }}
+{{- end }}
+{{- end }}
+# The daily status report (broker.reports.daily): its channels, whether it
+# names the most active users, and the gateway host its subject names.
+- name: REPORT_DAILY_CHANNELS
+  value: {{ join "," .channels | quote }}
+- name: REPORT_DAILY_INCLUDE_USERS
+  value: {{ .includeUsers | quote }}
+- name: REPORT_GATEWAY_HOST
+  value: {{ $.Values.hosts.mcp | default "" | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+The platform access groups (ACCESS_GROUPS), when any are set. Part of
+af-mcp-platform.broker.env, and the credmon-sync job's env: the storer holds
+a credential only for a platform member.
+*/}}
+{{- define "af-mcp-platform.broker.accessGroupsEnv" -}}
+{{- if .Values.broker.accessGroups }}
+# Platform access groups -- a principal holding any of them is a member; the
+# rest get a 403 on /v1 and /mcp. Only rendered when non-empty; unset admits
+# every authenticated principal.
+- name: ACCESS_GROUPS
+  value: {{ join "," .Values.broker.accessGroups | quote }}
+{{- end }}
 {{- end }}
 
 {{/*
 The platform database's DSN and pool size (POSTGRES_DSN,
 POSTGRES_POOL_MAX_SIZE), when broker.postgres.existingSecret is set. Part of
-af-mcp-platform.broker.env, and the usage-rollup job's own env.
+af-mcp-platform.broker.env, and the usage-rollup and daily-report jobs' own
+env.
 */}}
 {{- define "af-mcp-platform.broker.postgresEnv" -}}
 {{- with .Values.broker.postgres.existingSecret }}
@@ -753,7 +817,8 @@ af-mcp-platform.broker.env, and the usage-rollup job's own env.
 
 {{/*
 The Vault connection (VAULT_*), when a Vault-backed store is selected. Part
-of af-mcp-platform.broker.env, and the token-sweep job's own env.
+of af-mcp-platform.broker.env, the token-sweep job's own env, and
+af-mcp-platform.broker.jobVaultEnv.
 */}}
 {{- define "af-mcp-platform.broker.vaultEnv" -}}
 {{- /*

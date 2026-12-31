@@ -3,14 +3,24 @@
 from __future__ import annotations
 
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+import httpx2
 import pytest
+import structlog.testing
 import yaml
 from config_chart_env_support import _clear_settings_env
+from vault_fakes import FakeVault
 
 from af_mcp_broker.config import Settings
+from af_mcp_broker.reports.run import run_daily_report
+from af_mcp_broker.wiring import credmon_job
+from af_mcp_broker.wiring.credmon_job import run_credmon_sync
+
+if TYPE_CHECKING:
+    from contextlib import AsyncExitStack
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _CHART = _REPO_ROOT / "charts" / "af-mcp-platform"
@@ -40,7 +50,9 @@ _CREDMON_JOB = ("CronJob", "af-mcp-platform-broker-credmon-sync")
 _SWEEP_JOB = ("CronJob", "af-mcp-platform-broker-token-sweep")
 
 
-def _helm_template(values: Path, *sets: str) -> subprocess.CompletedProcess[str]:
+def _helm_template(
+    values: Path, *sets: str, overlay: Path | None = None
+) -> subprocess.CompletedProcess[str]:
     command = [
         "helm",
         "template",
@@ -53,13 +65,17 @@ def _helm_template(values: Path, *sets: str) -> subprocess.CompletedProcess[str]
         "-f",
         str(values),
     ]
+    if overlay is not None:
+        command += ["-f", str(overlay)]
     for assignment in sets:
         command += ["--set", assignment]
     return subprocess.run(command, check=False, capture_output=True, text=True)
 
 
-def _render(*sets: str, values: Path = _BASE_VALUES) -> dict[tuple[str, str], Any]:
-    result = _helm_template(values, *sets)
+def _render(
+    *sets: str, values: Path = _BASE_VALUES, overlay: Path | None = None
+) -> dict[tuple[str, str], Any]:
+    result = _helm_template(values, *sets, overlay=overlay)
     assert result.returncode == 0, result.stderr
     return {
         (doc["kind"], doc["metadata"]["name"]): doc
@@ -327,29 +343,254 @@ def test_the_sweep_job_gets_only_the_vault_settings(
     assert settings.vault_addr == "https://vault.example.com"
 
 
-@pytest.mark.parametrize(
-    ("sets", "values", "cronjob"),
-    [
-        ((), _CREDMON_VALUES, _CREDMON_JOB),
-        (
-            (
-                *_EVERY_SECRET,
-                "broker.reports.daily.enabled=true",
-                "broker.reports.daily.channels[0]=slack-ops",
-            ),
-            _BASE_VALUES,
-            ("CronJob", "af-mcp-platform-broker-daily-report"),
-        ),
-    ],
-    ids=["credmon-sync", "daily-report"],
+_DAILY_JOB = ("CronJob", "af-mcp-platform-broker-daily-report")
+# Credmon on over the CI values' identity providers (keycloak-brokered,
+# oauth21-direct public and confidential, broker-issued, krb5-token, x509),
+# so the job's env is checked against every entry type.
+_CREDMON_ON = (
+    "broker.credmon.enabled=true",
+    "broker.credmon.htcondorApiUrl=https://htcondor-api.example.com",
+    "broker.credmon.userDomain=example.org",
+    "broker.credmon.existingHtcondorApiTokenSecret=credmon-token",
 )
-def test_the_directory_reading_jobs_keep_the_keycloak_admin_client(
-    sets: tuple[str, ...], values: Path, cronjob: tuple[str, str]
-) -> None:
-    """The credmon sync resolves each user through the directory, and the daily report names users from it."""
-    env = _env(_container(_render(*sets, values=values)[cronjob]))
+_DAILY_ON = (
+    "broker.reports.daily.enabled=true",
+    "broker.reports.daily.channels[0]=slack-ops",
+)
+# Settings the jobs read only when set, set here so each check sees them.
+_OPTIONAL = (
+    "broker.builtinServiceName=gateway-example",
+    "broker.oidc.internalUrl=https://keycloak-internal.example.com/realms/example",
+)
+# What the broker's settings say about Vault, so a job's Settings decide
+# whether Vault is used (Settings.uses_vault) as the replicas' do.
+_VAULT_USE = {
+    "IDENTITY_PROVIDERS",
+    "TOKEN_STORE_BACKEND",
+    "TOKEN_REGISTRY_BACKEND",
+    "PRINCIPAL_CACHE_BACKEND",
+    "MAINTENANCE_MODE_BACKEND",
+    "VAULT_ADDR",
+    "VAULT_AUTH_MOUNT",
+    "VAULT_AUTH_ROLE",
+    "VAULT_KV_MOUNT",
+    "VAULT_KV_ROOT",
+}
+# The Keycloak directory the broker resolves a user's groups, POSIX identity
+# and display name from.
+_DIRECTORY = {
+    "OIDC_ISSUER",
+    "OIDC_INTERNAL_URL",
+    "KEYCLOAK_ADMIN_CLIENT_ID",
+    "KEYCLOAK_ADMIN_CLIENT_SECRET",
+    "POSIX_UID_ATTRIBUTE",
+    "POSIX_GID_ATTRIBUTE",
+    "POSIX_UNIXNAME_ATTRIBUTE",
+    "PRINCIPAL_DIRECTORY_GROUP_FULL_PATH",
+    "DISPLAY_NAME_ATTRIBUTES",
+}
+_CREDMON = {
+    "CREDMON_ENABLED",
+    "CREDMON_HTCONDOR_API_URL",
+    "CREDMON_USER_DOMAIN",
+    "CREDMON_HTCONDOR_API_TOKEN_FILE",
+}
+# Secrets only the replicas read: the linking flows' and the notification
+# deliveries'.
+_SERVER_ONLY = {
+    "BROKER_STATE_KEY",
+    "OAUTH21_CLIENT_SECRET_JUPYTERHUB_EXAMPLE",
+    "NOTIFICATION_WEBHOOK_URL_SLACK_OPS",
+    "OTEL_EXPORTER_OTLP_HEADERS",
+}
 
-    assert "KEYCLOAK_ADMIN_CLIENT_SECRET" in env
+
+def test_the_credmon_job_gets_only_what_the_storer_reads() -> None:
+    """Issue #753: the storer reads Vault, the directory, the credmon kinds' identity providers and the signing key; no other Secret reaches its pod."""
+    docs = _render(*_CREDMON_ON, *_DAILY_ON, *_EVERY_SECRET, *_OPTIONAL)
+    env = _env(_container(docs[_CREDMON_JOB]))
+
+    assert set(env) == {
+        *_VAULT_USE,
+        *_DIRECTORY,
+        *_CREDMON,
+        "BUILTIN_SERVICE_NAME",
+        "ACCESS_GROUPS",
+        "BROKER_SIGNING_KEY_FILE",
+        "BROKER_ADDITIONAL_PUBLIC_KEYS_DIR",
+        "BROKER_TOKEN_ISSUER",
+        "BROKER_TOKEN_TTL_SECONDS",
+        "LOG_LEVEL",
+    }
+    broker_env = _env(_broker_container(docs))
+    assert set(broker_env) >= _SERVER_ONLY
+    assert {name: broker_env[name] for name in env} == env
+
+
+@pytest.mark.parametrize(
+    ("sets", "extra"),
+    [
+        ((), set()),
+        (("broker.reports.daily.includeUsers=true",), _DIRECTORY),
+        (_CREDMON_ON, _CREDMON),
+    ],
+    ids=["default", "include-users", "credmon"],
+)
+def test_the_daily_report_job_gets_only_what_the_report_reads(
+    sets: tuple[str, ...], extra: set[str]
+) -> None:
+    """Issue #753: the report reads the platform database, the shared state store, the store backends and the channels it enqueues to, never a channel's credential; the directory only to name users, and the credmon status only with credmon on."""
+    docs = _render(*_DAILY_ON, *_EVERY_SECRET, *_OPTIONAL, *sets)
+    env = _env(_container(docs[_DAILY_JOB]))
+
+    assert set(env) == {
+        *_VAULT_USE,
+        *extra,
+        "REPORT_DAILY_CHANNELS",
+        "REPORT_DAILY_INCLUDE_USERS",
+        "REPORT_GATEWAY_HOST",
+        "NOTIFICATION_CHANNELS",
+        "POSTGRES_DSN",
+        "POSTGRES_POOL_MAX_SIZE",
+        "USAGE_STORE_BACKEND",
+        "FEEDBACK_ENABLED",
+        "MAINTENANCE_MODE_CACHE_TTL_SECONDS",
+        "SHARED_STATE_URL",
+        "SHARED_STATE_KEY_PREFIX",
+        "BUILTIN_SERVICE_NAME",
+        "LOG_LEVEL",
+    }
+    broker_env = _env(_broker_container(docs))
+    assert {name: broker_env[name] for name in env} == env
+
+
+_CREDMON_IDENTITY_PROVIDERS = yaml.safe_load(_CREDMON_VALUES.read_text())["broker"][
+    "identityProviders"
+]
+
+
+def _broker_container(docs: dict[tuple[str, str], Any]) -> dict[str, Any]:
+    deployment = docs[("Deployment", "af-mcp-platform-broker")]
+    [broker] = deployment["spec"]["template"]["spec"]["containers"]
+    return broker
+
+
+def _job_settings_env(
+    docs: dict[tuple[str, str], Any], cronjob: tuple[str, str], tmp_path: Path
+) -> dict[str, str]:
+    """A job's rendered env as its pod sees it: each Secret a placeholder, and the policy and service registry its ConfigMaps mount."""
+    env = {
+        name: value if isinstance(value, str) else "placeholder"
+        for name, value in _env(_container(docs[cronjob])).items()
+    }
+    for name, key in (("POLICY_FILE", "policy"), ("SERVICES_FILE", "services")):
+        configmap = docs[("ConfigMap", f"af-mcp-platform-{key}")]
+        path = tmp_path / f"{key}.yaml"
+        path.write_text(configmap["data"][f"{key}.yaml"])
+        env[name] = str(path)
+    return env
+
+
+async def test_the_credmon_job_runs_with_exactly_its_rendered_env(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    broker_signing_key_file: Path,
+    sa_token_path: Path,
+) -> None:
+    """Nothing the storer needs was left out of its env: one cycle runs to success on it alone, Vault a FakeVault."""
+    # The credmon CI values, a configuration the broker boots with, plus an
+    # entry of each type whose settings only the replicas read.
+    overlay = tmp_path / "server-only-entries.yaml"
+    overlay.write_text(
+        yaml.safe_dump(
+            {
+                "broker": {
+                    "publicOrigin": "https://mcp.example.com",
+                    "oauth21": {"existingStateKeySecret": "state-key"},
+                    "identityProviders": [
+                        *_CREDMON_IDENTITY_PROVIDERS,
+                        {
+                            "type": "keycloak-brokered",
+                            "alias": "idp-oidc-example",
+                            "targets": [],
+                        },
+                        {
+                            "type": "oauth21-direct",
+                            "alias": "jupyterhub-example",
+                            "targets": [],
+                            "authorizationEndpoint": "https://hub.example.com/authorize",
+                            "tokenEndpoint": "https://hub.example.com/token",
+                            "issuer": "https://hub.example.com",
+                            "clientId": "service-af-mcp-platform",
+                            "existingClientSecretSecret": "hub-client-secret",
+                        },
+                    ],
+                }
+            }
+        )
+    )
+    docs = _render(*_EVERY_SECRET, values=_CREDMON_VALUES, overlay=overlay)
+    env = _job_settings_env(docs, _CREDMON_JOB, tmp_path)
+    # The files the pod mounts, here on local paths.
+    token_file = tmp_path / "credmon-token"
+    token_file.write_text("storer-idtoken\n")
+    public_keys = tmp_path / "public-keys"
+    public_keys.mkdir()
+    mounted = {
+        "BROKER_SIGNING_KEY_FILE": str(broker_signing_key_file),
+        "BROKER_ADDITIONAL_PUBLIC_KEYS_DIR": str(public_keys),
+        "CREDMON_HTCONDOR_API_TOKEN_FILE": str(token_file),
+    }
+    # Only a path the job's env names moves; the service account token is
+    # at Kubernetes' default path, which no env var names.
+    env |= {name: path for name, path in mounted.items() if name in env}
+    env["VAULT_SA_TOKEN_PATH"] = str(sa_token_path)
+    _clear_settings_env(monkeypatch, env)
+    fake = FakeVault()
+
+    def _client(stack: AsyncExitStack) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(transport=httpx2.MockTransport(fake.handle))
+
+    monkeypatch.setattr(credmon_job, "build_http_client", _client)
+
+    assert await run_credmon_sync(Settings(_env_file=None)) == 0
+    assert fake.entries["mcp/credmon/status"]["data"]["outcome"] == "success"
+
+
+async def test_the_daily_report_job_runs_with_exactly_its_rendered_env(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    postgres_dsn: str,
+    shared_state_url: str,
+) -> None:
+    """Nothing the report reads was left out of its env: it enqueues with every section available on it alone."""
+    docs = _render(
+        *_DAILY_ON,
+        *_EVERY_SECRET,
+        "broker.usage.backend=postgres",
+        "broker.maintenanceMode.backend=postgres",
+    )
+    env = _job_settings_env(docs, _DAILY_JOB, tmp_path)
+    # The test's own database and store stand in for the Secrets' values.
+    stand_ins = {
+        "POSTGRES_DSN": postgres_dsn,
+        "SHARED_STATE_URL": shared_state_url,
+        "SHARED_STATE_KEY_PREFIX": f"{tmp_path.name}:",
+    }
+    env |= {name: value for name, value in stand_ins.items() if name in env}
+    _clear_settings_env(monkeypatch, env)
+
+    with structlog.testing.capture_logs() as logs:
+        code = await run_daily_report(
+            Settings(_env_file=None),
+            force=True,
+            now=datetime(2031, 1, 1, 15, 0, tzinfo=UTC),
+        )
+
+    assert code == 0
+    [enqueued] = [e for e in logs if e["event"] == "report.daily.enqueued"]
+    assert enqueued["channels"] == ["slack-ops"]
+    assert enqueued["unavailable"] == []
 
 
 @pytest.mark.parametrize(
