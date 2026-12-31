@@ -71,6 +71,9 @@ jobs:
           build-args: |
             SETUPTOOLS_SCM_PRETEND_VERSION_FOR_AF_MCP_BROKER=${{ steps.version.outputs.version }}
           pull: true
+          # An SPDX SBOM attestation in the image index, next to BuildKit's
+          # provenance; the signed provenance below covers the index digest.
+          sbom: true
 
       # Pushed to the registry next to the image, so `gh attestation verify
       # oci://...` finds it. create-storage-record is off because it needs the
@@ -140,6 +143,9 @@ jobs:
           build-args: |
             PUBLIC_APP_VERSION=${{ steps.version.outputs.version }}
           pull: true
+          # An SPDX SBOM attestation in the image index, next to BuildKit's
+          # provenance; the signed provenance below covers the index digest.
+          sbom: true
 
       # Pushed to the registry next to the image, so `gh attestation verify
       # oci://...` finds it. create-storage-record is off because it needs the
