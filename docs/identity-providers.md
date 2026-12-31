@@ -166,8 +166,8 @@ broker:
   `<publicOrigin>/v1/oauth/callback/<alias>` as a redirect URI, either
   registered directly or read from the broker's
   [CIMD](#client-id-metadata-document-cimd).
-- **Link:** `link_url` is `/v1/oauth/authorize/<alias>` on the host the
-  `GET /v1/identities` request arrived on. The broker always sends Proof Key
+- **Link:** `link_url` is `<publicOrigin>/v1/oauth/authorize/<alias>`, the
+  same origin as the redirect URI. The broker always sends Proof Key
   for Code Exchange (PKCE).
 - **Storage:** `broker.oauth21.tokenStore.backend`: `in-memory` (one replica,
   lost on restart) or `vault`.

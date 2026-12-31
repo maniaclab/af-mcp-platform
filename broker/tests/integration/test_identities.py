@@ -242,6 +242,34 @@ def test_oauth21_provider_present_with_metadata_and_link_url(
     assert parsed.netloc
 
 
+@pytest.mark.parametrize(
+    "spoofed_headers",
+    [
+        {"Host": "attacker.example.org"},
+        {"X-Forwarded-Host": "attacker.example.org"},
+        {"X-Forwarded-Proto": "http", "Host": "attacker.example.org:8443"},
+    ],
+    ids=["host", "x-forwarded-host", "host-and-proto"],
+)
+def test_oauth21_link_url_uses_configured_public_origin(
+    monkeypatch: pytest.MonkeyPatch,
+    app_client_factory: Callable[..., object],
+    spoofed_headers: dict[str, str],
+) -> None:
+    """The portal sends its Bearer to link_url, so its origin must be BROKER_PUBLIC_ORIGIN, never one derived from the request's Host or forwarded headers."""
+    _configure_oauth21_env(monkeypatch)
+
+    with app_client_factory() as (client, _state):
+        resp = client.get("/v1/identities", headers={**_AUTH, **spoofed_headers})
+
+    assert resp.status_code == 200, resp.text
+    link_url = _by_id(resp.json())[ALIAS]["link_url"]
+    assert link_url == (
+        f"https://mcp-portal.example.com/v1/oauth/authorize/{ALIAS}"
+        "?return=%2Fidentities%2F"
+    )
+
+
 def test_oauth21_provider_linked_reflects_token_store_state(
     monkeypatch: pytest.MonkeyPatch, app_client_factory: Callable[..., object]
 ) -> None:
