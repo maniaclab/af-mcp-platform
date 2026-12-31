@@ -9,3 +9,9 @@ exclude = [
     "^https?://127\\.0\\.0\\.1(:\\d+)?(/|$)",
     "^https?://\\[::1\\](:\\d+)?(/|$)",
 ]
+
+# datatracker.ietf.org answers 429 when CI sends several requests at once.
+# One request at a time, spaced out, keeps the link check from failing on it.
+[hosts."datatracker.ietf.org"]
+concurrency = 1
+request_interval = "1s"
