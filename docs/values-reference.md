@@ -97,8 +97,7 @@ each entry must set the field.
 | `broker.env` | object | `{}` | no | Extra environment variables merged into the broker container. |
 | `broker.oidc.audience` | string | `"mcp-gateway"` | no | Resource-server audience (`aud`) the broker requires in every token it validates. |
 | `broker.oidc.internalUrl` | string | `""` | no | Realm URL for the broker's server-to-server (back-channel) Keycloak calls — JWKS, token endpoint, Admin REST API, brokered-token fetch — independent of the top-level `oidc.issuer` used for `iss` claim validation and browser-facing redirects. |
-| `broker.tokenMint.clientId` | string | `""` | no | Client id of the confidential client. Not a secret -- a plain value, like portal.oidc.clientId above. |
-| `broker.tokenMint.existingClientSecretSecret` | string | `""` | no | Name of a pre-existing Secret providing the client secret. |
+| `broker.mcpOAuth.allowedClientIds` | array | `[]` | no | CIMD client_id URLs allowed to start the flow, compared exactly. |
 | `broker.keycloakAdmin.clientId` | string | `""` | no | Client id of the confidential client. Not a secret -- a plain value. |
 | `broker.keycloakAdmin.existingClientSecretSecret` | string | `""` | no | Name of a pre-existing Secret providing the client secret. |
 | `broker.posixAttributes.uid` | string | `"uid"` | no | Keycloak user-profile attribute holding the POSIX uid. |

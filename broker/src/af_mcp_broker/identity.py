@@ -124,11 +124,11 @@ def decode_broker_bearer(
     """Decode *token* against *keys* and return its claims, enforcing the broker's resource-server audience (``settings.oidc_audience``), issuer, and expiry.
 
     This is the single audience-gate implementation: ``get_principal`` runs
-    every JWT presented on ``/v1`` and ``/mcp`` through it, and the MCP
-    OAuth bootstrap callback (``api/mcp_oauth.py``) runs the Keycloak login
-    exchange's access token through it before an authorization code (and
-    thus a PAT) can be minted (issue #245) -- so "carries the broker
-    audience" means exactly the same thing on every admission path.
+    every JWT presented on ``/v1`` and ``/mcp`` through it, including the
+    portal's call that approves an MCP OAuth bootstrap client
+    (``api/mcp_oauth.py``) before an authorization code (and thus a PAT) can
+    be minted -- so "carries the broker audience" means exactly the same
+    thing on every admission path.
 
     Raises ``jwt.InvalidTokenError`` (or a subclass -- notably
     ``jwt.InvalidAudienceError`` for the missing/wrong-audience case) on any

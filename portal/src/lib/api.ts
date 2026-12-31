@@ -866,7 +866,10 @@ export interface MintedToken {
  * `last_used_at` is null until the PAT has authenticated at least one
  * request on /mcp (throttled server-side -- see token_registry.py -- so it
  * updates at most once every few minutes, not on every call). See
- * MintedToken.permission_grant for the meaning of that field here too. */
+ * MintedToken.permission_grant for the meaning of that field here too.
+ * `client_id` is the MCP client's client ID metadata document URL for a
+ * PAT minted through the MCP OAuth consent flow, null for one created on
+ * the Tokens page. */
 export interface TokenSummary {
   lookup_id: string;
   name: string;
@@ -876,6 +879,7 @@ export interface TokenSummary {
   revoked_at: string | null;
   last_used_at: string | null;
   permission_grant: string[] | null;
+  client_id: string | null;
 }
 
 export async function mintToken(
@@ -922,6 +926,89 @@ export async function clearInactiveTokens(): Promise<number> {
     method: 'DELETE',
   });
   return deleted;
+}
+
+// ---------------------------------------------------------------------------
+// MCP OAuth consent — GET/POST /v1/oauth/consent, GET/DELETE
+// /v1/oauth/authorizations. An MCP client's OAuth login sends the user to
+// the portal's /authorize page with a broker-issued `ticket`; the page shows
+// what the client asks for and posts the user's decision. An approval is
+// stored per (user, client_id), listed on the Tokens page as a connected app,
+// and pre-fills the next consent screen for the same client.
+// ---------------------------------------------------------------------------
+
+/** A stored approval: what the user granted the client last time. */
+export interface PreviousApproval {
+  permissions: string[];
+  expires_in_days: number;
+  approved_at: string;
+}
+
+/** GET /v1/oauth/consent response: the request a ticket stands for. */
+export interface OAuthConsentRequest {
+  /** The client ID metadata document URL. */
+  client_id: string;
+  /** The host of `client_id`: the client's identity, shown prominently. */
+  client_id_host: string;
+  /** The name the client declares for itself; null when it declares none. */
+  client_name: string | null;
+  redirect_uri: string;
+  redirect_host: string;
+  redirect_is_loopback: boolean;
+  redirect_host_matches_client: boolean;
+  /** The caller's current permissions, same shape as GET /v1/permissions' grants. */
+  available_permissions: PermissionGrant[];
+  previous_approval: PreviousApproval | null;
+  default_expires_in_days: number;
+  max_expires_in_days: number;
+  /** When the ticket expires. */
+  expires_at: string;
+}
+
+/** POST /v1/oauth/consent body; `permissions` and `expires_in_days` only for an approval. */
+export type OAuthConsentDecision =
+  | { ticket: string; decision: 'approve'; permissions: string[]; expires_in_days: number }
+  | { ticket: string; decision: 'deny' };
+
+/** GET /v1/oauth/authorizations row: one connected app. */
+export interface ClientAuthorization {
+  client_id: string;
+  client_id_host: string;
+  client_name: string | null;
+  permissions: string[];
+  expires_in_days: number;
+  approved_at: string;
+  /** How many of the caller's unrevoked, unexpired PATs this client holds. */
+  live_token_count: number;
+}
+
+export async function fetchOAuthConsent(ticket: string): Promise<OAuthConsentRequest> {
+  return apiFetch<OAuthConsentRequest>(`/oauth/consent?${new URLSearchParams({ ticket })}`);
+}
+
+/** Posts the user's decision; resolves to the client URL the broker says to return to. */
+export async function submitOAuthConsent(decision: OAuthConsentDecision): Promise<string> {
+  const { redirect_url } = await apiFetch<{ redirect_url: string }>('/oauth/consent', {
+    method: 'POST',
+    body: JSON.stringify(decision),
+  });
+  return redirect_url;
+}
+
+export async function listClientAuthorizations(): Promise<ClientAuthorization[]> {
+  const { authorizations } = await apiFetch<{ authorizations: ClientAuthorization[] }>(
+    '/oauth/authorizations',
+  );
+  return authorizations;
+}
+
+/** Deletes the approval and revokes the client's PATs; resolves to how many were revoked. */
+export async function revokeClientAuthorization(clientId: string): Promise<number> {
+  const { revoked_token_count } = await apiFetch<{
+    client_id: string;
+    revoked_token_count: number;
+  }>(`/oauth/authorizations/${encodeURIComponent(clientId)}`, { method: 'DELETE' });
+  return revoked_token_count;
 }
 
 // ---------------------------------------------------------------------------

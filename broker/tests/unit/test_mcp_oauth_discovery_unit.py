@@ -2,30 +2,43 @@
 
 from __future__ import annotations
 
+import pytest
 from mcp_oauth_discovery_support import (
     ISSUER,
 )
 
-from af_mcp_broker.api.mcp_oauth import (
-    _keycloak_authorization_endpoint,
-    _keycloak_token_endpoint,
-)
+from af_mcp_broker.cimd_client import is_allowed_client
 from af_mcp_broker.config import Settings
 
+CLAUDE = "https://claude.ai/oauth/claude-code-client-metadata"
 
-def test_keycloak_endpoints_split_front_and_back_channel() -> None:
-    """With oidc_internal_url set, the code-for-token exchange (a server-side
-    POST from the broker) must go to the internal URL, while the
-    authorization endpoint (a browser redirect) must stay on the
-    externally-advertised issuer."""
-    internal = "http://keycloak.svc.test:8080/realms/connect"
-    settings = Settings(oidc_issuer=ISSUER, oidc_internal_url=internal)
 
-    assert (
-        _keycloak_token_endpoint(settings)
-        == f"{internal}/protocol/openid-connect/token"
-    )
-    assert (
-        _keycloak_authorization_endpoint(settings)
-        == f"{ISSUER}/protocol/openid-connect/auth"
-    )
+def test_an_empty_allowlist_accepts_any_client() -> None:
+    assert is_allowed_client("https://anything.example/meta.json", [])
+
+
+def test_a_listed_client_is_accepted() -> None:
+    assert is_allowed_client(CLAUDE, [CLAUDE])
+
+
+@pytest.mark.parametrize(
+    "client_id",
+    [
+        "https://claude.ai/oauth/other-client-metadata",
+        f"{CLAUDE}/",
+        f"{CLAUDE}?x=1",
+        "https://claude.ai.example/oauth/claude-code-client-metadata",
+        CLAUDE.upper(),
+    ],
+    ids=["other-path", "trailing-slash", "query", "lookalike-host", "case"],
+)
+def test_only_an_exact_match_is_accepted(client_id: str) -> None:
+    assert not is_allowed_client(client_id, [CLAUDE])
+
+
+def test_the_allowlist_parses_from_a_json_array(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MCP_OAUTH_ALLOWED_CLIENT_IDS", f'["{CLAUDE}"]')
+
+    assert Settings(oidc_issuer=ISSUER).mcp_oauth_allowed_client_ids == [CLAUDE]

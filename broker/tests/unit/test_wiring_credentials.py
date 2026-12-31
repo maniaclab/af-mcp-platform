@@ -59,16 +59,16 @@ def _oauth21_entry() -> OAuth21DirectProviderConfig:
 
 
 def _settings(**overrides: Any) -> Settings:
-    return Settings(
-        oidc_issuer="https://kc.invalid/realms/x",
-        vault_addr="https://vault.invalid",
-        vault_kv_root="mcp",
-        vault_auth_role="r",
-        broker_public_origin=_ORIGIN,
-        broker_state_key=Fernet.generate_key().decode(),
-        oauth21_client_id=f"{_ORIGIN}/.well-known/cimd",
-        **overrides,
-    )
+    fields: dict[str, Any] = {
+        "oidc_issuer": "https://kc.invalid/realms/x",
+        "vault_addr": "https://vault.invalid",
+        "vault_kv_root": "mcp",
+        "vault_auth_role": "r",
+        "broker_public_origin": _ORIGIN,
+        "broker_state_key": Fernet.generate_key().decode(),
+        "oauth21_client_id": f"{_ORIGIN}/.well-known/cimd",
+    }
+    return Settings(**{**fields, **overrides})
 
 
 @pytest.fixture
@@ -77,23 +77,17 @@ def vaults() -> VaultConnections:
 
 
 class TestBuildStateCipher:
-    def test_is_none_when_no_flow_needs_it(self) -> None:
-        assert build_state_cipher(_settings()) is None
+    def test_is_none_without_a_state_key(self) -> None:
+        assert build_state_cipher(_settings(broker_state_key="")) is None
 
     def test_exists_for_an_oauth21_direct_entry(self) -> None:
         cipher = build_state_cipher(_settings(identity_providers=[_oauth21_entry()]))
 
         assert isinstance(cipher, Fernet)
 
-    def test_exists_for_the_mcp_oauth_bootstrap(self) -> None:
-        cipher = build_state_cipher(
-            _settings(
-                TOKEN_MINT_CLIENT_ID="login-client",
-                TOKEN_MINT_CLIENT_SECRET="s",
-            )
-        )
-
-        assert isinstance(cipher, Fernet)
+    def test_exists_whenever_a_state_key_is_set(self) -> None:
+        """The MCP OAuth bootstrap needs no setting of its own beyond the key."""
+        assert isinstance(build_state_cipher(_settings()), Fernet)
 
 
 class TestBuildBrokerTokenIssuer:

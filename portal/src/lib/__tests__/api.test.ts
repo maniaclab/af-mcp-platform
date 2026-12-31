@@ -18,20 +18,24 @@ import {
   fetchIdentities,
   fetchAdminMaintenanceStatus,
   fetchMaintenanceStatus,
+  fetchOAuthConsent,
   fetchOAuth21AuthorizeUrl,
   fetchProxyStatus,
   fetchRateLimits,
   fetchServerTools,
   fetchX509Preflight,
   linkKrb5Keytab,
+  listClientAuthorizations,
   listTokens,
   requestKrb5Ticket,
   requestProxy,
   mintToken,
   revokeAllCredentials,
+  revokeClientAuthorization,
   revokeToken,
   runCredmonSync,
   setMaintenanceStatus,
+  submitOAuthConsent,
   unlinkIdentity,
 } from '../api';
 import * as auth from '../auth';
@@ -1511,5 +1515,94 @@ describe('runCredmonSync()', () => {
       status,
       body: detail,
     });
+  });
+});
+
+describe('MCP OAuth consent client', () => {
+  const CLIENT_ID = 'https://client.example.org/oauth/metadata.json';
+
+  it('fetchOAuthConsent GETs /oauth/consent with the ticket URL-encoded', async () => {
+    const fetchMock = mockJson(200, { client_id: CLIENT_ID });
+    globalThis.fetch = fetchMock;
+
+    await expect(fetchOAuthConsent('a+b/c=')).resolves.toEqual({ client_id: CLIENT_ID });
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe('/v1/oauth/consent?ticket=a%2Bb%2Fc%3D');
+    expect(init?.method).toBeUndefined();
+  });
+
+  it('fetchOAuthConsent surfaces a 400 as an APIError carrying the detail', async () => {
+    globalThis.fetch = mockJson(400, { detail: 'The consent request has expired.' });
+    const err = await fetchOAuthConsent('t').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(APIError);
+    expect((err as APIError).status).toBe(400);
+    expect((err as APIError).body).toContain('expired');
+  });
+
+  it('submitOAuthConsent POSTs an approval and resolves to the redirect_url', async () => {
+    const fetchMock = mockJson(200, { redirect_url: 'http://127.0.0.1:5000/cb?code=c&state=s' });
+    globalThis.fetch = fetchMock;
+
+    await expect(
+      submitOAuthConsent({
+        ticket: 't',
+        decision: 'approve',
+        permissions: ['rucio:read'],
+        expires_in_days: 30,
+      }),
+    ).resolves.toBe('http://127.0.0.1:5000/cb?code=c&state=s');
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe('/v1/oauth/consent');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual({
+      ticket: 't',
+      decision: 'approve',
+      permissions: ['rucio:read'],
+      expires_in_days: 30,
+    });
+  });
+
+  it('submitOAuthConsent sends only the ticket and the decision for a denial', async () => {
+    const fetchMock = mockJson(200, {
+      redirect_url: 'http://127.0.0.1:5000/cb?error=access_denied',
+    });
+    globalThis.fetch = fetchMock;
+
+    await submitOAuthConsent({ ticket: 't', decision: 'deny' });
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(JSON.parse(init.body as string)).toEqual({ ticket: 't', decision: 'deny' });
+  });
+
+  it('listClientAuthorizations unwraps the authorizations list', async () => {
+    const row = {
+      client_id: CLIENT_ID,
+      client_id_host: 'client.example.org',
+      client_name: 'Example client',
+      permissions: ['rucio:read'],
+      expires_in_days: 30,
+      approved_at: '2026-12-01T00:00:00Z',
+      live_token_count: 1,
+    };
+    const fetchMock = mockJson(200, { authorizations: [row] });
+    globalThis.fetch = fetchMock;
+
+    await expect(listClientAuthorizations()).resolves.toEqual([row]);
+    expect(String(fetchMock.mock.calls[0][0])).toBe('/v1/oauth/authorizations');
+  });
+
+  it('revokeClientAuthorization DELETEs the URL-encoded client_id and returns the count', async () => {
+    const fetchMock = mockJson(200, { client_id: CLIENT_ID, revoked_token_count: 2 });
+    globalThis.fetch = fetchMock;
+
+    await expect(revokeClientAuthorization(CLIENT_ID)).resolves.toBe(2);
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe(
+      '/v1/oauth/authorizations/https%3A%2F%2Fclient.example.org%2Foauth%2Fmetadata.json',
+    );
+    expect(init.method).toBe('DELETE');
   });
 });

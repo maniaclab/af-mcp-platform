@@ -131,17 +131,17 @@ broker:
   # the diff.
   maintenanceMode:
     backend: "vault"
-  # Exercises the TOKEN_MINT_CLIENT_ID/TOKEN_MINT_CLIENT_SECRET template
-  # path in CI so a broken render is caught by `helm template`, not just by
-  # eyeballing the diff. `existingClientSecretSecret` only needs to name a
-  # Secret for template rendering — it doesn't need to exist for `helm
-  # lint`/`helm template` to succeed.
-  tokenMint:
-    clientId: "example-token-mint-client"
-    existingClientSecretSecret: "example-token-mint-client-secret"
+  # Exercises the MCP_OAUTH_ALLOWED_CLIENT_IDS template path in CI so a
+  # broken render is caught by `helm template`, not just by eyeballing the
+  # diff.
+  mcpOAuth:
+    allowedClientIds:
+      - "https://client.example.org/oauth/client-metadata.json"
   # Exercises the KEYCLOAK_ADMIN_CLIENT_ID/KEYCLOAK_ADMIN_CLIENT_SECRET
-  # template path in CI (issue #144 step 2a) -- same rationale as tokenMint
-  # above.
+  # template path in CI (issue #144 step 2a) so a broken render is caught by
+  # `helm template`. `existingClientSecretSecret` only needs to name a Secret
+  # for template rendering — it doesn't need to exist for `helm
+  # lint`/`helm template` to succeed.
   keycloakAdmin:
     clientId: "example-keycloak-admin-client"
     existingClientSecretSecret: "example-keycloak-admin-client-secret"

@@ -56,9 +56,8 @@ router.include_router(oauth21.router, dependencies=_maintenance_gated)
 router.include_router(oauth21.callback_router)
 router.include_router(tokens.router, dependencies=_maintenance_gated)
 # mcp_oauth.router carries the credential-less MCP OAuth bootstrap flow
-# (issue #140): /oauth/authorize, /oauth/keycloak-login/callback, and
-# /oauth/token authenticate via CIMD client-id validation, a state-token/
-# nonce-cookie pair, and PKCE/auth-code redemption respectively -- never a
+# (issue #140): /oauth/authorize and /oauth/token authenticate via CIMD
+# client-id validation and PKCE/auth-code redemption respectively -- never a
 # Keycloak bearer token. require_not_in_maintenance's admin-bypass check
 # resolves the caller via keycloak_dependency, which a credential-less
 # request can never satisfy, so gating this router the same way as
@@ -66,6 +65,9 @@ router.include_router(tokens.router, dependencies=_maintenance_gated)
 # of maintenance state (the same class of bug as credentials.backend_router
 # above). Left ungated for the same reason.
 router.include_router(mcp_oauth.router)
+# The consent and connected-apps routes the portal calls are ordinary
+# JWT-authenticated /v1, gated like tokens.router.
+router.include_router(mcp_oauth.consent_router, dependencies=_maintenance_gated)
 router.include_router(usage.router, dependencies=_maintenance_gated)
 router.include_router(feedback.router, dependencies=_maintenance_gated)
 router.include_router(feedback.triage_router, dependencies=_maintenance_gated)
@@ -77,5 +79,6 @@ router.include_router(feedback.triage_router, dependencies=_maintenance_gated)
 # router simply isn't wired with that dependency in the first place).
 router.include_router(admin.router)
 router.include_router(admin_tokens.router)
+router.include_router(admin_tokens.authorizations_router)
 router.include_router(admin_users.router)
 router.include_router(admin_usage.router)

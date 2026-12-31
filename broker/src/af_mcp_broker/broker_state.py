@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 
     from af_mcp_broker.authorization import EntitlementPolicy
     from af_mcp_broker.backend_client import ToolListingCache
+    from af_mcp_broker.cimd_client import CimdResolver
     from af_mcp_broker.config import IdentityProviderConfig, Settings
     from af_mcp_broker.credentials import (
         BrokerTokenIssuer,
@@ -44,7 +45,7 @@ if TYPE_CHECKING:
     from af_mcp_broker.feedback import FeedbackService
     from af_mcp_broker.lint_observations import LintObservationStore
     from af_mcp_broker.maintenance import MaintenanceModeStore
-    from af_mcp_broker.mcp_auth_codes import McpAuthCodeStore
+    from af_mcp_broker.mcp_auth_codes import ConsentTicketStore, McpAuthCodeStore
     from af_mcp_broker.principal import Principal
     from af_mcp_broker.principal_cache import PrincipalCache
     from af_mcp_broker.service_registry import ServiceRegistry, ServiceSpec
@@ -100,6 +101,8 @@ class BrokerState:
     principal_cache: PrincipalCache | None
     user_search: UserSearch
     mcp_auth_code_store: McpAuthCodeStore | None
+    consent_ticket_store: ConsentTicketStore | None
+    cimd_resolver: CimdResolver
     broker_token_issuer: BrokerTokenIssuer | None
     usage_store: UsageStore
     usage: UsageService

@@ -21,12 +21,12 @@ import {
   permissionGrantIdentifiers,
   permissionGrantLabel,
 } from '../lib/tokenDisplay';
-import { permissionLabel } from '../lib/permissionLabel';
 import { claudeMcpAddSnippet } from '../lib/tokenCliSnippets';
 import { errorMessage } from '../lib/apiError';
 import { formatIsoDateTime } from '../lib/relativeTime';
 import { useAsyncAction } from '../lib/useAsyncAction';
 import CopyField from './ui/CopyField.vue';
+import PermissionPicker from './PermissionPicker.vue';
 
 const props = defineProps<{
   /** The broker's origin, empty until the page has resolved it. */
@@ -82,34 +82,6 @@ onMounted(async () => {
     availableGrants.value = [];
   }
 });
-
-// The picker lists read permissions apart from state-changing ones, each group
-// sorted by name, and leaves out a group with nothing in it. A grant belongs
-// to the state-changing group when the broker reports any state-changing
-// action type for it, so the grouping rests on broker data alone.
-const PERMISSION_GROUPS: { kind: 'read' | 'write'; label: string }[] = [
-  { kind: 'read', label: 'Read' },
-  { kind: 'write', label: 'State-changing' },
-];
-
-const permissionGroups = computed(() =>
-  PERMISSION_GROUPS.map(({ kind, label }) => ({
-    kind,
-    label,
-    permissions: availableGrants.value
-      .filter((g) => (g.action_types.includes('state_change') ? 'write' : 'read') === kind)
-      .map((g) => g.permission)
-      .sort(),
-  })).filter((group) => group.permissions.length > 0),
-);
-
-function toggleSelectedPermission(permission: string, checked: boolean) {
-  if (checked) {
-    selectedPermissions.value.add(permission);
-  } else {
-    selectedPermissions.value.delete(permission);
-  }
-}
 
 /** Open the dialog with a fresh form; *trigger* regains focus when it closes. */
 async function open(trigger: HTMLButtonElement) {
@@ -251,29 +223,13 @@ const claudeHeaderValue = computed(() =>
             Leave this unchecked for a token with your full account access. Check it to limit the
             token to the permissions you select below, which suits CI or scripts.
           </p>
-          <div v-if="restrictPermissions" class="tp__permgrid">
-            <fieldset v-for="group in permissionGroups" :key="group.kind" class="tp__perms">
-              <legend>{{ group.label }}</legend>
-              <div
-                v-for="cap in group.permissions"
-                :key="cap"
-                class="field tp__perm"
-                data-orientation="horizontal"
-              >
-                <input
-                  :id="`tp-perm-${cap}`"
-                  type="checkbox"
-                  class="input"
-                  :checked="selectedPermissions.has(cap)"
-                  :disabled="minting"
-                  @change="
-                    toggleSelectedPermission(cap, ($event.target as HTMLInputElement).checked)
-                  "
-                />
-                <label :for="`tp-perm-${cap}`" :title="cap">{{ permissionLabel(cap) }}</label>
-              </div>
-            </fieldset>
-          </div>
+          <PermissionPicker
+            v-if="restrictPermissions"
+            v-model="selectedPermissions"
+            :grants="availableGrants"
+            id-prefix="tp-perm"
+            :disabled="minting"
+          />
         </div>
 
         <div v-if="mintError" class="alert af-note bad" role="alert">
@@ -373,41 +329,5 @@ const claudeHeaderValue = computed(() =>
 
 .tp__textarea {
   resize: vertical;
-}
-
-/* Read and state-changing permissions are two labelled groups, each a grid
-   that fills the dialog width, so a typical permission count fits a laptop
-   window without scrolling inside the dialog. */
-.tp__permgrid {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-12);
-}
-
-.tp__perms {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
-  gap: var(--space-8);
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-/* A flex item's default min-width (auto) stops a label from shrinking below
-   its longest word, so an unbroken identifier would spill into the next grid
-   column; let it shrink, and break inside a word only as a last resort. */
-.tp__perm,
-.tp__perm label {
-  min-width: 0;
-}
-
-.tp__perm label {
-  overflow-wrap: anywhere;
-}
-
-.tp__perms legend {
-  margin-bottom: var(--space-8);
-  font-size: var(--text-13);
-  color: var(--color-af-text-secondary);
 }
 </style>

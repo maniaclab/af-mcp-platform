@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict
 
 if TYPE_CHECKING:
+    from af_mcp_broker.client_authorizations import ClientAuthorization
     from af_mcp_broker.token_registry import TokenRecord
 
 
@@ -45,6 +47,9 @@ class TokenSummary(BaseModel):
     # See MintTokenResponse.permission_grant -- same meaning, read back from
     # the stored record rather than the mint request.
     permission_grant: list[str] | None
+    # The CIMD client_id of the MCP client this PAT was minted for through
+    # the OAuth bootstrap; None for a PAT minted on the portal.
+    client_id: str | None
 
 
 class RevokeTokenResponse(BaseModel):
@@ -77,6 +82,44 @@ class RevokeAllTokensResponse(BaseModel):
     revoked: list[str]
 
 
+class PreviousApproval(BaseModel):
+    """The caller's stored approval of a client, which the consent screen pre-fills from."""
+
+    model_config = ConfigDict(frozen=True)
+
+    permissions: list[str]
+    expires_in_days: int
+    approved_at: str
+
+
+class ClientAuthorizationSummary(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    client_id: str
+    # The client_id URL's host: the client's identity as the consent screen
+    # shows it. client_name is only what the client says about itself.
+    client_id_host: str
+    client_name: str | None
+    permissions: list[str]
+    expires_in_days: int
+    approved_at: str
+    # PATs minted for this client that are neither revoked nor expired.
+    live_token_count: int
+
+
+class ClientAuthorizationsResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    authorizations: list[ClientAuthorizationSummary]
+
+
+class RevokeClientAuthorizationResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    client_id: str
+    revoked_token_count: int
+
+
 def iso(epoch: float) -> str:
     """Render *epoch* as the ISO 8601 UTC timestamp the token responses carry."""
     return datetime.fromtimestamp(epoch, tz=UTC).isoformat()
@@ -97,4 +140,34 @@ def to_summary(record: TokenRecord) -> TokenSummary:
         permission_grant=sorted(record.permission_grant)
         if record.permission_grant is not None
         else None,
+        client_id=record.client_id,
+    )
+
+
+def client_id_host(client_id: str) -> str:
+    """Return the host of a CIMD *client_id* URL ("" when it has none)."""
+    return urlparse(client_id).hostname or ""
+
+
+def to_previous_approval(authorization: ClientAuthorization) -> PreviousApproval:
+    """Return *authorization* as the consent screen's ``previous_approval``."""
+    return PreviousApproval(
+        permissions=sorted(authorization.permissions),
+        expires_in_days=authorization.expires_in_days,
+        approved_at=iso(authorization.approved_at),
+    )
+
+
+def to_authorization_summary(
+    authorization: ClientAuthorization, live_token_count: int
+) -> ClientAuthorizationSummary:
+    """Return *authorization* as a row of the connected-apps listing."""
+    return ClientAuthorizationSummary(
+        client_id=authorization.client_id,
+        client_id_host=client_id_host(authorization.client_id),
+        client_name=authorization.client_name,
+        permissions=sorted(authorization.permissions),
+        expires_in_days=authorization.expires_in_days,
+        approved_at=iso(authorization.approved_at),
+        live_token_count=live_token_count,
     )

@@ -181,6 +181,10 @@ class TokenRecord:
     # PAT; a permission PAT's grant otherwise -- see also Principal
     # .permission_grant and get_principal_permissions.
     permission_grant: frozenset[str] | None = None
+    # The CIMD client_id of the MCP client the OAuth bootstrap minted this
+    # PAT for. None for a PAT minted on the portal, and for a bootstrap PAT
+    # stored before records carried the field.
+    client_id: str | None = None
 
     def is_active(self, now: float) -> bool:
         """Return True if this record is neither revoked nor past its ``expires_at`` as of *now*. A never-expiring, unrevoked record is always active."""
@@ -485,6 +489,7 @@ def _record_to_fields(record: TokenRecord) -> dict[str, Any]:
             if record.permission_grant is not None
             else None
         ),
+        "client_id": record.client_id,
     }
 
 
@@ -535,6 +540,7 @@ def _record_from_fields(fields: dict[str, Any]) -> TokenRecord:
         ),
         note=fields.get("note"),
         permission_grant=_decode_permission_grant(fields),
+        client_id=fields.get("client_id"),
     )
 
 

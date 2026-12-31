@@ -17,6 +17,8 @@ vi.mock('../../lib/api', () => ({
   clearInactiveTokens: vi.fn(),
   mintToken: vi.fn(),
   fetchPermissions: vi.fn(),
+  listClientAuthorizations: vi.fn(),
+  revokeClientAuthorization: vi.fn(),
   SessionExpiredError: class SessionExpiredError extends Error {},
   AccessDeniedError: class AccessDeniedError extends Error {},
 }));
@@ -28,8 +30,10 @@ import {
   clearInactiveTokens,
   deleteTokenRecord,
   fetchPermissions,
+  listClientAuthorizations,
   listTokens,
   mintToken,
+  revokeClientAuthorization,
   revokeToken,
 } from '../../lib/api';
 import TokensPage from '../TokensPage.vue';
@@ -50,6 +54,7 @@ function token(overrides: Partial<TokenSummary>): TokenSummary {
     revoked_at: null,
     last_used_at: null,
     permission_grant: null,
+    client_id: null,
     ...overrides,
   };
 }
@@ -81,6 +86,7 @@ async function mountPage(tokens: TokenSummary[]) {
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(fetchPermissions).mockResolvedValue({ grants: [] } as never);
+  vi.mocked(listClientAuthorizations).mockResolvedValue([]);
   stubDialogApi();
 });
 
@@ -463,5 +469,53 @@ describe('TokensPage token id', () => {
     await flushPromises();
 
     expect(writeText).toHaveBeenCalledWith('LOOKUP0001-FULL-VALUE');
+  });
+
+  describe('connected apps', () => {
+    const CLIENT_ID = 'https://client.example.org/oauth/metadata.json';
+
+    it('lists the apps the user approved', async () => {
+      vi.mocked(listClientAuthorizations).mockResolvedValue([
+        {
+          client_id: CLIENT_ID,
+          client_id_host: 'client.example.org',
+          client_name: 'Example client',
+          permissions: ['rucio:read'],
+          expires_in_days: 30,
+          approved_at: iso(-5),
+          live_token_count: 1,
+        },
+      ]);
+      const wrapper = await mountPage([token({})]);
+
+      const section = wrapper.get('section[aria-labelledby="ca-heading"]');
+      expect(section.get('h2').text()).toBe('Connected apps');
+      expect(section.text()).toContain('Example client');
+    });
+
+    it("reloads the token list after an app is revoked, since that revokes the app's tokens", async () => {
+      vi.mocked(listClientAuthorizations).mockResolvedValue([
+        {
+          client_id: CLIENT_ID,
+          client_id_host: 'client.example.org',
+          client_name: 'Example client',
+          permissions: ['rucio:read'],
+          expires_in_days: 30,
+          approved_at: iso(-5),
+          live_token_count: 1,
+        },
+      ]);
+      vi.mocked(revokeClientAuthorization).mockResolvedValue(1);
+      const wrapper = await mountPage([token({ client_id: CLIENT_ID })]);
+      expect(listTokens).toHaveBeenCalledTimes(1);
+
+      await wrapper.get('button[aria-label="Revoke app Example client"]').trigger('click');
+      const confirm = wrapper.findAll('dialog[open] button').find((b) => b.text() === 'Revoke app');
+      await confirm!.trigger('click');
+      await flushPromises();
+
+      expect(revokeClientAuthorization).toHaveBeenCalledWith(CLIENT_ID);
+      expect(listTokens).toHaveBeenCalledTimes(2);
+    });
   });
 });

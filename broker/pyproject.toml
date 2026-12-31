@@ -279,7 +279,7 @@ layers = [
   "usage",
   "audit",
   "tracing | principal_cache | mcp_auth_codes | authorization",
-  "principal_directory | token_registry | postgres",
+  "principal_directory | token_registry | client_authorizations | postgres",
   "config | otel_resource | vault_kv | shared_state | oauth_state | cimd_client | backend_errors",
   "errors | constants | principal | logging | metrics | _version | pat | retry_after | vault_config",
 ]

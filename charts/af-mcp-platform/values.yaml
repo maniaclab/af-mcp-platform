@@ -169,9 +169,8 @@ broker:
   # OIDC-compliant issuer works, not just Keycloak. The issuer itself is the
   # top-level `oidc.issuer` above (shared with the portal); `audience` is
   # broker-specific — the *resource-server audience* the broker validates,
-  # deliberately kept separate from portal.oidc.clientId and
-  # broker.tokenMint.clientId (see the comment on portal.oidc.clientId
-  # below).
+  # deliberately kept separate from portal.oidc.clientId (see the comment on
+  # portal.oidc.clientId below).
   oidc:
     # Resource-server audience (`aud`) the broker requires in every token it validates.
     audience: "mcp-gateway"
@@ -187,27 +186,20 @@ broker:
     # `http://keycloak.keycloak.svc.cluster.local:8080/realms/example`).
     internalUrl: ""
 
-  # Confidential Keycloak client the broker authenticates as (authorization_
-  # code grant, PKCE) when it stands in for an MCP client during the OAuth
-  # discovery bootstrap flow (api/mcp_oauth.py --
-  # Settings.keycloak_login_client_id/_secret): the broker's own
-  # `/v1/oauth/authorize` redirects the browser to Keycloak using this
-  # client, then exchanges the resulting code at Keycloak's token endpoint to
-  # learn who logged in, before minting a PAT for the MCP client. The
-  # authorization_code grant needs no Standard Token Exchange permission; the
-  # `tokenMint` name is a legacy label that does not mean token exchange (see
-  # docs/auth.md, "Operator setup: the MCP OAuth discovery bootstrap login
-  # client").
-  tokenMint:
-    # Client id of the confidential client. Not a secret -- a plain value,
-    # like portal.oidc.clientId above. Deliberately a separate client from
-    # portal.oidc.clientId and broker.oidc.audience -- see the comment on
-    # portal.oidc.clientId below for why.
-    clientId: ""
-    # Name of a pre-existing Secret providing the client secret.
-    # The Secret must contain a key named `token-mint-client-secret`.
-    # Create this via SealedSecret externally; the chart does NOT create it.
-    existingClientSecretSecret: ""
+  # MCP OAuth bootstrap (api/mcp_oauth.py): an MCP client with no credential
+  # starts at /v1/oauth/authorize, the user approves it on the portal's
+  # /authorize page, and the client receives a permission PAT carrying the
+  # permissions and lifetime the user chose. The flow is on whenever
+  # broker.oauth21.existingStateKeySecret is set (the same key encrypts its
+  # consent tickets and codes) and clients discover it through the
+  # /.well-known metadata once broker.publicOrigin is set too. See
+  # docs/auth.md ("MCP OAuth bootstrap").
+  mcpOAuth:
+    # CIMD client_id URLs allowed to start the flow, compared exactly. Empty
+    # allows any client whose metadata document validates; either way every
+    # client needs the user's approval on the consent page. For example
+    # ["https://claude.ai/oauth/claude-code-client-metadata"].
+    allowedClientIds: []
 
   # Confidential Keycloak client the broker authenticates as (client_credentials
   # grant) to call the Admin REST API and resolve an authenticated principal's
@@ -225,7 +217,7 @@ broker:
   # values.schema.json rejects an empty clientId or Secret name.
   keycloakAdmin:
     # Client id of the confidential client. Not a secret -- a plain value.
-    # Deliberately a separate client from tokenMint/oidc above -- same
+    # Deliberately a separate client from oidc above -- same
     # "narrowest client for the narrowest job" reasoning as portal.oidc.clientId.
     clientId: ""
     # Name of a pre-existing Secret providing the client secret.
@@ -1034,17 +1026,14 @@ portal:
     # default.
     #
     # Deliberately NOT unified with broker.oidc.audience or
-    # broker.tokenMint.clientId, even though all three are "some kind of
+    # broker.keycloakAdmin.clientId, even though all three are "some kind of
     # OIDC client id/value" in the same realm: this is a *public* client
     # doing browser-side Authorization Code + PKCE and cannot hold a secret;
     # broker.oidc.audience is not a client at all, it's the *resource-server
     # audience* the broker validates incoming tokens against; and
-    # broker.tokenMint.clientId names a *confidential* client because
-    # RFC 8693 token exchange is a privileged operation — only the broker
-    # may perform it. Merging any pair of these would blur that boundary:
-    # e.g. folding tokenMint into this public client would let any holder of
-    # a browser access token mint tokens directly against Keycloak, bypassing
-    # the broker's registry, rate limiting, and revocation entirely.
+    # broker.keycloakAdmin.clientId names a *confidential* client holding
+    # Admin REST API roles only the broker may use. Merging any pair of
+    # these would blur that boundary.
     clientId: ""
     # OAuth scopes the portal requests at login. openid/profile/email are OIDC-standard; append your audience-mapping
     # client scope so the access token carries the broker's expected `aud`

@@ -299,30 +299,52 @@ PAT, carried in the field OAuth clients expect.
    authorization time. There is no registration endpoint and no client
    database; see
    [Identity Providers](identity-providers.md#client-id-metadata-document-cimd).
-3. **`GET /v1/oauth/authorize`** checks the client document and `redirect_uri`,
-   then redirects the browser to Keycloak with the broker's own confidential
-   login client and scope `openid mcp-gateway`. The client's pending request
-   travels in an encrypted `state`.
-4. **`GET /v1/oauth/keycloak-login/callback`** exchanges Keycloak's code and
-   verifies both the ID token and the access token. The access token must carry
-   the `mcp-gateway` audience, checked by the same `identity.decode_broker_bearer`
-   that `/v1` uses; without it the client receives `access_denied` and no code.
-   Otherwise the broker issues a single-use authorization code valid for 120
-   seconds. The code is encrypted with `BROKER_STATE_KEY`, so any replica can
-   redeem it; single use is enforced through the shared state store
-   (`mcp_auth_code:<id>`).
+3. **`GET /v1/oauth/authorize`** refuses a `client_id` that is not in
+   `broker.mcpOAuth.allowedClientIds` when that list is set, before fetching
+   anything. It limits authorization requests per `client_id` host, then
+   checks the client document, `redirect_uri` and PKCE (S256 only). Nothing is
+   minted here: the browser goes to the portal's `/authorize` page with a
+   consent ticket, the pending request encrypted with `BROKER_STATE_KEY` and
+   valid for ten minutes. The ticket names no user.
+4. **Consent.** The user signs in to the portal with Keycloak as usual. The
+   portal calls `GET /v1/oauth/consent?ticket=...` with the user's JWT, so the
+   `mcp-gateway` audience and platform membership checks of every `/v1` route
+   apply. The page shows the client's `client_id` URL and its host, the name
+   the client gives itself, where the browser returns, and the permissions the
+   user holds. The user chooses permissions and a lifetime in days (at most
+   the default PAT lifetime, `PAT_DEFAULT_EXPIRY_DAYS`, 90 by default) and approves, or denies, through
+   `POST /v1/oauth/consent`. The ticket is single use, through the shared
+   state store (`mcp_consent_ticket:<id>`); without the store the broker
+   refuses the decision with a 503. A denial sends the client
+   `error=access_denied`. An approval is stored for the user and client, so the
+   next request for that client shows the same choice, and the broker issues a
+   single-use authorization code valid for 120 seconds. The code is encrypted
+   with `BROKER_STATE_KEY`, so any replica can redeem it; single use is
+   enforced through the shared state store (`mcp_auth_code:<id>`).
 5. **`POST /v1/oauth/token`** checks the code, `client_id`, `redirect_uri`, and
-   PKCE verifier, then mints a new PAT named after the client's `client_name`
-   (or the usual dated default). The mint counts toward the same hourly PAT
-   mint limit as `POST /v1/tokens` and writes the same `token.minted` audit
-   record, with `via=oauth_bootstrap` in `args_summary`. Past the limit the
-   answer is HTTP 429 with a `Retry-After` header and the body
+   PKCE verifier, then mints a new permission PAT with the approved
+   permissions and lifetime, named after the client's `client_name` (or the
+   usual dated default), and records the `client_id` it was minted for. The
+   mint counts toward the same hourly PAT mint limit as `POST /v1/tokens` and
+   writes the same `token.minted` audit record, with
+   `via=oauth_bootstrap client_id=<client_id>` in `args_summary`. Past the
+   limit the answer is HTTP 429 with a `Retry-After` header and the body
    `{"error": "temporarily_unavailable", "error_description": ..., "retry_after_seconds": ..., "retry_at": ...}`,
    and no PAT is minted. The code was already used, so the client starts the
    sign-in again once the wait is over.
 
-Operators register the login client as described in
-[Deployment Runbook](deployment-runbook.md#operator-setup-the-mcp-oauth-discovery-bootstrap-login-client).
+The flow is on whenever `broker.oauth21.existingStateKeySecret` is set;
+without it the authorize, consent and token routes answer `503`. Clients find
+it through the discovery documents once `broker.publicOrigin` is set too. No
+Keycloak client is needed for it.
+
+A user lists the clients they have approved with `GET /v1/oauth/authorizations`
+and revokes one with `DELETE /v1/oauth/authorizations/{client_id}` (the
+`client_id` URL-encoded). Revoking deletes the approval and revokes every live
+PAT minted for that client. Holders of `platform:users:read` list another
+user's approvals at `GET /v1/admin/oauth/authorizations?subject=...`; holders
+of `platform:tokens:revoke` revoke one at
+`DELETE /v1/admin/oauth/authorizations/{client_id}?subject=...`.
 
 ### Where PATs are accepted
 

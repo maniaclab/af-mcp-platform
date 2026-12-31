@@ -9,6 +9,7 @@ import { onBeforeUnmount, ref } from 'vue';
 import { Check, Copy } from '@lucide/vue';
 import type { TokenSummary } from '../lib/api';
 import {
+  clientHost,
   expiresIn,
   expiresSoon,
   permissionGrantIdentifiers,
@@ -115,6 +116,9 @@ const statusLabel: Record<ReturnType<typeof tokenStatus>, string> = {
             <div class="af-sub tp__meta">
               <span :title="formatIsoDateTime(row.created_at)">
                 Created {{ formatRelativeIso(row.created_at) }}
+              </span>
+              <span v-if="row.client_id" :title="row.client_id" data-testid="minted-by">
+                Minted by {{ clientHost(row.client_id) }}
               </span>
               <span class="tp__idbox" :title="row.lookup_id">
                 ID <code>{{ shortLookupId(row.lookup_id) }}</code>

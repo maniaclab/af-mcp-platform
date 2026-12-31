@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from starlette.requests import Request
 
 from af_mcp_broker.broker_state import BrokerState, broker_state_of, get_broker_state
+from af_mcp_broker.cimd_client import CimdResolver
 from af_mcp_broker.credentials.redeem import CredentialRedeemService
 from af_mcp_broker.tokens import TokenService
 from af_mcp_broker.usage import UsageService
@@ -44,6 +45,8 @@ _FIELDS = {
     "principal_cache",
     "user_search",
     "mcp_auth_code_store",
+    "consent_ticket_store",
+    "cimd_resolver",
     "broker_token_issuer",
     "usage_store",
     "usage",
@@ -86,6 +89,7 @@ _FROM_GROUPS_OR_CREATED = {
     "usage",
     "tokens",
     "credential_redeem",
+    "cimd_resolver",
 }
 
 
@@ -149,6 +153,7 @@ def test_build_flattens_the_groups_the_lifespan_builds() -> None:
         catalog=catalog,  # type: ignore[arg-type]
         targets=targets,  # type: ignore[arg-type]
         providers=providers,  # type: ignore[arg-type]
+        client_authorizations=object(),  # type: ignore[arg-type]
         **passed_through,
     )
 
@@ -157,9 +162,11 @@ def test_build_flattens_the_groups_the_lifespan_builds() -> None:
         "usage",
         "tokens",
         "credential_redeem",
+        "cimd_resolver",
     }:
         assert getattr(state, name) is marks[name], name
     assert state.tool_listing_cache.get("any", 60) is None
     assert isinstance(state.usage, UsageService)
     assert isinstance(state.tokens, TokenService)
+    assert isinstance(state.cimd_resolver, CimdResolver)
     assert isinstance(state.credential_redeem, CredentialRedeemService)

@@ -1,0 +1,13 @@
+{
+  "authorizations": [
+    {
+      "client_id": "https://client.example.org/oauth/example-client-metadata.json",
+      "client_id_host": "client.example.org",
+      "client_name": "Example MCP Client",
+      "permissions": ["read_data", "read_files", "read_metadata", "submit_jobs"],
+      "expires_in_days": 30,
+      "approved_at": "@iso-12d",
+      "live_token_count": 1
+    }
+  ]
+}

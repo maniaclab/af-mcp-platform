@@ -17,27 +17,21 @@ from af_mcp_broker.broker_state import get_broker_state
 from af_mcp_broker.principal import Principal
 from af_mcp_broker.service_status import (
     LinkState,
+    PermissionGrant,
     ServiceStatus,
     granting_groups_for,
+    permission_grants,
     service_status,
 )
 
 if TYPE_CHECKING:
-    from af_mcp_broker.service_registry import ServiceRegistry, ServiceSpec
+    from af_mcp_broker.service_registry import ServiceSpec
 
 router = APIRouter(tags=["permissions"])
 
 # ---------------------------------------------------------------------------
 # Models
 # ---------------------------------------------------------------------------
-
-
-class PermissionGrant(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    permission: str
-    targets: list[str]
-    action_types: list[ActionType]
 
 
 class PermissionsResponse(BaseModel):
@@ -213,36 +207,6 @@ def _action_type_for_service(
     return "read"
 
 
-def _grants_for(
-    principal: Principal, policy: EntitlementPolicy, registry: ServiceRegistry
-) -> list[PermissionGrant]:
-    """Build per-permission grants from the principal's permissions.
-
-    For each granted permission we list the targets that require it, per the
-    service registry's ``required_permission`` (services.yaml is the sole
-    source of truth for that mapping -- see issue #60). A dict-form
-    required_permission can require different permissions for different
-    tools, so a service can legitimately appear as a target under more than
-    one grant (see ``ServiceSpec.all_required_permissions``).
-    """
-    caps = get_principal_permissions(principal, policy)
-    grants: list[PermissionGrant] = []
-    for cap in sorted(caps):
-        targets = sorted(
-            spec.name
-            for spec in registry.all_services()
-            if cap in spec.all_required_permissions()
-        )
-        grants.append(
-            PermissionGrant(
-                permission=cap,
-                targets=targets,
-                action_types=[_action_type_for_permission(cap, policy)],
-            )
-        )
-    return grants
-
-
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -262,7 +226,7 @@ async def get_permissions(
     return PermissionsResponse(
         subject=principal.subject,
         groups=principal.groups,
-        grants=_grants_for(principal, policy, registry),
+        grants=permission_grants(principal, policy, registry),
     )
 
 

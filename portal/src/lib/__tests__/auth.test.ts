@@ -309,3 +309,67 @@ describe('auth — OIDC configured', () => {
     });
   });
 });
+
+describe('auth — safeReturnPath()', () => {
+  it.each([
+    ['/overview/', '/overview/'],
+    ['/authorize/?ticket=abc.def', '/authorize/?ticket=abc.def'],
+    ['/tokens/#connected-apps', '/tokens/#connected-apps'],
+  ])('keeps the same-origin relative path %s', async (raw, expected) => {
+    const { safeReturnPath } = await import('../auth');
+    expect(safeReturnPath(raw)).toBe(expected);
+  });
+
+  it.each([
+    ['an absolute URL', 'https://evil.example.org/'],
+    ['a protocol-relative URL', '//evil.example.org/'],
+    ['a backslash after the slash', '/\\evil.example.org/'],
+    ['a backslash pair', '\\\\evil.example.org/'],
+    ['a tab that browsers strip', '/\t/evil.example.org/'],
+    ['a newline that browsers strip', '/\n/evil.example.org/'],
+    ['a javascript: URL', 'javascript:alert(1)'],
+    ['a relative path without a leading slash', 'overview/'],
+    ['an empty string', ''],
+    ['a non-string', 42],
+    ['undefined', undefined],
+  ])('falls back to /overview/ for %s', async (_label, raw) => {
+    const { safeReturnPath } = await import('../auth');
+    expect(safeReturnPath(raw)).toBe('/overview/');
+  });
+});
+
+describe('auth — handleCallback() return path', () => {
+  const signinRedirectCallback = vi.fn();
+
+  beforeEach(() => {
+    signinRedirectCallback.mockReset();
+    mockConfig({
+      oidc: {
+        issuer: 'https://kc.example.com/realms/test',
+        clientId: 'test-client',
+        scope: 'openid mcp-gateway',
+      },
+      brokerOrigin: 'https://mcp.example.com',
+    });
+    vi.doMock('oidc-client-ts', () => ({
+      UserManager: vi.fn().mockImplementation(function () {
+        return { signinRedirectCallback };
+      }),
+      WebStorageStateStore: vi.fn().mockImplementation(function (opts: unknown) {
+        return opts;
+      }),
+    }));
+  });
+
+  it('returns the stored same-origin path, query included', async () => {
+    signinRedirectCallback.mockResolvedValue({ state: { returnUrl: '/authorize/?ticket=t1' } });
+    const { handleCallback } = await import('../auth');
+    await expect(handleCallback()).resolves.toBe('/authorize/?ticket=t1');
+  });
+
+  it('refuses a stored path that leaves the portal origin', async () => {
+    signinRedirectCallback.mockResolvedValue({ state: { returnUrl: '//evil.example.org/' } });
+    const { handleCallback } = await import('../auth');
+    await expect(handleCallback()).resolves.toBe('/overview/');
+  });
+});
