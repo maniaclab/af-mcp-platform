@@ -976,6 +976,28 @@ af-mcp-platform:
 All errors are reported together, and types are checked too
 (`replicaCount: abc` fails).
 
+#### MCP OAuth sign-in asks for the user's consent
+
+For a deployment that set `broker.tokenMint`. An MCP client that signs in
+through OAuth discovery no longer sends the browser to a Keycloak login as the
+broker's own client. It sends it to the portal's `/authorize` page, where the
+user, signed in to the portal, sees which client is asking and approves the
+permissions and lifetime of the PAT it receives, or denies it. See
+[Authentication](auth.md#getting-a-pat-through-mcp-oauth-discovery).
+
+1. Remove `broker.tokenMint` from your values; the schema rejects it.
+2. Keep `broker.oauth21.existingStateKeySecret` and `broker.publicOrigin`: the
+   flow is on whenever the state key is set.
+3. Optionally list the clients allowed to start the flow in
+   `broker.mcpOAuth.allowedClientIds`, for example
+   `["https://claude.ai/oauth/claude-code-client-metadata"]`.
+4. After the upgrade, delete the Keycloak client that `broker.tokenMint.clientId`
+   named, and the Secret that held its `token-mint-client-secret`.
+
+PATs minted before the upgrade keep working until they expire or are revoked.
+A client that was mid-sign-in during the rollout starts it again. The route
+`GET /v1/oauth/keycloak-login/callback` answers HTTP 404.
+
 #### Access groups are required
 
 The chart refuses to render while `broker.accessGroups` is empty, because an
@@ -1529,28 +1551,6 @@ status values change from `up`, `error (HTTP <status>)` and
   after `SERVICE_LIST_FAILURE_TTL_SECONDS` (default 3600) without a new
   failure. While the store is unreachable each replica uses its own record and
   logs `service_registry.shared_state_unavailable`.
-
-#### MCP OAuth sign-in asks for the user's consent
-
-For a deployment that set `broker.tokenMint`. An MCP client that signs in
-through OAuth discovery no longer sends the browser to a Keycloak login as the
-broker's own client. It sends it to the portal's `/authorize` page, where the
-user, signed in to the portal, sees which client is asking and approves the
-permissions and lifetime of the PAT it receives, or denies it. See
-[Authentication](auth.md#getting-a-pat-through-mcp-oauth-discovery).
-
-1. Remove `broker.tokenMint` from your values; the schema rejects it.
-2. Keep `broker.oauth21.existingStateKeySecret` and `broker.publicOrigin`: the
-   flow is on whenever the state key is set.
-3. Optionally list the clients allowed to start the flow in
-   `broker.mcpOAuth.allowedClientIds`, for example
-   `["https://claude.ai/oauth/claude-code-client-metadata"]`.
-4. After the upgrade, delete the Keycloak client that `broker.tokenMint.clientId`
-   named, and the Secret that held its `token-mint-client-secret`.
-
-PATs minted before the upgrade keep working until they expire or are revoked.
-A client that was mid-sign-in during the rollout starts it again. The route
-`GET /v1/oauth/keycloak-login/callback` answers HTTP 404.
 
 ### 📋 Removed values
 
