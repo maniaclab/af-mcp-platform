@@ -51,6 +51,8 @@ _FACILITY_NAME_ALLOWED: dict[str, tuple[str, ...]] = {
         "Already running at UChicago",
         "The UChicago ATLAS Analysis Facility uses MCP Platform today",
     ),
+    # The maintainers' security contact.
+    "SECURITY.md": ("maniaclab-sysadm@lists.uchicago.edu",),
     # Guards that name the facility so it cannot leak into the chart.
     "broker/tests/unit/test_chart_facility_neutral.py": ('"uchicago"',),
     "broker/tests/integration/test_chart_values_schema.py": ('"uchicago"',),
