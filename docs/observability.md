@@ -529,6 +529,17 @@ The metering worker has no caller to raise to, so it logs
 record's `audit_id`, `subject`, `target`, `action` and `outcome`, increments
 `af_mcp_metering_worker_errors_total`, and continues.
 
+The [offboarding sweep](deployment-runbook.md#offboarding-sweep) writes one
+record per departed user whose grace window has run out, with `subject` the
+departed user, `uid` null, `action_type` `state_change` and `action`
+`offboarding.removed`, or `offboarding.removal_planned` in a dry run, when
+nothing was removed. Its `args_summary` is
+`stores=<store,...> reason=<reason> gone_since=<ISO time> dry_run=<bool>`,
+where the stores are those the user held something in (`tokens/<alias>`,
+`x509`, `krb5`, `servicex`, `token-registry`, `client-authorizations`) and
+`reason` is why the directory counts them gone (`not_found`, `disabled` or
+`not_in_access_groups`). A user whose removal failed gets no record.
+
 Turning maintenance mode on or off writes a `maintenance_enable` or
 `maintenance_disable` record (caller, new state, reason) and logs
 `maintenance.mode_changed` at `info`. A request that loses the compare-and-set
@@ -564,6 +575,8 @@ error bodies.
 | `day`, `channels`, `skipped`, `forced`, `unavailable`, `section` | On `report.daily.*` lines: the report's UTC date, the channels a message was added for, the channels that already had today's report, whether `--force` was given, the report sections that could not be read, and the section a `report.daily.section_failed` or `report.daily.section_unavailable` line is about (`detail` on the latter is the sentence the report shows). See [Daily status report](admin.md#daily-status-report). |
 | `trigger` | On `credmon_sync.*` lines: what started the cycle, `timer` (the credmon-sync CronJob, `af-mcp-broker credmon sync`) or `manual` (**Run sync now**). See [Credmon](credmon.md). |
 | `retention_days` | On `usage.rollup_completed`: the retention window the pass used. The `usage.rollup_*` lines come from the usage-rollup CronJob (`af-mcp-broker usage rollup`); see [Retention and daily rollup](#usage-store-settings). |
+| `stores`, `gone_since`, `dry_run` | On `offboarding.removed` and `offboarding.removal_planned` (`info`), one line per departed user past the grace window, and `offboarding.remove_failed` (`warning`): the stores the user held something in, the epoch time they were first seen gone, and whether the run was a dry run. `reason` there is `not_found`, `disabled` or `not_in_access_groups`. `offboarding.directory_unavailable` (`warning`, with `error` and `exc_type`) means Keycloak gave no answer for `subject`, who is kept. See [Offboarding sweep](deployment-runbook.md#offboarding-sweep). |
+| `grace_days`, `candidates`, `present`, `gone`, `unknown`, `due`, `removed`, `failed` | On `offboarding.completed`, the summary of one sweep run, with `dry_run`: the grace window, how many users hold something, how many the directory reported present, gone, or gave no answer for, how many are past the window, and how many were removed or failed. `offboarding.refused` (`error`, exit code 2) has a `reason` of `vault_not_configured` or `directory_not_configured`; `offboarding.store_skipped` (`info`) names a `store` kept in memory, which the job cannot reach. |
 | `draft_id` | On `feedback.draft_discarded`: the id of the feedback draft the user discarded. The draft's text is never logged. |
 | `claimed_subject` | A `sub` read from a token whose signature was not verified (`jwt.expired`, `jwt.audience_mismatch`). The caller controls it, so it is never in `subject`. |
 
