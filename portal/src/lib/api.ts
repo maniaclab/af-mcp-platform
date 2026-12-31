@@ -146,8 +146,8 @@ async function throwIfNotPlatformMember(res: Response): Promise<void> {
  * Bearer-authenticated fetch against an absolute *url* — the silent-renew-
  * on-401 logic shared by `apiFetch` (broker `/v1` paths, relative to
  * `API_BASE`) and `fetchOAuth21AuthorizeUrl` (an absolute `link_url` handed
- * back by GET /v1/identities, potentially on a different origin than
- * `API_BASE`). Callers still own status-code handling (`!res.ok`, `204`,
+ * back by GET /v1/identities, which it checks is on `API_BASE`'s origin
+ * first). Callers still own status-code handling (`!res.ok`, `204`,
  * `.json()`) — this only owns getting a validly-Bearer'd `Response`.
  */
 async function authFetch(url: string, init?: RequestInit): Promise<Response> {
@@ -379,6 +379,15 @@ export async function fetchIdentities(): Promise<IdentitiesResponse> {
  * the Bearer'd fetch a top-level navigation couldn't.
  */
 export async function fetchOAuth21AuthorizeUrl(linkUrl: string): Promise<string> {
+  // link_url is server-supplied and absolute, so check its origin before the
+  // Bearer goes with it: only the broker the portal already calls
+  // (`API_BASE`, resolved against the page) may receive the token.
+  const brokerOrigin = new URL(API_BASE, window.location.href).origin;
+  if (new URL(linkUrl, window.location.href).origin !== brokerOrigin) {
+    throw new Error(
+      `Link URL is not on the broker's origin (${brokerOrigin}); refusing to send it.`,
+    );
+  }
   const res = await authFetch(linkUrl, { headers: { Accept: 'application/json' } });
   if (!res.ok) {
     const body = await res.text().catch(() => '');

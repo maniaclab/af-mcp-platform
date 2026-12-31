@@ -361,8 +361,27 @@ describe('fetchIdentities() sessionStorage cache', () => {
 });
 
 describe('fetchOAuth21AuthorizeUrl()', () => {
-  const LINK_URL =
-    'https://mcp.example.com/v1/oauth/authorize/rucio-mcp-atlas?return=%2Fidentities%2F';
+  // API_BASE is the same-origin '/v1' in tests, so the broker's origin is
+  // the page's own.
+  const LINK_URL = `${window.location.origin}/v1/oauth/authorize/rucio-mcp-atlas?return=%2Fidentities%2F`;
+
+  it('refuses a link_url on another origin without sending the Bearer', async () => {
+    globalThis.fetch = vi.fn();
+    await expect(
+      fetchOAuth21AuthorizeUrl(
+        'https://attacker.example.org/v1/oauth/authorize/rucio-mcp-atlas?return=%2Fidentities%2F',
+      ),
+    ).rejects.toThrow(/not on the broker's origin/);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it('accepts a link_url relative to the broker origin', async () => {
+    globalThis.fetch = mockJson(200, { authorize_url: 'https://backend-as.example/authorize' });
+    await expect(fetchOAuth21AuthorizeUrl('/v1/oauth/authorize/rucio-mcp-atlas')).resolves.toBe(
+      'https://backend-as.example/authorize',
+    );
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
 
   it('sends the Bearer and Accept: application/json against the absolute link_url', async () => {
     globalThis.fetch = mockJson(200, {
