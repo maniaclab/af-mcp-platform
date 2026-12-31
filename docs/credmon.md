@@ -265,7 +265,12 @@ fresh one, not the same credential again.
 Revocation works through the redeem route's own checks and through removal
 from credd. A user who unlinks an identity gets no new top token, and the
 existing one stops redeeming as soon as the identity is gone: the redeem
-route answers 404. At the next cycle the storer also removes the user's
+route answers 404. A top token also stops redeeming when its user leaves
+the platform: at every redeem the route checks the token's subject again in
+Keycloak, through the principal cache, and refuses a user who is disabled or
+deleted (401) or no longer in `broker.accessGroups` (403). The change takes
+effect within one principal-cache refresh (`PRINCIPAL_CACHE_REFRESH_SECONDS`).
+At the next cycle the storer also removes the user's
 `af_<kind>` credential from credd, which deletes both `af_<kind>.top` and
 `af_<kind>.use`:
 
