@@ -61,7 +61,8 @@ There are two ways to get the client's credential:
   [MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
   needs only the gateway address. On its first request the gateway answers
   "401 Unauthorized" and describes its own sign-in endpoints; the client opens
-  your browser at your facility's login page and stores the result itself.
+  your browser at the portal, where you sign in and approve the client, and
+  the client stores the result itself.
 - **A personal access token (PAT).** A PAT is a long-lived token that the
   gateway issues to you, of the form `mcp_pat_…`. You create it on the
   portal's Tokens page or from the command line and paste it into the client's
@@ -73,6 +74,27 @@ There are two ways to get the client's credential:
 OAuth discovery also produces a PAT, stored by the client. Both kinds appear in
 the portal's Tokens page, expire after 90 days unless your facility changed
 that default, and can be revoked there.
+
+### 📖 What you approve when a client signs in
+
+This section is for users connecting a client through OAuth discovery. Before
+the client receives anything, the portal's **Authorize** page shows which
+client is asking, as the web address it identifies itself with (its
+`client_id`) and that address's host, the name the client gives itself, and
+where your browser returns afterwards. A name can be chosen by anyone; the
+`client_id` host is what identifies the client. If you did not just start a
+sign-in in an MCP client, or you do not recognize the client, choose **Deny**.
+
+To approve, choose the permissions the client may use (only ones you hold)
+and how many days its token lasts (at most the default lifetime). The client
+receives a PAT restricted to those permissions, as described in
+[Restrict a token to some permissions](#restrict-a-token-to-some-permissions).
+The portal remembers your choice for the next sign-in of the same client.
+Your facility may allow only some clients to sign in this way.
+
+To disconnect a client, revoke it on the portal. That removes your approval
+and revokes every token it received; a single token can also be revoked on
+the Tokens page.
 
 ## Connect your client
 
@@ -90,7 +112,9 @@ Each client below uses OAuth discovery first and a PAT as the fallback.
    slash.
 3. Click **Add**, then enable the connector for your conversation from the
    "+" button's Connectors menu.
-4. On the first tool call, Claude opens your facility's login page. Sign in;
+4. On the first tool call, Claude opens the portal's **Authorize** page. Sign
+   in, choose the permissions to grant, and approve (see
+   [What you approve when a client signs in](#what-you-approve-when-a-client-signs-in));
    Claude stores the resulting token and does not show it to you.
 
 If your Claude client cannot use OAuth for custom connectors, and the
@@ -577,6 +601,8 @@ PAT, and act only on your own tokens.
 | `DELETE /v1/tokens/{lookup_id}` | Revokes a token. The next request with it is refused. | 404 `Unknown token`; 403 `Not your token` |
 | `DELETE /v1/tokens/{lookup_id}/record` | Deletes the listing row of a revoked or expired token. | 409 `Token is still active; revoke it before deleting it` |
 | `DELETE /v1/tokens?inactive=true` | Deletes every revoked or expired row you own; never an active token. | 422 `inactive=true is required` |
+| `GET /v1/oauth/authorizations` | Lists the MCP clients you approved through OAuth discovery: `client_id`, `client_id_host`, `client_name`, `permissions`, `expires_in_days`, `approved_at`, `live_token_count`. | |
+| `DELETE /v1/oauth/authorizations/{client_id}` | Removes your approval of a client (its `client_id` URL-encoded) and revokes every live token it received. Returns `client_id` and `revoked_token_count`. | 404 `No authorization for this client` |
 
 Mint request fields, all optional:
 

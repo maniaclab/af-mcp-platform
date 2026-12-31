@@ -231,7 +231,8 @@ the routes that the maintenance gate does not apply to.
 | `POST /v1/servicex/link` | Link a ServiceX token | [Identity Providers](identity-providers.md) |
 | `/v1/tokens` | Mint, list, revoke and delete PATs | [Connecting a Client](connecting-a-client.md) |
 | `/v1/admin/…` | Admin API; a platform permission or `admin`. Not maintenance-gated | [Admin](admin.md) |
-| `GET /v1/oauth/authorize`, `GET /v1/oauth/keycloak-login/callback`, `POST /v1/oauth/token` | MCP OAuth discovery: how an MCP client obtains a PAT. The callback is the redirect URI registered on the Keycloak login client. No bearer; not maintenance-gated | [Authentication](auth.md#getting-a-pat-through-mcp-oauth-discovery) |
+| `GET /v1/oauth/authorize`, `POST /v1/oauth/token` | MCP OAuth discovery: how an MCP client obtains a PAT. No bearer; not maintenance-gated | [Authentication](auth.md#getting-a-pat-through-mcp-oauth-discovery) |
+| `GET`/`POST /v1/oauth/consent`, `/v1/oauth/authorizations` | The portal's consent step for an MCP OAuth client, and the caller's approved clients (list, revoke) | [Authentication](auth.md#getting-a-pat-through-mcp-oauth-discovery) |
 | `GET /v1/oauth/authorize/{alias}` | Start linking an `oauth21-direct` identity (browser redirect) | [Identity Providers](identity-providers.md) |
 | `GET /v1/oauth/callback/{alias}` | The backend's redirect back after an `oauth21-direct` link. No bearer; not maintenance-gated | [Identity Providers](identity-providers.md) |
 | `POST /v1/credentials/{x509,krb5,servicex}/redeem` | Backend-facing: release the caller's credential to the backend named in `aud`. Takes the broker-signed identity token, never a Keycloak token. Not maintenance-gated | [MCP Design Guide](mcp-design.md#redeeming-credentials) |

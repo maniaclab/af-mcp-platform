@@ -478,7 +478,9 @@ shape as every other broker log line. Each is one JSON object with
 A `token.minted` record's `args_summary` is
 `lookup_id=<id> name=<name> never_expires=<bool> via=<path>`, where `via` is
 `api` for `POST /v1/tokens` and `oauth_bootstrap` for a PAT minted by the MCP
-OAuth sign-in (`POST /v1/oauth/token`), whose record has no `uid`.
+OAuth sign-in (`POST /v1/oauth/token`), whose record has no `uid` and ends in
+` client_id=<client_id>`, the MCP client the PAT was minted for. Revoking an
+approved client writes one `token.revoked` record for each PAT it revokes.
 
 The feedback inbox writes one record per state change, on `/v1` and `/mcp`
 alike, with `action_type` `state_change`; reads write none. `action` is
@@ -548,6 +550,7 @@ error bodies.
 | `audit_id` | The audit record's id. |
 | `lookup_id` | A personal access token's lookup id on token lines such as `token_registry.minted`, `token_registry.deleted` and `mcp_oauth.pat_minted`. Audit records and usage rows carry the same value as `token_id`. |
 | `uid`, `unixname` | POSIX identity. |
+| `client_id`, `permission_count`, `expires_in_days`, `revoked_token_count` | The MCP OAuth sign-in's consent lines: `mcp_oauth.consent.approved` (with the number of permissions granted and the PAT lifetime chosen), `mcp_oauth.consent.denied`, `mcp_oauth.client_refused` (a `client_id` not in `broker.mcpOAuth.allowedClientIds`) and `client_authorization.revoked` (with the number of PATs revoked), all at `info`, and `mcp_oauth.pat_minted`. `mcp_oauth.consent_refused_shared_state_unavailable` (`warning`) means a consent decision was refused with a 503 because the shared state store, which keeps each consent ticket single use, was unreachable. |
 | `grant_type`, `client_id` | The OAuth grant an MCP client requested and its client id, on `mcp_oauth.token.rejected`; `reason` there holds the RFC 6749 error code the client got, and `detail` the specific cause (for example `missing parameter: code` or `code_verifier does not match the code_challenge`). |
 | `unverified_iss`, `unverified_typ`, `unverified_alg`, `unverified_claims`, `unverified_parse_error` | Only on `mcp_oauth.token.rejected` for a `jwt-bearer` or `token-exchange` grant, to show which issuer sent the assertion: its `iss`, the header's `typ` and `alg`, and the sorted claim names (no values), all truncated, or the parse failure (an exception class name, or `missing`). Read from a token whose signature is not checked: never treat them as identity. |
 | `channel`, `source`, `attempts` | On `notifications.*` lines: the notification channel's name, the event that caused the message (`feedback.submitted`), and how many sends it has taken. A `notifications.delivery_abandoned` line for a Mailgun answer that a retry cannot fix (such as 401) also has a `detail` naming what to check. A Mailgun channel's API key and email addresses are never logged. See [Notification channels](admin.md#notification-channels). |
@@ -621,7 +624,7 @@ such line at `info`. On `/v1` it comes beside the `http.exception` line; on
 | Field | Value |
 |---|---|
 | `subject` | The caller, or `null` when no identity was bound yet. |
-| `limiter` | `x509_unlock` (too many failed passphrase attempts), `pat_mint` (PAT mint budget, on `POST /v1/tokens` and `POST /v1/oauth/token`; the second has no `http.exception` line), `krb5_service` (krb5-token-service answered 429), `credential_service` (another credential service, such as condor-token-service, answered 429), `tool_rate_limit` (a `rate_limits` rule in `policy.yaml`), `feedback_submit` (the feedback inbox's submission limit). |
+| `limiter` | `x509_unlock` (too many failed passphrase attempts), `pat_mint` (PAT mint budget, on `POST /v1/tokens` and `POST /v1/oauth/token`; the second has no `http.exception` line), `krb5_service` (krb5-token-service answered 429), `credential_service` (another credential service, such as condor-token-service, answered 429), `tool_rate_limit` (a `rate_limits` rule in `policy.yaml`), `feedback_submit` (the feedback inbox's submission limit), `mcp_oauth_authorize` (MCP OAuth authorization requests for one `client_id` host, 60 a minute; per replica while the shared state store is unreachable, logged as `mcp_oauth.shared_state_unavailable`). |
 | `rule` | For `tool_rate_limit`, the exceeded rule as `<limit>/<window_seconds>s`; `null` otherwise. |
 | `retry_after_seconds` | The wait returned to the caller, the same value as the `Retry-After` header. |
 

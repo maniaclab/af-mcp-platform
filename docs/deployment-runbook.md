@@ -227,31 +227,6 @@ required: the broker refuses to start without it.
    `broker.keycloakAdmin.existingClientSecretSecret` (step 6 lists every
    Secret).
 
-#### Operator setup: the MCP OAuth discovery bootstrap login client
-
-Optional. MCP clients that discover their credentials through OAuth (most
-desktop MCP clients) need it; without it the discovery endpoints answer `503`.
-When such a client connects, the broker sends the user's browser through a
-Keycloak login as this client and then issues the MCP client a PAT.
-
-1. **Clients → Create client**, in the realm of `oidc.issuer`.
-2. Client authentication **On**, Standard flow **On**; implicit flow, direct
-   access grants and service accounts **Off**.
-3. Valid redirect URI, exactly `<broker.publicOrigin>/v1/oauth/keycloak-login/callback`.
-   This is not the account-linking callback (`/v1/oauth/callback/{alias}`);
-   Keycloak never sees an MCP client's own redirect URI.
-4. **Advanced → Proof Key for Code Exchange Code Challenge Method: `S256`**.
-5. The audience scope attached as **Default**. Without it, no token from this
-   client carries the audience, and every bootstrap login, including those of
-   entitled users, ends in an `access_denied` redirect to the MCP client, with
-   `mcp_oauth.bootstrap_not_entitled` in the broker log.
-6. Copy the **Client ID** into `broker.tokenMint.clientId`; put the **Client
-   secret** in a Secret under the key `token-mint-client-secret` and name it in
-   `broker.tokenMint.existingClientSecretSecret`.
-
-Setting `broker.tokenMint.clientId` also makes `broker.publicOrigin` and
-`broker.oauth21.existingStateKeySecret` required.
-
 #### Groups
 
 Create the groups that receive permissions, and assign users to them. The
@@ -544,8 +519,7 @@ Create each Secret in the release namespace before installing. The names are you
 | Values key naming the Secret | Required key in the Secret | Needed when |
 | --- | --- | --- |
 | `broker.keycloakAdmin.existingClientSecretSecret` | `keycloak-admin-client-secret` | always (the broker will not start without it; the chart schema requires the value) |
-| `broker.tokenMint.existingClientSecretSecret` | `token-mint-client-secret` | the MCP OAuth bootstrap client is configured |
-| `broker.oauth21.existingStateKeySecret` | `broker-state-key` | an `oauth21-direct` identity provider or the bootstrap client |
+| `broker.oauth21.existingStateKeySecret` | `broker-state-key` | an `oauth21-direct` identity provider, or MCP clients that sign in through OAuth discovery |
 | `broker.identityToken.existingSigningKeySecret` | `signing-key.pem` | any `broker-issued`, `condor-token`, `krb5-token`, `servicex-token` or `x509` provider |
 | `broker.identityToken.existingAdditionalPublicKeysSecret` | any `*.pem` | key rotation overlap |
 | `broker.postgres.existingSecret.name` | `uri` (configurable) | the Postgres usage store or maintenance mode, the feedback inbox, or the daily status report |
@@ -822,7 +796,6 @@ The "Caught by" column says where each combination is refused. A render failure 
 | `broker.usage.backend: postgres`, `broker.maintenanceMode.backend: postgres`, `broker.feedback.enabled`, a `broker.notifications.channels` entry or `broker.reports.daily.enabled` | `broker.postgres.existingSecret.name` | chart render and broker start |
 | `broker.postgres.existingSecret.name` while `networkPolicy.enabled` | `broker.postgres.networkPolicy.podSelector` | chart render |
 | an `oauth21-direct` provider | `broker.publicOrigin` (no trailing slash) and `broker.oauth21.existingStateKeySecret` | chart render; the trailing slash at broker start |
-| `broker.tokenMint.clientId` | `broker.tokenMint.existingClientSecretSecret`, `broker.publicOrigin` and `broker.oauth21.existingStateKeySecret` | chart render |
 | an x509 provider | `serviceUrl`, `voms`, the signing key, the Vault settings | chart render |
 | a `broker-issued`, `condor-token`, `krb5-token`, `servicex-token` or x509 provider | `broker.identityToken.existingSigningKeySecret` | chart render |
 | `broker.credmon.enabled` | `htcondorApiUrl`, `userDomain`, the token Secret | chart render |
@@ -1557,6 +1530,28 @@ status values change from `up`, `error (HTTP <status>)` and
   failure. While the store is unreachable each replica uses its own record and
   logs `service_registry.shared_state_unavailable`.
 
+#### MCP OAuth sign-in asks for the user's consent
+
+For a deployment that set `broker.tokenMint`. An MCP client that signs in
+through OAuth discovery no longer sends the browser to a Keycloak login as the
+broker's own client. It sends it to the portal's `/authorize` page, where the
+user, signed in to the portal, sees which client is asking and approves the
+permissions and lifetime of the PAT it receives, or denies it. See
+[Authentication](auth.md#getting-a-pat-through-mcp-oauth-discovery).
+
+1. Remove `broker.tokenMint` from your values; the schema rejects it.
+2. Keep `broker.oauth21.existingStateKeySecret` and `broker.publicOrigin`: the
+   flow is on whenever the state key is set.
+3. Optionally list the clients allowed to start the flow in
+   `broker.mcpOAuth.allowedClientIds`, for example
+   `["https://claude.ai/oauth/claude-code-client-metadata"]`.
+4. After the upgrade, delete the Keycloak client that `broker.tokenMint.clientId`
+   named, and the Secret that held its `token-mint-client-secret`.
+
+PATs minted before the upgrade keep working until they expire or are revoked.
+A client that was mid-sign-in during the rollout starts it again. The route
+`GET /v1/oauth/keycloak-login/callback` answers HTTP 404.
+
 ### 📋 Removed values
 
 Values the schema now rejects, and what replaces them:
@@ -1576,6 +1571,7 @@ Values the schema now rejects, and what replaces them:
 | `broker.admin.userDisplayName.attributes` | `broker.displayNameAttributes`, the same list; see [`broker.admin.userDisplayName.attributes` is `broker.displayNameAttributes`](#brokeradminuserdisplaynameattributes-is-brokerdisplaynameattributes) |
 | `broker.existingServiceTokenSecret` | nothing; the broker never read it. Delete the Secret it named. |
 | `broker.usage.postgres`, `broker.maintenanceMode.postgres`, `broker.feedback.postgres` | `broker.postgres`; see [One Postgres setting: `broker.postgres`](#one-postgres-setting-brokerpostgres) |
+| `broker.tokenMint` | nothing; MCP OAuth sign-in needs no Keycloak client. See [MCP OAuth sign-in asks for the user's consent](#mcp-oauth-sign-in-asks-for-the-users-consent) |
 | `broker.usage.rollupIntervalSeconds` | `broker.usage.rollupSchedule`, a cron schedule; see [The credmon sync and the usage rollup run as CronJobs](#the-credmon-sync-and-the-usage-rollup-run-as-cronjobs) |
 
 ### 📋 Renamed log and audit fields
@@ -1619,6 +1615,15 @@ and `error_description` when its reply is a JSON error object:
 | --- | --- | --- |
 | `oauth21.callback.token_exchange_failed` | `status_code` | `upstream_status` |
 | `oauth21.refresh_rejected` | `status_code` | `upstream_status` |
+
+The MCP OAuth sign-in no longer has a Keycloak login leg, so its events are
+gone; the consent step writes its own:
+
+| Old event | New event |
+| --- | --- |
+| `mcp_oauth.keycloak_login_succeeded` | `mcp_oauth.consent.approved` |
+| `mcp_oauth.keycloak_login_failed`, `mcp_oauth.keycloak_token_exchange_failed` | none; a refused consent ticket is a 400 on `POST /v1/oauth/consent` |
+| `mcp_oauth.bootstrap_not_entitled` | none; the portal's JWT passes the same audience check as every `/v1` call |
 
 ### 🔧 Failure modes
 
