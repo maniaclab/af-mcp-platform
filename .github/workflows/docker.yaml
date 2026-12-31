@@ -45,8 +45,11 @@ jobs:
         id: meta-broker
         with:
           images: ghcr.io/maniaclab/af-mcp-platform-broker
+          # No latest tag: deployments pin a version tag or a digest. The
+          # action's default (latest=auto) would add one on each semver tag.
+          flavor: |
+            latest=false
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
@@ -117,8 +120,11 @@ jobs:
         id: meta-portal
         with:
           images: ghcr.io/maniaclab/af-mcp-platform-portal
+          # No latest tag: deployments pin a version tag or a digest. The
+          # action's default (latest=auto) would add one on each semver tag.
+          flavor: |
+            latest=false
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
