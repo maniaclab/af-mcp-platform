@@ -3,9 +3,10 @@
 ``VaultX509Store`` persists, per subject, the Globus passphrase captured at
 link time (the custodianship model chosen for hands-free renewal), the POSIX
 identity every re-mint request needs, and the current proxy PEM with its
-metadata — one KV-v2 record at ``{prefix}/{subject}/x509`` over the shared
-``VaultKV`` transport, mirroring ``credentials/vault.py``'s VaultTokenStore
-layout and CAS conventions. A fake Vault HTTP API is built with
+metadata — one KV-v2 record per x509 entry at
+``{prefix}/{subject}/x509/{alias}`` over the shared ``VaultKV`` transport,
+mirroring ``credentials/vault.py``'s VaultTokenStore layout and CAS
+conventions. A fake Vault HTTP API is built with
 ``httpx2.MockTransport`` (same harness shape as ``test_oauth21_vault.py``).
 """
 
@@ -15,10 +16,12 @@ import time
 from typing import TYPE_CHECKING
 
 import pytest
+import structlog
 from pydantic import SecretStr
 from vault_fakes import FakeVault, make_vault_kv
 
 from af_mcp_broker.credentials.x509_vault import VaultX509Store
+from af_mcp_broker.vault_kv import VaultPathSegmentError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -26,6 +29,8 @@ if TYPE_CHECKING:
 KV_PATH_PREFIX = "mcp/x509"
 
 SUBJECT = "kc-subject-123"
+ALIAS = "atlas-x509"
+RECORD_KEY = f"{SUBJECT}/x509/{ALIAS}"
 
 _PEM = "-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----\n"
 _DN = "/DC=ch/DC=cern/CN=Test User"
@@ -40,7 +45,7 @@ def fake_vault() -> FakeVault:
 @pytest.fixture
 def store(fake_vault: FakeVault, sa_token_path: Path) -> VaultX509Store:
     vault_kv = make_vault_kv(fake_vault, sa_token_path)
-    return VaultX509Store(vault_kv=vault_kv, kv_path_prefix=KV_PATH_PREFIX)
+    return VaultX509Store(vault_kv=vault_kv, kv_path_prefix=KV_PATH_PREFIX, alias=ALIAS)
 
 
 async def _link(store: VaultX509Store, subject: str = SUBJECT) -> None:
@@ -91,9 +96,11 @@ class TestLink:
         assert link.uid == 50123
         assert link.gid == 5000
 
-    async def test_record_lives_at_prefix_subject_x509(self, store, fake_vault) -> None:
+    async def test_record_lives_at_prefix_subject_x509_alias(
+        self, store, fake_vault
+    ) -> None:
         await _link(store)
-        assert list(fake_vault.entries) == [f"{SUBJECT}/x509"]
+        assert list(fake_vault.entries) == [RECORD_KEY]
 
     async def test_passphrase_is_stored_revealed_not_masked(
         self, store, fake_vault
@@ -101,7 +108,7 @@ class TestLink:
         """pydantic masks SecretStr as ********** on model_dump; persistence
         must store the real value (same reveal discipline as VaultTokenStore)."""
         await _link(store)
-        stored = fake_vault.entries[f"{SUBJECT}/x509"]["data"]
+        stored = fake_vault.entries[RECORD_KEY]["data"]
         assert stored["passphrase"] == "hunter2-passphrase"
 
     async def test_relink_replaces_passphrase_and_clears_stale_proxy(
@@ -245,7 +252,7 @@ class TestClearPassphrase:
     ) -> None:
         await _link(store)
         await store.clear_passphrase(SUBJECT)
-        stored = fake_vault.entries[f"{SUBJECT}/x509"]["data"]
+        stored = fake_vault.entries[RECORD_KEY]["data"]
         assert stored["passphrase"] is None
 
     async def test_clear_passphrase_when_nothing_stored_is_a_noop(self, store) -> None:
@@ -307,7 +314,7 @@ class TestCas:
                 raced["done"] = True
                 # Simulate another replica writing first: bump the stored
                 # version so this call's expected_version is stale.
-                entry = fake_vault.entries[f"{SUBJECT}/x509"]
+                entry = fake_vault.entries[RECORD_KEY]
                 entry["version"] += 1
             return await original_write_cas(path, data, expected_version)
 
@@ -333,7 +340,7 @@ class TestCustodyMode:
         self, store, fake_vault
     ) -> None:
         await self._link_until_expiry(store)
-        stored = fake_vault.entries[f"{SUBJECT}/x509"]["data"]
+        stored = fake_vault.entries[RECORD_KEY]["data"]
         assert stored["passphrase"] is None
         assert stored["unixname"] == "auser"
         assert stored["uid"] == 50123
@@ -383,3 +390,213 @@ class TestCustodyMode:
         # store_link semantics are unchanged: a (re-)link never keeps the
         # previous proxy either.
         assert record.proxy_pem is None
+
+
+# ---------------------------------------------------------------------------
+# One record per x509 entry (issue #761)
+# ---------------------------------------------------------------------------
+
+OTHER_ALIAS = "dune-x509"
+LEGACY_KEY = f"{SUBJECT}/x509"
+
+
+def _entry_store(
+    fake_vault: FakeVault,
+    sa_token_path: Path,
+    alias: str,
+    *,
+    adopts_legacy_record: bool = False,
+) -> VaultX509Store:
+    """A store for one x509 entry, on its own ``VaultKV`` (as another replica, or another entry, would hold) over the shared *fake_vault*."""
+    return VaultX509Store(
+        vault_kv=make_vault_kv(fake_vault, sa_token_path),
+        kv_path_prefix=KV_PATH_PREFIX,
+        alias=alias,
+        adopts_legacy_record=adopts_legacy_record,
+    )
+
+
+def _seed_legacy_record(fake_vault: FakeVault, *, passphrase: str) -> None:
+    """Write a record where the store kept it before records were keyed by entry: ``{prefix}/{subject}/x509``."""
+    fake_vault.entries[LEGACY_KEY] = {
+        "data": {
+            "passphrase": passphrase,
+            "unixname": "auser",
+            "uid": 50123,
+            "gid": 5000,
+            "proxy_pem": _PEM,
+            "dn": _DN,
+            "voms_attributes": _VOMS_ATTRS,
+            "not_after": time.time() + 3600.0,
+            "nickname": "auser",
+        },
+        "version": 4,
+    }
+
+
+class TestPerEntryRecords:
+    async def test_two_entries_keep_separate_records(
+        self, fake_vault, sa_token_path
+    ) -> None:
+        """Two x509 entries over one Vault must not overwrite each other's
+        passphrase or proxy."""
+        atlas = _entry_store(fake_vault, sa_token_path, ALIAS)
+        dune = _entry_store(fake_vault, sa_token_path, OTHER_ALIAS)
+        await atlas.store_link(
+            SUBJECT, passphrase=SecretStr("atlas-pass"), unixname="auser", uid=1, gid=1
+        )
+        await dune.store_link(
+            SUBJECT, passphrase=SecretStr("dune-pass"), unixname="auser", uid=1, gid=1
+        )
+        await dune.store_proxy(
+            SUBJECT,
+            pem="DUNE-PEM",
+            dn=_DN,
+            voms_attributes=["/dune"],
+            not_after=time.time() + 3600.0,
+            nickname=None,
+        )
+
+        atlas_link = await atlas.get_link(SUBJECT)
+        dune_link = await dune.get_link(SUBJECT)
+        assert atlas_link is not None
+        assert dune_link is not None
+        assert atlas_link.passphrase.get_secret_value() == "atlas-pass"
+        assert dune_link.passphrase.get_secret_value() == "dune-pass"
+        assert await atlas.get_proxy(SUBJECT) is None
+        dune_proxy = await dune.get_proxy(SUBJECT)
+        assert dune_proxy is not None
+        assert dune_proxy.voms_attributes == ["/dune"]
+        assert sorted(fake_vault.entries) == [
+            f"{SUBJECT}/x509/{ALIAS}",
+            f"{SUBJECT}/x509/{OTHER_ALIAS}",
+        ]
+
+    async def test_deleting_one_entry_keeps_the_other(
+        self, fake_vault, sa_token_path
+    ) -> None:
+        atlas = _entry_store(fake_vault, sa_token_path, ALIAS)
+        dune = _entry_store(fake_vault, sa_token_path, OTHER_ALIAS)
+        await _link(atlas)
+        await _link(dune)
+
+        await dune.delete(SUBJECT)
+
+        assert await atlas.get_link(SUBJECT) is not None
+        assert await dune.get_link(SUBJECT) is None
+
+    def test_an_unsafe_alias_is_refused(self, fake_vault, sa_token_path) -> None:
+        with pytest.raises(VaultPathSegmentError):
+            _entry_store(fake_vault, sa_token_path, "a/b")
+
+
+class TestLegacyRecordMigration:
+    async def test_the_default_entry_adopts_the_legacy_record(
+        self, fake_vault, sa_token_path
+    ) -> None:
+        _seed_legacy_record(fake_vault, passphrase="legacy-pass")
+        default = _entry_store(
+            fake_vault, sa_token_path, ALIAS, adopts_legacy_record=True
+        )
+
+        with structlog.testing.capture_logs() as logs:
+            link = await default.get_link(SUBJECT)
+
+        assert link is not None
+        assert link.passphrase.get_secret_value() == "legacy-pass"
+        proxy = await default.get_proxy(SUBJECT)
+        assert proxy is not None
+        assert proxy.proxy_pem.get_secret_value() == _PEM
+        assert list(fake_vault.entries) == [RECORD_KEY]
+        assert [log for log in logs if log["event"].startswith("x509_store.")] == [
+            {
+                "event": "x509_store.legacy_record.migrated",
+                "log_level": "info",
+                "subject": SUBJECT,
+                "alias": ALIAS,
+            }
+        ]
+
+    async def test_another_entry_does_not_adopt_the_legacy_record(
+        self, fake_vault, sa_token_path
+    ) -> None:
+        """A second VO's entry must never inherit the default entry's
+        passphrase or proxy."""
+        _seed_legacy_record(fake_vault, passphrase="legacy-pass")
+        other = _entry_store(fake_vault, sa_token_path, OTHER_ALIAS)
+
+        assert await other.get(SUBJECT) is None
+        assert list(fake_vault.entries) == [LEGACY_KEY]
+
+    async def test_a_write_to_the_default_entry_keeps_the_legacy_link(
+        self, fake_vault, sa_token_path
+    ) -> None:
+        """A renewal's store_proxy merges into the adopted record, so the
+        legacy passphrase survives the first write after an upgrade."""
+        _seed_legacy_record(fake_vault, passphrase="legacy-pass")
+        default = _entry_store(
+            fake_vault, sa_token_path, ALIAS, adopts_legacy_record=True
+        )
+
+        await _store_proxy(default, nickname="fresh")
+
+        link = await default.get_link(SUBJECT)
+        assert link is not None
+        assert link.passphrase.get_secret_value() == "legacy-pass"
+        assert list(fake_vault.entries) == [RECORD_KEY]
+
+    async def test_a_concurrent_migration_keeps_the_record_already_written(
+        self, fake_vault, sa_token_path, monkeypatch
+    ) -> None:
+        """Two replicas migrating at once: the one that loses the create
+        (cas=0) keeps the winner's record, including a write made after it,
+        instead of overwriting it with the legacy copy."""
+        _seed_legacy_record(fake_vault, passphrase="legacy-pass")
+        replica_a = _entry_store(
+            fake_vault, sa_token_path, ALIAS, adopts_legacy_record=True
+        )
+        replica_b = _entry_store(
+            fake_vault, sa_token_path, ALIAS, adopts_legacy_record=True
+        )
+        original_write_cas = replica_a._vault_kv.write_cas
+
+        async def raced_write_cas(path, data, expected_version):
+            # Replica B migrates and then renews between A's read of the
+            # legacy record and A's create of the new one.
+            await replica_b.get(SUBJECT)
+            await _store_proxy(replica_b, nickname="renewed-by-b")
+            return await original_write_cas(path, data, expected_version)
+
+        monkeypatch.setattr(replica_a._vault_kv, "write_cas", raced_write_cas)
+
+        record = await replica_a.get(SUBJECT)
+
+        assert record is not None
+        assert record.nickname == "renewed-by-b"
+        assert record.passphrase is not None
+        assert record.passphrase.get_secret_value() == "legacy-pass"
+        assert list(fake_vault.entries) == [RECORD_KEY]
+
+    async def test_delete_removes_the_legacy_record_too(
+        self, fake_vault, sa_token_path
+    ) -> None:
+        default = _entry_store(
+            fake_vault, sa_token_path, ALIAS, adopts_legacy_record=True
+        )
+        await _link(default)
+        _seed_legacy_record(fake_vault, passphrase="legacy-pass")
+
+        await default.delete(SUBJECT)
+
+        assert fake_vault.entries == {}
+
+    async def test_another_entry_delete_leaves_the_legacy_record(
+        self, fake_vault, sa_token_path
+    ) -> None:
+        other = _entry_store(fake_vault, sa_token_path, OTHER_ALIAS)
+        await _link(other)
+        _seed_legacy_record(fake_vault, passphrase="legacy-pass")
+
+        await other.delete(SUBJECT)
+
+        assert list(fake_vault.entries) == [LEGACY_KEY]

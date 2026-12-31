@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any
 import httpx2
 import pytest
 from cryptography.fernet import Fernet
+from pydantic import SecretStr
+from vault_fakes import FakeVault
 
 from af_mcp_broker.config import (
     BrokerIssuedProviderConfig,
@@ -30,7 +32,7 @@ from af_mcp_broker.credentials import (
 )
 from af_mcp_broker.credentials.stores import VaultLinkStores
 from af_mcp_broker.credentials.x509_vault import VaultX509Store
-from af_mcp_broker.service_registry import ServiceRegistry
+from af_mcp_broker.service_registry import ServiceRegistry, ServiceSpec
 from af_mcp_broker.shared_state import InMemorySharedState
 from af_mcp_broker.vault_kv import VaultConnections
 from af_mcp_broker.wiring.credentials import (
@@ -69,6 +71,29 @@ def _settings(**overrides: Any) -> Settings:
         "oauth21_client_id": f"{_ORIGIN}/.well-known/cimd",
     }
     return Settings(**{**fields, **overrides})
+
+
+def _x509_entry(alias: str, voms: str, targets: list[str]) -> X509ProviderConfig:
+    return X509ProviderConfig(
+        voms=voms, alias=alias, targets=targets, service_url="http://v.invalid"
+    )
+
+
+def _x509_registry(*names: str) -> ServiceRegistry:
+    """A registry holding one ``auth_type: x509`` service per name, in order."""
+    registry = ServiceRegistry()
+    for name in names:
+        registry.register(
+            ServiceSpec(
+                name=name,
+                prefix=name.replace("-", "_"),
+                url=f"http://{name}.invalid/mcp",
+                transport="http",
+                required_permission="read_data",
+                auth_type="x509",
+            )
+        )
+    return registry
 
 
 @pytest.fixture
@@ -157,15 +182,16 @@ class TestBuildCredentialProviders:
         settings: Settings,
         *,
         issuer: Any = None,
+        registry: ServiceRegistry | None = None,
+        vault_transport: httpx2.MockTransport | None = None,
     ):
-        registry = ServiceRegistry()
         cache = build_credential_cache_for_tests(settings)
         return build_credential_providers(
             settings,
-            service_registry=registry,
+            service_registry=registry if registry is not None else ServiceRegistry(),
             cache=cache,
             issuer=issuer,
-            vaults=VaultConnections(httpx2.AsyncClient()),
+            vaults=VaultConnections(httpx2.AsyncClient(transport=vault_transport)),
             http_client=httpx2.AsyncClient(),
         )
 
@@ -235,10 +261,98 @@ class TestBuildCredentialProviders:
 
         provider = built.providers["x509"]
         assert isinstance(provider, X509Provider)
-        assert isinstance(built.link_stores.x509, VaultX509Store)
-        assert provider.vault_store is built.link_stores.x509
+        assert isinstance(provider.vault_store, VaultX509Store)
+        assert built.link_stores.x509 == {"x509": provider.vault_store}
         assert built.link_stores.krb5 is None
         assert built.link_stores.servicex is None
+
+    async def test_two_x509_entries_keep_separate_records_in_one_vault(
+        self, broker_signing_key_file: Path, sa_token_path: Path
+    ) -> None:
+        """Each x509 entry persists its own passphrase and proxy (issue #761):
+        linking the second VO must not overwrite the first one's record."""
+        fake_vault = FakeVault()
+        settings = _settings(
+            identity_providers=[
+                _x509_entry("x509-atlas", "atlas", ["ami"]),
+                _x509_entry("x509-dune", "dune", ["dune-mcp"]),
+            ],
+            broker_signing_key_file=str(broker_signing_key_file),
+            vault_sa_token_path=str(sa_token_path),
+        )
+        built = self._build(
+            settings,
+            issuer=build_broker_token_issuer(settings),
+            registry=_x509_registry("ami", "dune-mcp"),
+            vault_transport=httpx2.MockTransport(fake_vault.handle),
+        )
+        atlas = built.providers["x509-atlas"]
+        dune = built.providers["x509-dune"]
+        assert isinstance(atlas, X509Provider)
+        assert isinstance(dune, X509Provider)
+
+        for provider, passphrase in ((atlas, "atlas-pass"), (dune, "dune-pass")):
+            await provider.vault_store.store_link(
+                "sub-abc",
+                passphrase=SecretStr(passphrase),
+                unixname="tuser",
+                uid=1000,
+                gid=1000,
+            )
+
+        atlas_link = await atlas.vault_store.get_link("sub-abc")
+        dune_link = await dune.vault_store.get_link("sub-abc")
+        assert atlas_link is not None
+        assert dune_link is not None
+        assert atlas_link.passphrase.get_secret_value() == "atlas-pass"
+        assert dune_link.passphrase.get_secret_value() == "dune-pass"
+        assert sorted(fake_vault.entries) == [
+            "mcp/x509/sub-abc/x509/x509-atlas",
+            "mcp/x509/sub-abc/x509/x509-dune",
+        ]
+
+    @pytest.mark.parametrize(
+        ("service_order", "default_alias"),
+        [(["ami", "dune-mcp"], "x509-atlas"), (["dune-mcp", "ami"], "x509-dune")],
+    )
+    async def test_only_the_default_x509_entry_adopts_the_legacy_record(
+        self,
+        broker_signing_key_file: Path,
+        sa_token_path: Path,
+        service_order: list[str],
+        default_alias: str,
+    ) -> None:
+        """The default entry is the one serving the first auth_type: x509
+        service, as resolve_x509_provider picks it; only it adopts the record
+        stored before records were keyed by entry."""
+        fake_vault = FakeVault()
+        fake_vault.entries["mcp/x509/sub-abc/x509"] = {
+            "data": {"unixname": "tuser", "uid": 1000, "gid": 1000},
+            "version": 1,
+        }
+        settings = _settings(
+            identity_providers=[
+                _x509_entry("x509-atlas", "atlas", ["ami"]),
+                _x509_entry("x509-dune", "dune", ["dune-mcp"]),
+            ],
+            broker_signing_key_file=str(broker_signing_key_file),
+            vault_sa_token_path=str(sa_token_path),
+        )
+        built = self._build(
+            settings,
+            issuer=build_broker_token_issuer(settings),
+            registry=_x509_registry(*service_order),
+            vault_transport=httpx2.MockTransport(fake_vault.handle),
+        )
+        default = await resolve_x509_provider(built.registry, service_order)
+        assert default is built.providers[default_alias]
+        other_alias = next(alias for alias in built.providers if alias != default_alias)
+        other = built.providers[other_alias]
+        assert isinstance(other, X509Provider)
+
+        assert await other.vault_store.get("sub-abc") is None
+        assert await default.vault_store.get("sub-abc") is not None
+        assert list(fake_vault.entries) == [f"mcp/x509/sub-abc/x509/{default_alias}"]
 
     def test_no_link_store_is_built_without_an_entry_that_needs_one(self) -> None:
         built = self._build(_settings())

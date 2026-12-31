@@ -72,7 +72,7 @@ def _store_calls(vault_kv: VaultKV) -> dict[str, Callable[[str], Awaitable[Any]]
     token_store = VaultTokenStore(vault_kv=vault_kv, kv_path_prefix="mcp/tokens")
     krb5 = Krb5VaultStore(vault_kv=vault_kv, kv_path_prefix="mcp/krb5")
     servicex = VaultServiceXStore(vault_kv=vault_kv, kv_path_prefix="mcp/servicex")
-    x509 = VaultX509Store(vault_kv=vault_kv, kv_path_prefix="mcp/x509")
+    x509 = VaultX509Store(vault_kv=vault_kv, kv_path_prefix="mcp/x509", alias="x509")
     principals = VaultPrincipalCacheBackend(
         vault_kv=vault_kv, kv_path_prefix="mcp/principals"
     )

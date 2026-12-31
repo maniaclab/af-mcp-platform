@@ -241,12 +241,16 @@ async def build_credmon_service(
         targets_by_kind=targets.targets_by_kind,
         store_prefixes={
             kind: prefix
-            for kind, store, prefix in (
-                ("x509", link_stores.x509, settings.vault_kv_paths.x509),
-                ("krb5", link_stores.krb5, settings.vault_kv_paths.krb5),
-                ("servicex", link_stores.servicex, settings.vault_kv_paths.servicex),
+            for kind, wired, prefix in (
+                ("x509", bool(link_stores.x509), settings.vault_kv_paths.x509),
+                ("krb5", link_stores.krb5 is not None, settings.vault_kv_paths.krb5),
+                (
+                    "servicex",
+                    link_stores.servicex is not None,
+                    settings.vault_kv_paths.servicex,
+                ),
             )
-            if store is not None
+            if wired
         },
         vaults=vaults,
         principal_cache=principal_cache,
