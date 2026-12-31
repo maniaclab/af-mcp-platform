@@ -262,7 +262,9 @@ class OIDCProvider(CredentialProvider):
                 execution_model=self.execution_model,
             )
 
-            await self._cache.put(principal.subject, target, cred)
+            await self._cache.put(
+                principal.subject, target, cred, expires_at=expires_at
+            )
             self._log.info(
                 "oidc.issue.success",
                 subject=principal.subject,

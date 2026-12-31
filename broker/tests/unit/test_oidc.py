@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any, ClassVar
 
 import httpx2
@@ -332,27 +333,51 @@ async def test_issue_different_targets_do_not_serialize():
 class _PerCallTokenClient:
     """Fake httpx2 client returning a distinct access_token per call, so a
     cache-key collision (two principals sharing one cached credential) shows
-    up as an assertion failure rather than silently passing."""
+    up as an assertion failure rather than silently passing. Each token
+    expires in ``expires_in`` seconds, so a cache entry outliving its token
+    shows up as the old token being served again."""
 
-    def __init__(self) -> None:
+    def __init__(self, expires_in: int = 3600) -> None:
         self.calls = 0
+        self.expires_in = expires_in
 
     async def get(self, url: str, headers: dict[str, str], **kwargs: Any):
         self.calls += 1
-        return _FakeResponseWithToken(f"token-{self.calls}")
+        return _FakeResponseWithToken(f"token-{self.calls}", self.expires_in)
 
 
 class _FakeResponseWithToken:
     status_code = 200
 
-    def __init__(self, token: str) -> None:
+    def __init__(self, token: str, expires_in: int = 3600) -> None:
         self._token = token
+        self._expires_in = expires_in
 
     def raise_for_status(self) -> None:
         pass
 
     def json(self) -> dict[str, Any]:
-        return {"access_token": self._token, "expires_in": 3600}
+        return {"access_token": self._token, "expires_in": self._expires_in}
+
+
+async def test_issue_does_not_serve_a_brokered_token_past_its_expiry(monkeypatch):
+    """The cache entry expires with the brokered token, not after the cache's
+    one-hour default (issue #758)."""
+    now = [1_000_000.0]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    client = _PerCallTokenClient(expires_in=600)
+    provider = _make_provider(http_client=client)
+
+    first = await provider.issue(_principal(), "rucio", min_remaining_seconds=0)
+    now[0] += 300
+    still_valid = await provider.issue(_principal(), "rucio", min_remaining_seconds=0)
+    now[0] += 400
+    after_expiry = await provider.issue(_principal(), "rucio", min_remaining_seconds=0)
+
+    assert first.expires_at == 1_000_600.0
+    assert still_valid.payload["access_token"] == "token-1"
+    assert after_expiry.payload["access_token"] == "token-2"
+    assert client.calls == 2
 
 
 async def test_issue_does_not_collide_for_two_posix_less_principals():
