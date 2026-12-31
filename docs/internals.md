@@ -355,7 +355,8 @@ MCP OAuth bootstrap) call `TokenRegistry.check_mint_rate_limit`, and after a
 successful mint `record_mint`; both use a window in the shared state store
 keyed by `pat_mint_key(subject)`, so the budget holds across replicas and
 both mint paths draw on it. Each mint then writes a `token.minted` audit
-record whose `args_summary` ends in `via=api` or `via=oauth_bootstrap`.
+record whose `args_summary` names the path as `via=api` or
+`via=oauth_bootstrap` (the latter followed by `client_id=`).
 The limit is in
 [Rate-limit responses](architecture.md#rate-limit-responses).
 
