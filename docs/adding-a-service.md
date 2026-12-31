@@ -314,7 +314,7 @@ entry. The broker reads them from `services.yaml`
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `name` | string | required | Registry key, catalog identity, audit and metrics label; also the name `identityProviders[].targets` refers to. |
+| `name` | string | required | Registry key, unique across the registry (the broker refuses to boot on a duplicate), catalog identity, audit and metrics label; also the name `identityProviders[].targets` refers to. |
 | `url` | string | required | The backend's streamable HTTP MCP endpoint. |
 | `prefix` | string | `name` | Prefix of the service's tool names, `<prefix>_<tool>`. |
 | `transport` | `http` | `http` | The only supported transport, streamable HTTP. Any other value stops the broker at startup. |

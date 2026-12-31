@@ -378,6 +378,28 @@ services:
         registry.load(str(services_file))
 
 
+def test_load_rejects_two_services_sharing_a_name(tmp_path: Path) -> None:
+    """The registry keys services by name, so a second entry with a taken
+    name would silently replace the first; refuse to boot instead."""
+    services_file = tmp_path / "services.yaml"
+    services_file.write_text(
+        """
+services:
+  - name: dup
+    prefix: first
+    url: "http://first.invalid/mcp"
+    required_permission: __none__
+  - name: dup
+    prefix: second
+    url: "http://second.invalid/mcp"
+    required_permission: __none__
+"""
+    )
+    registry = ServiceRegistry()
+    with pytest.raises(ValueError, match=r"'dup'.*already"):
+        registry.load(str(services_file))
+
+
 def test_get_by_tool_prefix_unaffected_by_apply_namespace() -> None:
     """apply_namespace only controls FastMCP's namespace= wiring; the
     registry's own prefix matching used for entitlement filtering is

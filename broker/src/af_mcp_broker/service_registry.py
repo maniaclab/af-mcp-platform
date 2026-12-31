@@ -715,6 +715,17 @@ class ServiceRegistry:
                 "Choose a different name."
             )
             raise ValueError(msg)
+        if service.name in self._services:
+            # _services is keyed by name, so a second entry would silently
+            # replace the first.
+            other = self._services[service.name]
+            msg = (
+                f"service name '{service.name}' is already used by the service "
+                f"with prefix '{other.prefix}' -- each services.yaml entry "
+                f"needs a unique `name`. Rename the entry with prefix "
+                f"'{service.prefix}'."
+            )
+            raise ValueError(msg)
         # A broker identity token minted for one service would be accepted by
         # every other service sharing its aud, and the redeem endpoints'
         # aud -> target maps (wiring/services.py) would keep only one of them.
