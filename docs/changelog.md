@@ -13,6 +13,102 @@ the project follows [Semantic Versioning](https://semver.org/). Before 1.0.0,
 a minor release can contain breaking changes; each one is marked
 **BREAKING**.
 
+## [0.23.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.22.2...v0.23.0) - 2026-12-31
+
+### Added
+
+- Ask the user before an MCP client receives a PAT through OAuth discovery.
+  `GET /v1/oauth/authorize` sends the browser to the portal's `/authorize/`
+  page, which shows the client's host, its self-declared name and the host the
+  browser returns to, and lets the user choose the PAT's permissions and
+  lifetime (up to `pat_default_expiry_days`, never unlimited) or deny it. The
+  PAT is a permission PAT with exactly the chosen permissions. Each approval
+  is stored per user and client and fills in the form the next time that
+  client signs in; the page is shown every time. See
+  [Authentication](auth.md#getting-a-pat-through-mcp-oauth-discovery)
+  (!746)
+- Add a "Connected apps" section to the portal's Tokens page, backed by
+  `GET /v1/oauth/authorizations` and
+  `DELETE /v1/oauth/authorizations/{client_id}` (and admin equivalents under
+  `/v1/admin/oauth/authorizations`). Revoking an app deletes its approval and
+  revokes every PAT minted for it. `GET /v1/tokens` gains `client_id`, and the
+  token list shows which app minted a token (!746)
+- Add `broker.mcpOAuth.allowedClientIds` to limit which MCP clients (by their
+  client ID metadata document URL) may start OAuth sign-in. Empty, the
+  default, allows any client (!746)
+- Log `mcp_oauth.consent.approved`, `mcp_oauth.consent.denied` and
+  `client_authorization.revoked`, and add `client_id` to `mcp_oauth.pat_minted`
+  and to the `token.minted` audit record (!746)
+- Add `broker.trustedProxyIps`, the addresses whose `X-Forwarded-Proto` and
+  `X-Forwarded-For` the broker trusts (default `["*"]`, unchanged
+  behavior) (!742)
+- Send `Strict-Transport-Security` from the portal (`portal.hsts`, on by
+  default with a one-day `maxAge`), and allow pinning each image by digest
+  (`image.broker.digest`, `image.portal.digest`) (!743)
+
+### Changed
+
+- **BREAKING**: Require `broker.accessGroups` to list at least one group, or
+  `broker.openToAllUsers: true` to open the platform to every user of the
+  realm. An empty list without the flag fails the render. See
+  [Access groups are required](deployment-runbook.md#access-groups-are-required)
+  (!743)
+- **BREAKING**: Refuse an `http://` `serviceUrl` for the `condor-token`,
+  `krb5-token`, `x509` and `servicex-token` identity providers unless
+  `broker.tokenServices.allowPlaintextHttp: true` is set, which is meant only
+  for traffic encrypted below HTTP (an encrypting pod network or a service
+  mesh). See
+  [Token-service URLs must be https](deployment-runbook.md#token-service-urls-must-be-https)
+  (!743)
+- Re-check at `POST /v1/credentials/{x509,krb5,servicex}/redeem` that the
+  token's user is still enabled and still a platform member. A disabled or
+  deleted user gets 401, a user outside `broker.accessGroups` gets 403 with
+  the platform-wide `not_a_platform_member` body, so an HTCondor credential
+  monitor top token stops redeeming within one principal cache refresh (!740)
+- Run the portal without the chart's ServiceAccount and without a mounted
+  ServiceAccount token, mount the token in broker pods and jobs only when a
+  Vault-backed store is selected, and give the usage-rollup and token-sweep
+  jobs only the settings they read (!743)
+- Refuse to start when two services in the registry share an identity-token
+  audience (!742)
+
+### Removed
+
+- **BREAKING**: Remove the broker's own Keycloak login from MCP OAuth sign-in:
+  `broker.tokenMint` (`TOKEN_MINT_CLIENT_ID`, `TOKEN_MINT_CLIENT_SECRET`) and
+  `GET /v1/oauth/keycloak-login/callback`. The portal's login and the consent
+  page replace it, and the flow is on whenever
+  `broker.oauth21.existingStateKeySecret` is set. Remove `broker.tokenMint`
+  from your values, then delete the Keycloak client it named and its Secret.
+  PATs minted before the upgrade keep working. The removed log events are
+  listed in
+  [Renamed log and audit fields](deployment-runbook.md#renamed-log-and-audit-fields);
+  see
+  [MCP OAuth sign-in asks for the user's consent](deployment-runbook.md#mcp-oauth-sign-in-asks-for-the-users-consent)
+  (!746)
+
+### Fixed
+
+- Keep the portal's post-login return path on the portal's own origin
+  (!746)
+- Answer a Vault path segment that is not a safe identifier (for example one
+  containing `/` or `..`) with 400 before any Vault request, and refuse a PAT
+  whose lookup ID is not one the broker mints (!742)
+
+### Security
+
+- Fetch an MCP client's metadata document from the address that passed the
+  public-address check, stop reading past 64 KB, cache it for five minutes,
+  and limit `GET /v1/oauth/authorize` to 60 requests a minute per client
+  host (!746)
+- Log only the location, type and message of an internal validation error,
+  never its input value (!742)
+- Update pyjwt to 2.15.1, cryptography to 50.0.2, urllib3 to 2.8.0, h2 to
+  4.4.1, dnspython to 2.9.2 and opentelemetry to 1.45.2 for published
+  advisories (!741)
+- Update the portal's npm dependencies, including DOMPurify 3.5.3 and Vue
+  3.5.48, for published advisories (!738)
+
 ## [0.22.2](https://github.com/maniaclab/af-mcp-platform/compare/v0.22.1...v0.22.2) - 2026-12-30
 
 ### Fixed
