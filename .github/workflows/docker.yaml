@@ -55,7 +55,7 @@ jobs:
       - name: Compute version
         id: version
         run: |
-          pipx install setuptools-scm
+          pipx install setuptools-scm==10.3.4
           echo "version=$(cd broker && setuptools-scm --root ..)" >> "$GITHUB_OUTPUT"
 
       - name: Build and push
@@ -124,7 +124,7 @@ jobs:
       - name: Compute version
         id: version
         run: |
-          pipx install setuptools-scm
+          pipx install setuptools-scm==10.3.4
           echo "version=$(cd broker && setuptools-scm --root ..)" >> "$GITHUB_OUTPUT"
 
       - name: Build and push

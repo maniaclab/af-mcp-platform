@@ -92,3 +92,37 @@ jobs:
 
       - name: Build portal
         run: pixi run -e portal build
+
+  portal-audit:
+    name: Portal dependency audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.72.1
+          environments: portal
+
+      # Fails on high/critical advisories in the shipped (non-dev) dependencies
+      # that a non-major update resolves. Advisories whose only fix is a major
+      # upgrade (npm's isSemVerMajor) are listed in the full report but do not
+      # fail the job: they need a deliberate upgrade, not a lockfile refresh.
+      - name: npm audit (production dependencies)
+        working-directory: portal
+        run: |
+          pixi run -e portal npm audit --omit=dev || true
+          pixi run -e portal npm audit --omit=dev --json > "$RUNNER_TEMP/npm-audit.json" || true
+          fixable=$(jq -r '.vulnerabilities[]
+            | select(.severity == "high" or .severity == "critical")
+            | select(.fixAvailable == true or (.fixAvailable | type == "object" and .isSemVerMajor == false))
+            | "\(.name) (\(.severity))"' "$RUNNER_TEMP/npm-audit.json")
+          if [ -n "$fixable" ]; then
+            echo "::error::High/critical advisories with a non-major fix; refresh portal/package-lock.json:"
+            echo "$fixable"
+            exit 1
+          fi

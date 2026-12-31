@@ -1,4 +1,4 @@
-FROM ghcr.io/prefix-dev/pixi:latest AS builder
+FROM ghcr.io/prefix-dev/pixi:latest@sha256:956c5b3640095935cec2f98e61decd53d2609dadda284e02b8d298e4ab53d4ab AS builder
 
 WORKDIR /app
 # Copy everything including .git so hatch-vcs can read git tags for versioning.
@@ -29,7 +29,7 @@ RUN echo '#!/bin/bash' > /app/entrypoint.sh && \
     chmod +x /app/entrypoint.sh
 
 # Final stage — only carry over what's needed to run; .git stays in builder
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 WORKDIR /app
 # Keep the same absolute path as the builder stage: the entrypoint script's
 # activation exports (and any console-script shebangs, e.g. uvicorn) are
