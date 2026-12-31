@@ -150,9 +150,11 @@ const formDisabled = computed(() => sending.value || leaving.value);
       <template v-if="request">
         <div class="af-page-head">
           <div>
-            <h1>{{ heading }}</h1>
+            <div class="ap__title">
+              <h1>{{ heading }}</h1>
+              <span v-if="request.client_name" class="ap__selfname">(self-declared name)</span>
+            </div>
             <p>
-              <template v-if="request.client_name">(self-declared name)</template>
               An app asks to use the MCP gateway as you. Check who it is and what it may do before
               you decide.
             </p>
@@ -262,6 +264,20 @@ const formDisabled = computed(() => sending.value || leaving.value);
 </template>
 
 <style scoped>
+/* The app chose its own name, so the heading says so right beside it; the
+   host under "Identity" is what the user should check. */
+.ap__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-4) var(--space-8);
+}
+
+.ap__selfname {
+  font-size: var(--text-13);
+  color: var(--color-af-text-secondary);
+}
+
 .ap__host {
   font-family: var(--font-mono);
   font-size: var(--text-16);
