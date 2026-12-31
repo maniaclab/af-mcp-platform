@@ -961,13 +961,29 @@ export interface OAuthConsentRequest {
   previous_approval: PreviousApproval | null;
   default_expires_in_days: number;
   max_expires_in_days: number;
+  /**
+   * The token name to pre-fill: the client's own name when none of the
+   * caller's live tokens holds it; null when the broker generates the name.
+   */
+  default_token_name: string | null;
   /** When the ticket expires. */
   expires_at: string;
 }
 
-/** POST /v1/oauth/consent body; `permissions` and `expires_in_days` only for an approval. */
+/**
+ * POST /v1/oauth/consent body; `permissions`, `expires_in_days` and the
+ * token's optional `name` and `note` only for an approval. An omitted name or
+ * note keeps the broker's defaults.
+ */
 export type OAuthConsentDecision =
-  | { ticket: string; decision: 'approve'; permissions: string[]; expires_in_days: number }
+  | {
+      ticket: string;
+      decision: 'approve';
+      permissions: string[];
+      expires_in_days: number;
+      name?: string;
+      note?: string;
+    }
   | { ticket: string; decision: 'deny' };
 
 /** GET /v1/oauth/authorizations row: one connected app. */

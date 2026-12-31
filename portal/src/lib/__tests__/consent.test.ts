@@ -18,6 +18,7 @@ function request(overrides: Partial<OAuthConsentRequest> = {}): OAuthConsentRequ
     previous_approval: null,
     default_expires_in_days: 90,
     max_expires_in_days: 90,
+    default_token_name: 'Example client',
     expires_at: '2026-12-31T21:10:00Z',
     ...overrides,
   };

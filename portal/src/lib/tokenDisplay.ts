@@ -78,8 +78,8 @@ export function shortLookupId(lookupId: string): string {
   return lookupId.length <= 8 ? lookupId : `${lookupId.slice(0, 8)}…`;
 }
 
-// The broker allows notes up to 256 chars server-side (api/tokens.py's
-// _MAX_NOTE_LENGTH); shrinking that limit would be an API contract change
+// The broker allows notes up to 256 chars server-side (tokens/views.py's
+// TokenNoteField); shrinking that limit would be an API contract change
 // breaking any existing caller (docs/connecting-a-client.md's curl/Python
 // snippets, CI scripts) with no correctness benefit, since the note is never
 // squeezed into a fixed-width table cell (issue #152). This constant is a
