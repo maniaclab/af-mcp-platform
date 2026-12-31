@@ -825,10 +825,15 @@ async def _validation_error_handler(
     # (e.g. building a response model): report a 500, not a client 422.
     # Bad request bodies raise RequestValidationError, which FastAPI's
     # default handler already turns into a 422.
+    # Only each error's loc, type and msg are logged: the failing ``input``
+    # (and ``ctx``) can be a stored secret when a record no longer matches
+    # its model.
     logger.error(
         "http.internal_validation_error",
         path=request.url.path,
-        errors=exc.errors(),
+        errors=exc.errors(
+            include_url=False, include_input=False, include_context=False
+        ),
     )
     return JSONResponse(
         status_code=500,

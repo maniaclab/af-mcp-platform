@@ -7,7 +7,9 @@ import sys
 from types import SimpleNamespace
 from typing import Any
 
+import pydantic
 import structlog
+import structlog.testing
 
 import af_mcp_broker.app as app_module
 from af_mcp_broker.config import (
@@ -100,6 +102,36 @@ async def test_bind_request_logging_context_binds_a_fresh_request_id() -> None:
 
     assert result is response
     assert structlog.contextvars.get_contextvars()["request_id"]
+
+
+async def test_internal_validation_error_log_omits_input_values() -> None:
+    """A model that stops matching a stored record (a Vault entry, say) can
+    carry a secret as the failing ``input``; the log keeps each error's
+    location, type and message, never the value."""
+
+    class _Stored(pydantic.BaseModel):
+        passphrase: int
+
+    secret = "s3cr3t-not-for-logs"
+    try:
+        _Stored.model_validate({"passphrase": secret})
+    except pydantic.ValidationError as caught:
+        exc = caught
+    request = SimpleNamespace(url=SimpleNamespace(path="/v1/whoami"))
+
+    with structlog.testing.capture_logs() as logs:
+        response = await app_module._validation_error_handler(request, exc)  # type: ignore[arg-type]
+
+    assert response.status_code == 500
+    (entry,) = [e for e in logs if e["event"] == "http.internal_validation_error"]
+    assert secret not in repr(entry)
+    assert entry["errors"] == [
+        {
+            "loc": ("passphrase",),
+            "type": "int_parsing",
+            "msg": "Input should be a valid integer, unable to parse string as an integer",
+        }
+    ]
 
 
 def test_app_not_instrumented_by_default() -> None:
