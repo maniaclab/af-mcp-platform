@@ -107,6 +107,38 @@ async def test_a_run_syncs_once_and_writes_the_status_record(
     assert lease["expires_at"] <= status["finished_at"] + 1
 
 
+async def test_a_run_needs_none_of_the_server_s_linking_settings(
+    fake_vault: FakeVault, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #753: the storer asks only the credmon kinds' providers whether a user is linked, so an oauth21-direct entry's client secret, the state key and the CIMD client id stay out of the job's environment."""
+    entries = json.loads(Settings(_env_file=None).model_dump_json())[
+        "identity_providers"
+    ]
+    monkeypatch.setenv(
+        "IDENTITY_PROVIDERS",
+        json.dumps(
+            [
+                *entries,
+                {
+                    "type": "oauth21-direct",
+                    "alias": "hub",
+                    "targets": [],
+                    "authorization_endpoint": "https://hub.invalid/authorize",
+                    "token_endpoint": "https://hub.invalid/token",
+                    "issuer": "https://hub.invalid",
+                    "client_id": "hub-client",
+                    "confidential": True,
+                },
+            ]
+        ),
+    )
+    for name in ("OAUTH21_CLIENT_SECRET_HUB", "BROKER_STATE_KEY", "OAUTH21_CLIENT_ID"):
+        monkeypatch.delenv(name, raising=False)
+
+    assert await run_credmon_sync(Settings(_env_file=None)) == 0
+    assert fake_vault.entries[_STATUS]["data"]["outcome"] == "success"
+
+
 async def test_a_run_while_another_holds_the_lease_is_skipped(
     fake_vault: FakeVault,
 ) -> None:

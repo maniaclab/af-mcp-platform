@@ -12,7 +12,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    PrivateAttr,
     SecretStr,
     ValidationError,
     ValidationInfo,
@@ -191,10 +190,12 @@ class NotificationChannelConfig(BaseModel):
     feature names the ones it sends to. A channel's credential is never part
     of this JSON: a ``slack`` or ``mattermost`` channel's webhook URL is read
     from ``webhook_env_var`` and a ``mailgun`` channel's API key from
-    ``api_key_env_var``, which the chart fills from Secrets. Startup fails
-    when the credential is missing, when a webhook URL is not https, or when
-    the ``mailgun`` settings are missing from a ``mailgun`` channel or given
-    to another type.
+    ``api_key_env_var``, which the chart fills from Secrets. Loading fails
+    when the ``mailgun`` settings are missing from a ``mailgun`` channel or
+    given to another type. The credential is read where it is used, so a job
+    that only enqueues messages (the daily report) runs without it; the
+    server, which delivers them, refuses to start when it is missing or a
+    webhook URL is not https (``Settings.validate_server_settings``).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -202,11 +203,6 @@ class NotificationChannelConfig(BaseModel):
     name: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
     type: NotificationChannelType
     mailgun: MailgunChannelConfig | None = None
-
-    # Private so they can only be populated from the environment by
-    # `_resolve_credential`, never from the NOTIFICATION_CHANNELS JSON.
-    _webhook_url: SecretStr = PrivateAttr(default=SecretStr(""))
-    _api_key: SecretStr = PrivateAttr(default=SecretStr(""))
 
     def _env_var(self, prefix: str) -> str:
         return prefix + self.name.replace("-", "_").upper()
@@ -223,34 +219,7 @@ class NotificationChannelConfig(BaseModel):
 
     @property
     def webhook_url(self) -> SecretStr:
-        """The incoming-webhook URL; a credential, never logged."""
-        return self._webhook_url
-
-    @property
-    def api_key(self) -> SecretStr:
-        """A ``mailgun`` channel's API key; a credential, never logged."""
-        return self._api_key
-
-    @model_validator(mode="after")
-    def _resolve_credential(self) -> NotificationChannelConfig:
-        """Fail startup loudly when the channel's credential or settings are missing or wrong, instead of at the first notification."""
-        if self.type == "mailgun":
-            if self.mailgun is None:
-                raise _notification_channel_invalid(
-                    self.name, "a mailgun channel needs its mailgun settings"
-                )
-            key = os.environ.get(self.api_key_env_var, "")
-            if not key:
-                raise _notification_channel_invalid(
-                    self.name, f"{self.api_key_env_var} is unset or empty"
-                )
-            self._api_key = SecretStr(key)
-            return self
-        if self.mailgun is not None:
-            raise _notification_channel_invalid(
-                self.name,
-                f"mailgun settings are only for a mailgun channel, not {self.type}",
-            )
+        """The incoming-webhook URL, read from ``webhook_env_var``; a credential, never logged. Raises when it is unset or not https."""
         url = os.environ.get(self.webhook_env_var, "")
         if not url.startswith("https://"):
             reason = "unset or empty" if not url else "not an https URL"
@@ -259,7 +228,39 @@ class NotificationChannelConfig(BaseModel):
                 f"{self.webhook_env_var} is {reason}; it must be the channel's "
                 "https webhook URL",
             )
-        self._webhook_url = SecretStr(url)
+        return SecretStr(url)
+
+    @property
+    def api_key(self) -> SecretStr:
+        """A ``mailgun`` channel's API key, read from ``api_key_env_var``; a credential, never logged. Raises when it is unset."""
+        key = os.environ.get(self.api_key_env_var, "")
+        if not key:
+            raise _notification_channel_invalid(
+                self.name, f"{self.api_key_env_var} is unset or empty"
+            )
+        return SecretStr(key)
+
+    def require_credential(self) -> None:
+        """Fail startup loudly when the channel's credential is missing or wrong, instead of at the first notification."""
+        if self.type == "mailgun":
+            self.api_key  # noqa: B018 -- read for its check
+        else:
+            self.webhook_url  # noqa: B018 -- read for its check
+
+    @model_validator(mode="after")
+    def _check_mailgun_settings(self) -> NotificationChannelConfig:
+        """Fail loudly when a ``mailgun`` channel lacks its mailgun settings or another type is given them."""
+        if self.type == "mailgun":
+            if self.mailgun is None:
+                raise _notification_channel_invalid(
+                    self.name, "a mailgun channel needs its mailgun settings"
+                )
+            return self
+        if self.mailgun is not None:
+            raise _notification_channel_invalid(
+                self.name,
+                f"mailgun settings are only for a mailgun channel, not {self.type}",
+            )
         return self
 
 
@@ -290,13 +291,10 @@ class OAuth21DirectProviderConfig(BaseModel):
     # client: the broker then authenticates every token-endpoint and
     # revocation call with client_secret_post. The secret itself is never part
     # of this config (IDENTITY_PROVIDERS is a plain env value) -- it is read
-    # from the `client_secret_env_var` environment variable, and startup
-    # fails when it is missing.
+    # from the `client_secret_env_var` environment variable where it is used,
+    # and the server refuses to start when it is missing
+    # (Settings.validate_server_settings).
     confidential: bool = False
-
-    # Private so it can only be populated from the environment by
-    # `_resolve_client_secret`, never from the IDENTITY_PROVIDERS JSON.
-    _client_secret: SecretStr | None = PrivateAttr(default=None)
 
     # Portal-facing metadata for GET /v1/identities. Optional so a minimal
     # provider config still parses; an operator who leaves these blank just
@@ -314,12 +312,30 @@ class OAuth21DirectProviderConfig(BaseModel):
 
     @property
     def client_secret(self) -> SecretStr | None:
-        """The confidential client secret, or None for a public client."""
-        return self._client_secret
+        """The confidential client secret, read from ``client_secret_env_var``, or None for a public client.
+
+        Raises when a confidential provider's secret is unset or empty -- the
+        backend AS would otherwise reject the first token exchange.
+        """
+        if not self.confidential:
+            return None
+        secret = os.environ.get(self.client_secret_env_var, "")
+        if not secret:
+            log.error(
+                "config.oauth21_invalid",
+                alias=self.alias,
+                reason=f"{self.client_secret_env_var} is unset or empty",
+            )
+            raise ValueError(
+                f"{self.client_secret_env_var} must be set when oauth21-direct "
+                f"provider {self.alias!r} sets confidential: true -- it is the "
+                "client secret the broker authenticates to the backend AS with."
+            )
+        return SecretStr(secret)
 
     @model_validator(mode="after")
-    def _resolve_client_secret(self) -> OAuth21DirectProviderConfig:
-        """Fail startup loudly when a confidential provider is missing its own ``client_id`` or its secret -- the backend AS would otherwise reject the first token exchange instead of the broker refusing to boot."""
+    def _check_client_id(self) -> OAuth21DirectProviderConfig:
+        """Fail loudly when a confidential provider is missing its own ``client_id``: a client secret only makes sense for a client the backend AS registered."""
         if not self.confidential:
             return self
         if self.client_id is None:
@@ -333,19 +349,6 @@ class OAuth21DirectProviderConfig(BaseModel):
                 "true but no client_id -- a client secret only makes sense "
                 "for a client_id the backend AS registered for the broker."
             )
-        secret = os.environ.get(self.client_secret_env_var, "")
-        if not secret:
-            log.error(
-                "config.oauth21_invalid",
-                alias=self.alias,
-                reason=f"{self.client_secret_env_var} is unset or empty",
-            )
-            raise ValueError(
-                f"{self.client_secret_env_var} must be set when oauth21-direct "
-                f"provider {self.alias!r} sets confidential: true -- it is the "
-                "client secret the broker authenticates to the backend AS with."
-            )
-        self._client_secret = SecretStr(secret)
         return self
 
 
@@ -1165,8 +1168,8 @@ class Settings(BaseSettings):
     # working state. app.py's lifespan refuses to start when both are empty
     # unless the dev bypass (BROKER_DEV_INSECURE_PRINCIPAL) is active, which
     # short-circuits this account entirely -- see that lifespan's own
-    # comment for the fail-fast reasoning. Deliberately not validated here at
-    # Settings-construction time the way oauth21_client_id etc. are
+    # comment for the fail-fast reasoning. Deliberately not validated by
+    # validate_server_settings the way oauth21_client_id etc. are
     # (_validate_oauth21_config) -- unlike those, this check also depends on
     # dev_insecure_principal and issuer_is_local, which app.py's lifespan
     # already needs to evaluate together for the bypass's own startup check,
@@ -1643,11 +1646,22 @@ class Settings(BaseSettings):
             )
         return self
 
-    @model_validator(mode="after")
-    def _validate_oauth21_config(self) -> Settings:
+    def validate_server_settings(self) -> None:
+        """Refuse to start the server when a setting only the server reads is missing: what an ``oauth21-direct`` linking flow needs, and each notification channel's credential.
+
+        The server calls this at startup, before it serves (app.py's
+        lifespan). Settings themselves do not require these, so a job that
+        never runs a linking flow or delivers a notification (the credmon
+        sync, the daily report) runs without them (issue #753).
+        """
+        for channel in self.notification_channels:
+            channel.require_credential()
+        self._validate_oauth21_config()
+
+    def _validate_oauth21_config(self) -> None:
         """Fail startup loudly when an ``oauth21-direct`` identity provider is configured but the settings it depends on are not — a half-configured OAuth21Provider would otherwise fail at first request instead of at boot."""
         if not any(p.type == "oauth21-direct" for p in self.identity_providers):
-            return self
+            return
         if not self.broker_state_key.get_secret_value():
             log.error(
                 "config.oauth21_invalid",
@@ -1718,7 +1732,8 @@ class Settings(BaseSettings):
                 "to a backend AS and for the redirect_uris advertised in the "
                 "CIMD document; the two must always agree."
             )
-        return self
+        for provider in oauth21_providers:
+            provider.client_secret  # noqa: B018 -- read for its check
 
     @model_validator(mode="after")
     def _validate_broker_public_origin_format(self) -> Settings:

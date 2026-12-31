@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 import structlog
 
 from af_mcp_broker.credentials.cache import CredentialCache
+from af_mcp_broker.credmon.guidance import PROVIDER_TYPE_KIND
 from af_mcp_broker.wiring.credentials import (
     build_broker_token_issuer,
     build_credential_providers,
@@ -49,9 +50,14 @@ async def _build_credmon_sync(
     issuer = build_broker_token_issuer(settings)
     # The storer only asks each provider whether a user is linked: it never
     # caches, unlocks or revokes a credential, so the cache needs no shared
-    # state, janitor or listing invalidation.
+    # state, janitor or listing invalidation. It asks only the credmon kinds'
+    # providers, so only those are built: the others' settings (an
+    # oauth21-direct client secret) stay out of the job's environment.
+    credmon_entries = [
+        cfg for cfg in settings.identity_providers if cfg.type in PROVIDER_TYPE_KIND
+    ]
     providers = build_credential_providers(
-        settings,
+        settings.model_copy(update={"identity_providers": credmon_entries}),
         service_registry=catalog.service_registry,
         cache=CredentialCache(),
         issuer=issuer,
