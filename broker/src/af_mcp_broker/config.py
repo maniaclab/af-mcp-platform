@@ -4,7 +4,7 @@ import ipaddress
 import os
 import re
 from functools import lru_cache
-from typing import Annotated, Any, Literal, assert_never
+from typing import Annotated, Any, Literal, TypedDict, assert_never
 
 import structlog
 from pydantic import (
@@ -665,6 +665,14 @@ MaintenanceStoreConfig = (
 )
 
 
+class ApiDocsRoutes(TypedDict):
+    """The ``FastAPI`` arguments that register its docs and schema routes; ``None`` leaves a route unregistered."""
+
+    docs_url: str | None
+    redoc_url: str | None
+    openapi_url: str | None
+
+
 # pydantic-settings matches env vars to field names case-insensitively, so the
 # uppercase env var names (OIDC_ISSUER, ...) map to these fields without
 # explicit aliases.
@@ -907,6 +915,12 @@ class Settings(BaseSettings):
     # firewall scraping separately from API traffic. 0 picks an ephemeral
     # port (tests); a negative value disables the metrics server.
     metrics_port: int = 9090
+
+    # FastAPI's interactive docs and schema (/docs, /redoc, /openapi.json) on
+    # the API port. Off by default: the full API schema is of no use to a
+    # deployment's callers. The local development task (`pixi run broker`)
+    # turns them on.
+    expose_api_docs: bool = False
 
     # Peers whose X-Forwarded-Proto/X-Forwarded-For the broker believes
     # (uvicorn's ProxyHeadersMiddleware, app.py): addresses or CIDRs, or a
@@ -1326,6 +1340,17 @@ class Settings(BaseSettings):
         if self.support_name and self.support_url:
             return f"{self.support_name} ({self.support_url})"
         return self.support_name or self.support_url or SUPPORT_CONTACT_FALLBACK
+
+    @property
+    def api_docs_routes(self) -> ApiDocsRoutes:
+        """Return FastAPI's default docs and schema paths when ``expose_api_docs`` is set, otherwise ``None`` for each."""
+        if self.expose_api_docs:
+            return {
+                "docs_url": "/docs",
+                "redoc_url": "/redoc",
+                "openapi_url": "/openapi.json",
+            }
+        return {"docs_url": None, "redoc_url": None, "openapi_url": None}
 
     @property
     def uses_vault(self) -> bool:

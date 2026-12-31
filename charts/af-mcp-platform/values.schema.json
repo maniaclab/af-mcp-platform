@@ -264,6 +264,9 @@
             "minLength": 1
           }
         },
+        "exposeApiDocs": {
+          "type": "boolean"
+        },
         "identityProviders": {
           "type": "array",
           "items": {

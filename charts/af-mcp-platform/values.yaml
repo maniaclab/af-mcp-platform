@@ -295,6 +295,11 @@ broker:
   # API port. To narrow it, list the pod CIDR the ingress controller runs in.
   trustedProxyIps: ["*"]
 
+  # Serve FastAPI's interactive docs and schema (/docs, /redoc,
+  # /openapi.json) on the broker's API port (rendered as EXPOSE_API_DOCS).
+  # Off by default; the chart's ingresses do not route these paths either way.
+  exposeApiDocs: false
+
   # Identity providers — one entry per identity provider the broker can link
   # a user's account to, either Keycloak's stored-broker-token pattern
   # (type: keycloak-brokered, e.g. a VO IAM) or the broker acting as a

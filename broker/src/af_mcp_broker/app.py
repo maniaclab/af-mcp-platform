@@ -447,6 +447,7 @@ app = FastAPI(
         "Provides Identity, Authorization, Credentialing, and Audit subsystems."
     ),
     lifespan=lifespan,
+    **get_settings().api_docs_routes,
 )
 
 # Trust X-Forwarded-{Proto,For} from the fronting proxy so ``request.url``

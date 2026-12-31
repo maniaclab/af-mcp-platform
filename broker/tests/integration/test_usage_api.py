@@ -287,7 +287,7 @@ def test_usage_subjects_route_is_gone(
         state["principal"] = make_principal(groups=["atlas", "af-admins"])
 
         resp = client.get("/v1/usage/subjects")
-        paths = client.get("/openapi.json").json()["paths"]
+        paths = client.app.openapi()["paths"]
 
     assert resp.status_code == 404, resp.text
     assert "/v1/usage/subjects" not in paths

@@ -86,7 +86,10 @@ POLICY_FILE = "${POLICY_FILE:-${PIXI_PROJECT_ROOT}/broker/src/af_mcp_broker/auth
 SERVICES_FILE = "${SERVICES_FILE:-${PIXI_PROJECT_ROOT}/broker/src/af_mcp_broker/mcp/services.yaml}"
 
 [feature.broker.tasks]
-broker = { cmd = "uvicorn af_mcp_broker.app:app --host 0.0.0.0 --port 8080 --reload", description = "Run broker dev server" }
+# EXPOSE_API_DOCS is set on the task, not in the localdev activation env,
+# because `pixi run test` also runs in an environment with localdev and the
+# tests expect the deployed default (off).
+broker = { cmd = "uvicorn af_mcp_broker.app:app --host 0.0.0.0 --port 8080 --reload", env = { EXPOSE_API_DOCS = "true" }, description = "Run broker dev server" }
 
 # ---------------------------------------------------------------------------
 # Portal (Astro / Vue / Tailwind) — Node comes from conda-forge. Every task

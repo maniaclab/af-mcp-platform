@@ -21,8 +21,10 @@ conda-forge on first use. Install it with
     ```
 
     The task runs `uvicorn af_mcp_broker.app:app --host 0.0.0.0 --port 8080
-    --reload`, so the broker restarts when you edit its source. The API
-    documentation is at <http://localhost:8080/docs>.
+    --reload`, so the broker restarts when you edit its source. It also sets
+    `EXPOSE_API_DOCS=true`, so the API documentation is at
+    <http://localhost:8080/docs>; a deployed broker serves no `/docs`,
+    `/redoc` or `/openapi.json` unless `broker.exposeApiDocs` is set.
 
 2. In the second terminal, start the portal on port 4321:
 
@@ -532,7 +534,7 @@ named `<scenario>-<page>-<width>-<theme>.png`.
 
 | Port | Used by        | Notes                                                                  |
 | ---- | -------------- | ---------------------------------------------------------------------- |
-| 8080 | broker API     | `/v1/*`, `/mcp`, `/docs`, `/.well-known/*`; no `/metrics`              |
+| 8080 | broker API     | `/v1/*`, `/mcp`, `/docs` (local task only), `/.well-known/*`; no `/metrics` |
 | 9090 | broker metrics | Prometheus scrape target (`METRICS_PORT`)                              |
 | 4321 | portal         | `astro dev`; forwards `/v1/*` to the broker                            |
 | 8081 | nothing        | Only in the bypass's placeholder `OIDC_ISSUER`; no server is needed    |
