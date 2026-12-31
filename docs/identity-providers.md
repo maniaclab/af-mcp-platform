@@ -67,10 +67,17 @@ selects one of the seven types. An empty list is valid.
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `type` | required | The provider type |
-| `alias` | required | The entry's id, also `id` on `GET /v1/identities`; lowercase letters, digits and `-`, starting with a letter or digit (`^[a-z0-9][a-z0-9-]*$`), and unique across entries |
+| `alias` | required | The entry's id, also `id` on `GET /v1/identities`; lowercase letters and digits in words joined by single `-` or by single `_`, never both in one alias, and unique across entries |
 | `targets` | `[]` | Names of the `aggregator.services` entries that use the credential; a service may be in only one entry's `targets` |
 | `displayName` | `""` | Label on the portal's Identities page |
 | `enables` | `""` | One line saying what linking enables |
+
+The `alias` pattern is
+`^([a-z0-9]+(-[a-z0-9]+)*|[a-z0-9]+(_[a-z0-9]+)*)$`: `cern-gitlab` and
+`cern_gitlab` match, while `cern-git_lab`, `-cern`, `cern--gitlab` and
+`CERN` do not. A `keycloak-brokered` alias must also equal the identity
+provider's alias in the Keycloak realm, so a realm alias outside the pattern
+has to be renamed in Keycloak.
 
 | Type | User step | `link_mechanism` | Broker unlinks | Delivered to the backend as |
 | --- | --- | --- | --- | --- |
@@ -528,7 +535,7 @@ The broker refuses to start, naming the problem, when:
 
 | Condition | Fix |
 | --- | --- |
-| An `alias` does not match `^[a-z0-9][a-z0-9-]*$`, or two entries share an `alias` | Rename the alias; for `keycloak-brokered`, rename the identity provider in the Keycloak realm too |
+| An `alias` is not lowercase words joined by `-` or by `_` (see [Identity provider types](#identity-provider-types)), or two entries share an `alias` | Rename the alias; for `keycloak-brokered`, rename the identity provider in the Keycloak realm too |
 | An `oauth21-direct` entry exists and `BROKER_PUBLIC_ORIGIN` or `BROKER_STATE_KEY` is empty | Set `broker.publicOrigin` and `broker.oauth21.existingStateKeySecret` |
 | An `oauth21-direct` entry has no `clientId` and `OAUTH21_CLIENT_ID` is empty | Outside the chart only; the chart always sets it from `hosts.mcp` |
 | A confidential `oauth21-direct` entry has no `clientId` or an empty secret, or two confidential aliases map to the same `OAUTH21_CLIENT_SECRET_<ALIAS>` | Fix the entry, or rename an alias |
