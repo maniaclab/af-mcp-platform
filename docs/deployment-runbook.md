@@ -331,8 +331,9 @@ The chart does not deploy one.
 
 Every Vault-backed store lives under one root, `<kvRoot>/<store>`, on the KV
 mount `broker.oauth21.tokenStore.vault.kvMount` (default `secret`). The stores
-are `tokens`, `token-registry`, `principal-cache`, `maintenance-mode`, `x509`,
-`krb5`, `servicex` and `credmon`.
+are `tokens`, `token-registry`, `client-authorizations` (it follows
+`broker.tokenRegistry.backend`), `principal-cache`, `maintenance-mode`,
+`x509`, `krb5`, `servicex` and `credmon`.
 
 1. Enable KV v2 at the mount if it is not enabled yet:
    `vault secrets enable -path=secret kv-v2`.
@@ -386,7 +387,12 @@ under the old root; copy them in Vault if they must survive.
 #### Narrower policies per store
 
 If your site writes one policy per store instead of the subtree policy above,
-two stores need more than read and write on their own prefix:
+grant each store its own prefix. A store without a grant fails with
+`permission denied` (Vault status 403) on its first read: for
+`client-authorizations`, the consent page of an MCP client sign-in answers
+HTTP 500. It needs `create`, `read` and `update` on
+`data/<kvRoot>/client-authorizations/*` and nothing on `metadata`. Two stores
+need more than read and write on their own prefix:
 
 - **`x509`** holds one record per user at
   `<kvMount>/data/<kvRoot>/x509/<subject>/x509`: the Globus passphrase, the
@@ -988,10 +994,17 @@ permissions and lifetime of the PAT it receives, or denies it. See
 1. Remove `broker.tokenMint` from your values; the schema rejects it.
 2. Keep `broker.oauth21.existingStateKeySecret` and `broker.publicOrigin`: the
    flow is on whenever the state key is set.
-3. Optionally list the clients allowed to start the flow in
+3. If `broker.tokenRegistry.backend` is `vault` and your Vault policy grants
+   each store separately instead of the whole `<kvRoot>` subtree, grant
+   `create`, `read` and `update` on
+   `<kvMount>/data/<kvRoot>/client-authorizations/*` before upgrading: the
+   user's approvals are stored there, and without the grant the consent page
+   answers HTTP 500. See
+   [Narrower policies per store](#narrower-policies-per-store).
+4. Optionally list the clients allowed to start the flow in
    `broker.mcpOAuth.allowedClientIds`, for example
    `["https://claude.ai/oauth/claude-code-client-metadata"]`.
-4. After the upgrade, delete the Keycloak client that `broker.tokenMint.clientId`
+5. After the upgrade, delete the Keycloak client that `broker.tokenMint.clientId`
    named, and the Secret that held its `token-mint-client-secret`.
 
 PATs minted before the upgrade keep working until they expire or are revoked.

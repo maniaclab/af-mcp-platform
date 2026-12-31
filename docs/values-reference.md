@@ -142,7 +142,7 @@ each entry must set the field.
 | `broker.credmon.prometheusRule.enabled` | boolean | `false` | no | Alert when no sync has succeeded for 2x the interval. |
 | `broker.credmon.prometheusRule.namespace` | string | `""` | no | Namespace for the PrometheusRule; defaults to the release namespace. |
 | `broker.credmon.prometheusRule.labels` | object | `{}` | no | Extra labels so your Prometheus' ruleSelector picks the rule up. |
-| `broker.vault.kvRoot` | string | `""` | no | Root path under oauth21.tokenStore.vault.kvMount from which the broker derives the KV-v2 prefix of every Vault-backed store: tokens, token-registry, principal-cache, maintenance-mode, x509, krb5, servicex and credmon, each as {kvRoot}/<name>. |
+| `broker.vault.kvRoot` | string | `""` | no | Root path under oauth21.tokenStore.vault.kvMount from which the broker derives the KV-v2 prefix of every Vault-backed store: tokens, token-registry, client-authorizations, principal-cache, maintenance-mode, x509, krb5, servicex and credmon, each as {kvRoot}/<name>. |
 | `broker.oauth21.existingStateKeySecret` | string | `""` | no | Name of a pre-existing Secret providing the Fernet key (urlsafe- base64-encoded 32 bytes) that encrypts the OAuth 2.1 linking flow's `state` token. |
 | `broker.oauth21.stateIssuer` | string | `""` | no | `iss`/`aud` self-reference embedded in the state token. |
 | `broker.oauth21.tokenStore.backend` | `in_memory`, `in-memory`, `vault` | `"in-memory"` | no | Where OAuth 2.1 credentials are stored: "in-memory" or "vault". |

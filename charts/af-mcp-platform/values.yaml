@@ -498,8 +498,8 @@ broker:
 
   # Root path under oauth21.tokenStore.vault.kvMount from which the broker
   # derives the KV-v2 prefix of every Vault-backed store: tokens, token-registry,
-  # principal-cache, maintenance-mode, x509, krb5, servicex and credmon, each as
-  # {kvRoot}/<name>. Required (non-empty) whenever any Vault-backed store is in
+  # client-authorizations, principal-cache, maintenance-mode, x509, krb5,
+  # servicex and credmon, each as {kvRoot}/<name>. Required (non-empty) whenever any Vault-backed store is in
   # use: a store selecting backend "vault", or an x509, krb5-token or
   # servicex-token identityProviders entry. Two releases sharing one Vault KV
   # mount must set different roots, and the Vault policy must grant each release
