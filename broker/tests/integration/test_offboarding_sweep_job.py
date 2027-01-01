@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any
 import httpx2
 import pytest
 import structlog.testing
-from cryptography.fernet import Fernet
 from offboarding_support import (
     ALL_HELD,
     DAY,
@@ -127,8 +126,6 @@ def world(monkeypatch: pytest.MonkeyPatch, sa_token_path: Path) -> _World:
             ]
         ),
         "OAUTH21_CLIENT_ID": "https://mcp.example.com/.well-known/cimd",
-        "BROKER_PUBLIC_ORIGIN": "https://mcp.example.com",
-        "BROKER_STATE_KEY": Fernet.generate_key().decode(),
         "TOKEN_STORE_BACKEND": "vault",
         "TOKEN_REGISTRY_BACKEND": "vault",
         "PRINCIPAL_CACHE_BACKEND": "vault",

@@ -39,18 +39,19 @@ CLIENT_ID = "https://client.example/.well-known/oauth-client"
 DAY = 24 * 60 * 60.0
 
 
-async def seed_linked_user(vault_kv: VaultKV, subject: str) -> None:
-    """Give *subject* a record in every store: an oauth21 link, x509, krb5 and ServiceX links, an active PAT, an MCP client approval and a principal-cache record."""
-    now = datetime.now(UTC)
+async def seed_oauth21_link(
+    vault_kv: VaultKV, subject: str, alias: str = OAUTH21_ALIAS
+) -> None:
+    """Give *subject* an oauth21-direct link under *alias*, its refresh token ``refresh-placeholder``."""
     await VaultTokenStore(vault_kv=vault_kv, kv_path_prefix=KV_PATHS.tokens).write_cas(
         subject,
-        OAUTH21_ALIAS,
+        alias,
         StoredOAuthCredential(
-            alias=OAUTH21_ALIAS,
+            alias=alias,
             subject=subject,
             access_token=SecretStr("access-placeholder"),
             refresh_token=SecretStr("refresh-placeholder"),
-            expires_at=now + timedelta(hours=1),
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
             refresh_expires_at=None,
             scope=["read:legacy_api"],
             issuer="https://indico.invalid",
@@ -58,6 +59,11 @@ async def seed_linked_user(vault_kv: VaultKV, subject: str) -> None:
         ),
         None,
     )
+
+
+async def seed_linked_user(vault_kv: VaultKV, subject: str) -> None:
+    """Give *subject* a record in every store: an oauth21 link, x509, krb5 and ServiceX links, an active PAT, an MCP client approval and a principal-cache record."""
+    await seed_oauth21_link(vault_kv, subject)
     await VaultX509Store(vault_kv=vault_kv, kv_path_prefix=KV_PATHS.x509).store_link(
         subject,
         passphrase=SecretStr("passphrase-placeholder"),

@@ -12,12 +12,14 @@ import pytest
 import structlog.testing
 import yaml
 from config_chart_env_support import _clear_settings_env
-from vault_fakes import FakeVault
+from offboarding_support import seed_oauth21_link
+from vault_fakes import FakeVault, make_vault_kv
 
 from af_mcp_broker.config import Settings
 from af_mcp_broker.reports.run import run_daily_report
-from af_mcp_broker.wiring import credmon_job
+from af_mcp_broker.wiring import credmon_job, offboarding_job
 from af_mcp_broker.wiring.credmon_job import run_credmon_sync
+from af_mcp_broker.wiring.offboarding_job import run_offboarding_sweep
 
 if TYPE_CHECKING:
     from contextlib import AsyncExitStack
@@ -682,6 +684,98 @@ async def test_the_daily_report_job_runs_with_exactly_its_rendered_env(
     [enqueued] = [e for e in logs if e["event"] == "report.daily.enqueued"]
     assert enqueued["channels"] == ["slack-ops"]
     assert enqueued["unavailable"] == []
+
+
+_BASE_IDENTITY_PROVIDERS = yaml.safe_load(_BASE_VALUES.read_text())["broker"][
+    "identityProviders"
+]
+_KEYCLOAK_ADMIN = "https://keycloak.example.com/admin/realms/example"
+
+
+async def test_the_offboarding_job_runs_with_exactly_its_rendered_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sa_token_path: Path
+) -> None:
+    """Nothing the sweep needs was left out of its env: it revokes a departed user's oauth21-direct links, public and confidential, on it alone."""
+    # The CI values' oauth21-direct entries, each given a revocation endpoint:
+    # rucio-mcp-example is a public client named by the broker's CIMD URL,
+    # jupyterhub-example a confidential client with its own client_id.
+    revocation = {
+        "rucio-mcp-example": "https://rucio-mcp.example.com/revoke",
+        "jupyterhub-example": "https://jupyterhub.example.com/hub/api/oauth2/revoke",
+    }
+    overlay = tmp_path / "revocation-endpoints.yaml"
+    overlay.write_text(
+        yaml.safe_dump(
+            {
+                "broker": {
+                    "identityProviders": [
+                        entry | {"revocationEndpoint": revocation[entry["alias"]]}
+                        if entry["alias"] in revocation
+                        else entry
+                        for entry in _BASE_IDENTITY_PROVIDERS
+                    ]
+                }
+            }
+        )
+    )
+    docs = _render(
+        *_OFFBOARDING,
+        *_EVERY_SECRET,
+        "broker.offboarding.dryRun=false",
+        "broker.offboarding.graceDays=0",
+        overlay=overlay,
+    )
+    env = _job_settings_env(docs, _OFFBOARDING_JOB, tmp_path)
+    env["VAULT_SA_TOKEN_PATH"] = str(sa_token_path)
+    _clear_settings_env(monkeypatch, env)
+    fake = FakeVault()
+    revoked: list[tuple[str, dict[str, str]]] = []
+
+    def _handle(request: httpx2.Request) -> httpx2.Response:
+        url = str(request.url)
+        if url in revocation.values():
+            revoked.append((url, dict(httpx2.QueryParams(request.content.decode()))))
+            return httpx2.Response(200, request=request)
+        if url.endswith("/protocol/openid-connect/token"):
+            return httpx2.Response(
+                200,
+                json={"access_token": "admin-placeholder", "expires_in": 300},
+                request=request,
+            )
+        if url.startswith(f"{_KEYCLOAK_ADMIN}/users/"):
+            subject = url.removeprefix(f"{_KEYCLOAK_ADMIN}/users/")
+            user = {"id": subject, "enabled": False, "email": ""}
+            return httpx2.Response(200, json=user, request=request)
+        return fake.handle(request)
+
+    def _client(stack: AsyncExitStack) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(transport=httpx2.MockTransport(_handle))
+
+    monkeypatch.setattr(offboarding_job, "build_http_client", _client)
+    vault_kv = make_vault_kv(fake, sa_token_path)
+    for alias in revocation:
+        await seed_oauth21_link(vault_kv, "sub-leaver", alias)
+
+    assert await run_offboarding_sweep(Settings(_env_file=None)) == 0
+    assert sorted(revoked) == [
+        (
+            revocation["jupyterhub-example"],
+            {
+                "token": "refresh-placeholder",
+                "token_type_hint": "refresh_token",
+                "client_id": "service-af-mcp-platform",
+                "client_secret": "placeholder",
+            },
+        ),
+        (
+            revocation["rucio-mcp-example"],
+            {
+                "token": "refresh-placeholder",
+                "token_type_hint": "refresh_token",
+                "client_id": "https://mcp.example.com/.well-known/cimd",
+            },
+        ),
+    ]
 
 
 @pytest.mark.parametrize(
