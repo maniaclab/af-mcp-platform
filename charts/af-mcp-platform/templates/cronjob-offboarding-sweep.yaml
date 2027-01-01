@@ -1,0 +1,12 @@
+{{- if .Values.broker.offboarding.enabled }}
+# The offboarding sweep (broker offboarding/, wiring/offboarding_job.py):
+# removes the stored credentials, PATs and MCP client approvals of users the
+# Keycloak directory reports gone for broker.offboarding.graceDays, or only
+# logs and audits them while broker.offboarding.dryRun is true. The record of
+# who has been gone since when is one check-and-set Vault record that only
+# this job writes; concurrencyPolicy: Forbid keeps two passes from running at
+# once, so the job takes no lease. It reads the directory, the stores and the
+# oauth21-direct entries it revokes through, so it gets only their settings:
+# never the identity-token signing key, which it does not need.
+{{ include "af-mcp-platform.broker.cronJob" (dict "root" $ "name" "offboarding-sweep" "schedule" .Values.broker.offboarding.schedule "args" (list "offboarding" "sweep") "env" (include "af-mcp-platform.broker.offboardingEnv" $) "onlyEnv" true) }}
+{{- end }}

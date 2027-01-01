@@ -287,6 +287,19 @@ whose secret is missing.
 {{- end }}
 
 {{/*
+OAUTH21_CLIENT_ID, the broker's CIMD URL, when an identityProviders entry is
+oauth21-direct: an entry without its own client_id identifies the broker by
+it on every token and revocation request. Part of af-mcp-platform.broker.env,
+and the offboarding job's env (it revokes oauth21-direct links).
+*/}}
+{{- define "af-mcp-platform.oauth21ClientIdEnv" -}}
+{{- if eq (include "af-mcp-platform.hasOAuth21Provider" .) "true" }}
+- name: OAUTH21_CLIENT_ID
+  value: {{ printf "https://%s/.well-known/cimd" .Values.hosts.mcp | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
 True when at least one broker.identityProviders entry is type
 "oauth21-direct" — gates OAUTH21_CLIENT_ID/OAUTH21_STATE_ISSUER env wiring,
 which only matters for that provider type. BROKER_STATE_KEY is NOT gated on
@@ -434,13 +447,10 @@ startup refusal (Settings._validate_replica_state_config) for the chart path.
 {{- include "af-mcp-platform.oauth21ClientSecretEnv" . }}
 # OAuth 2.1 direct-linking-flow infrastructure — only needed when at
 # least one identityProviders entry is oauth21-direct.
-{{- if eq (include "af-mcp-platform.hasOAuth21Provider" .) "true" }}
-- name: OAUTH21_CLIENT_ID
-  value: {{ printf "https://%s/.well-known/cimd" .Values.hosts.mcp | quote }}
-{{- if .Values.broker.oauth21.stateIssuer }}
+{{- include "af-mcp-platform.oauth21ClientIdEnv" . }}
+{{- if and (eq (include "af-mcp-platform.hasOAuth21Provider" .) "true") .Values.broker.oauth21.stateIssuer }}
 - name: OAUTH21_STATE_ISSUER
   value: {{ .Values.broker.oauth21.stateIssuer | quote }}
-{{- end }}
 {{- end }}
 # BROKER_STATE_KEY protects both the oauth21-direct linking flow's state
 # AND the MCP OAuth bootstrap flow's consent tickets and codes (the broker
@@ -595,8 +605,9 @@ The Keycloak directory the broker resolves a user's groups, POSIX identity
 and display name from: the realm (OIDC_ISSUER, OIDC_INTERNAL_URL), the admin
 service account and the user-profile attributes it reads. Part of
 af-mcp-platform.broker.env, the credmon-sync job's env (the storer resolves
-each user's unixname from it) and, when it names users
-(broker.reports.daily.includeUsers), the daily-report job's env.
+each user's unixname from it), the offboarding job's env (it sees who has
+left) and, when it names users (broker.reports.daily.includeUsers), the
+daily-report job's env.
 */}}
 {{- define "af-mcp-platform.broker.directoryEnv" }}
 # Issuer is the shared top-level `oidc.issuer` (also consumed by the portal).
@@ -675,7 +686,7 @@ The service catalog's settings: the builtin service's name and the identity
 providers (BUILTIN_SERVICE_NAME, IDENTITY_PROVIDERS). Plain values, no
 Secret: an oauth21-direct entry's client secret is rendered separately
 (af-mcp-platform.oauth21ClientSecretEnv). Part of af-mcp-platform.broker.env,
-and the credmon-sync and daily-report jobs' env.
+and the credmon-sync, daily-report and offboarding jobs' env.
 */}}
 {{- define "af-mcp-platform.broker.catalogEnv" }}
 # Name of the builtin gateway service (issue #240) -- the broker's own af_*
@@ -775,8 +786,9 @@ failing the render says so before anything is deployed.
 
 {{/*
 The platform access groups (ACCESS_GROUPS), when any are set. Part of
-af-mcp-platform.broker.env, and the credmon-sync job's env: the storer holds
-a credential only for a platform member.
+af-mcp-platform.broker.env, and the credmon-sync job's env (the storer holds
+a credential only for a platform member) and the offboarding job's env (a
+user outside them has left).
 */}}
 {{- define "af-mcp-platform.broker.accessGroupsEnv" -}}
 {{- if .Values.broker.accessGroups }}

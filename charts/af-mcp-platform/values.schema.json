@@ -554,6 +554,26 @@
           },
           "additionalProperties": false
         },
+        "offboarding": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "schedule": {
+              "type": "string",
+              "minLength": 1
+            },
+            "graceDays": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dryRun": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
         "vault": {
           "type": "object",
           "properties": {

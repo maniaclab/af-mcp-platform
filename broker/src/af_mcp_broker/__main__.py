@@ -10,7 +10,9 @@ subcommands each run one pass and exit:
 - ``af-mcp-broker credmon sync`` runs one HTCondor credmon cycle
   (wiring/credmon_job.py);
 - ``af-mcp-broker token sweep`` sweeps expired records from the Vault token
-  registry (token_sweep.py).
+  registry (token_sweep.py);
+- ``af-mcp-broker offboarding sweep`` removes the stored credentials of users
+  who have left the platform (wiring/offboarding_job.py).
 
 A job subcommand loads ``Settings`` from the environment as the server does,
 configures the same JSON logging, and exits with the job's exit code. It does
@@ -34,6 +36,7 @@ from af_mcp_broker.reports.run import run_daily_report
 from af_mcp_broker.token_sweep import run_token_sweep
 from af_mcp_broker.usage.rollup import run_usage_rollup
 from af_mcp_broker.wiring.credmon_job import run_credmon_sync
+from af_mcp_broker.wiring.offboarding_job import run_offboarding_sweep
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -79,6 +82,14 @@ def _parser() -> argparse.ArgumentParser:
     token.add_subparsers(dest="job", required=True).add_parser(
         "sweep", help="remove expired records from the Vault token registry"
     )
+    offboarding = commands.add_parser(
+        "offboarding", help="remove what users who left the platform hold"
+    )
+    offboarding.add_subparsers(dest="job", required=True).add_parser(
+        "sweep",
+        help="remove the stored credentials, PATs and client approvals of users "
+        "gone for OFFBOARDING_GRACE_DAYS (only logs them while OFFBOARDING_DRY_RUN)",
+    )
     return parser
 
 
@@ -90,6 +101,8 @@ async def _run_job(args: argparse.Namespace, settings: Settings) -> int:
             return await run_credmon_sync(settings)
         case ("token", "sweep"):
             return await run_token_sweep(settings)
+        case ("offboarding", "sweep"):
+            return await run_offboarding_sweep(settings)
         case _:
             return await run_daily_report(settings, force=args.force)
 

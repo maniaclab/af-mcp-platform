@@ -341,7 +341,7 @@ Every Vault-backed store lives under one root, `<kvRoot>/<store>`, on the KV
 mount `broker.oauth21.tokenStore.vault.kvMount` (default `secret`). The stores
 are `tokens`, `token-registry`, `client-authorizations` (it follows
 `broker.tokenRegistry.backend`), `principal-cache`, `maintenance-mode`,
-`x509`, `krb5`, `servicex` and `credmon`.
+`x509`, `krb5`, `servicex`, `credmon` and `offboarding`.
 
 1. Enable KV v2 at the mount if it is not enabled yet:
    `vault secrets enable -path=secret kv-v2`.
@@ -400,7 +400,7 @@ grant each store its own prefix. A store without a grant fails with
 `permission denied` (Vault status 403) on its first read: for
 `client-authorizations`, the consent page of an MCP client sign-in answers
 HTTP 500. It needs `create`, `read` and `update` on
-`data/<kvRoot>/client-authorizations/*` and nothing on `metadata`. Two stores
+`data/<kvRoot>/client-authorizations/*` and nothing on `metadata`. Three stores
 need more than read and write on their own prefix:
 
 - **`x509`** holds one record per user at
@@ -432,6 +432,49 @@ need more than read and write on their own prefix:
     failed cycle's error, and
     `GET /v1/admin/credmon` cannot read the status. [HTCondor Credmon](credmon.md)
     describes the sync.
+
+- **`offboarding`** keeps one record, `<kvMount>/data/<kvRoot>/offboarding/gone-since`:
+    the time each departed user was first seen gone. The
+    [offboarding sweep](#offboarding-sweep) job writes it and needs `create`,
+    `read` and `update` on `data/<kvRoot>/offboarding/*`. It finds users by
+    listing the stores, which needs `list` on these bare paths, beyond what each
+    store's own grant gives:
+
+    ```hcl
+    path "secret/data/af-mcp/offboarding/*" {
+      capabilities = ["create", "read", "update"]
+    }
+    # the OAuth 2.1 token store: its users, then each user's linked aliases
+    path "secret/metadata/af-mcp/tokens" {
+      capabilities = ["list"]
+    }
+    path "secret/metadata/af-mcp/tokens/*" {
+      capabilities = ["list"]
+    }
+    # one per Vault-backed identity store you configure: x509, krb5, servicex
+    path "secret/metadata/af-mcp/x509" {
+      capabilities = ["list"]
+    }
+    path "secret/metadata/af-mcp/token-registry/by-principal" {
+      capabilities = ["list"]
+    }
+    path "secret/metadata/af-mcp/client-authorizations/by-principal" {
+      capabilities = ["list"]
+    }
+    # when broker.principalCache.backend is vault
+    path "secret/metadata/af-mcp/principal-cache" {
+      capabilities = ["list"]
+    }
+    ```
+
+    Removing a user's records needs what their own unlink and an admin's token
+    revocation need: `delete` on `metadata/<kvRoot>/tokens/*`,
+    `metadata/<kvRoot>/x509/*`, `metadata/<kvRoot>/krb5/*` and
+    `metadata/<kvRoot>/servicex/*`, and `read` and `update` on the token
+    registry and `client-authorizations`. Deleting the user's principal-cache
+    record needs `delete` on `metadata/<kvRoot>/principal-cache/*`. A missing grant fails the run with
+    `offboarding.failed` (listing) or `offboarding.remove_failed` (removing),
+    each naming `permission denied` (Vault status 403).
 
 ### 🔧 4. Postgres (optional)
 
@@ -1017,6 +1060,78 @@ at `/.well-known/jwks.json`. Backends find keys through that JWKS, so a rotation
    clock differences between hosts, so that no valid token signed with the old
    key remains. Then remove the old public key from
    the additional-public-keys Secret and roll again.
+
+### 🔧 Offboarding sweep
+
+A user disabled or deleted in Keycloak, or removed from
+`broker.accessGroups`, loses access within one principal-cache refresh, but
+what the broker stores for them stays. The offboarding sweep removes it: a
+CronJob (`af-mcp-broker offboarding sweep`) that, for every user the
+directory has reported gone without a break for `broker.offboarding.graceDays`
+(default 14) days, does what the user's own unlink does for every linked
+identity, and what an admin's revocation does for their PATs and MCP client
+approvals:
+
+- revokes each linked `oauth21-direct` account at its authorization server
+  when the entry has a `revocationEndpoint`, then deletes the stored tokens;
+- deletes the x509 record (the Globus passphrase and the proxy), the Kerberos
+  keytab and ticket, and the ServiceX tokens;
+- revokes every active PAT and deletes every MCP client approval;
+- deletes the user's principal-cache record (email, display name, groups and
+  POSIX identity) when `broker.principalCache.backend` is `vault`.
+
+A principal-cache record alone does not make a user a candidate: the sweep
+looks only at users who hold a credential, a PAT or an MCP client approval,
+and deletes their principal-cache record together with those.
+
+A user who comes back inside the window keeps everything, and the count starts
+again if they leave later. When Keycloak cannot answer for a user (unreachable,
+an error status, a malformed answer), the sweep keeps that user and logs
+`offboarding.directory_unavailable` at `warning`: a Keycloak outage never
+removes anyone. A store kept in memory lives in the broker process, out of the
+job's reach, so the sweep covers only the Vault-backed stores; it refuses to
+run (exit code 2) when no store is in Vault or `broker.keycloakAdmin` is
+unset. Credentials the broker already handed to backend services stay valid
+until they expire.
+
+1. Grant the job's Vault reads and writes. The subtree policy in
+   [step 3](#3-vault-or-openbao) already covers them; with per-store policies,
+   add the `offboarding` grants in
+   [Narrower policies per store](#narrower-policies-per-store).
+2. Turn the sweep on. It starts as a dry run, which removes nothing:
+
+    ```yaml
+    broker:
+      offboarding:
+        enabled: true
+        schedule: "47 3 * * *"   # daily, UTC
+        graceDays: 14
+        dryRun: true
+    ```
+
+3. Read what the dry runs would remove. Each user past the window gets an
+    `offboarding.removal_planned` line (with `subject`, `stores`, `reason` and
+    `gone_since`) and an audit record whose `action` is the same; every run ends
+    with `offboarding.completed`:
+
+    ```bash
+    # The sweep's Jobs are named after the CronJob, newest last.
+    kubectl get jobs -n <namespace> --sort-by=.metadata.creationTimestamp \
+      | grep offboarding-sweep
+    kubectl logs -n <namespace> job/<job name> \
+      | jq -c 'select(.event | startswith("offboarding."))'
+    ```
+
+    The first run only starts each departed user's window, so nothing is due
+    before the run `graceDays` later.
+
+4. When the planned removals are right, set `dryRun: false`. From then on each
+   removed user gets an `offboarding.removed` line and audit record.
+
+A run that cannot list the stores or write its record exits 1 with
+`offboarding.failed`; a user whose removal fails is logged with
+`offboarding.remove_failed`, kept for the next run, and the run exits 1. The
+CronJob retries a failed run twice; a repeated run is safe.
 
 ### 🔧 Upgrades
 

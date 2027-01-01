@@ -54,6 +54,10 @@ def test_narrow_broker_root_keeps_every_store_under_its_own_subtree() -> None:
     assert all(p.startswith("example-ops/") for p in _derived("example-ops").values())
 
 
+def test_the_offboarding_record_lives_under_the_root() -> None:
+    assert VaultKvPaths(root="mcp").offboarding == "mcp/offboarding"
+
+
 def test_derived_prefixes_are_distinct() -> None:
     derived = list(_derived("mcp").values())
     assert len(set(derived)) == len(derived)

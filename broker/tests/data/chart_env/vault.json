@@ -112,6 +112,8 @@
     "notification_channels": [],
     "oauth21_client_id": "https://mcp.example.com/.well-known/cimd",
     "oauth21_state_issuer": "",
+    "offboarding_dry_run": true,
+    "offboarding_grace_days": 14,
     "oidc_audience": "mcp-gateway",
     "oidc_internal_url": "",
     "oidc_issuer": "https://keycloak.example.com/realms/example",

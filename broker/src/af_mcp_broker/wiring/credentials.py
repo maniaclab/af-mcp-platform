@@ -241,9 +241,13 @@ def _build_broker_issued_provider(
     )
 
 
-def _build_oauth21_provider(
-    cfg: OAuth21DirectProviderConfig, deps: _ProviderDeps
-) -> CredentialProvider:
+def build_oauth21_provider(
+    cfg: OAuth21DirectProviderConfig,
+    settings: Settings,
+    store: InMemoryTokenStore | VaultTokenStore,
+    http_client: httpx2.AsyncClient,
+) -> OAuth21Provider:
+    """Construct the provider for one ``oauth21-direct`` entry over *store*; the offboarding job builds these alone, to revoke a departed user's links."""
     return OAuth21Provider(
         alias=cfg.alias,
         targets=frozenset(cfg.targets),
@@ -251,15 +255,23 @@ def _build_oauth21_provider(
         token_endpoint=str(cfg.token_endpoint),
         issuer=cfg.issuer,
         scope=cfg.scope,
-        store=deps.stores.token_store(),
+        store=store,
         # A provider registered under its own client_id uses it;
         # otherwise the broker identifies itself by its CIMD URL.
-        client_id=cfg.client_id or deps.settings.oauth21_client_id,
+        client_id=cfg.client_id or settings.oauth21_client_id,
         client_secret=cfg.client_secret,
         revocation_endpoint=(
             str(cfg.revocation_endpoint) if cfg.revocation_endpoint else None
         ),
-        http_client=deps.http_client,
+        http_client=http_client,
+    )
+
+
+def _build_oauth21_provider(
+    cfg: OAuth21DirectProviderConfig, deps: _ProviderDeps
+) -> CredentialProvider:
+    return build_oauth21_provider(
+        cfg, deps.settings, deps.stores.token_store(), deps.http_client
     )
 
 

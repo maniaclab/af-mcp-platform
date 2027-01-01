@@ -592,6 +592,11 @@ class VaultKvPaths(BaseModel):
         """Credmon sync lease and status records."""
         return f"{self.root}/credmon"
 
+    @property
+    def offboarding(self) -> str:
+        """The offboarding sweep's gone-since record: ``{prefix}/gone-since``."""
+        return f"{self.root}/offboarding"
+
 
 class CredmonApiConfig(BaseModel):
     """Where the credmon storer stores top tokens: the htcondor-api service, its token file and the user domain."""
@@ -1147,6 +1152,14 @@ class Settings(BaseSettings):
     # 7 days: long enough that a recently-expired token still shows up as
     # "expired" (not simply gone) on the portal's token list for a while.
     token_sweep_grace_seconds: int = 7 * 24 * 60 * 60
+
+    # The offboarding sweep (offboarding/, issue #751): a subject the
+    # directory reports deleted or disabled, or outside ACCESS_GROUPS,
+    # continuously for this many days has its stored credentials, PATs and
+    # MCP client approvals removed. While dry_run is true a run only logs and
+    # audits what it would remove.
+    offboarding_grace_days: int = Field(default=14, ge=0)
+    offboarding_dry_run: bool = True
 
     # Default lifetime (days) for a PAT minted via POST /v1/tokens when the
     # caller doesn't request a specific expires_in_days -- issue #144 step

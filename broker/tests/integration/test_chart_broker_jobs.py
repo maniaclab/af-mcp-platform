@@ -12,12 +12,14 @@ import pytest
 import structlog.testing
 import yaml
 from config_chart_env_support import _clear_settings_env
-from vault_fakes import FakeVault
+from offboarding_support import seed_oauth21_link
+from vault_fakes import FakeVault, make_vault_kv
 
 from af_mcp_broker.config import Settings
 from af_mcp_broker.reports.run import run_daily_report
-from af_mcp_broker.wiring import credmon_job
+from af_mcp_broker.wiring import credmon_job, offboarding_job
 from af_mcp_broker.wiring.credmon_job import run_credmon_sync
+from af_mcp_broker.wiring.offboarding_job import run_offboarding_sweep
 
 if TYPE_CHECKING:
     from contextlib import AsyncExitStack
@@ -48,6 +50,9 @@ _JOB_POLICY = ("NetworkPolicy", "af-mcp-platform-broker-job")
 _ROLLUP_JOB = ("CronJob", "af-mcp-platform-broker-usage-rollup")
 _CREDMON_JOB = ("CronJob", "af-mcp-platform-broker-credmon-sync")
 _SWEEP_JOB = ("CronJob", "af-mcp-platform-broker-token-sweep")
+_OFFBOARDING = ("broker.offboarding.enabled=true",)
+_NO_OFFBOARDING = ("broker.offboarding.enabled=false",)
+_OFFBOARDING_JOB = ("CronJob", "af-mcp-platform-broker-offboarding-sweep")
 
 
 def _helm_template(
@@ -119,7 +124,7 @@ def test_no_cronjob_pod_matches_the_broker_service_selector(values: Path) -> Non
 def test_the_ci_values_render_every_broker_job() -> None:
     names = set()
     for values in _CI_VALUES:
-        docs = _render("tokenSweep.enabled=true", values=values)
+        docs = _render("tokenSweep.enabled=true", *_OFFBOARDING, values=values)
         names |= {name for (kind, name) in docs if kind == "CronJob"}
 
     assert {
@@ -127,17 +132,19 @@ def test_the_ci_values_render_every_broker_job() -> None:
         "af-mcp-platform-broker-usage-rollup",
         "af-mcp-platform-broker-credmon-sync",
         "af-mcp-platform-broker-token-sweep",
+        "af-mcp-platform-broker-offboarding-sweep",
     } <= names
 
 
 @pytest.mark.parametrize(
     ("sets", "values", "cronjob"),
     [
-        ((*_NO_SWEEP, *_ROLLUP), _BASE_VALUES, _ROLLUP_JOB),
-        (_NO_SWEEP, _CREDMON_VALUES, _CREDMON_JOB),
-        ((), _BASE_VALUES, _SWEEP_JOB),
+        ((*_NO_SWEEP, *_NO_OFFBOARDING, *_ROLLUP), _BASE_VALUES, _ROLLUP_JOB),
+        ((*_NO_SWEEP, *_NO_OFFBOARDING), _CREDMON_VALUES, _CREDMON_JOB),
+        (_NO_OFFBOARDING, _BASE_VALUES, _SWEEP_JOB),
+        ((*_NO_SWEEP, *_OFFBOARDING), _BASE_VALUES, _OFFBOARDING_JOB),
     ],
-    ids=["usage-rollup", "credmon-sync", "token-sweep"],
+    ids=["usage-rollup", "credmon-sync", "token-sweep", "offboarding-sweep"],
 )
 def test_each_job_alone_gets_the_job_network_policy(
     sets: tuple[str, ...], values: Path, cronjob: tuple[str, str]
@@ -153,7 +160,7 @@ def test_each_job_alone_gets_the_job_network_policy(
 
 
 def test_no_job_no_job_network_policy() -> None:
-    docs = _render(*_NO_SWEEP)
+    docs = _render(*_NO_SWEEP, *_NO_OFFBOARDING)
     assert not [name for (kind, name) in docs if kind == "CronJob"]
     assert _JOB_POLICY not in docs
 
@@ -164,8 +171,9 @@ def test_no_job_no_job_network_policy() -> None:
         (_ROLLUP, _BASE_VALUES, _ROLLUP_JOB),
         ((), _CREDMON_VALUES, _CREDMON_JOB),
         ((), _BASE_VALUES, _SWEEP_JOB),
+        (_OFFBOARDING, _BASE_VALUES, _OFFBOARDING_JOB),
     ],
-    ids=["usage-rollup", "credmon-sync", "token-sweep"],
+    ids=["usage-rollup", "credmon-sync", "token-sweep", "offboarding-sweep"],
 )
 def test_each_job_runs_once_at_a_time_in_utc(
     sets: tuple[str, ...], values: Path, cronjob: tuple[str, str]
@@ -268,6 +276,50 @@ def test_the_sweep_job_runs_the_sweep_command_through_the_job_helper() -> None:
     assert "command" not in container
     assert container["args"] == ["af-mcp-broker", "token", "sweep"]
     assert _env(container)["TOKEN_SWEEP_GRACE_SECONDS"] == "3600"
+
+
+# --- offboarding sweep ---------------------------------------------------------
+
+
+def test_the_offboarding_job_runs_a_daily_dry_run_by_default() -> None:
+    cronjob = _render(*_OFFBOARDING)[_OFFBOARDING_JOB]
+    container = _container(cronjob)
+
+    assert cronjob["spec"]["schedule"] == "47 3 * * *"
+    assert "command" not in container
+    assert container["args"] == ["af-mcp-broker", "offboarding", "sweep"]
+    env = _env(container)
+    assert env["OFFBOARDING_DRY_RUN"] == "true"
+    assert env["OFFBOARDING_GRACE_DAYS"] == "14"
+
+
+def test_the_offboarding_values_reach_the_job() -> None:
+    cronjob = _render(
+        *_OFFBOARDING,
+        "broker.offboarding.dryRun=false",
+        "broker.offboarding.graceDays=30",
+        "broker.offboarding.schedule=5 2 * * 1",
+    )[_OFFBOARDING_JOB]
+    env = _env(_container(cronjob))
+
+    assert cronjob["spec"]["schedule"] == "5 2 * * 1"
+    assert env["OFFBOARDING_DRY_RUN"] == "false"
+    assert env["OFFBOARDING_GRACE_DAYS"] == "30"
+
+
+def test_no_offboarding_job_by_default() -> None:
+    assert _OFFBOARDING_JOB not in _render(values=_MINIMAL_VALUES)
+
+
+@pytest.mark.parametrize(
+    "graceDays", ["-1", "fourteen"], ids=["negative", "not-a-number"]
+)
+def test_the_offboarding_grace_must_be_a_whole_number_of_days(graceDays: str) -> None:
+    result = _helm_template(
+        _BASE_VALUES, *_OFFBOARDING, f"broker.offboarding.graceDays={graceDays}"
+    )
+    assert result.returncode != 0
+    assert "graceDays" in result.stderr
 
 
 # --- what each job's pod carries ------------------------------------------------
@@ -464,6 +516,47 @@ def test_the_daily_report_job_gets_only_what_the_report_reads(
     assert {name: broker_env[name] for name in env} == env
 
 
+def test_the_offboarding_job_gets_only_what_the_sweep_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #751: the stores, the directory and what revoking an oauth21-direct link sends; no other Secret reaches its pod."""
+    docs = _render(*_OFFBOARDING, *_EVERY_SECRET, *_OPTIONAL)
+    env = _env(_container(docs[_OFFBOARDING_JOB]))
+
+    assert set(env) == {
+        *_VAULT_USE,
+        *_DIRECTORY,
+        "BUILTIN_SERVICE_NAME",
+        # Who has left.
+        "ACCESS_GROUPS",
+        # What revoking an oauth21-direct link sends.
+        "OAUTH21_CLIENT_ID",
+        "OAUTH21_CLIENT_SECRET_JUPYTERHUB_EXAMPLE",
+        # The sweep itself.
+        "OFFBOARDING_GRACE_DAYS",
+        "OFFBOARDING_DRY_RUN",
+        "LOG_LEVEL",
+    }
+    # Every setting but the sweep's own is the replicas' value.
+    shared = {
+        name: value
+        for name, value in env.items()
+        if not name.startswith("OFFBOARDING_")
+    }
+    broker_env = _env(_broker_container(docs))
+    assert {name: broker_env[name] for name in shared} == shared
+    settings = _parse_settings(env, monkeypatch)
+    assert settings.vault is not None
+    assert settings.access_groups == ["/example/af", "/example/ops"]
+    assert settings.offboarding_dry_run is True
+
+
+def test_the_offboarding_job_mounts_the_service_account_token() -> None:
+    pod = _pod(_render(*_OFFBOARDING)[_OFFBOARDING_JOB])["spec"]
+
+    assert pod["automountServiceAccountToken"] is True
+
+
 _CREDMON_IDENTITY_PROVIDERS = yaml.safe_load(_CREDMON_VALUES.read_text())["broker"][
     "identityProviders"
 ]
@@ -591,6 +684,98 @@ async def test_the_daily_report_job_runs_with_exactly_its_rendered_env(
     [enqueued] = [e for e in logs if e["event"] == "report.daily.enqueued"]
     assert enqueued["channels"] == ["slack-ops"]
     assert enqueued["unavailable"] == []
+
+
+_BASE_IDENTITY_PROVIDERS = yaml.safe_load(_BASE_VALUES.read_text())["broker"][
+    "identityProviders"
+]
+_KEYCLOAK_ADMIN = "https://keycloak.example.com/admin/realms/example"
+
+
+async def test_the_offboarding_job_runs_with_exactly_its_rendered_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sa_token_path: Path
+) -> None:
+    """Nothing the sweep needs was left out of its env: it revokes a departed user's oauth21-direct links, public and confidential, on it alone."""
+    # The CI values' oauth21-direct entries, each given a revocation endpoint:
+    # rucio-mcp-example is a public client named by the broker's CIMD URL,
+    # jupyterhub-example a confidential client with its own client_id.
+    revocation = {
+        "rucio-mcp-example": "https://rucio-mcp.example.com/revoke",
+        "jupyterhub-example": "https://jupyterhub.example.com/hub/api/oauth2/revoke",
+    }
+    overlay = tmp_path / "revocation-endpoints.yaml"
+    overlay.write_text(
+        yaml.safe_dump(
+            {
+                "broker": {
+                    "identityProviders": [
+                        entry | {"revocationEndpoint": revocation[entry["alias"]]}
+                        if entry["alias"] in revocation
+                        else entry
+                        for entry in _BASE_IDENTITY_PROVIDERS
+                    ]
+                }
+            }
+        )
+    )
+    docs = _render(
+        *_OFFBOARDING,
+        *_EVERY_SECRET,
+        "broker.offboarding.dryRun=false",
+        "broker.offboarding.graceDays=0",
+        overlay=overlay,
+    )
+    env = _job_settings_env(docs, _OFFBOARDING_JOB, tmp_path)
+    env["VAULT_SA_TOKEN_PATH"] = str(sa_token_path)
+    _clear_settings_env(monkeypatch, env)
+    fake = FakeVault()
+    revoked: list[tuple[str, dict[str, str]]] = []
+
+    def _handle(request: httpx2.Request) -> httpx2.Response:
+        url = str(request.url)
+        if url in revocation.values():
+            revoked.append((url, dict(httpx2.QueryParams(request.content.decode()))))
+            return httpx2.Response(200, request=request)
+        if url.endswith("/protocol/openid-connect/token"):
+            return httpx2.Response(
+                200,
+                json={"access_token": "admin-placeholder", "expires_in": 300},
+                request=request,
+            )
+        if url.startswith(f"{_KEYCLOAK_ADMIN}/users/"):
+            subject = url.removeprefix(f"{_KEYCLOAK_ADMIN}/users/")
+            user = {"id": subject, "enabled": False, "email": ""}
+            return httpx2.Response(200, json=user, request=request)
+        return fake.handle(request)
+
+    def _client(stack: AsyncExitStack) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(transport=httpx2.MockTransport(_handle))
+
+    monkeypatch.setattr(offboarding_job, "build_http_client", _client)
+    vault_kv = make_vault_kv(fake, sa_token_path)
+    for alias in revocation:
+        await seed_oauth21_link(vault_kv, "sub-leaver", alias)
+
+    assert await run_offboarding_sweep(Settings(_env_file=None)) == 0
+    assert sorted(revoked) == [
+        (
+            revocation["jupyterhub-example"],
+            {
+                "token": "refresh-placeholder",
+                "token_type_hint": "refresh_token",
+                "client_id": "service-af-mcp-platform",
+                "client_secret": "placeholder",
+            },
+        ),
+        (
+            revocation["rucio-mcp-example"],
+            {
+                "token": "refresh-placeholder",
+                "token_type_hint": "refresh_token",
+                "client_id": "https://mcp.example.com/.well-known/cimd",
+            },
+        ),
+    ]
 
 
 @pytest.mark.parametrize(
