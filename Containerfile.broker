@@ -1,4 +1,4 @@
-FROM ghcr.io/prefix-dev/pixi:latest@sha256:956c5b3640095935cec2f98e61decd53d2609dadda284e02b8d298e4ab53d4ab AS builder
+FROM ghcr.io/prefix-dev/pixi:0.87.0@sha256:956c5b3640095935cec2f98e61decd53d2609dadda284e02b8d298e4ab53d4ab AS builder
 
 WORKDIR /app
 # Copy everything including .git so hatch-vcs can read git tags for versioning.
