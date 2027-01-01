@@ -53,13 +53,13 @@ function toggle(permission: string, checked: boolean) {
 </script>
 
 <template>
-  <div class="tp__permgrid">
-    <fieldset v-for="group in permissionGroups" :key="group.kind" class="tp__perms">
+  <div class="pp__permgrid">
+    <fieldset v-for="group in permissionGroups" :key="group.kind" class="pp__perms">
       <legend>{{ group.label }}</legend>
       <div
         v-for="cap in group.permissions"
         :key="cap"
-        class="field tp__perm"
+        class="field pp__perm"
         data-orientation="horizontal"
       >
         <input
@@ -80,13 +80,13 @@ function toggle(permission: string, checked: boolean) {
 /* Read and state-changing permissions are two labelled groups, each a grid
    that fills the dialog width, so a typical permission count fits a laptop
    window without scrolling inside the dialog. */
-.tp__permgrid {
+.pp__permgrid {
   display: flex;
   flex-direction: column;
   gap: var(--space-12);
 }
 
-.tp__perms {
+.pp__perms {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
   gap: var(--space-8);
@@ -98,16 +98,16 @@ function toggle(permission: string, checked: boolean) {
 /* A flex item's default min-width (auto) stops a label from shrinking below
    its longest word, so an unbroken identifier would spill into the next grid
    column; let it shrink, and break inside a word only as a last resort. */
-.tp__perm,
-.tp__perm label {
+.pp__perm,
+.pp__perm label {
   min-width: 0;
 }
 
-.tp__perm label {
+.pp__perm label {
   overflow-wrap: anywhere;
 }
 
-.tp__perms legend {
+.pp__perms legend {
   margin-bottom: var(--space-8);
   font-size: var(--text-13);
   color: var(--color-af-text-secondary);

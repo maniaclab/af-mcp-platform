@@ -32,7 +32,7 @@ conda-forge on first use. Install it with
     pixi run -e portal dev
     ```
 
-    The task runs `npm install` when needed, then `astro dev` in `portal/`.
+    The task runs `npm ci` when needed, then `astro dev` in `portal/`.
 
 3. Open <http://localhost:4321>. The development server forwards every
    `/v1/*` request to the broker (the proxy is set in

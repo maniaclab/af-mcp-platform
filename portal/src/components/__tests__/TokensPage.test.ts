@@ -379,7 +379,7 @@ describe('TokensPage permission picker', () => {
   it('groups the permissions into read and state-changing fieldsets', async () => {
     const wrapper = await openPicker();
 
-    const groups = wrapper.findAll('dialog[open] fieldset.tp__perms');
+    const groups = wrapper.findAll('dialog[open] fieldset.pp__perms');
     expect(groups.map((g) => g.get('legend').text())).toEqual(['Read', 'State-changing']);
     const names = (g: (typeof groups)[number]) => g.findAll('label').map((l) => l.text());
     expect(names(groups[0])).toEqual(['Read data', 'Read search']);
@@ -395,7 +395,7 @@ describe('TokensPage permission picker', () => {
     await flushPromises();
     await wrapper.get('dialog[open] #tp-restrict').setValue(true);
 
-    const groups = wrapper.findAll('dialog[open] fieldset.tp__perms');
+    const groups = wrapper.findAll('dialog[open] fieldset.pp__perms');
     expect(groups).toHaveLength(1);
     expect(groups[0].get('legend').text()).toBe('Read');
   });
