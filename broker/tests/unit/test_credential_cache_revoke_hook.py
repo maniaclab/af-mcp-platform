@@ -176,3 +176,36 @@ async def test_revoke_logs_revoked_event_with_had_entry_false_when_nothing_cache
     assert len(revoked_logs) == 1
     assert revoked_logs[0]["had_entry"] is False
     assert revoked_logs[0]["cred_class"] is None
+
+
+async def test_forget_drops_the_entry_without_calling_the_hook():
+    """A revoke that arrived as a broadcast must not be broadcast again."""
+    calls: list[tuple[str, str]] = []
+    cache = CredentialCache(
+        on_revoke=lambda subject, target: calls.append((subject, target))
+    )
+    await cache.put("sub-1", TARGET, _cred(TARGET))
+
+    with structlog.testing.capture_logs() as logs:
+        cache.forget("sub-1", TARGET)
+
+    assert await cache.peek("sub-1", TARGET) is None
+    assert calls == []
+    assert [(e["event"], e["had_entry"]) for e in logs] == [
+        ("credential_cache.revoked", True)
+    ]
+
+
+async def test_forget_all_drops_every_entry_without_calling_the_hook():
+    calls: list[tuple[str, str]] = []
+    cache = CredentialCache(
+        on_revoke=lambda subject, target: calls.append((subject, target))
+    )
+    await cache.put("sub-1", TARGET, _cred(TARGET))
+    await cache.put("sub-2", "panda", _cred("panda"))
+
+    cache.forget_all()
+
+    assert await cache.peek("sub-1", TARGET) is None
+    assert await cache.peek("sub-2", "panda") is None
+    assert calls == []

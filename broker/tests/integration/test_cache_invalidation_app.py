@@ -20,6 +20,7 @@ from identities_support import _configure_oauth21_env
 from oauth21_support import ALIAS
 
 from af_mcp_broker.app import app as broker_app
+from af_mcp_broker.credentials.cache import _CacheEntry
 from af_mcp_broker.mcp.aggregator import (
     _CachedItems,
     _ObservableProxyProvider,
@@ -73,7 +74,12 @@ def test_app_drops_cached_listings_when_another_replica_publishes(
             await other_replica.publish(
                 LIST_CACHE_INVALIDATION_CHANNEL,
                 json.dumps(
-                    {"origin": "another-replica", "subject": subject, "target": service}
+                    {
+                        "origin": "another-replica",
+                        "kind": "link",
+                        "subject": subject,
+                        "target": service,
+                    }
                 ),
             )
         finally:
@@ -127,5 +133,48 @@ def test_app_publishes_an_unlink_for_other_replicas(
 
         message = received.result(timeout=_PUBSUB_TIMEOUT_SECONDS + 1)
 
+    assert message["kind"] == "revoke"
     assert message["subject"] == state["principal"].subject
     assert message["target"] is not None
+
+
+def test_app_drops_a_cached_credential_when_another_replica_revokes_it(
+    monkeypatch: pytest.MonkeyPatch,
+    app_client_factory: Callable[..., Any],
+    shared_state_url: str,
+) -> None:
+    monkeypatch.setenv("SHARED_STATE_URL", shared_state_url)
+    subject = f"alice-{uuid.uuid4()}"
+
+    async def revoke_from_another_replica() -> None:
+        await _await_app_subscribed(shared_state_url)
+        other_replica = RedisSharedState(shared_state_url)
+        try:
+            await other_replica.publish(
+                LIST_CACHE_INVALIDATION_CHANNEL,
+                json.dumps(
+                    {
+                        "origin": "another-replica",
+                        "kind": "revoke",
+                        "subject": subject,
+                        "target": "rucio",
+                    }
+                ),
+            )
+        finally:
+            await other_replica.close()
+
+    with app_client_factory():
+        credential_cache = broker_app.state.broker.credential_cache
+        credential_cache._entries[(subject, "rucio")] = _CacheEntry(
+            credential=object(), expires_at=time.time() + 3600
+        )
+
+        asyncio.run(revoke_from_another_replica())
+
+        deadline = time.monotonic() + _PUBSUB_TIMEOUT_SECONDS
+        while (subject, "rucio") in credential_cache._entries and (
+            time.monotonic() < deadline
+        ):
+            time.sleep(0.02)
+        assert (subject, "rucio") not in credential_cache._entries
