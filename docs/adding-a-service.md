@@ -816,8 +816,8 @@ and [Example: the ami-mcp side of an x509 backend](mcp-design.md#example-the-ami
    at least `addr` and `authRole`) and `broker.vault.kvRoot`, with a Vault
    policy on `<kvRoot>/*`; see
    [Deployment Runbook: Vault or OpenBao](deployment-runbook.md#3-vault-or-openbao). Proxies and passphrases are stored under
-   `<kvRoot>/x509`, one record per user shared by every `x509` entry; there is
-   no in-memory store.
+   `<kvRoot>/x509`, one record per user and `x509` entry; there is no
+   in-memory store.
 3. **voms-token-service.** Deploy it from its repository,
    [maniaclab/voms-token-service](https://github.com/maniaclab/voms-token-service).
    It is the only component that mounts the users' home directories

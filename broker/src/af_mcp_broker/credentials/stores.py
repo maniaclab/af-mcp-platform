@@ -2,14 +2,15 @@
 
 ``build_token_store`` picks the OAuth 2.1 token store from
 ``settings.token_store_backend``; ``ProviderStores`` builds that store and the
-three per-user Vault link stores (x509, krb5, servicex) for the providers that
-need them, the link stores existing whenever an ``identity_providers`` entry of
-that type is configured, with no backend setting of their own.
+per-user Vault link stores (x509, one per entry; krb5; servicex) for the
+providers that need them, the link stores existing whenever an
+``identity_providers`` entry of that type is configured, with no backend
+setting of their own.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, assert_never
 
 import structlog
@@ -55,11 +56,14 @@ def build_token_store(
 class VaultLinkStores:
     """The per-user Vault link stores, each present only when an ``identity_providers`` entry of its type is configured.
 
-    One KV record per subject regardless of how many entries of a type exist:
-    the link is per user, not per service (issue #112's custodianship model).
+    krb5 and ServiceX keep one KV record per subject regardless of how many
+    entries of the type exist: the link is per user, not per service (issue
+    #112's custodianship model). x509 keeps one record per subject and entry,
+    since each entry mints for its own VO (issue #761); ``x509`` maps each
+    entry's alias to its store.
     """
 
-    x509: VaultX509Store | None = None
+    x509: dict[str, VaultX509Store] = field(default_factory=dict)
     krb5: Krb5VaultStore | None = None
     servicex: VaultServiceXStore | None = None
 
@@ -73,16 +77,17 @@ class ProviderStores:
     refused to construct *settings* without them. The x509, krb5 and ServiceX
     link stores are implied unconditionally by their entry types (x509
     proxies and passphrases, krb5 tickets and keytabs, ServiceX refresh tokens
-    have no in-memory fallback). Each is one KV record per subject regardless
-    of how many entries of a type exist: the link is per user, not per
-    service (issue #112's custodianship model).
+    have no in-memory fallback). krb5 and ServiceX are one KV record per
+    subject regardless of how many entries of the type exist: the link is
+    per user, not per service (issue #112's custodianship model). x509 is
+    one store, and record, per entry (issue #761).
     """
 
     def __init__(self, settings: Settings, vaults: VaultConnections) -> None:
         self._settings = settings
         self._vaults = vaults
         self._token_store: InMemoryTokenStore | VaultTokenStore | None = None
-        self._x509: VaultX509Store | None = None
+        self._x509: dict[str, VaultX509Store] = {}
         self._krb5: Krb5VaultStore | None = None
         self._servicex: VaultServiceXStore | None = None
 
@@ -95,15 +100,25 @@ class ProviderStores:
             self._token_store = build_token_store(self._settings, self._vaults)
         return self._token_store
 
-    def x509(self) -> VaultX509Store:
-        """Return the x509 proxy and link store."""
-        if self._x509 is None:
+    def x509(self, alias: str, *, adopts_legacy_record: bool) -> VaultX509Store:
+        """Return the x509 proxy and link store of the entry *alias*.
+
+        *adopts_legacy_record* marks the default entry, whose store moves a
+        record stored without an alias to its own path (see
+        ``VaultX509Store``).
+        """
+        store = self._x509.get(alias)
+        if store is None:
             prefix = self._settings.vault_kv_paths.x509
-            self._x509 = VaultX509Store(
-                vault_kv=self._vault_kv(), kv_path_prefix=prefix
+            store = VaultX509Store(
+                vault_kv=self._vault_kv(),
+                kv_path_prefix=prefix,
+                alias=alias,
+                adopts_legacy_record=adopts_legacy_record,
             )
-            logger.info("x509.voms_service_mode", kv_path_prefix=prefix)
-        return self._x509
+            self._x509[alias] = store
+            logger.info("x509.voms_service_mode", kv_path_prefix=prefix, alias=alias)
+        return store
 
     def krb5(self) -> Krb5VaultStore:
         """Return the krb5 ticket and link store."""
@@ -133,5 +148,5 @@ class ProviderStores:
     def link_stores(self) -> VaultLinkStores:
         """Return the link stores built so far."""
         return VaultLinkStores(
-            x509=self._x509, krb5=self._krb5, servicex=self._servicex
+            x509=dict(self._x509), krb5=self._krb5, servicex=self._servicex
         )

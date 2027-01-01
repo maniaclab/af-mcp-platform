@@ -17,9 +17,10 @@ if TYPE_CHECKING:
 class VaultSubjectSource(SubjectSource):
     """Enumerates subjects by KV LIST of each kind's store prefix.
 
-    Every per-user store keys its records at ``{prefix}/{subject}/{kind}``
-    (credentials/x509_vault.py, krb5_vault.py, servicex_vault.py), so the
-    folder children of ``{prefix}`` are exactly the subjects with a record.
+    Every per-user store keys its records under ``{prefix}/{subject}/``
+    (``{subject}/{kind}`` in krb5_vault.py and servicex_vault.py,
+    ``{subject}/x509/{alias}`` in credentials/x509_vault.py), so the folder
+    children of ``{prefix}`` are exactly the subjects with a record.
     A kind with no configured prefix (e.g. one with no identity_providers
     entry, which has no Vault store) enumerates nothing.
     """

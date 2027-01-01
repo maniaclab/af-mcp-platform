@@ -36,6 +36,8 @@ KV_PATHS = VaultKvPaths(root="mcp")
 OAUTH21_ALIAS = "indico"
 REVOCATION_ENDPOINT = "https://indico.invalid/oauth/revoke"
 CLIENT_ID = "https://client.example/.well-known/oauth-client"
+# The aliases of the two x509 entries every seeded user has linked.
+X509_ALIASES = ("x509", "x509-cms")
 DAY = 24 * 60 * 60.0
 
 
@@ -61,15 +63,31 @@ async def seed_oauth21_link(
     )
 
 
+def _x509_record_paths(subject: str) -> list[str]:
+    """Return *subject*'s x509 record paths: one per entry in ``X509_ALIASES``, then the record stored without an alias."""
+    legacy = f"{KV_PATHS.x509}/{subject}/x509"
+    return [*(f"{legacy}/{alias}" for alias in X509_ALIASES), legacy]
+
+
 async def seed_linked_user(vault_kv: VaultKV, subject: str) -> None:
-    """Give *subject* a record in every store: an oauth21 link, x509, krb5 and ServiceX links, an active PAT, an MCP client approval and a principal-cache record."""
+    """Give *subject* a record in every store: an oauth21 link, an x509 link in each ``X509_ALIASES`` entry plus one stored without an alias, krb5 and ServiceX links, an active PAT, an MCP client approval and a principal-cache record."""
     await seed_oauth21_link(vault_kv, subject)
-    await VaultX509Store(vault_kv=vault_kv, kv_path_prefix=KV_PATHS.x509).store_link(
-        subject,
-        passphrase=SecretStr("passphrase-placeholder"),
-        unixname="someone",
-        uid=1000,
-        gid=1000,
+    for alias in X509_ALIASES:
+        await VaultX509Store(
+            vault_kv=vault_kv, kv_path_prefix=KV_PATHS.x509, alias=alias
+        ).store_link(
+            subject,
+            passphrase=SecretStr("passphrase-placeholder"),
+            unixname="someone",
+            uid=1000,
+            gid=1000,
+        )
+    # The record a broker wrote before each entry had its own (issue #761),
+    # not yet moved by the default entry.
+    await vault_kv.write_cas(
+        f"{KV_PATHS.x509}/{subject}/x509",
+        {"passphrase": "passphrase-placeholder", "unixname": "someone"},
+        None,
     )
     await Krb5VaultStore(vault_kv=vault_kv, kv_path_prefix=KV_PATHS.krb5).store_link(
         subject, username="someone", keytab_b64=SecretStr("a2V5dGFi")
@@ -126,8 +144,8 @@ async def seed_principal_cache_record(vault_kv: VaultKV, subject: str) -> None:
     )
 
 
-async def holdings(vault_kv: VaultKV, subject: str) -> dict[str, bool]:
-    """Report, store by store, whether *subject* still holds something there (a PAT counts only while active)."""
+async def holdings(vault_kv: VaultKV, subject: str) -> dict[str, bool | list[bool]]:
+    """Report, store by store, whether *subject* still holds something there (a PAT counts only while active); x509 reports each record of ``_x509_record_paths``."""
     registry = VaultTokenRegistryBackend(
         vault_kv=vault_kv, kv_path_prefix=KV_PATHS.token_registry
     )
@@ -138,10 +156,10 @@ async def holdings(vault_kv: VaultKV, subject: str) -> dict[str, bool]:
     now = time.time()
     return {
         "tokens": await tokens.get(subject, OAUTH21_ALIAS) is not None,
-        "x509": await VaultX509Store(
-            vault_kv=vault_kv, kv_path_prefix=KV_PATHS.x509
-        ).get(subject)
-        is not None,
+        # Read raw: a store's own read would move the record without an alias.
+        "x509": [
+            await vault_kv.get(path) is not None for path in _x509_record_paths(subject)
+        ],
         "krb5": await Krb5VaultStore(
             vault_kv=vault_kv, kv_path_prefix=KV_PATHS.krb5
         ).get_link(subject)
@@ -161,13 +179,16 @@ async def holdings(vault_kv: VaultKV, subject: str) -> dict[str, bool]:
     }
 
 
-ALL_HELD = {
+ALL_HELD: dict[str, bool | list[bool]] = {
     "tokens": True,
-    "x509": True,
+    "x509": [True] * (len(X509_ALIASES) + 1),
     "krb5": True,
     "servicex": True,
     "pats": True,
     "approvals": True,
     "principal_cache": True,
 }
-NOTHING_HELD = dict.fromkeys(ALL_HELD, False)
+NOTHING_HELD: dict[str, bool | list[bool]] = {
+    **dict.fromkeys(ALL_HELD, False),
+    "x509": [False] * (len(X509_ALIASES) + 1),
+}

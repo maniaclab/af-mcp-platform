@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import socket
 from contextlib import AsyncExitStack
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx2
 import pytest
@@ -37,6 +37,9 @@ from af_mcp_broker.wiring.lifecycle import (
     start_usage_store,
 )
 from af_mcp_broker.wiring.services import IdentityTargets
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def _settings(**overrides: Any) -> Settings:
@@ -221,6 +224,56 @@ class TestBuildCredmonService:
         )
 
         assert result is None
+
+    @pytest.mark.parametrize(
+        ("x509_aliases", "expected"),
+        [(["x509-atlas", "x509-dune"], {"x509": "mcp/x509"}), ([], {})],
+    )
+    async def test_enumerates_only_the_kinds_with_a_wired_store(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        x509_aliases: list[str],
+        expected: dict[str, str],
+    ) -> None:
+        """x509 stores, one per entry, enumerate the one x509 prefix; a kind
+        with no store enumerates nothing."""
+        token_file = tmp_path / "token"
+        token_file.write_text("storer-idtoken\n")
+        settings = _settings(
+            credmon_enabled=True,
+            credmon_htcondor_api_url="https://htcondor-api.example",
+            credmon_htcondor_api_token_file=str(token_file),
+            credmon_user_domain="af.example.org",
+            vault_addr="https://vault.invalid",
+            vault_auth_role="r",
+            vault_kv_root="mcp",
+            token_store_backend="vault",
+        )
+        captured: dict[str, Any] = {}
+
+        async def _capture(*_args: Any, **kwargs: Any) -> object:
+            captured.update(kwargs)
+            return object()
+
+        monkeypatch.setattr(lifecycle, "build_credmon_sync", _capture)
+
+        await build_credmon_service(
+            settings,
+            targets=IdentityTargets([], [], [], {}, {}, {}, {}),
+            credential_registry=CredentialRegistry(),
+            policy=EntitlementPolicy(),
+            service_registry=ServiceRegistry(),
+            issuer=None,
+            link_stores=VaultLinkStores(
+                x509={alias: object() for alias in x509_aliases}  # type: ignore[misc]
+            ),
+            vaults=VaultConnections(httpx2.AsyncClient()),
+            principal_cache=None,
+            http_client=httpx2.AsyncClient(),
+        )
+
+        assert captured["store_prefixes"] == expected
 
 
 class TestStartCredmonStatusPublisher:

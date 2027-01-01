@@ -204,6 +204,9 @@ class _ProviderDeps:
     issuer: BrokerTokenIssuer | None
     stores: ProviderStores
     http_client: httpx2.AsyncClient
+    # The x509 entry resolve_x509_provider will pick; its store adopts the
+    # x509 record stored without an alias (VaultX509Store).
+    default_x509_alias: str | None
 
 
 # The invariant below is established by build_broker_token_issuer's
@@ -323,7 +326,10 @@ def _build_signed_provider(
                     valid=cfg.valid,
                     http_client=deps.http_client,
                 ),
-                vault_store=deps.stores.x509(),
+                vault_store=deps.stores.x509(
+                    cfg.alias,
+                    adopts_legacy_record=cfg.alias == deps.default_x509_alias,
+                ),
             )
         case ServiceXTokenProviderConfig():
             return ServiceXProvider(
@@ -406,6 +412,7 @@ def build_credential_providers(
         issuer=issuer,
         stores=stores,
         http_client=http_client,
+        default_x509_alias=_default_x509_alias(settings, service_registry),
     )
     registry = CredentialRegistry()
     providers: dict[str, CredentialProvider] = {}
@@ -422,6 +429,24 @@ def build_credential_providers(
         configs=configs,
         oauth21_token_store=stores.token_store_built,
         link_stores=stores.link_stores(),
+    )
+
+
+def _default_x509_alias(
+    settings: Settings, service_registry: ServiceRegistry
+) -> str | None:
+    """Return the alias of the x509 entry ``resolve_x509_provider`` picks: the one targeting the first ``auth_type: x509`` service, or None when there is none."""
+    first = next(
+        (s.name for s in service_registry.all_services() if s.auth_type == "x509"),
+        None,
+    )
+    return next(
+        (
+            cfg.alias
+            for cfg in settings.identity_providers
+            if isinstance(cfg, X509ProviderConfig) and first in cfg.targets
+        ),
+        None,
     )
 
 

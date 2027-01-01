@@ -112,6 +112,13 @@ def world(monkeypatch: pytest.MonkeyPatch, sa_token_path: Path) -> _World:
                     "voms": "atlas",
                 },
                 {
+                    "type": "x509",
+                    "alias": "x509-cms",
+                    "targets": ["cms-ami"],
+                    "service_url": "https://voms-token-service.invalid",
+                    "voms": "cms",
+                },
+                {
                     "type": "krb5-token",
                     "alias": "krb5",
                     "targets": ["krb5-backend"],

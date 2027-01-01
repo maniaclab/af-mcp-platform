@@ -34,10 +34,13 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from pydantic import SecretStr
+from vault_fakes import FakeVault, make_vault_kv
 from x509_fakes import PEM as _PEM
-from x509_fakes import FakeVomsClient, FakeX509Store
+from x509_fakes import FakeVomsClient
 
 from af_mcp_broker.credentials import X509Provider
+from af_mcp_broker.credentials import stores as credential_stores_module
+from af_mcp_broker.credentials.x509_vault import VaultX509Store
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -300,13 +303,22 @@ class TestPerTargetResolution:
         self,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
+        sa_token_path: Path,
         app_client_factory: Callable[..., Any],
     ):
-        """Boot with two x509 entries, then give the SECOND entry's provider
-        its own fakes — the first keeps the default ones, so any endpoint that
-        wrongly falls back to the default provider consults the wrong store
-        and voms client."""
+        """Boot with two x509 entries whose stores are real ``VaultX509Store``s
+        over ONE shared Vault, as in a deployment, then give the SECOND
+        entry's provider its own voms client — the first keeps the default
+        one. Any endpoint that wrongly falls back to the default provider
+        consults the wrong store and voms client, and two entries that share
+        a record overwrite each other's (issue #761)."""
 
+        shared_vault_kv = make_vault_kv(FakeVault(), sa_token_path)
+        monkeypatch.setattr(
+            credential_stores_module,
+            "VaultX509Store",
+            lambda **kwargs: VaultX509Store(**{**kwargs, "vault_kv": shared_vault_kv}),
+        )
         _set_backends(monkeypatch, tmp_path, _TWO_ENTRY_BACKENDS_YAML)
         _set_identity_providers(
             monkeypatch,
@@ -318,8 +330,7 @@ class TestPerTargetResolution:
         with app_client_factory() as (client, state):
             registry = client.app.state.broker.credential_registry
             dune_provider = asyncio.run(registry.resolve("dune-mcp"))
-            store = FakeX509Store()
-            dune_provider._vault_store = store
+            store = dune_provider.vault_store
             dune_provider._voms_client = FakeVomsClient()
             # The default provider (first x509 target, "ami") keeps its own.
             assert client.app.state.broker.x509_provider is not dune_provider
@@ -347,6 +358,7 @@ class TestPerTargetResolution:
                 dn="/DC=ch/DC=cern/CN=Test User",
                 voms_attributes=["/dune"],
                 not_after=_time.time() + 3600.0,
+                nickname=None,
             )
         )
         token, _ = client.app.state.broker.broker_token_issuer.mint(subject, "dune-mcp")
@@ -393,7 +405,8 @@ class TestPerTargetResolution:
 
     def test_unlock_resolves_the_target_entry_provider(self, two_entry_app) -> None:
         """POST /v1/x509/proxy with an explicit target mints via that
-        target's entry (the dune fakes), storing the link in its store."""
+        target's entry (the dune fakes), storing the link in its store and
+        not in the default entry's."""
         client, store, state = two_entry_app
 
         resp = client.post(
@@ -403,4 +416,6 @@ class TestPerTargetResolution:
 
         assert resp.status_code == 201, resp.text
         subject = state["principal"].subject
-        assert subject in store.records
+        assert asyncio.run(store.get_link(subject)) is not None
+        default_store = client.app.state.broker.x509_provider.vault_store
+        assert asyncio.run(default_store.get(subject)) is None

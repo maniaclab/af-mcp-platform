@@ -14,8 +14,12 @@ renew a VOMS proxy with no user interaction:
 * the current **proxy PEM** and its dn/voms_attributes/not_after/nickname,
   served on redeem until it nears expiry.
 
-One KV-v2 record per subject at ``{kv_path_prefix}/{subject}/x509``, over
-the shared ``VaultKV`` transport — this module owns the path layout, the
+One KV-v2 record per subject and ``type: x509`` entry at
+``{kv_path_prefix}/{subject}/x509/{alias}``, over the shared ``VaultKV``
+transport: each entry mints for its own VO, so its passphrase custody and
+proxy are its own (issue #761). Records written before that layout sit at
+``{kv_path_prefix}/{subject}/x509``; the default entry's store adopts one on
+first read (see ``VaultX509Store``). This module owns the path layout, the
 record shape, and the ``SecretStr`` reveal/reload round trip, mirroring
 ``credentials/vault.py``'s ``VaultTokenStore``. Writes are read-modify-write
 under KV-v2 CAS with a bounded retry: concurrent renewals across replicas
@@ -29,15 +33,18 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING, Any
 
+import structlog
 from pydantic import BaseModel, Field, SecretStr
 
 from af_mcp_broker.credentials.cas import write_cas_retry
-from af_mcp_broker.vault_kv import kv_path_segment
+from af_mcp_broker.vault_kv import CasConflictError, kv_path_segment
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from af_mcp_broker.vault_kv import VaultKV
+
+logger = structlog.get_logger(__name__)
 
 
 class StoredX509Credential(BaseModel):
@@ -109,26 +116,72 @@ class X509Proxy(StoredX509Credential):
 
 
 class VaultX509Store:
-    """Per-subject x509 link/proxy store backed by Vault/OpenBao KV-v2.
+    """Per-subject x509 link/proxy store for one ``type: x509`` entry, backed by Vault/OpenBao KV-v2.
 
     Not thread-safe across processes (Vault's CAS semantics on the KV-v2
     write handle cross-replica races; ``VaultKV`` only guards its own
     in-process re-authentication with an ``asyncio.Lock``).
+
+    ``adopts_legacy_record`` is set for the default entry's store only (the
+    entry ``resolve_x509_provider`` picks when no target is given): when its
+    record is missing, it moves the subject's record from the layout without
+    an alias (``{prefix}/{subject}/x509``) to its own path. Another entry
+    never adopts it, so a second VO never inherits the first one's
+    passphrase or proxy.
     """
 
-    def __init__(self, *, vault_kv: VaultKV, kv_path_prefix: str) -> None:
+    def __init__(
+        self,
+        *,
+        vault_kv: VaultKV,
+        kv_path_prefix: str,
+        alias: str,
+        adopts_legacy_record: bool = False,
+    ) -> None:
         self._vault_kv = vault_kv
         self._kv_path_prefix = kv_path_prefix.strip("/")
+        self._alias = kv_path_segment(alias)
+        self._adopts_legacy_record = adopts_legacy_record
+
+    def _legacy_path(self, subject: str) -> str:
+        return f"{self._kv_path_prefix}/{kv_path_segment(subject)}/x509"
 
     def _path(self, subject: str) -> str:
-        return f"{self._kv_path_prefix}/{kv_path_segment(subject)}/x509"
+        return f"{self._legacy_path(subject)}/{self._alias}"
 
     async def _read(self, subject: str) -> tuple[StoredX509Credential, int] | None:
         got = await self._vault_kv.get(self._path(subject))
+        if got is None and self._adopts_legacy_record:
+            got = await self._adopt_legacy_record(subject)
         if got is None:
             return None
         data, version = got
         return StoredX509Credential.model_validate(data), version
+
+    async def _adopt_legacy_record(
+        self, subject: str
+    ) -> tuple[dict[str, Any], int] | None:
+        """Move *subject*'s legacy record to this entry's path and return the record now there, or None when there is no legacy record.
+
+        Copy before delete, so a failure in between leaves the record in at
+        least one place. The copy is a create (``cas=0``): when another
+        replica created the record first (and may have written to it since),
+        that record wins and the legacy copy is dropped.
+        """
+        legacy = await self._vault_kv.get(self._legacy_path(subject))
+        if legacy is None:
+            return None
+        data, _version = legacy
+        try:
+            await self._vault_kv.write_cas(self._path(subject), data, None)
+        except CasConflictError:
+            pass
+        else:
+            logger.info(
+                "x509_store.legacy_record.migrated", subject=subject, alias=self._alias
+            )
+        await self._vault_kv.delete_metadata(self._legacy_path(subject))
+        return await self._vault_kv.get(self._path(subject))
 
     async def store_link(
         self,
@@ -271,8 +324,14 @@ class VaultX509Store:
         await self._write_cas_retry(subject, _clear)
 
     async def delete(self, subject: str) -> None:
-        """Unlink *subject*: destroy the record — passphrase, proxy, and all KV-v2 version history."""
+        """Unlink *subject*: destroy the record — passphrase, proxy, and all KV-v2 version history.
+
+        The default entry's store also destroys a legacy record not yet
+        adopted, which would otherwise be adopted again on the next read.
+        """
         await self._vault_kv.delete_metadata(self._path(subject))
+        if self._adopts_legacy_record:
+            await self._vault_kv.delete_metadata(self._legacy_path(subject))
 
     async def _write_cas_retry(
         self,
