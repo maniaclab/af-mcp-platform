@@ -601,7 +601,12 @@ changing the link, so the operator can fix the cause without every user
 re-linking. When two replicas refresh
 the same credential at once and the server revokes the used refresh token (a
 rotating server), the replica that is refused serves the credential the other
-replica stored instead of asking the user to re-link.
+replica stored instead of asking the user to re-link. If the refused replica
+reads the store before the other replica has written, it marks the credential
+rejected; the other replica then stores the tokens the server issued to it
+over that rejection and logs `oauth21.refresh_race.rejection_overridden`
+(`info`), so the link stays usable. The refused replica's own call still
+fails once.
 
 ### Rejected `oauth21-direct` tokens
 

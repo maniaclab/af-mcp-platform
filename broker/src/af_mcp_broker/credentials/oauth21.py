@@ -418,7 +418,11 @@ class OAuth21Provider(CredentialProvider):
                 flagged = refreshed.model_copy(
                     update={"refreshed_after_rejection": True}
                 )
-                if await self._write_unless_superseded(principal, flagged, version):
+                if (
+                    await self._write_unless_superseded(principal, flagged, version)
+                    or await self._override_racing_rejection(principal, cred, flagged)
+                    is not None
+                ):
                     self._log.info(
                         "oauth21.refreshed_after_rejection",
                         subject=principal.subject,
@@ -443,6 +447,43 @@ class OAuth21Provider(CredentialProvider):
             )
             return False
         return True
+
+    async def _override_racing_rejection(
+        self,
+        principal: Principal,
+        cred: StoredOAuthCredential,
+        refreshed: StoredOAuthCredential,
+    ) -> int | None:
+        """Store *refreshed* over a rejection of *cred* that a losing concurrent refresh wrote; return its version.
+
+        An AS that rotates refresh tokens answers ``invalid_grant`` to a
+        concurrent refresh of *cred* once this one has rotated it. If that
+        refresh reads the store before this one writes, it sees no other
+        writer and marks the link rejected, and this write then conflicts.
+        *refreshed* holds the tokens the AS just issued, so it replaces that
+        rejection rather than being dropped. None, with the store left as
+        it is, when it holds anything but a rejection of *cred*'s refresh
+        token, or when another write lands first.
+        """
+        entry = await self._store.get(principal.subject, self._alias)
+        if entry is None:
+            return None
+        current, current_version = entry
+        if current.rejected_at is None or current.refresh_token != cred.refresh_token:
+            return None
+        try:
+            new_version = await self._store.write_cas(
+                principal.subject,
+                self._alias,
+                refreshed,
+                expected_version=current_version,
+            )
+        except VersionConflictError:
+            return None
+        self._log.info(
+            "oauth21.refresh_race.rejection_overridden", subject=principal.subject
+        )
+        return new_version
 
     async def _rotated_by_another_writer(
         self, principal: Principal, cred: StoredOAuthCredential, version: int
@@ -545,18 +586,24 @@ class OAuth21Provider(CredentialProvider):
                 principal.subject, self._alias, refreshed, expected_version=version
             )
         except VersionConflictError:
-            # Another replica refreshed concurrently — use whatever is there
-            # now rather than clobbering a fresher write with ours.
-            self._log.info("oauth21.issue.refresh_race", subject=principal.subject)
-            raced_entry = await self._store.get(principal.subject, self._alias)
-            if raced_entry is None:
-                raise CredentialNotFoundError(
-                    detail=(
-                        f"No OAuth 2.1 token stored for alias {self._alias!r}. "
-                        "Link this account from the portal's Identities page."
-                    ),
-                ) from None
-            refreshed, new_version = raced_entry
+            overridden_version = await self._override_racing_rejection(
+                principal, cred, refreshed
+            )
+            if overridden_version is not None:
+                new_version = overridden_version
+            else:
+                # Another replica refreshed concurrently — use whatever is
+                # there now rather than clobbering a fresher write with ours.
+                self._log.info("oauth21.issue.refresh_race", subject=principal.subject)
+                raced_entry = await self._store.get(principal.subject, self._alias)
+                if raced_entry is None:
+                    raise CredentialNotFoundError(
+                        detail=(
+                            f"No OAuth 2.1 token stored for alias {self._alias!r}. "
+                            "Link this account from the portal's Identities page."
+                        ),
+                    ) from None
+                refreshed, new_version = raced_entry
 
         self._log.info(
             "oauth21.issue.refreshed",
