@@ -114,9 +114,14 @@ def _build_stores(
         kv_paths=kv_paths,
         oauth21=oauth21,
         token_store=token_store,
-        x509=provider_stores.x509()
-        if _has_entry(settings, X509ProviderConfig)
-        else None,
+        # Every entry's store removes the record stored without an alias: the
+        # job has no service registry to tell which entry is the default, and
+        # it only deletes, so no store moves a record here.
+        x509={
+            cfg.alias: provider_stores.x509(cfg.alias, adopts_legacy_record=True)
+            for cfg in settings.identity_providers
+            if isinstance(cfg, X509ProviderConfig)
+        },
         krb5=provider_stores.krb5()
         if _has_entry(settings, KrbTokenProviderConfig)
         else None,

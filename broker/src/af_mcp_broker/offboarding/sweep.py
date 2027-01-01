@@ -115,14 +115,16 @@ class OffboardingStores:
     """The per-user stores the sweep enumerates and clears; a store is None when this deployment keeps none of it in Vault.
 
     *oauth21* is the configured oauth21-direct providers by alias, all built
-    on *token_store*.
+    on *token_store*. *x509* is the x509 entries' stores by alias, empty when
+    no x509 entry is configured; each also removes the record stored without
+    an alias, which no entry's path covers.
     """
 
     vault_kv: VaultKV
     kv_paths: VaultKvPaths
     oauth21: Mapping[str, OAuth21Provider]
     token_store: VaultTokenStore | None
-    x509: VaultX509Store | None
+    x509: Mapping[str, VaultX509Store]
     krb5: Krb5VaultStore | None
     servicex: VaultServiceXStore | None
     token_registry: TokenRegistry | None
@@ -142,7 +144,9 @@ class OffboardingStores:
                 for alias in _leaves(await self.vault_kv.list(f"{prefix}/{subject}")):
                     _add(subject, f"{_TOKENS}{alias}")
         for store, present, prefix in (
-            (X509, self.x509 is not None, self.kv_paths.x509),
+            # Each x509 record, the entries' and the one without an alias,
+            # sits under the subject's folder.
+            (X509, bool(self.x509), self.kv_paths.x509),
             (KRB5, self.krb5 is not None, self.kv_paths.krb5),
             (SERVICEX, self.servicex is not None, self.kv_paths.servicex),
         ):
@@ -188,7 +192,10 @@ class OffboardingStores:
             else:
                 await require(self.token_store, _MISSING_STORE).delete(subject, alias)
         if X509 in stores:
-            await require(self.x509, _MISSING_STORE).delete(subject)
+            # Only a configured entry lists the x509 prefix, so the map is
+            # not empty here.
+            for x509 in self.x509.values():
+                await x509.delete(subject)
         if KRB5 in stores:
             await require(self.krb5, _MISSING_STORE).delete(subject)
         if SERVICEX in stores:

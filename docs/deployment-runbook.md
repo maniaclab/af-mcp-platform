@@ -1075,7 +1075,8 @@ approvals:
 
 - revokes each linked `oauth21-direct` account at its authorization server
   when the entry has a `revocationEndpoint`, then deletes the stored tokens;
-- deletes the x509 record (the Globus passphrase and the proxy), the Kerberos
+- deletes the x509 records of every `x509` entry (the Globus passphrase and
+  the proxy), including one not yet moved to an entry's own path, the Kerberos
   keytab and ticket, and the ServiceX tokens;
 - revokes every active PAT and deletes every MCP client approval;
 - deletes the user's principal-cache record (email, display name, groups and

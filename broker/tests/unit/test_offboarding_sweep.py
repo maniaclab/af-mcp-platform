@@ -20,6 +20,7 @@ from offboarding_support import (
     NOTHING_HELD,
     OAUTH21_ALIAS,
     REVOCATION_ENDPOINT,
+    X509_ALIASES,
     holdings,
     seed_linked_user,
     seed_principal_cache_record,
@@ -107,7 +108,15 @@ def _stores(vault_kv: VaultKV, revocations: _Revocations) -> OffboardingStores:
             )
         },
         token_store=token_store,
-        x509=VaultX509Store(vault_kv=vault_kv, kv_path_prefix=KV_PATHS.x509),
+        x509={
+            alias: VaultX509Store(
+                vault_kv=vault_kv,
+                kv_path_prefix=KV_PATHS.x509,
+                alias=alias,
+                adopts_legacy_record=True,
+            )
+            for alias in X509_ALIASES
+        },
         krb5=Krb5VaultStore(vault_kv=vault_kv, kv_path_prefix=KV_PATHS.krb5),
         servicex=VaultServiceXStore(
             vault_kv=vault_kv, kv_path_prefix=KV_PATHS.servicex
@@ -179,6 +188,25 @@ async def test_the_inventory_lists_every_store_a_subject_holds(
         "x509",
     ]
     assert set(inventory) == {LEAVER, STAYER}
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"{KV_PATHS.x509}/sub-x509-only/x509/{X509_ALIASES[1]}",
+        f"{KV_PATHS.x509}/sub-x509-only/x509",
+    ],
+    ids=["entry-record", "record-without-alias"],
+)
+async def test_a_single_x509_record_makes_a_candidate(
+    harness: _Harness, path: str
+) -> None:
+    """Listing the x509 prefix finds the subject whether its record sits under an entry's alias or in the layout without one."""
+    await harness.vault_kv.write_cas(path, {"unixname": "someone"}, None)
+
+    inventory = await harness.stores.inventory()
+
+    assert inventory["sub-x509-only"] == ["x509"]
 
 
 async def test_a_departure_inside_the_window_removes_nothing(harness: _Harness) -> None:
@@ -276,7 +304,7 @@ async def test_a_failed_removal_keeps_the_subject_for_the_next_run(
     async def _fail(subject: str) -> None:
         raise VaultError("permission denied")
 
-    monkeypatch.setattr(harness.stores.x509, "delete", _fail)
+    monkeypatch.setattr(harness.stores.x509[X509_ALIASES[0]], "delete", _fail)
 
     with structlog.testing.capture_logs() as logs:
         report = await harness.sweep(dry_run=False).run()
