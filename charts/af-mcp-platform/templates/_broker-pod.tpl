@@ -230,10 +230,13 @@ reads nothing else).
 
 {{/*
 What a job's Settings decide Vault use from (Settings.uses_vault, mirrored by
-af-mcp-platform.needsVault): the store backend selectors, beside
-IDENTITY_PROVIDERS (af-mcp-platform.broker.catalogEnv), and the Vault
+af-mcp-platform.needsVault): the selectors of the stores these jobs read,
+beside IDENTITY_PROVIDERS (af-mcp-platform.broker.catalogEnv), and the Vault
 connection when it is used. Part of the credmon-sync, daily-report and
 offboarding jobs' env, so they reach the Vault the replicas use.
+MAINTENANCE_MODE_BACKEND is not here: only the daily report reads maintenance
+mode, and a job given it must also get what that store needs at Settings
+load (POSTGRES_DSN for postgres), which credmon-sync and offboarding never use.
 */}}
 {{- define "af-mcp-platform.broker.jobVaultEnv" }}
 - name: TOKEN_STORE_BACKEND
@@ -242,8 +245,6 @@ offboarding jobs' env, so they reach the Vault the replicas use.
   value: {{ .Values.broker.tokenRegistry.backend | replace "-" "_" | quote }}
 - name: PRINCIPAL_CACHE_BACKEND
   value: {{ .Values.broker.principalCache.backend | replace "-" "_" | quote }}
-- name: MAINTENANCE_MODE_BACKEND
-  value: {{ .Values.broker.maintenanceMode.backend | replace "-" "_" | quote }}
 {{- include "af-mcp-platform.broker.vaultEnv" . }}
 {{- end }}
 
@@ -282,6 +283,8 @@ on. No channel credential: the replicas deliver what the report enqueues.
   value: {{ .Values.broker.usage.backend | replace "-" "_" | quote }}
 - name: FEEDBACK_ENABLED
   value: {{ .Values.broker.feedback.enabled | quote }}
+- name: MAINTENANCE_MODE_BACKEND
+  value: {{ .Values.broker.maintenanceMode.backend | replace "-" "_" | quote }}
 - name: MAINTENANCE_MODE_CACHE_TTL_SECONDS
   value: {{ .Values.broker.maintenanceMode.cacheTtlSeconds | quote }}
 {{- include "af-mcp-platform.broker.sharedStateEnv" . }}
