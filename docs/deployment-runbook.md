@@ -676,10 +676,13 @@ false`; the chart then renders no NetworkPolicy objects.
   `networkPolicy.ingress.broker.sources` (API and MCP on 8080, metrics on 9090)
   and `networkPolicy.ingress.portal.sources` (8081) are lists of
   `{namespaceSelector, podSelector, ports}`, each with at least one selector.
-  The defaults are the stock `ingress-nginx` namespace and a `monitoring`
-  namespace; a list you set replaces the default. Set them to your ingress
-  controller's namespace and labels and your Prometheus namespace. The chart's
-  own `helm test` pod is always allowed on 8080.
+  The defaults are the stock `ingress-nginx` controller pods, and on the
+  metrics port the pods labeled `app.kubernetes.io/name: prometheus` in a
+  `monitoring` namespace, the label that the Prometheus Operator (and so
+  kube-prometheus-stack) puts on its Prometheus pods. A list you set replaces
+  the default. Set them to your ingress controller's namespace and labels and
+  your Prometheus namespace and labels. The chart's own `helm test` pod is
+  always allowed on 8080.
 - **Whose forwarded headers the broker believes.** The broker takes the
   request scheme and client address from `X-Forwarded-Proto` and
   `X-Forwarded-For` when the connecting peer is in `broker.trustedProxyIps`.
@@ -705,6 +708,55 @@ false`; the chart then renders no NetworkPolicy objects.
 The chart renders no CNI-specific objects. NetworkPolicies are additive, so a
 site that needs more adds its own NetworkPolicies next to the chart's, selecting
 the broker pods by their labels.
+
+#### Narrowing the broker's public egress
+
+The broker's public rule allows any public address on 443 and on the port of
+each external URL, in both address families of `networkPolicy.ipFamilies`. It
+excludes `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
+`169.254.169.254/32`, `fc00::/7` and `fe80::/10`, plus
+`networkPolicy.egress.external.exceptCidrs`. The rule stays this wide by
+default because identity providers and backends serve from public addresses
+that change, and a NetworkPolicy cannot select a DNS name. The broker's jobs
+(the CronJobs) get the same egress rules as the broker.
+
+There are two ways to narrow it:
+
+- **Exclude address ranges.** List the ranges the broker must never reach in
+  `networkPolicy.egress.external.exceptCidrs`, IPv4 and IPv6 together: your
+  node ranges, and any public range of your own that it has no reason to
+  contact.
+- **Replace the generated rules with your own.** NetworkPolicies are additive,
+  so a policy of your own cannot take away what the chart's public rule
+  allows. Set `networkPolicy.egress.generate: false`, which drops the public
+  rule together with the in-cluster, Postgres and shared-state rules and keeps
+  DNS and `networkPolicy.egress.extraEgress`. Then allow the destinations
+  below with a policy that can select host names, for example a
+  CiliumNetworkPolicy with `toFQDNs` or a Calico Enterprise policy with
+  `domains`. FQDN policies need the CNI to see the pods' DNS lookups; follow
+  its documentation for the DNS rule that requires. Select both the broker
+  pods (`app.kubernetes.io/component: broker`) and its job pods
+  (`app.kubernetes.io/component: broker-job`), each with the release's
+  `app.kubernetes.io/name` and `app.kubernetes.io/instance` labels.
+
+The destinations the broker connects to are:
+
+- Keycloak: `broker.oidc.internalUrl`, or `oidc.issuer` when that is empty.
+- Vault or OpenBao: `broker.oauth21.tokenStore.vault.addr`.
+- The backends: `aggregator.services[].url`, the `services.yaml` entries.
+- The identity providers: each `broker.identityProviders[]` entry's
+  `serviceUrl`, `tokenEndpoint` and `revocationEndpoint`.
+- htcondor-api: `broker.credmon.htcondorApiUrl`.
+- The OTLP collector: `broker.otlp.endpoint`, while tracing, OTLP metrics or
+  OTLP usage events are enabled.
+- Notification channels: a `mailgun` channel's `apiBaseUrl`
+  (`https://api.mailgun.net` by default), and a `webhook` channel's URL,
+  which is in a Secret.
+- The stores whose URLs are in Secrets: Postgres (`broker.postgres`) and the
+  shared state store (`broker.sharedState`).
+- The client metadata document at the `client_id` URL of each MCP client that
+  signs in through OAuth discovery; `broker.mcpOAuth.allowedClientIds` lists
+  them when set.
 
 #### A public hostname that is served in the same cluster
 
@@ -1011,6 +1063,23 @@ start with one, or with a shared alias, and logs
 3. For a `keycloak-brokered` entry outside the pattern, rename the identity
    provider in the Keycloak realm first, then set the same alias in your
    values: the alias must equal the realm's identity-provider alias.
+
+#### Metrics ingress selects the Prometheus pods
+
+For a deployment that keeps the default `networkPolicy.ingress.broker.sources`.
+The metrics source (port 9090) used to admit every pod in the `monitoring`
+namespace; it now admits only the pods labeled
+`app.kubernetes.io/name: prometheus` there. If your Prometheus pods lack that
+label, the broker's metrics stop being scraped after the upgrade. Check with:
+
+```bash
+kubectl get pods -n monitoring -l app.kubernetes.io/name=prometheus
+```
+
+If it lists none of your Prometheus pods, set
+`networkPolicy.ingress.broker.sources` to the ingress source and a metrics
+source whose `podSelector` carries your Prometheus pods' labels (see
+[Network policy values](#network-policy-values)).
 
 #### MCP OAuth sign-in asks for the user's consent
 

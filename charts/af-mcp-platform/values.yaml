@@ -1241,9 +1241,11 @@ networkPolicy:
     # Each source is {namespaceSelector, podSelector, ports}: a standard
     # NetworkPolicy selector pair (at least one of the two) and the pod ports
     # it may reach. The chart's own helm-test pod is always allowed on 8080.
-    # The defaults are the stock ingress-nginx and a `monitoring` namespace
-    # for a Prometheus; set the list to match the cluster (a list replaces
-    # the default; it is not merged).
+    # The defaults are the stock ingress-nginx and the Prometheus pods
+    # (`app.kubernetes.io/name: prometheus`, the label the Prometheus
+    # Operator, and so kube-prometheus-stack, puts on them) in a `monitoring`
+    # namespace; set the list to match the cluster (a list replaces the
+    # default; it is not merged).
     broker:
       sources:
         - namespaceSelector:
@@ -1256,6 +1258,9 @@ networkPolicy:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
           ports: [9090]
       # The in-cluster clients that fetch the broker's /.well-known/jwks.json
       # (the identity providers' token services and the backends that verify
