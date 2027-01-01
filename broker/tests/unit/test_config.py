@@ -1506,3 +1506,32 @@ def test_trusted_proxy_ips_refuses_anything_but_addresses_or_a_lone_star(
     monkeypatch.setenv("TRUSTED_PROXY_IPS", value)
     with pytest.raises(ValueError, match="TRUSTED_PROXY_IPS"):
         Settings()
+
+
+# ---------------------------------------------------------------------------
+# FastAPI's interactive docs and schema routes (issue #765)
+# ---------------------------------------------------------------------------
+
+
+def test_api_docs_routes_are_off_by_default(monkeypatch):
+    monkeypatch.delenv("EXPOSE_API_DOCS", raising=False)
+    settings = Settings()
+
+    assert settings.expose_api_docs is False
+    assert settings.api_docs_routes == {
+        "docs_url": None,
+        "redoc_url": None,
+        "openapi_url": None,
+    }
+
+
+def test_api_docs_routes_are_served_when_exposed(monkeypatch):
+    monkeypatch.setenv("EXPOSE_API_DOCS", "true")
+    settings = Settings()
+
+    assert settings.expose_api_docs is True
+    assert settings.api_docs_routes == {
+        "docs_url": "/docs",
+        "redoc_url": "/redoc",
+        "openapi_url": "/openapi.json",
+    }

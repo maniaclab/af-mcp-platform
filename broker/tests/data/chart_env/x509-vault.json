@@ -4,6 +4,7 @@
     "BROKER_SIGNING_KEY_FILE": "/etc/af-mcp/identity-token/signing-key.pem",
     "BROKER_TOKEN_ISSUER": "https://mcp.example.com",
     "DISPLAY_NAME_ATTRIBUTES": "firstName,lastName",
+    "EXPOSE_API_DOCS": "false",
     "FEEDBACK_ENABLED": "false",
     "IDENTITY_PROVIDERS": "[{\"alias\":\"x509-example\",\"audience\":\"voms-token-service\",\"display_name\":\"Grid certificate (example)\",\"enables\":\"Example VOMS proxy minting for x509 services\",\"service_url\":\"https://voms-token-service.example.com\",\"targets\":[\"ami-example\"],\"type\":\"x509\",\"valid\":\"192:00\",\"voms\":\"example\"}]",
     "KEYCLOAK_ADMIN_CLIENT_ID": "example-keycloak-admin-client",
@@ -68,6 +69,7 @@
       "firstName",
       "lastName"
     ],
+    "expose_api_docs": false,
     "feedback_enabled": false,
     "feedback_notify_channels": [],
     "feedback_notify_events": [

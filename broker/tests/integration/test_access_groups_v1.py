@@ -80,9 +80,7 @@ def test_member_without_any_permission_is_admitted(gated_client):
     assert resp.status_code != 403
 
 
-@pytest.mark.parametrize(
-    "url", ["/v1/healthz", "/openapi.json", "/.well-known/jwks.json"]
-)
+@pytest.mark.parametrize("url", ["/v1/healthz", "/.well-known/jwks.json"])
 def test_unauthenticated_routes_stay_open_to_everyone(gated_client, url):
     client, _directory, _headers = gated_client
 
