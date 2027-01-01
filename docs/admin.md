@@ -209,7 +209,8 @@ To stop one user's access to the platform at once:
 
 Neither step revokes credentials that the broker already gave to backend
 services; those stay valid until they expire. Neither removes what the broker
-stores for the user (linked accounts, the x509 record, keytabs): the
+stores for the user (linked accounts, the x509 record, keytabs, the
+principal-cache record): the
 [offboarding sweep](deployment-runbook.md#offboarding-sweep) does that once
 the user has been gone for its grace window.
 

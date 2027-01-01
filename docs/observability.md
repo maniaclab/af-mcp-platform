@@ -536,7 +536,8 @@ departed user, `uid` null, `action_type` `state_change` and `action`
 nothing was removed. Its `args_summary` is
 `stores=<store,...> reason=<reason> gone_since=<ISO time> dry_run=<bool>`,
 where the stores are those the user held something in (`tokens/<alias>`,
-`x509`, `krb5`, `servicex`, `token-registry`, `client-authorizations`) and
+`x509`, `krb5`, `servicex`, `token-registry`, `client-authorizations`,
+`principal-cache`) and
 `reason` is why the directory counts them gone (`not_found`, `disabled` or
 `not_in_access_groups`). A user whose removal failed gets no record.
 

@@ -461,13 +461,18 @@ need more than read and write on their own prefix:
     path "secret/metadata/af-mcp/client-authorizations/by-principal" {
       capabilities = ["list"]
     }
+    # when broker.principalCache.backend is vault
+    path "secret/metadata/af-mcp/principal-cache" {
+      capabilities = ["list"]
+    }
     ```
 
     Removing a user's records needs what their own unlink and an admin's token
     revocation need: `delete` on `metadata/<kvRoot>/tokens/*`,
     `metadata/<kvRoot>/x509/*`, `metadata/<kvRoot>/krb5/*` and
     `metadata/<kvRoot>/servicex/*`, and `read` and `update` on the token
-    registry and `client-authorizations`. A missing grant fails the run with
+    registry and `client-authorizations`. Deleting the user's principal-cache
+    record needs `delete` on `metadata/<kvRoot>/principal-cache/*`. A missing grant fails the run with
     `offboarding.failed` (listing) or `offboarding.remove_failed` (removing),
     each naming `permission denied` (Vault status 403).
 
@@ -1071,7 +1076,13 @@ approvals:
   when the entry has a `revocationEndpoint`, then deletes the stored tokens;
 - deletes the x509 record (the Globus passphrase and the proxy), the Kerberos
   keytab and ticket, and the ServiceX tokens;
-- revokes every active PAT and deletes every MCP client approval.
+- revokes every active PAT and deletes every MCP client approval;
+- deletes the user's principal-cache record (email, display name, groups and
+  POSIX identity) when `broker.principalCache.backend` is `vault`.
+
+A principal-cache record alone does not make a user a candidate: the sweep
+looks only at users who hold a credential, a PAT or an MCP client approval,
+and deletes their principal-cache record together with those.
 
 A user who comes back inside the window keeps everything, and the count starts
 again if they leave later. When Keycloak cannot answer for a user (unreachable,
