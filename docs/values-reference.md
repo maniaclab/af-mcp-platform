@@ -143,6 +143,10 @@ each entry must set the field.
 | `broker.credmon.prometheusRule.enabled` | boolean | `false` | no | Alert when no sync has succeeded for 2x the interval. |
 | `broker.credmon.prometheusRule.namespace` | string | `""` | no | Namespace for the PrometheusRule; defaults to the release namespace. |
 | `broker.credmon.prometheusRule.labels` | object | `{}` | no | Extra labels so your Prometheus' ruleSelector picks the rule up. |
+| `broker.offboarding.enabled` | boolean | `false` | no | Deploys the CronJob. |
+| `broker.offboarding.schedule` | string | `"47 3 * * *"` | no | Cron schedule of the sweep, in standard cron syntax evaluated in UTC. |
+| `broker.offboarding.graceDays` | integer | `14` | no | Days a user must be gone, without a break, before what they hold is removed; a user who comes back inside the window is kept and the count restarts. |
+| `broker.offboarding.dryRun` | boolean | `true` | no | Whether each run only logs and audits what it would remove. |
 | `broker.vault.kvRoot` | string | `""` | no | Root path under oauth21.tokenStore.vault.kvMount from which the broker derives the KV-v2 prefix of every Vault-backed store: tokens, token-registry, client-authorizations, principal-cache, maintenance-mode, x509, krb5, servicex and credmon, each as {kvRoot}/<name>. |
 | `broker.oauth21.existingStateKeySecret` | string | `""` | no | Name of a pre-existing Secret providing the Fernet key (urlsafe- base64-encoded 32 bytes) that encrypts the OAuth 2.1 linking flow's `state` token. |
 | `broker.oauth21.stateIssuer` | string | `""` | no | `iss`/`aud` self-reference embedded in the state token. |

@@ -198,7 +198,7 @@ keeps raw rows, and retentionDays 0 keeps them forever.
 NetworkPolicy (networkpolicy.yaml).
 */}}
 {{- define "af-mcp-platform.broker.jobsEnabled" -}}
-{{- or .Values.broker.reports.daily.enabled .Values.broker.credmon.enabled .Values.tokenSweep.enabled (eq (include "af-mcp-platform.broker.usageRollupEnabled" .) "true") -}}
+{{- or .Values.broker.reports.daily.enabled .Values.broker.credmon.enabled .Values.tokenSweep.enabled .Values.broker.offboarding.enabled (eq (include "af-mcp-platform.broker.usageRollupEnabled" .) "true") -}}
 {{- end }}
 
 {{/*
@@ -232,8 +232,8 @@ reads nothing else).
 What a job's Settings decide Vault use from (Settings.uses_vault, mirrored by
 af-mcp-platform.needsVault): the store backend selectors, beside
 IDENTITY_PROVIDERS (af-mcp-platform.broker.catalogEnv), and the Vault
-connection when it is used. Part of the credmon-sync and daily-report jobs'
-env, so they reach the Vault the replicas use.
+connection when it is used. Part of the credmon-sync, daily-report and
+offboarding jobs' env, so they reach the Vault the replicas use.
 */}}
 {{- define "af-mcp-platform.broker.jobVaultEnv" }}
 - name: TOKEN_STORE_BACKEND
@@ -293,6 +293,28 @@ on. No channel credential: the replicas deliver what the report enqueues.
 {{- with include "af-mcp-platform.broker.credmonEnv" . }}
 {{ . }}
 {{- end }}
+{{- end }}
+
+{{/*
+The offboarding job's whole env (wiring/offboarding_job.py reads nothing
+else): the Keycloak directory and the access groups (who has left), the
+identity_providers entries (which stores exist) with what revoking an
+oauth21-direct link sends (the client id and, for a confidential client, its
+secret), the store backends and the Vault connection, and the sweep's own
+settings. No state key or public origin: only the server's linking flow
+reads them (Settings.validate_server_settings).
+*/}}
+{{- define "af-mcp-platform.broker.offboardingEnv" -}}
+{{- include "af-mcp-platform.broker.directoryEnv" . }}
+{{- include "af-mcp-platform.broker.accessGroupsEnv" . }}
+{{- include "af-mcp-platform.broker.catalogEnv" . }}
+{{- include "af-mcp-platform.oauth21ClientSecretEnv" . }}
+{{- include "af-mcp-platform.oauth21ClientIdEnv" . }}
+{{- include "af-mcp-platform.broker.jobVaultEnv" . }}
+- name: OFFBOARDING_GRACE_DAYS
+  value: {{ .Values.broker.offboarding.graceDays | toString | quote }}
+- name: OFFBOARDING_DRY_RUN
+  value: {{ .Values.broker.offboarding.dryRun | toString | quote }}
 {{- end }}
 
 {{/*

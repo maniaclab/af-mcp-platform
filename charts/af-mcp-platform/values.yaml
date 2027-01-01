@@ -501,6 +501,28 @@ broker:
       # Extra labels so your Prometheus' ruleSelector picks the rule up.
       labels: {}
 
+  # Offboarding sweep (broker offboarding/, docs/deployment-runbook.md
+  # "Offboarding sweep"): a daily CronJob that removes the stored credentials
+  # (linked OAuth tokens, the x509 record with the Globus passphrase, Kerberos
+  # keytabs, ServiceX tokens), PATs and MCP client approvals of every user the
+  # Keycloak directory reports deleted or disabled, or outside accessGroups,
+  # continuously for graceDays. A directory that cannot answer never counts
+  # as a departure. Needs the Keycloak admin client (keycloakAdmin) and
+  # Vault-backed stores: a store kept in memory is out of the job's reach,
+  # and the job refuses to run (exit code 2) when no store is in Vault.
+  offboarding:
+    # Deploys the CronJob.
+    enabled: false
+    # Cron schedule of the sweep, in standard cron syntax evaluated in UTC.
+    schedule: "47 3 * * *"
+    # Days a user must be gone, without a break, before what they hold is
+    # removed; a user who comes back inside the window is kept and the count
+    # restarts. Rendered as OFFBOARDING_GRACE_DAYS.
+    graceDays: 14
+    # Whether each run only logs and audits what it would remove. Set false
+    # to remove. Rendered as OFFBOARDING_DRY_RUN.
+    dryRun: true
+
   # Root path under oauth21.tokenStore.vault.kvMount from which the broker
   # derives the KV-v2 prefix of every Vault-backed store: tokens, token-registry,
   # client-authorizations, principal-cache, maintenance-mode, x509, krb5,

@@ -145,6 +145,10 @@ broker:
   keycloakAdmin:
     clientId: "example-keycloak-admin-client"
     existingClientSecretSecret: "example-keycloak-admin-client-secret"
+  # Exercises the offboarding-sweep CronJob template path in CI (`helm
+  # template` only -- no reachable Vault or Keycloak needed).
+  offboarding:
+    enabled: true
 
 # Exercises the token-sweep CronJob template path in CI (`helm template`
 # only -- these dummy values don't need a reachable Vault).

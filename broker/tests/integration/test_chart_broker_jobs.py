@@ -48,6 +48,9 @@ _JOB_POLICY = ("NetworkPolicy", "af-mcp-platform-broker-job")
 _ROLLUP_JOB = ("CronJob", "af-mcp-platform-broker-usage-rollup")
 _CREDMON_JOB = ("CronJob", "af-mcp-platform-broker-credmon-sync")
 _SWEEP_JOB = ("CronJob", "af-mcp-platform-broker-token-sweep")
+_OFFBOARDING = ("broker.offboarding.enabled=true",)
+_NO_OFFBOARDING = ("broker.offboarding.enabled=false",)
+_OFFBOARDING_JOB = ("CronJob", "af-mcp-platform-broker-offboarding-sweep")
 
 
 def _helm_template(
@@ -119,7 +122,7 @@ def test_no_cronjob_pod_matches_the_broker_service_selector(values: Path) -> Non
 def test_the_ci_values_render_every_broker_job() -> None:
     names = set()
     for values in _CI_VALUES:
-        docs = _render("tokenSweep.enabled=true", values=values)
+        docs = _render("tokenSweep.enabled=true", *_OFFBOARDING, values=values)
         names |= {name for (kind, name) in docs if kind == "CronJob"}
 
     assert {
@@ -127,17 +130,19 @@ def test_the_ci_values_render_every_broker_job() -> None:
         "af-mcp-platform-broker-usage-rollup",
         "af-mcp-platform-broker-credmon-sync",
         "af-mcp-platform-broker-token-sweep",
+        "af-mcp-platform-broker-offboarding-sweep",
     } <= names
 
 
 @pytest.mark.parametrize(
     ("sets", "values", "cronjob"),
     [
-        ((*_NO_SWEEP, *_ROLLUP), _BASE_VALUES, _ROLLUP_JOB),
-        (_NO_SWEEP, _CREDMON_VALUES, _CREDMON_JOB),
-        ((), _BASE_VALUES, _SWEEP_JOB),
+        ((*_NO_SWEEP, *_NO_OFFBOARDING, *_ROLLUP), _BASE_VALUES, _ROLLUP_JOB),
+        ((*_NO_SWEEP, *_NO_OFFBOARDING), _CREDMON_VALUES, _CREDMON_JOB),
+        (_NO_OFFBOARDING, _BASE_VALUES, _SWEEP_JOB),
+        ((*_NO_SWEEP, *_OFFBOARDING), _BASE_VALUES, _OFFBOARDING_JOB),
     ],
-    ids=["usage-rollup", "credmon-sync", "token-sweep"],
+    ids=["usage-rollup", "credmon-sync", "token-sweep", "offboarding-sweep"],
 )
 def test_each_job_alone_gets_the_job_network_policy(
     sets: tuple[str, ...], values: Path, cronjob: tuple[str, str]
@@ -153,7 +158,7 @@ def test_each_job_alone_gets_the_job_network_policy(
 
 
 def test_no_job_no_job_network_policy() -> None:
-    docs = _render(*_NO_SWEEP)
+    docs = _render(*_NO_SWEEP, *_NO_OFFBOARDING)
     assert not [name for (kind, name) in docs if kind == "CronJob"]
     assert _JOB_POLICY not in docs
 
@@ -164,8 +169,9 @@ def test_no_job_no_job_network_policy() -> None:
         (_ROLLUP, _BASE_VALUES, _ROLLUP_JOB),
         ((), _CREDMON_VALUES, _CREDMON_JOB),
         ((), _BASE_VALUES, _SWEEP_JOB),
+        (_OFFBOARDING, _BASE_VALUES, _OFFBOARDING_JOB),
     ],
-    ids=["usage-rollup", "credmon-sync", "token-sweep"],
+    ids=["usage-rollup", "credmon-sync", "token-sweep", "offboarding-sweep"],
 )
 def test_each_job_runs_once_at_a_time_in_utc(
     sets: tuple[str, ...], values: Path, cronjob: tuple[str, str]
@@ -268,6 +274,50 @@ def test_the_sweep_job_runs_the_sweep_command_through_the_job_helper() -> None:
     assert "command" not in container
     assert container["args"] == ["af-mcp-broker", "token", "sweep"]
     assert _env(container)["TOKEN_SWEEP_GRACE_SECONDS"] == "3600"
+
+
+# --- offboarding sweep ---------------------------------------------------------
+
+
+def test_the_offboarding_job_runs_a_daily_dry_run_by_default() -> None:
+    cronjob = _render(*_OFFBOARDING)[_OFFBOARDING_JOB]
+    container = _container(cronjob)
+
+    assert cronjob["spec"]["schedule"] == "47 3 * * *"
+    assert "command" not in container
+    assert container["args"] == ["af-mcp-broker", "offboarding", "sweep"]
+    env = _env(container)
+    assert env["OFFBOARDING_DRY_RUN"] == "true"
+    assert env["OFFBOARDING_GRACE_DAYS"] == "14"
+
+
+def test_the_offboarding_values_reach_the_job() -> None:
+    cronjob = _render(
+        *_OFFBOARDING,
+        "broker.offboarding.dryRun=false",
+        "broker.offboarding.graceDays=30",
+        "broker.offboarding.schedule=5 2 * * 1",
+    )[_OFFBOARDING_JOB]
+    env = _env(_container(cronjob))
+
+    assert cronjob["spec"]["schedule"] == "5 2 * * 1"
+    assert env["OFFBOARDING_DRY_RUN"] == "false"
+    assert env["OFFBOARDING_GRACE_DAYS"] == "30"
+
+
+def test_no_offboarding_job_by_default() -> None:
+    assert _OFFBOARDING_JOB not in _render(values=_MINIMAL_VALUES)
+
+
+@pytest.mark.parametrize(
+    "graceDays", ["-1", "fourteen"], ids=["negative", "not-a-number"]
+)
+def test_the_offboarding_grace_must_be_a_whole_number_of_days(graceDays: str) -> None:
+    result = _helm_template(
+        _BASE_VALUES, *_OFFBOARDING, f"broker.offboarding.graceDays={graceDays}"
+    )
+    assert result.returncode != 0
+    assert "graceDays" in result.stderr
 
 
 # --- what each job's pod carries ------------------------------------------------
@@ -462,6 +512,47 @@ def test_the_daily_report_job_gets_only_what_the_report_reads(
     }
     broker_env = _env(_broker_container(docs))
     assert {name: broker_env[name] for name in env} == env
+
+
+def test_the_offboarding_job_gets_only_what_the_sweep_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #751: the stores, the directory and what revoking an oauth21-direct link sends; no other Secret reaches its pod."""
+    docs = _render(*_OFFBOARDING, *_EVERY_SECRET, *_OPTIONAL)
+    env = _env(_container(docs[_OFFBOARDING_JOB]))
+
+    assert set(env) == {
+        *_VAULT_USE,
+        *_DIRECTORY,
+        "BUILTIN_SERVICE_NAME",
+        # Who has left.
+        "ACCESS_GROUPS",
+        # What revoking an oauth21-direct link sends.
+        "OAUTH21_CLIENT_ID",
+        "OAUTH21_CLIENT_SECRET_JUPYTERHUB_EXAMPLE",
+        # The sweep itself.
+        "OFFBOARDING_GRACE_DAYS",
+        "OFFBOARDING_DRY_RUN",
+        "LOG_LEVEL",
+    }
+    # Every setting but the sweep's own is the replicas' value.
+    shared = {
+        name: value
+        for name, value in env.items()
+        if not name.startswith("OFFBOARDING_")
+    }
+    broker_env = _env(_broker_container(docs))
+    assert {name: broker_env[name] for name in shared} == shared
+    settings = _parse_settings(env, monkeypatch)
+    assert settings.vault is not None
+    assert settings.access_groups == ["/example/af", "/example/ops"]
+    assert settings.offboarding_dry_run is True
+
+
+def test_the_offboarding_job_mounts_the_service_account_token() -> None:
+    pod = _pod(_render(*_OFFBOARDING)[_OFFBOARDING_JOB])["spec"]
+
+    assert pod["automountServiceAccountToken"] is True
 
 
 _CREDMON_IDENTITY_PROVIDERS = yaml.safe_load(_CREDMON_VALUES.read_text())["broker"][
