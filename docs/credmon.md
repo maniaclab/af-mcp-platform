@@ -45,18 +45,18 @@ behaviour, not this repository's; check it against the versions you run.
 
 1. On a host with the pool signing key, mint the token:
 
-   ```bash
-   condor_token_create -identity af-mcp-storer@<UID_DOMAIN> -authz WRITE -lifetime 31536000
-   ```
+    ```bash
+    condor_token_create -identity af-mcp-storer@<UID_DOMAIN> -authz WRITE -lifetime 31536000
+    ```
 
-   - Use a dedicated identity with no Unix account. credd writes into the
-     target user's directory, never the storer's. Choose a name that no real
-     account will have.
-   - `-authz WRITE` is all that credd's `STORE_CRED` command needs (WRITE
-     implies READ).
-   - `-lifetime` is required. A token without it has no `exp` claim, and
-     htcondor-api rejects it: every store fails with `401 ... JWT missing
-     exp claim`.
+    - Use a dedicated identity with no Unix account. credd writes into the
+        target user's directory, never the storer's. Choose a name that no real
+        account will have.
+    - `-authz WRITE` is all that credd's `STORE_CRED` command needs (WRITE
+        implies READ).
+    - `-lifetime` is required. A token without it has no `exp` claim, and
+        htcondor-api rejects it: every store fails with `401 ... JWT missing
+        exp claim`.
 
 2. Put the token in the Secret named by
    `broker.credmon.existingHtcondorApiTokenSecret`, under the key `token`.
@@ -74,15 +74,15 @@ stale-sync alert fires; that is the signal to rotate.
 
 1. Run credd and give the storer the right to store for other users:
 
-   ```text
-   DAEMON_LIST = $(DAEMON_LIST) CREDD
-   SEC_CREDENTIAL_DIRECTORY_OAUTH = /var/lib/condor/oauth_credentials
-   CRED_SUPER_USERS = af-mcp-storer   # bare user part of the storer token's identity
-   ```
+    ```text
+    DAEMON_LIST = $(DAEMON_LIST) CREDD
+    SEC_CREDENTIAL_DIRECTORY_OAUTH = /var/lib/condor/oauth_credentials
+    CRED_SUPER_USERS = af-mcp-storer   # bare user part of the storer token's identity
+    ```
 
-   List the storer as the bare user part, `af-mcp-storer`, not
-   `af-mcp-storer@<domain>`: credd compares only the part before the `@`.
-   Keep `SEC_DEBUG_PRINT_KEYS` off: it writes credentials into the ShadowLog.
+    List the storer as the bare user part, `af-mcp-storer`, not
+    `af-mcp-storer@<domain>`: credd compares only the part before the `@`.
+    Keep `SEC_DEBUG_PRINT_KEYS` off: it writes credentials into the ShadowLog.
 
 2. Install the AP credmon daemon. The reference implementation is
    [af-credmon](https://github.com/maniaclab/af-credmon); a facility can run
@@ -92,31 +92,31 @@ stale-sync alert fires; that is the signal to rotate.
    daemons, rather than restarting the master.
 
 4. On submit hosts without a local credd (for example login nodes that
-   submit to the AP's schedd through `SCHEDD_HOST`), set:
+    submit to the AP's schedd through `SCHEDD_HOST`), set:
 
-   ```text
-   CREDD_HOST = <AP hostname>      # for example ap.example.org
-   ```
+    ```text
+    CREDD_HOST = <AP hostname>      # for example ap.example.org
+    ```
 
-   `condor_submit` checks `use_oauth_services` credentials against credd
-   before it submits. In HTCondor 25.0 that check uses the default credd
-   lookup (`CREDD_HOST`, otherwise the local host), not the credd that the
-   schedd advertises, so without this setting a login-node submit fails with
-   `CRED: locate(credd) failed!`. Submits made on the AP itself, and jobs
-   submitted through condor-mcp, do not need it.
+    `condor_submit` checks `use_oauth_services` credentials against credd
+    before it submits. In HTCondor 25.0 that check uses the default credd
+    lookup (`CREDD_HOST`, otherwise the local host), not the credd that the
+    schedd advertises, so without this setting a login-node submit fails with
+    `CRED: locate(credd) failed!`. Submits made on the AP itself, and jobs
+    submitted through condor-mcp, do not need it.
 
 5. If the AP already runs another credmon, check that the two do not claim
-   the same files. Configuration decides which credmon writes a `.use` file:
+    the same files. Configuration decides which credmon writes a `.use` file:
 
-   - The Local, Client and Pelican credmons claim only names listed in their
-     `*_PROVIDER_NAMES`, and the OAuth2 credmon refreshes only `.use` files
-     that have a `.meta` file, so none of them touch `af_*`.
-   - The Vault credmon's default `*` wildcard claims every unclaimed `.top`
-     file. A site that runs it must set an explicit
-     `VAULT_CREDMON_PROVIDER_NAMES`.
-   - credd keeps one `pid` file and one `CREDMON_COMPLETE` file per
-     credential directory. When another credmon already owns them, run the
-     AP credmon in its poll-only mode.
+    - The Local, Client and Pelican credmons claim only names listed in their
+        `*_PROVIDER_NAMES`, and the OAuth2 credmon refreshes only `.use` files
+        that have a `.meta` file, so none of them touch `af_*`.
+    - The Vault credmon's default `*` wildcard claims every unclaimed `.top`
+        file. A site that runs it must set an explicit
+        `VAULT_CREDMON_PROVIDER_NAMES`.
+    - credd keeps one `pid` file and one `CREDMON_COMPLETE` file per
+        credential directory. When another credmon already owns them, run the
+        AP credmon in its poll-only mode.
 
 `condor_submit` checks credentials at submit time (`CREDD_CHECK_CREDS`): an
 `af_*` service passes only when its `.use` file already exists. The storer
@@ -378,17 +378,18 @@ public origin, which the AP must be able to reach. The contract:
   the Bearer token. The route accepts it only when `broker.credmon.enabled`
   is true, and maps it to the first configured target of that kind.
 - Write the response to `<creddir>/<user>/<prefix><kind>.use` in the format
-  the job expects:
+    the job expects:
 
-  | Kind | Response field | `.use` file |
-  | --- | --- | --- |
-  | `x509` | `pem` | the PEM as is (a VOMS proxy) |
-  | `krb5` | `ccache_b64` | base64-decoded: a Kerberos credentials cache |
-  | `servicex` | `access_token` | the JSON object `{"access_token": "<token>"}` |
+    | Kind | Response field | `.use` file |
+    | --- | --- | --- |
+    | `x509` | `pem` | the PEM as is (a VOMS proxy) |
+    | `krb5` | `ccache_b64` | base64-decoded: a Kerberos credentials cache |
+    | `servicex` | `access_token` | the JSON object `{"access_token": "<token>"}` |
 
-  Write atomically (a temporary file in the same directory, mode 0400,
-  owned by root, then a rename), and refresh it before the response's
-  `expires_at`.
+    Write atomically (a temporary file in the same directory, mode 0400,
+    owned by root, then a rename), and refresh it before the response's
+    `expires_at`.
+
 - On a 404 (the identity is no longer linked, or must be linked again),
   remove the stale `.use`.
 - A 401 (`Invalid or expired broker identity token`) means the top token
@@ -422,27 +423,27 @@ request and the `env` to set ([What agents see](#what-agents-see)).
 
 2. List the services in the submit file:
 
-   ```text
-   universe           = vanilla
-   executable         = run.sh
-   use_oauth_services = af_krb5, af_x509
-   queue
-   ```
+    ```text
+    universe           = vanilla
+    executable         = run.sh
+    use_oauth_services = af_krb5, af_x509
+    queue
+    ```
 
 3. Point the tools at the files through environment variables, and stop
-   early when a credential is missing:
+    early when a credential is missing:
 
-   ```bash
-   #!/bin/bash
-   # Reference credentials by path only -- never print them.
-   export KRB5CCNAME="FILE:${_CONDOR_CREDS}/af_krb5.use"
-   export X509_USER_PROXY="${_CONDOR_CREDS}/af_x509.use"
-   klist -s && voms-proxy-info -exists || { echo "credential missing" >&2; exit 1; }
-   exec python analysis.py
-   ```
+    ```bash
+    #!/bin/bash
+    # Reference credentials by path only -- never print them.
+    export KRB5CCNAME="FILE:${_CONDOR_CREDS}/af_krb5.use"
+    export X509_USER_PROXY="${_CONDOR_CREDS}/af_x509.use"
+    klist -s && voms-proxy-info -exists || { echo "credential missing" >&2; exit 1; }
+    exec python analysis.py
+    ```
 
-   The `af_servicex.use` file holds a JSON object
-   `{"access_token": "..."}`; tools read the file directly.
+    The `af_servicex.use` file holds a JSON object
+    `{"access_token": "..."}`; tools read the file directly.
 
 A login-node submit that fails with `CRED: locate(credd) failed!` needs a
 facility fix (`CREDD_HOST`, see
@@ -472,17 +473,17 @@ and the credmon kinds wired at the site.
   `af_list_identities`, never print the files, and send unlinked users to
   `af_link_identity`. Sites without credmon get no paragraph.
 - **`af_list_identities`.** Each identity whose provider type is a credmon
-  kind enabled at this site carries a `job_credential`, next to whether this
-  user has it linked:
+    kind enabled at this site carries a `job_credential`, next to whether this
+    user has it linked:
 
-  ```json
-  "job_credential": {
-    "service": "af_krb5",
-    "path": "$_CONDOR_CREDS/af_krb5.use",
-    "format": "Kerberos credentials cache",
-    "env": "KRB5CCNAME=FILE:$_CONDOR_CREDS/af_krb5.use"
-  }
-  ```
+    ```json
+    "job_credential": {
+      "service": "af_krb5",
+      "path": "$_CONDOR_CREDS/af_krb5.use",
+      "format": "Kerberos credentials cache",
+      "env": "KRB5CCNAME=FILE:$_CONDOR_CREDS/af_krb5.use"
+    }
+    ```
 
 | Kind | Provider type | `format` | `env` |
 | --- | --- | --- | --- |

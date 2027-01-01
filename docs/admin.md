@@ -48,23 +48,23 @@ portal shows each Admin panel only to a caller holding the permission it needs.
    admin as a direct member. Membership of a subgroup does not count, because
    the broker's directory reports only direct memberships.
 2. Grant `admin` and the platform permissions to the group in
-   `group_permissions`, the chart value
-   `entitlements.group_permissions`. Name the group as the broker sees it: the
-   bare name by default, or the full path when `broker.groupFullPath` is
-   `true`.
+    `group_permissions`, the chart value
+    `entitlements.group_permissions`. Name the group as the broker sees it: the
+    bare name by default, or the full path when `broker.groupFullPath` is
+    `true`.
 
-   ```yaml
-   entitlements:
-     group_permissions:
-       platform-admins:
-         - admin
-         - platform:usage:read
-         - platform:diagnostics:read
-         - platform:users:read
-         - platform:tokens:revoke
-         - platform:maintenance:write
-         - platform:credmon:write
-   ```
+    ```yaml
+    entitlements:
+      group_permissions:
+        platform-admins:
+          - admin
+          - platform:usage:read
+          - platform:diagnostics:read
+          - platform:users:read
+          - platform:tokens:revoke
+          - platform:maintenance:write
+          - platform:credmon:write
+    ```
 
 3. If `broker.accessGroups` is set, make sure each admin also holds one of
    those groups. Platform membership is checked before the admin check, and a
@@ -188,24 +188,24 @@ To stop one user's access to the platform at once:
    "Disabled and deleted users" under
    [Authorization is an attribute of the principal](auth.md#authorization-is-an-attribute-of-the-principal-not-the-token).
 2. Revoke the user's PATs, so that enabling the account later does not bring
-   them back. In the portal, open **Admin**, find the user in **User tokens**,
-   and revoke one token or all active ones; each revocation asks for
-   confirmation. Without the portal:
+    them back. In the portal, open **Admin**, find the user in **User tokens**,
+    and revoke one token or all active ones; each revocation asks for
+    confirmation. Without the portal:
 
-   ```bash
-   read -s -p "Keycloak access token: " ADMIN_TOKEN
-   export ADMIN_TOKEN
+    ```bash
+    read -s -p "Keycloak access token: " ADMIN_TOKEN
+    export ADMIN_TOKEN
 
-   # Find the user's subject
-   curl -sS -G "https://mcp.example.org/v1/admin/users" \
-     -H "Authorization: Bearer $ADMIN_TOKEN" \
-     --data-urlencode "search=jdoe"
+    # Find the user's subject
+    curl -sS -G "https://mcp.example.org/v1/admin/users" \
+      -H "Authorization: Bearer $ADMIN_TOKEN" \
+      --data-urlencode "search=jdoe"
 
-   # Revoke every active PAT of that subject
-   curl -sS -G -X DELETE "https://mcp.example.org/v1/admin/tokens" \
-     -H "Authorization: Bearer $ADMIN_TOKEN" \
-     --data-urlencode "subject=<subject>"
-   ```
+    # Revoke every active PAT of that subject
+    curl -sS -G -X DELETE "https://mcp.example.org/v1/admin/tokens" \
+      -H "Authorization: Bearer $ADMIN_TOKEN" \
+      --data-urlencode "subject=<subject>"
+    ```
 
 Neither step revokes credentials that the broker already gave to backend
 services; those stay valid until they expire.
@@ -390,37 +390,37 @@ on them through their own agents.
   requests are refused.
 - **Tools.** All are tools of the gateway service.
 
-  | Tool | Who may call it | What it does |
-  | --- | --- | --- |
-  | `af_report_feedback` | `report_feedback` | Sends a report after the user confirms it |
-  | `af_list_feedback`, `af_get_feedback` | `report_feedback` | Read the caller's own reports |
-  | `af_add_feedback_followup` | `report_feedback` | Adds to one of the caller's own reports |
-  | `af_triage_list_feedback`, `af_triage_get_feedback` | `manage_feedback` | Read every report, with internal notes and history |
-  | `af_triage_update_feedback` | `manage_feedback` | Sets status, classification or service, links an external issue, adds an internal note or a reply |
+    | Tool | Who may call it | What it does |
+    | --- | --- | --- |
+    | `af_report_feedback` | `report_feedback` | Sends a report after the user confirms it |
+    | `af_list_feedback`, `af_get_feedback` | `report_feedback` | Read the caller's own reports |
+    | `af_add_feedback_followup` | `report_feedback` | Adds to one of the caller's own reports |
+    | `af_triage_list_feedback`, `af_triage_get_feedback` | `manage_feedback` | Read every report, with internal notes and history |
+    | `af_triage_update_feedback` | `manage_feedback` | Sets status, classification or service, links an external issue, adds an internal note or a reply |
 
-  Both permissions are built in and are granted to groups in
-  `group_permissions` of `policy.yaml`, like any other. The `af_triage_*`
-  tools need only `manage_feedback`, not the `admin` permission. A personal access
-  token (PAT) carries them when its owner's groups do, so an agent can triage
-  reports; a PAT whose `permission_grant` leaves one out cannot use those
-  tools.
+    Both permissions are built in and are granted to groups in
+    `group_permissions` of `policy.yaml`, like any other. The `af_triage_*`
+    tools need only `manage_feedback`, not the `admin` permission. A personal access
+    token (PAT) carries them when its owner's groups do, so an agent can triage
+    reports; a PAT whose `permission_grant` leaves one out cannot use those
+    tools.
 
 - **`/v1` routes.** The same functions, for the portal. They take a Keycloak
-  JWT only, like the rest of `/v1`.
+    JWT only, like the rest of `/v1`.
 
-  | Route | Permission | What it does |
-  | --- | --- | --- |
-  | `POST /v1/feedback` | `report_feedback` | Sends a report |
-  | `GET /v1/feedback`, `GET /v1/feedback/{report_id}` | `report_feedback` | Read the caller's own reports |
-  | `POST /v1/feedback/{report_id}/followups` | `report_feedback` | Adds to one of the caller's own reports |
-  | `GET /v1/feedback/drafts` | `report_feedback` | Lists the caller's own unexpired drafts, newest first (see Confirmation) |
-  | `GET /v1/feedback/drafts/{draft_id}` | `report_feedback` | Reads a draft an agent saved for the caller |
-  | `DELETE /v1/feedback/drafts/{draft_id}` | `report_feedback` | Discards one of the caller's drafts without sending it; answers 204 |
-  | `GET /v1/triage/feedback`, `GET /v1/triage/feedback/{report_id}` | `manage_feedback` | Read every report, with internal notes and history |
-  | `PATCH /v1/triage/feedback/{report_id}` | `manage_feedback` | Sets status, classification or service, links an external issue, adds an internal note or a reply |
+    | Route | Permission | What it does |
+    | --- | --- | --- |
+    | `POST /v1/feedback` | `report_feedback` | Sends a report |
+    | `GET /v1/feedback`, `GET /v1/feedback/{report_id}` | `report_feedback` | Read the caller's own reports |
+    | `POST /v1/feedback/{report_id}/followups` | `report_feedback` | Adds to one of the caller's own reports |
+    | `GET /v1/feedback/drafts` | `report_feedback` | Lists the caller's own unexpired drafts, newest first (see Confirmation) |
+    | `GET /v1/feedback/drafts/{draft_id}` | `report_feedback` | Reads a draft an agent saved for the caller |
+    | `DELETE /v1/feedback/drafts/{draft_id}` | `report_feedback` | Discards one of the caller's drafts without sending it; answers 204 |
+    | `GET /v1/triage/feedback`, `GET /v1/triage/feedback/{report_id}` | `manage_feedback` | Read every report, with internal notes and history |
+    | `PATCH /v1/triage/feedback/{report_id}` | `manage_feedback` | Sets status, classification or service, links an external issue, adds an internal note or a reply |
 
-  While the inbox is off, every route answers 404 with `The feedback inbox is
-  not enabled on this deployment.`
+    While the inbox is off, every route answers 404 with `The feedback inbox is
+    not enabled on this deployment.`
 
 - **Portal pages.** **Feedback** (`/feedback/`) is the reporter's page and
   **Triage** (`/triage/`) the feedback managers'. Each shows one view at a
@@ -591,26 +591,26 @@ on them through their own agents.
 2. Set `broker.feedback.enabled: true` (`FEEDBACK_ENABLED`). Optionally,
    change `broker.feedback.submitIntervalSeconds` from its default of 600.
 3. In `group_permissions` of `policy.yaml`, grant `report_feedback` to the
-   groups that may report, and `manage_feedback` to the group that triages
-   reports. The triage group need not hold `admin`. For example, with a
-   Keycloak group `triage`:
+    groups that may report, and `manage_feedback` to the group that triages
+    reports. The triage group need not hold `admin`. For example, with a
+    Keycloak group `triage`:
 
-   ```yaml
-   group_permissions:
-     __authenticated__: [read_metadata, report_feedback]
-     triage: [manage_feedback]
-   ```
+    ```yaml
+    group_permissions:
+      __authenticated__: [read_metadata, report_feedback]
+      triage: [manage_feedback]
+    ```
 
-   To let only some groups report, grant `report_feedback` to those groups
-   instead of `__authenticated__`, and to the triage group too if its members
-   should also report:
+    To let only some groups report, grant `report_feedback` to those groups
+    instead of `__authenticated__`, and to the triage group too if its members
+    should also report:
 
-   ```yaml
-   group_permissions:
-     __authenticated__: [read_metadata]
-     atlas: [read_data, read_metadata, report_feedback]
-     triage: [report_feedback, manage_feedback]
-   ```
+    ```yaml
+    group_permissions:
+      __authenticated__: [read_metadata]
+      atlas: [read_data, read_metadata, report_feedback]
+      triage: [report_feedback, manage_feedback]
+    ```
 
 4. Optionally, add a `rate_limits` rule for `af_report_feedback`.
 5. Optionally, define [notification channels](#notification-channels) and name
@@ -735,27 +735,27 @@ named notification channels once; a feature that notifies, the
    instead of these steps.
 2. Store the URL in a Secret in the release namespace, for example:
 
-   ```bash
-   kubectl create secret generic feedback-webhook \
-     --from-literal=url='https://chat.example.org/hooks/REPLACE-ME'
-   ```
+    ```bash
+    kubectl create secret generic feedback-webhook \
+      --from-literal=url='https://chat.example.org/hooks/REPLACE-ME'
+    ```
 
 3. Define the channel in the chart values and name it in the feature that
-   notifies:
+    notifies:
 
-   ```yaml
-   broker:
-     notifications:
-       channels:
-         - name: triage-chat
-           type: mattermost
-           webhookSecret:
-             name: feedback-webhook
-             key: url
-     feedback:
-       notify:
-         channels: [triage-chat]
-   ```
+    ```yaml
+    broker:
+      notifications:
+        channels:
+          - name: triage-chat
+            type: mattermost
+            webhookSecret:
+              name: feedback-webhook
+              key: url
+      feedback:
+        notify:
+          channels: [triage-chat]
+    ```
 
 4. If the chat server is reached on a port other than 443, or runs inside the
    cluster, add a rule for it to `networkPolicy.egress.extraEgress`; the
@@ -773,35 +773,35 @@ the manifest declares one; the broker never uses its token.
 1. Open [api.slack.com/apps](https://api.slack.com/apps), choose
    **Create New App**, then **From a manifest**, and pick the workspace.
 2. Paste this manifest as JSON, replacing the name and description with your
-   own (the name is at most 35 characters), and create the app:
+    own (the name is at most 35 characters), and create the app:
 
-   ```json
-   {
-     "display_information": {
-       "name": "Example AF Feedback",
-       "description": "Announces new feedback reports from the example.org MCP gateway."
-     },
-     "features": {
-       "bot_user": {
-         "display_name": "Example AF Feedback",
-         "always_online": false
-       }
-     },
-     "oauth_config": {
-       "scopes": {
-         "bot": ["incoming-webhook"]
-       }
-     },
-     "settings": {
-       "incoming_webhooks": {
-         "incoming_webhooks_enabled": true
-       },
-       "org_deploy_enabled": false,
-       "socket_mode_enabled": false,
-       "token_rotation_enabled": false
-     }
-   }
-   ```
+    ```json
+    {
+      "display_information": {
+        "name": "Example AF Feedback",
+        "description": "Announces new feedback reports from the example.org MCP gateway."
+      },
+      "features": {
+        "bot_user": {
+          "display_name": "Example AF Feedback",
+          "always_online": false
+        }
+      },
+      "oauth_config": {
+        "scopes": {
+          "bot": ["incoming-webhook"]
+        }
+      },
+      "settings": {
+        "incoming_webhooks": {
+          "incoming_webhooks_enabled": true
+        },
+        "org_deploy_enabled": false,
+        "socket_mode_enabled": false,
+        "token_rotation_enabled": false
+      }
+    }
+    ```
 
 3. In the app's settings, open **Features > Incoming Webhooks** and check
    that **Activate Incoming Webhooks** is on.
@@ -841,55 +841,57 @@ you can change.
    page.
 3. Store the key in a Secret in the release namespace, for example:
 
-   ```bash
-   kubectl create secret generic mailgun \
-     --from-literal=api-key='REPLACE-ME'
-   ```
+    ```bash
+    kubectl create secret generic mailgun \
+      --from-literal=api-key='REPLACE-ME'
+    ```
 
 4. Define the channel in the chart values and name it in the feature that
-   notifies. Set `apiBaseUrl` to `https://api.eu.mailgun.net` for a domain in
-   the EU region; leave it out for the US region
-   (`https://api.mailgun.net`). The base URLs are listed in Mailgun's
-   [API overview](https://documentation.mailgun.com/docs/mailgun/api-reference/api-overview).
+    notifies. Set `apiBaseUrl` to `https://api.eu.mailgun.net` for a domain in
+    the EU region; leave it out for the US region
+    (`https://api.mailgun.net`). The base URLs are listed in Mailgun's
+    [API overview](https://documentation.mailgun.com/docs/mailgun/api-reference/api-overview).
 
-   ```yaml
-   broker:
-     notifications:
-       channels:
-         - name: triage-mail
-           type: mailgun
-           mailgun:
-             domain: mg.example.org
-             apiBaseUrl: https://api.eu.mailgun.net
-             from: "AF gateway <noreply@mg.example.org>"
-             to: [triage@example.org]
-           apiKeySecret:
-             name: mailgun
-             key: api-key
-     feedback:
-       notify:
-         channels: [triage-mail]
-   ```
+    ```yaml
+    broker:
+      notifications:
+        channels:
+          - name: triage-mail
+            type: mailgun
+            mailgun:
+              domain: mg.example.org
+              apiBaseUrl: https://api.eu.mailgun.net
+              from: "AF gateway <noreply@mg.example.org>"
+              to: [triage@example.org]
+            apiKeySecret:
+              name: mailgun
+              key: api-key
+      feedback:
+        notify:
+          channels: [triage-mail]
+    ```
 
-   The chart adds `apiBaseUrl` to the broker's generated egress rules, so it
-   needs no `networkPolicy.egress.extraEgress` entry.
+    The chart adds `apiBaseUrl` to the broker's generated egress rules, so it
+    needs no `networkPolicy.egress.extraEgress` entry.
+
 5. Before you deploy, you can check the domain, region and key with one test
-   mail from a workstation. Read the key into a shell variable without
-   echoing it, and use the same base URL as in the values:
+    mail from a workstation. Read the key into a shell variable without
+    echoing it, and use the same base URL as in the values:
 
-   ```bash
-   read -rs MAILGUN_API_KEY
-   curl -sS --user "api:${MAILGUN_API_KEY}" \
-     https://api.eu.mailgun.net/v3/mg.example.org/messages \
-     -F from='AF gateway <noreply@mg.example.org>' \
-     -F to=triage@example.org \
-     -F subject='Test from the MCP gateway' \
-     -F text='Test message.'
-   ```
+    ```bash
+    read -rs MAILGUN_API_KEY
+    curl -sS --user "api:${MAILGUN_API_KEY}" \
+      https://api.eu.mailgun.net/v3/mg.example.org/messages \
+      -F from='AF gateway <noreply@mg.example.org>' \
+      -F to=triage@example.org \
+      -F subject='Test from the MCP gateway' \
+      -F text='Test message.'
+    ```
 
-   Mailgun answers with a JSON object that has an `id` when it accepts the
-   mail. HTTP 401 means the key is wrong; HTTP 404 can mean that the
-   domain is not in the region of the base URL.
+    Mailgun answers with a JSON object that has an `id` when it accepts the
+    mail. HTTP 401 means the key is wrong; HTTP 404 can mean that the
+    domain is not in the region of the base URL.
+
 6. Deploy, send a test report, and check the broker log for
    `notifications.delivered` with `channel` set to `triage-mail`. If the log
    has `notifications.delivery_abandoned` instead, its `upstream_status` and
@@ -903,47 +905,47 @@ status report; a CronJob sends it to [notification channels](#notification-chann
 ### 📋 What the daily status report contains
 
 - **Sections.** The report has these sections, each with uppercase headings
-  and `key: value` lines in the text version:
-  - **Gateway**: the broker version, the pod that sent the report, and
-    whether maintenance mode is on, with the reason an admin gave.
-  - **Services**: each service in `aggregator.services`, its status as the
-    broker replicas last recorded it, and how many of its tools
-    `exclude_tools` hides. The status is `available` when no failure is on
-    record, `unavailable` when the last listing of the service failed, and
-    `unavailable (timeout)` when it did not answer in time: the same record
-    that `af_list_mcp_servers` and the catalog show as `unavailable`
-    ([Replica consistency](architecture.md#replica-consistency-and-the-shared-state-store)).
-    The CronJob does not contact the services. A failure is kept for
-    `SERVICE_LIST_FAILURE_TTL_SECONDS` (default one hour) after the last
-    failed listing, so `available` can also mean that nobody has listed the
-    service since then.
-  - **Usage**: tool calls in the last 24 hours by outcome, active users in
-    the last 24 hours and the last 7 days, the 5 busiest services and tools,
-    and errors by service.
-  - **Top error signatures**: the 5 most frequent error fingerprints of the
-    last 24 hours, as `af_admin_tool_outcomes` groups them
-    ([Tool-call outcomes](observability.md#tool-call-outcomes)): service,
-    tool, error class (`unclassified` when none was recorded), errors,
-    distinct users, and whether the same failure was also recorded in the
-    24 hours before (`recurring yes` or `no`). Counts only: no error text,
-    fingerprint, audit id or user.
-  - **Top users**: the 5 users with the most calls, by display name (or
-    Keycloak `sub` when the directory has none). Only when
-    `broker.reports.daily.includeUsers` is `true`.
-  - **Feedback**: new reports in the last 24 hours, open reports, the age
-    of the oldest open report, and new reports by category. Only when
-    `broker.feedback.enabled` is `true`.
-  - **Credmon**: the last sync, the last successful sync, and the credentials
-    by kind. Only when `broker.credmon.enabled` is `true`.
-  - **Notifications**: outbox messages delivered and abandoned in the last
-    24 hours, and messages still waiting.
-  - **Investigate with an agent**: a short prompt, with the report's window
-    filled in, to paste into an agent connected to the gateway as a holder of
-    `platform:usage:read`. It asks the agent to call `af_admin_tool_outcomes`
-    for the window, check each failing service with `af_list_mcp_servers`,
-    and report each top error's fingerprint and sample `audit_id`. The tool
-    names come from the broker's own constants, so the prompt follows a
-    renamed tool.
+    and `key: value` lines in the text version:
+    - **Gateway**: the broker version, the pod that sent the report, and
+        whether maintenance mode is on, with the reason an admin gave.
+    - **Services**: each service in `aggregator.services`, its status as the
+        broker replicas last recorded it, and how many of its tools
+        `exclude_tools` hides. The status is `available` when no failure is on
+        record, `unavailable` when the last listing of the service failed, and
+        `unavailable (timeout)` when it did not answer in time: the same record
+        that `af_list_mcp_servers` and the catalog show as `unavailable`
+        ([Replica consistency](architecture.md#replica-consistency-and-the-shared-state-store)).
+        The CronJob does not contact the services. A failure is kept for
+        `SERVICE_LIST_FAILURE_TTL_SECONDS` (default one hour) after the last
+        failed listing, so `available` can also mean that nobody has listed the
+        service since then.
+    - **Usage**: tool calls in the last 24 hours by outcome, active users in
+        the last 24 hours and the last 7 days, the 5 busiest services and tools,
+        and errors by service.
+    - **Top error signatures**: the 5 most frequent error fingerprints of the
+        last 24 hours, as `af_admin_tool_outcomes` groups them
+        ([Tool-call outcomes](observability.md#tool-call-outcomes)): service,
+        tool, error class (`unclassified` when none was recorded), errors,
+        distinct users, and whether the same failure was also recorded in the
+        24 hours before (`recurring yes` or `no`). Counts only: no error text,
+        fingerprint, audit id or user.
+    - **Top users**: the 5 users with the most calls, by display name (or
+        Keycloak `sub` when the directory has none). Only when
+        `broker.reports.daily.includeUsers` is `true`.
+    - **Feedback**: new reports in the last 24 hours, open reports, the age
+        of the oldest open report, and new reports by category. Only when
+        `broker.feedback.enabled` is `true`.
+    - **Credmon**: the last sync, the last successful sync, and the credentials
+        by kind. Only when `broker.credmon.enabled` is `true`.
+    - **Notifications**: outbox messages delivered and abandoned in the last
+        24 hours, and messages still waiting.
+    - **Investigate with an agent**: a short prompt, with the report's window
+        filled in, to paste into an agent connected to the gateway as a holder of
+        `platform:usage:read`. It asks the agent to call `af_admin_tool_outcomes`
+        for the window, check each failing service with `af_list_mcp_servers`,
+        and report each top error's fingerprint and sample `audit_id`. The tool
+        names come from the broker's own constants, so the prompt follows a
+        renamed tool.
 - **Unavailable sections.** A section whose data cannot be read shows a
   sentence starting `Not available` in place of its data, and the rest of the
   report is still sent. Data that each broker replica holds in its own memory
@@ -999,21 +1001,22 @@ status report; a CronJob sends it to [notification channels](#notification-chann
    [define a notification channel](#add-a-notification-channel) for the
    report if none fits. The report does not need the feedback inbox.
 2. Name the channels in the chart values, and optionally change the schedule
-   (a cron expression in UTC; the default is 15:00 UTC):
+    (a cron expression in UTC; the default is 15:00 UTC):
 
-   ```yaml
-   broker:
-     reports:
-       daily:
-         enabled: true
-         schedule: "0 15 * * *"
-         channels: [ops-mail]
-         includeUsers: false
-   ```
+    ```yaml
+    broker:
+      reports:
+        daily:
+          enabled: true
+          schedule: "0 15 * * *"
+          channels: [ops-mail]
+          includeUsers: false
+    ```
 
-   The chart refuses to render when `channels` is empty, when it names a
-   channel that `broker.notifications.channels` does not define, or when
-   `broker.postgres.existingSecret.name` is empty.
+    The chart refuses to render when `channels` is empty, when it names a
+    channel that `broker.notifications.channels` does not define, or when
+    `broker.postgres.existingSecret.name` is empty.
+
 3. Decide on `includeUsers`. With `true`, the report names the 5 busiest
    users by their display names. Display names are personal data, and the
    report leaves the cluster to the chat system or mail provider of each
@@ -1028,28 +1031,30 @@ These examples are for a release named `af-mcp` in the namespace `af-mcp`.
 
 1. Run the CronJob once now, as its own job:
 
-   ```bash
-   kubectl -n af-mcp create job daily-report-test \
-     --from=cronjob/af-mcp-af-mcp-platform-broker-daily-report
-   kubectl -n af-mcp logs -f job/daily-report-test
-   ```
+    ```bash
+    kubectl -n af-mcp create job daily-report-test \
+      --from=cronjob/af-mcp-af-mcp-platform-broker-daily-report
+    kubectl -n af-mcp logs -f job/daily-report-test
+    ```
 
-   The log ends with `report.daily.enqueued`. If the report was already sent
-   today, `channels` is empty and `skipped` lists the channels.
+    The log ends with `report.daily.enqueued`. If the report was already sent
+    today, `channels` is empty and `skipped` lists the channels.
+
 2. Check the broker log for `notifications.delivered` with `source`
    `report.daily:<YYYY-MM-DD>` for each channel.
 3. To send the report again on the same day, for example after you fix a
-   channel, run the command with `--force` in a broker pod, which has the
-   same settings and Secrets:
+    channel, run the command with `--force` in a broker pod, which has the
+    same settings and Secrets:
 
-   ```bash
-   kubectl -n af-mcp exec deploy/af-mcp-af-mcp-platform-broker -- \
-     af-mcp-broker report daily --force
-   ```
+    ```bash
+    kubectl -n af-mcp exec deploy/af-mcp-af-mcp-platform-broker -- \
+      af-mcp-broker report daily --force
+    ```
 
-   Each run with `--force` sends another copy to every channel.
+    Each run with `--force` sends another copy to every channel.
+
 4. Delete the test job when you are done:
 
-   ```bash
-   kubectl -n af-mcp delete job daily-report-test
-   ```
+    ```bash
+    kubectl -n af-mcp delete job daily-report-test
+    ```

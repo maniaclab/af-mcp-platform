@@ -25,3 +25,14 @@ repos:
 
   # helm/chart-testing ships no .pre-commit-hooks.yaml, so it cannot be used
   # as a pre-commit hook; chart linting is handled by chart-lint.yaml instead.
+
+  # The docs site renders with Python-Markdown, which needs 4-space nesting in
+  # lists; see the script's docstring. docs/plans/ holds dated records and is
+  # not checked.
+  - repo: local
+    hooks:
+      - id: check-md-list-indent
+        name: check list nesting in docs
+        entry: python scripts/check-md-list-indent.py
+        language: python
+        files: ^(README\.md|docs/[^/]+\.md)$

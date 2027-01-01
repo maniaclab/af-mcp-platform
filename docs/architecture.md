@@ -152,22 +152,23 @@ flowchart TD
    that provider lists its resources and prompts only to callers who pass
    the same check.
 5. `client_factory` (`mcp/aggregator.py`) builds the connection to the
-   backend. What it attaches depends on the service's `auth_type`:
+    backend. What it attaches depends on the service's `auth_type`:
 
-   | `auth_type` | What the backend receives |
-   |---|---|
-   | `none` | No `Authorization` header. |
-   | `bearer` (default) | The credential the service's identity provider issues, as `Authorization: Bearer`: for example a brokered identity and access management (IAM) token, an OAuth 2.1 access token, or a broker-signed identity token (`broker-issued` provider). |
-   | `x509`, `krb5`, `servicex` | A broker-signed identity token as `Authorization: Bearer`. The backend then redeems the real credential (VOMS proxy, Kerberos ticket, ServiceX token) server-side at `POST /v1/credentials/x509/redeem`, `/v1/credentials/krb5/redeem` or `/v1/credentials/servicex/redeem`; that credential never passes through the aggregator. |
+    | `auth_type` | What the backend receives |
+    |---|---|
+    | `none` | No `Authorization` header. |
+    | `bearer` (default) | The credential the service's identity provider issues, as `Authorization: Bearer`: for example a brokered identity and access management (IAM) token, an OAuth 2.1 access token, or a broker-signed identity token (`broker-issued` provider). |
+    | `x509`, `krb5`, `servicex` | A broker-signed identity token as `Authorization: Bearer`. The backend then redeems the real credential (VOMS proxy, Kerberos ticket, ServiceX token) server-side at `POST /v1/credentials/x509/redeem`, `/v1/credentials/krb5/redeem` or `/v1/credentials/servicex/redeem`; that credential never passes through the aggregator. |
 
-   A broker-signed identity token's `aud` is the service's `audience` in
-   `services.yaml`, or its `name` when `audience` is unset; the backend
-   verifies it against the broker's `/.well-known/jwks.json`.
-   [What a backend receives and may trust](mcp-design.md#what-a-backend-receives-and-may-trust)
-   describes it from the backend's side. A caller who has not linked the
-   identity the service needs gets a "not linked" error that points to the
-   portal, and the service's tools are not listed for them. The caller's own
-   inbound bearer is never forwarded.
+    A broker-signed identity token's `aud` is the service's `audience` in
+    `services.yaml`, or its `name` when `audience` is unset; the backend
+    verifies it against the broker's `/.well-known/jwks.json`.
+    [What a backend receives and may trust](mcp-design.md#what-a-backend-receives-and-may-trust)
+    describes it from the backend's side. A caller who has not linked the
+    identity the service needs gets a "not linked" error that points to the
+    portal, and the service's tools are not listed for them. The caller's own
+    inbound bearer is never forwarded.
+
 6. The backend's result returns through the aggregator. The aggregator
    validates its structured content against the tool's output schema from
    its cached listing; a violation fails the call with
@@ -534,21 +535,21 @@ protocol's default ([MCP Design Guide, X1](mcp-design.md#x1-serve-streamable-htt
   standalone `GET`), which carries `notifications/tools/list_changed` and any
   request the server starts itself, such as sampling or elicitation.
 - **Stateful (`broker.mcpStatelessHttp: false`).** Needed only if a feature
-  requires that stream. With more than one replica it is safe only with
-  session affinity in front of the ingress, for example with ingress-nginx:
+    requires that stream. With more than one replica it is safe only with
+    session affinity in front of the ingress, for example with ingress-nginx:
 
-  ```yaml
-  nginx.ingress.kubernetes.io/upstream-hash-by: "$binary_remote_addr"
-  ```
+    ```yaml
+    nginx.ingress.kubernetes.io/upstream-hash-by: "$binary_remote_addr"
+    ```
 
-  Hashing on `$http_mcp_session_id` does not work: `initialize` carries no
-  session header, so it lands on any replica, and the session id that replica
-  creates can hash to a different replica for the next request. Client-IP
-  hashing needs the ingress to see the real client IP (all clients behind one
-  network address translation (NAT) address land on one replica) but needs
-  nothing from the client. A shared session store is not an option: a session
-  of the MCP software development kit (SDK) holds running tasks and open
-  streams, not data that can be stored.
+    Hashing on `$http_mcp_session_id` does not work: `initialize` carries no
+    session header, so it lands on any replica, and the session id that replica
+    creates can hash to a different replica for the next request. Client-IP
+    hashing needs the ingress to see the real client IP (all clients behind one
+    network address translation (NAT) address land on one replica) but needs
+    nothing from the client. A shared session store is not an option: a session
+    of the MCP software development kit (SDK) holds running tasks and open
+    streams, not data that can be stored.
 
 Without affinity, a stateful broker with more than one replica fails
 intermittently with `McpError: Session terminated` when a request reaches a

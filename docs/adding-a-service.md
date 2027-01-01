@@ -87,13 +87,13 @@ service's permission is declared; `policy.yaml` only maps permissions to groups
    [Deployment Runbook: Group-to-Permission Mapping Example](deployment-runbook.md#group-to-permission-mapping-example).
    If the permission is already granted to the right groups, go to Step 4.
 2. Otherwise choose a new name and declare its action type, `read` or
-   `state_change`, under `entitlements.custom_permissions`:
+    `state_change`, under `entitlements.custom_permissions`:
 
-   ```yaml
-   entitlements:
-     custom_permissions:
-       my-new-service:use: read
-   ```
+    ```yaml
+    entitlements:
+      custom_permissions:
+        my-new-service:use: read
+    ```
 
 3. If some tools of the service need a different permission than others, give
    `required_permission` a map keyed by tool name; see
@@ -135,15 +135,15 @@ defaults), the render fails without the entry and names the host.
    matches the pod's port, not the Service's.
 3. Add the entry:
 
-   ```yaml
-   networkPolicy:
-     egress:
-       endpoints:
-         my-new-service.my-namespace.svc.cluster.local:
-           targetPort: 9000
-           podSelector:
-             app.kubernetes.io/name: my-new-service
-   ```
+    ```yaml
+    networkPolicy:
+      egress:
+        endpoints:
+          my-new-service.my-namespace.svc.cluster.local:
+            targetPort: 9000
+            podSelector:
+              app.kubernetes.io/name: my-new-service
+    ```
 
 4. Check the rendered policy:
    `helm template ... | yq 'select(.kind == "NetworkPolicy")'`.
@@ -224,67 +224,70 @@ local broker runs with the development auth bypass, described in
    `auth_type: none`, so the broker sends no `Authorization` header; run a
    backend that checks bearer tokens with that check turned off.
 2. Write a registry file of your own, for example `my-services.yaml`, with an
-   entry for the backend:
+    entry for the backend:
 
-   ```yaml
-   services:
-     - name: my-new-service
-       url: http://localhost:9000/mcp
-       required_permission: read_data
-       auth_type: none
-       display_name: My New Service
-   ```
+    ```yaml
+    services:
+      - name: my-new-service
+        url: http://localhost:9000/mcp
+        required_permission: read_data
+        auth_type: none
+        display_name: My New Service
+    ```
 
-   The broker registers only the services in this file. The development
-   policy grants `read_data` to `atlas`, the development principal's group.
-   To try a permission of your own, also point `POLICY_FILE` at a policy that
-   declares it under `custom_permissions` and grants it to `atlas`.
+    The broker registers only the services in this file. The development
+    policy grants `read_data` to `atlas`, the development principal's group.
+    To try a permission of your own, also point `POLICY_FILE` at a policy that
+    declares it under `custom_permissions` and grants it to `atlas`.
+
 3. Point `SERVICES_FILE` at the file and start the broker:
 
-   ```bash
-   export SERVICES_FILE=/path/to/my-services.yaml
-   pixi run -e bypass broker
-   ```
+    ```bash
+    export SERVICES_FILE=/path/to/my-services.yaml
+    pixi run -e bypass broker
+    ```
 
-   How the environment picks up your files is in
-   [Local development: Local environments and the files they load](local-development.md#local-environments-and-the-files-they-load).
-   If the broker refuses to start, the message names the service and the
-   cause; see [Boot-time checks](#boot-time-checks). The broker reads both
-   files only at startup, so restart it after you change either.
+    How the environment picks up your files is in
+    [Local development: Local environments and the files they load](local-development.md#local-environments-and-the-files-they-load).
+    If the broker refuses to start, the message names the service and the
+    cause; see [Boot-time checks](#boot-time-checks). The broker reads both
+    files only at startup, so restart it after you change either.
+
 4. From a second terminal, list the service's tools. Under the bypass, no
-   token is needed:
+    token is needed:
 
-   ```bash
-   curl -fsS http://localhost:8080/v1/catalog/my-new-service/tools
-   ```
+    ```bash
+    curl -fsS http://localhost:8080/v1/catalog/my-new-service/tools
+    ```
 
-   `"status": "ok"` means the broker listed the backend, and `tools` holds the
-   names callers will see. `unavailable` with an empty list means the broker
-   got no listing: check that the backend runs and that `url` is its MCP
-   endpoint. `timeout` means the backend did not answer within its
-   `timeout_seconds` or within `MCP_LIST_TIMEOUT_SECONDS`, whichever ends
-   first: check that it answers `tools/list` quickly. `permission_required`
-   means no group of the development principal grants the service's
-   permission. Use this request, not the service's entry in
-   `/v1/catalog`, which shows `available` until a listing has failed.
+    `"status": "ok"` means the broker listed the backend, and `tools` holds the
+    names callers will see. `unavailable` with an empty list means the broker
+    got no listing: check that the backend runs and that `url` is its MCP
+    endpoint. `timeout` means the backend did not answer within its
+    `timeout_seconds` or within `MCP_LIST_TIMEOUT_SECONDS`, whichever ends
+    first: check that it answers `tools/list` quickly. `permission_required`
+    means no group of the development principal grants the service's
+    permission. Use this request, not the service's entry in
+    `/v1/catalog`, which shows `available` until a listing has failed.
+
 5. Call one tool end to end. The bypass ignores the token, so any placeholder
-   works; `E2E_TOOL` names a read-only tool of the backend that takes no
-   arguments:
+    works; `E2E_TOOL` names a read-only tool of the backend that takes no
+    arguments:
 
-   ```bash
-   E2E_BROKER_URL=http://localhost:8080 MCP_BEARER_TOKEN=placeholder \
-     E2E_TOOL=my-new-service_whoami pixi run test-e2e
-   ```
+    ```bash
+    E2E_BROKER_URL=http://localhost:8080 MCP_BEARER_TOKEN=placeholder \
+      E2E_TOOL=my-new-service_whoami pixi run test-e2e
+    ```
 
-   The check passes when all three tests pass: the output lists `af_whoami`
-   and the backend's tools, and the `E2E_TOOL` call returns content without
-   an error: structured content, or text content from a tool with no output
-   schema. A call that returns an error or empty content fails the last
-   test. The other variables are in
-   [Testing: The e2e tier](testing.md#the-e2e-tier).
-   To see the service's card in the portal instead, start the portal as
-   [Local development: Run the broker and the portal](local-development.md#run-the-broker-and-the-portal)
-   describes.
+    The check passes when all three tests pass: the output lists `af_whoami`
+    and the backend's tools, and the `E2E_TOOL` call returns content without
+    an error: structured content, or text content from a tool with no output
+    schema. A call that returns an error or empty content fails the last
+    test. The other variables are in
+    [Testing: The e2e tier](testing.md#the-e2e-tier).
+    To see the service's card in the portal instead, start the portal as
+    [Local development: Run the broker and the portal](local-development.md#run-the-broker-and-the-portal)
+    describes.
 
 A backend that needs a per-user credential needs more than this:
 
@@ -690,30 +693,30 @@ rucio-mcp is one more target of the same entry.
 
 1. Add the service entry:
 
-   ```yaml
-   aggregator:
-     services:
-       - name: rucio
-         prefix: rucio
-         apply_namespace: false
-         url: http://rucio-mcp.my-namespace.svc.cluster.local/site/<site>
-         auth_type: x509
-         audience: rucio-mcp-<site>
-         required_permission: read_data
-   ```
+    ```yaml
+    aggregator:
+      services:
+        - name: rucio
+          prefix: rucio
+          apply_namespace: false
+          url: http://rucio-mcp.my-namespace.svc.cluster.local/site/<site>
+          auth_type: x509
+          audience: rucio-mcp-<site>
+          required_permission: read_data
+    ```
 
 2. Add `rucio` to the `targets` of the existing `x509` identity-provider
-   entry (here it already lists `ami`):
+    entry (here it already lists `ami`):
 
-   ```yaml
-   broker:
-     identityProviders:
-       - type: x509
-         alias: x509
-         targets: ["ami", "rucio"]
-         serviceUrl: https://voms-token-service.my-namespace.svc.cluster.local:8080
-         voms: "<vo>"
-   ```
+    ```yaml
+    broker:
+      identityProviders:
+        - type: x509
+          alias: x509
+          targets: ["ami", "rucio"]
+          serviceUrl: https://voms-token-service.my-namespace.svc.cluster.local:8080
+          voms: "<vo>"
+    ```
 
 3. Configure rucio-mcp to accept the broker identity token. In the reference
    deployment, the rucio-mcp chart sets `auth.mode: broker`, a `sites` list,
@@ -732,35 +735,35 @@ it to rucio-mcp. Keycloak's Standard Token Exchange is not used: its tokens are
 accepted only by services inside the facility.
 
 1. Configure the experiment's identity provider in Keycloak with "Store
-   Tokens" and "Stored Tokens Readable" on, grant callers the `read-token`
-   role of Keycloak's `broker` client, and add a `keycloak-brokered` entry whose `alias` equals the Keycloak identity
-   provider alias (the reference deployment's is `atlas-oidc`); see
-   [Adding a new Identity Provider](identity-providers.md#adding-a-new-identity-provider)
-   and
-   [Deployment Runbook: Required Keycloak role](deployment-runbook.md#required-keycloak-role-brokers-read-token).
+    Tokens" and "Stored Tokens Readable" on, grant callers the `read-token`
+    role of Keycloak's `broker` client, and add a `keycloak-brokered` entry whose `alias` equals the Keycloak identity
+    provider alias (the reference deployment's is `atlas-oidc`); see
+    [Adding a new Identity Provider](identity-providers.md#adding-a-new-identity-provider)
+    and
+    [Deployment Runbook: Required Keycloak role](deployment-runbook.md#required-keycloak-role-brokers-read-token).
 
-   ```yaml
-   broker:
-     identityProviders:
-       - type: keycloak-brokered
-         alias: <keycloak-idp-alias>
-         targets: ["rucio"]
-         displayName: "<Experiment> account"
-         enables: "Rucio access on your behalf"
-   ```
+    ```yaml
+    broker:
+      identityProviders:
+        - type: keycloak-brokered
+          alias: <keycloak-idp-alias>
+          targets: ["rucio"]
+          displayName: "<Experiment> account"
+          enables: "Rucio access on your behalf"
+    ```
 
 2. Add the service entry with `auth_type: bearer` (the default) and no
-   `audience`:
+    `audience`:
 
-   ```yaml
-   aggregator:
-     services:
-       - name: rucio
-         prefix: rucio
-         apply_namespace: false
-         url: http://rucio-mcp.my-namespace.svc.cluster.local/site/<site>
-         required_permission: read_data
-   ```
+    ```yaml
+    aggregator:
+      services:
+        - name: rucio
+          prefix: rucio
+          apply_namespace: false
+          url: http://rucio-mcp.my-namespace.svc.cluster.local/site/<site>
+          required_permission: read_data
+    ```
 
 3. Configure rucio-mcp to accept the forwarded token as its documentation
    describes.
@@ -816,34 +819,34 @@ and [Example: the ami-mcp side of an x509 backend](mcp-design.md#example-the-ami
    (read-only), where their grid certificates are.
 4. **Service entry.**
 
-   ```yaml
-   aggregator:
-     services:
-       - name: ami
-         prefix: ami
-         url: http://ami-mcp.my-namespace.svc.cluster.local:8000/mcp
-         auth_type: x509
-         required_permission: read_metadata
-   ```
+    ```yaml
+    aggregator:
+      services:
+        - name: ami
+          prefix: ami
+          url: http://ami-mcp.my-namespace.svc.cluster.local:8000/mcp
+          auth_type: x509
+          required_permission: read_metadata
+    ```
 
 5. **Identity-provider entry.** One `x509` entry lists every `auth_type: x509`
-   service in `targets`. `serviceUrl` and `voms` are required; `valid`
-   defaults to `192:00`; `audience` is the `aud` that voms-token-service
-   expects on the mint call. Several entries with different `serviceUrl` or
-   `voms` values are allowed. The fields are described in
-   [Identity provider types](identity-providers.md#identity-provider-types).
+    service in `targets`. `serviceUrl` and `voms` are required; `valid`
+    defaults to `192:00`; `audience` is the `aud` that voms-token-service
+    expects on the mint call. Several entries with different `serviceUrl` or
+    `voms` values are allowed. The fields are described in
+    [Identity provider types](identity-providers.md#identity-provider-types).
 
-   ```yaml
-   broker:
-     identityProviders:
-       - type: x509
-         alias: x509
-         displayName: "Grid certificate (x509)"
-         enables: "VOMS proxy minting for x509 backends"
-         targets: ["ami"]
-         serviceUrl: https://voms-token-service.my-namespace.svc.cluster.local:8080
-         voms: "<vo>"
-   ```
+    ```yaml
+    broker:
+      identityProviders:
+        - type: x509
+          alias: x509
+          displayName: "Grid certificate (x509)"
+          enables: "VOMS proxy minting for x509 backends"
+          targets: ["ami"]
+          serviceUrl: https://voms-token-service.my-namespace.svc.cluster.local:8080
+          voms: "<vo>"
+    ```
 
 6. **NetworkPolicy.** Add `networkPolicy.egress.endpoints` entries for the
    ami-mcp host and the voms-token-service host

@@ -275,17 +275,17 @@ account, from
 1. **Identity Providers → `<alias>` → Settings**: turn on **Store Tokens** and
    **Stored Tokens Readable**.
 2. Grant users the **`read-token`** role of the built-in **`broker`** client.
-   Every realm has this client. A client scope's Scope tab does not grant the
-   role (see [Client scope Scope tab: a filter, not a grant](#client-scope-scope-tab-a-filter-not-a-grant)).
-   Grant it in one of two ways:
-   - **Group membership** (recommended when the realm serves more than this
-     platform): **Groups → `<group>` → Role mapping → Assign role**, filter by
-     clients, `broker` → `read-token`. `read-token` lets its holder read the
-     stored token of *every* identity provider in the realm, so limit it to the
-     users who need it.
-   - **Realm default role** (for a realm used only by this platform):
-     **Realm roles → `default-roles-<realm>` → Associated roles → Assign
-     role**, `broker` → `read-token`. Every user in the realm then holds it.
+    Every realm has this client. A client scope's Scope tab does not grant the
+    role (see [Client scope Scope tab: a filter, not a grant](#client-scope-scope-tab-a-filter-not-a-grant)).
+    Grant it in one of two ways:
+    - **Group membership** (recommended when the realm serves more than this
+        platform): **Groups → `<group>` → Role mapping → Assign role**, filter by
+        clients, `broker` → `read-token`. `read-token` lets its holder read the
+        stored token of *every* identity provider in the realm, so limit it to the
+        users who need it.
+    - **Realm default role** (for a realm used only by this platform):
+        **Realm roles → `default-roles-<realm>` → Associated roles → Assign
+        role**, `broker` → `read-token`. Every user in the realm then holds it.
 3. Add the provider to `broker.identityProviders` as a `keycloak-brokered` entry
    with its `alias` ([Adding a Service](adding-a-service.md)).
 
@@ -341,18 +341,19 @@ are `tokens`, `token-registry`, `client-authorizations` (it follows
    `broker.oauth21.tokenStore.vault.authMount`) and configure it for your
    cluster.
 3. Write a policy that grants the release its own subtree. Replace `secret`
-   with your KV mount and `af-mcp` with your `kvRoot`:
+    with your KV mount and `af-mcp` with your `kvRoot`:
 
-   ```hcl
-   path "secret/data/af-mcp/*" {
-     capabilities = ["create", "read", "update", "delete"]
-   }
-   path "secret/metadata/af-mcp/*" {
-     capabilities = ["read", "list", "delete"]
-   }
-   ```
+    ```hcl
+    path "secret/data/af-mcp/*" {
+      capabilities = ["create", "read", "update", "delete"]
+    }
+    path "secret/metadata/af-mcp/*" {
+      capabilities = ["read", "list", "delete"]
+    }
+    ```
 
-   This covers every store, including what the credmon sync needs.
+    This covers every store, including what the credmon sync needs.
+
 4. Create a Kubernetes auth role bound to the broker's ServiceAccount
    (`<release>-af-mcp-platform` unless you set `serviceAccount.name`) in the
    release namespace, with that policy. Its name is
@@ -402,27 +403,27 @@ need more than read and write on their own prefix:
   destroys every version). It is the most sensitive store; grant exactly this
   prefix.
 - **`credmon`** keeps its lease (shared by the credmon-sync job and **Run sync
-  now**), last-run status and the list
-  of credentials it stored in credd at
-  `<kvMount>/data/<kvRoot>/credmon/lease`, `.../credmon/status` and
-  `.../credmon/stored`, and finds
-  users by listing each identity store's prefix as a bare path:
+    now**), last-run status and the list
+    of credentials it stored in credd at
+    `<kvMount>/data/<kvRoot>/credmon/lease`, `.../credmon/status` and
+    `.../credmon/stored`, and finds
+    users by listing each identity store's prefix as a bare path:
 
-  ```hcl
-  path "secret/data/af-mcp/credmon/*" {
-    capabilities = ["create", "read", "update"]
-  }
-  # one per enumerated store: x509, krb5, servicex
-  path "secret/metadata/af-mcp/krb5" {
-    capabilities = ["list"]
-  }
-  ```
+    ```hcl
+    path "secret/data/af-mcp/credmon/*" {
+      capabilities = ["create", "read", "update"]
+    }
+    # one per enumerated store: x509, krb5, servicex
+    path "secret/metadata/af-mcp/krb5" {
+      capabilities = ["list"]
+    }
+    ```
 
-  A missing grant shows as `permission denied` (Vault status 403) in a
-  `credmon_sync.failed` or `credmon_sync.publish_failed` log line or in a
-  failed cycle's error, and
-  `GET /v1/admin/credmon` cannot read the status. [HTCondor Credmon](credmon.md)
-  describes the sync.
+    A missing grant shows as `permission denied` (Vault status 403) in a
+    `credmon_sync.failed` or `credmon_sync.publish_failed` log line or in a
+    failed cycle's error, and
+    `GET /v1/admin/credmon` cannot read the status. [HTCondor Credmon](credmon.md)
+    describes the sync.
 
 ### 🔧 4. Postgres (optional)
 
@@ -467,48 +468,48 @@ which the reference deployment uses:
 
 1. Create a `PostgresCluster` with a user and a database for the broker:
 
-   ```yaml
-   apiVersion: postgres-operator.crunchydata.com/v1beta1
-   kind: PostgresCluster
-   metadata:
-     name: af-mcp-usage
-   spec:
-     users:
-       - name: broker
-         databases: ["usage"]
-     # instances, storage, postgresVersion: per your site's PGO defaults
-   ```
+    ```yaml
+    apiVersion: postgres-operator.crunchydata.com/v1beta1
+    kind: PostgresCluster
+    metadata:
+      name: af-mcp-usage
+    spec:
+      users:
+        - name: broker
+          databases: ["usage"]
+      # instances, storage, postgresVersion: per your site's PGO defaults
+    ```
 
 2. Give the user a writable schema. From Postgres 15, `public` is not writable
-   by every user, and the broker's startup then fails with
-   `permission denied for schema public`. PGO 5.6 and later create a schema
-   owned by the user when the `PostgresCluster` carries the annotation
-   `postgres-operator.crunchydata.com/autoCreateUserSchema: "true"`. On an
-   older PGO, create it yourself in the user's database, either once with
-   `psql` or at cluster creation through `spec.databaseInitSQL`:
+    by every user, and the broker's startup then fails with
+    `permission denied for schema public`. PGO 5.6 and later create a schema
+    owned by the user when the `PostgresCluster` carries the annotation
+    `postgres-operator.crunchydata.com/autoCreateUserSchema: "true"`. On an
+    older PGO, create it yourself in the user's database, either once with
+    `psql` or at cluster creation through `spec.databaseInitSQL`:
 
-   ```sql
-   CREATE SCHEMA IF NOT EXISTS broker AUTHORIZATION broker;
-   ```
+    ```sql
+    CREATE SCHEMA IF NOT EXISTS broker AUTHORIZATION broker;
+    ```
 
 3. PGO generates a Secret `<cluster>-pguser-<user>` (here
-   `af-mcp-usage-pguser-broker`) whose `uri` key is the DSN. Point the chart at
-   it, with the labels PGO puts on the cluster's Postgres pods:
+    `af-mcp-usage-pguser-broker`) whose `uri` key is the DSN. Point the chart at
+    it, with the labels PGO puts on the cluster's Postgres pods:
 
-   ```yaml
-   broker:
-     postgres:
-       existingSecret:
-         name: "af-mcp-usage-pguser-broker"
-         key: "uri"
-       networkPolicy:
-         namespace: ""       # empty = the release namespace
-         podSelector:
-           postgres-operator.crunchydata.com/cluster: "af-mcp-usage"
-           postgres-operator.crunchydata.com/data: postgres
-     usage:
-       backend: "postgres"
-   ```
+    ```yaml
+    broker:
+      postgres:
+        existingSecret:
+          name: "af-mcp-usage-pguser-broker"
+          key: "uri"
+        networkPolicy:
+          namespace: ""       # empty = the release namespace
+          podSelector:
+            postgres-operator.crunchydata.com/cluster: "af-mcp-usage"
+            postgres-operator.crunchydata.com/data: postgres
+      usage:
+        backend: "postgres"
+    ```
 
 ### 🔧 5. Redis (needed for more than one replica)
 
@@ -929,22 +930,23 @@ The broker signs identity tokens with the key in
 at `/.well-known/jwks.json`. Backends find keys through that JWKS, so a rotation publishes the new key before the broker uses it:
 
 1. **Publish the successor.** Generate the new key pair and extract its public
-   key:
+    key:
 
-   ```bash
-   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out signing-key-new.pem
-   openssl pkey -in signing-key-new.pem -pubout -out signing-key-new.pub.pem
-   ```
+    ```bash
+    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out signing-key-new.pem
+    openssl pkey -in signing-key-new.pem -pubout -out signing-key-new.pub.pem
+    ```
 
-   Add the public key as a `*.pem` entry in the Secret named by
-   `broker.identityToken.existingAdditionalPublicKeysSecret` and roll the broker
-   Deployment; the broker reads the keys at startup. The JWKS now lists both
-   keys; the broker still signs with the old one. Wait at least as long as the
-   longest time a backend caches the JWKS
-   ([MCP Design, U7](mcp-design.md#u7-cache-the-broker-jwks) recommends about
-   an hour). A backend
-   that follows U7 fetches the JWKS again when it sees an unknown `kid`; the
-   wait covers backends that do not.
+    Add the public key as a `*.pem` entry in the Secret named by
+    `broker.identityToken.existingAdditionalPublicKeysSecret` and roll the broker
+    Deployment; the broker reads the keys at startup. The JWKS now lists both
+    keys; the broker still signs with the old one. Wait at least as long as the
+    longest time a backend caches the JWKS
+    ([MCP Design, U7](mcp-design.md#u7-cache-the-broker-jwks) recommends about
+    an hour). A backend
+    that follows U7 fetches the JWKS again when it sees an unknown `kid`; the
+    wait covers backends that do not.
+
 2. **Switch signing.** Replace `signing-key.pem` in the signing-key Secret with
    the new private key, and move the *old* key's public key into the
    additional-public-keys Secret. Roll the Deployment. New tokens carry the new
@@ -1181,46 +1183,46 @@ feedback tables. A deployment that already added the column for an earlier
 release starts at step 2.
 
 1. Add the column, before or right after the upgrade. Until then, every
-   feedback request fails.
+    feedback request fails.
 
-   ```sql
-   ALTER TABLE af_mcp_feedback_reports ADD COLUMN IF NOT EXISTS via text;
-   ALTER TABLE af_mcp_feedback_followups ADD COLUMN IF NOT EXISTS via text;
-   ALTER TABLE af_mcp_feedback_history ADD COLUMN IF NOT EXISTS via text;
-   ```
+    ```sql
+    ALTER TABLE af_mcp_feedback_reports ADD COLUMN IF NOT EXISTS via text;
+    ALTER TABLE af_mcp_feedback_followups ADD COLUMN IF NOT EXISTS via text;
+    ALTER TABLE af_mcp_feedback_history ADD COLUMN IF NOT EXISTS via text;
+    ```
 
 2. Give every existing row a value. `agent` is correct when every existing
-   entry came through the MCP tools. An operator who knows that some entries
-   were written in the portal sets `human` on those rows instead.
+    entry came through the MCP tools. An operator who knows that some entries
+    were written in the portal sets `human` on those rows instead.
 
-   ```sql
-   UPDATE af_mcp_feedback_reports SET via = 'agent' WHERE via IS NULL;
-   UPDATE af_mcp_feedback_followups SET via = 'agent' WHERE via IS NULL;
-   UPDATE af_mcp_feedback_history SET via = 'agent' WHERE via IS NULL;
-   ```
+    ```sql
+    UPDATE af_mcp_feedback_reports SET via = 'agent' WHERE via IS NULL;
+    UPDATE af_mcp_feedback_followups SET via = 'agent' WHERE via IS NULL;
+    UPDATE af_mcp_feedback_history SET via = 'agent' WHERE via IS NULL;
+    ```
 
 3. Only after the new release runs on every broker replica, make the column
-   required. An older release inserts rows without `via`, so running this
-   step while an older replica still serves makes that replica's feedback
-   writes fail. The step also fails while any row has no value, so give rows
-   that an older replica wrote after step 2 a value first, as in step 2.
+    required. An older release inserts rows without `via`, so running this
+    step while an older replica still serves makes that replica's feedback
+    writes fail. The step also fails while any row has no value, so give rows
+    that an older replica wrote after step 2 a value first, as in step 2.
 
-   ```sql
-   ALTER TABLE af_mcp_feedback_reports
-       ALTER COLUMN via SET NOT NULL,
-       ADD CONSTRAINT af_mcp_feedback_reports_via_check
-           CHECK (via IN ('agent', 'human'));
-   ALTER TABLE af_mcp_feedback_followups
-       ALTER COLUMN via SET NOT NULL,
-       ADD CONSTRAINT af_mcp_feedback_followups_via_check
-           CHECK (via IN ('agent', 'human'));
-   ALTER TABLE af_mcp_feedback_history
-       ALTER COLUMN via SET NOT NULL,
-       ADD CONSTRAINT af_mcp_feedback_history_via_check
-           CHECK (via IN ('agent', 'human'));
-   ```
+    ```sql
+    ALTER TABLE af_mcp_feedback_reports
+        ALTER COLUMN via SET NOT NULL,
+        ADD CONSTRAINT af_mcp_feedback_reports_via_check
+            CHECK (via IN ('agent', 'human'));
+    ALTER TABLE af_mcp_feedback_followups
+        ALTER COLUMN via SET NOT NULL,
+        ADD CONSTRAINT af_mcp_feedback_followups_via_check
+            CHECK (via IN ('agent', 'human'));
+    ALTER TABLE af_mcp_feedback_history
+        ALTER COLUMN via SET NOT NULL,
+        ADD CONSTRAINT af_mcp_feedback_history_via_check
+            CHECK (via IN ('agent', 'human'));
+    ```
 
-   The constraint names match the ones the broker gives a table it creates.
+    The constraint names match the ones the broker gives a table it creates.
 
 #### The usage events table gains three columns
 
@@ -1523,23 +1525,24 @@ at most one job at a time (`concurrencyPolicy: Forbid`), on a schedule in UTC:
   `<release>-af-mcp-platform-broker-job` gives them the broker's egress rules
   and no ingress. That policy now renders when any broker CronJob renders.
 - **Before upgrading, check each backend's own ingress policy.** A backend
-  NetworkPolicy that admits only `app.kubernetes.io/component: broker`
-  refuses the job pods. Make it admit both components (see
-  [MCP Design Guide](mcp-design.md#when-gateway-authorization-is-enough)):
+    NetworkPolicy that admits only `app.kubernetes.io/component: broker`
+    refuses the job pods. Make it admit both components (see
+    [MCP Design Guide](mcp-design.md#when-gateway-authorization-is-enough)):
 
-  ```yaml
-  - podSelector:
-      matchLabels:
-        app.kubernetes.io/name: af-mcp-platform
-      matchExpressions:
-        - key: app.kubernetes.io/component
-          operator: In
-          values: [broker, broker-job]
-  ```
+    ```yaml
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: af-mcp-platform
+        matchExpressions:
+          - key: app.kubernetes.io/component
+            operator: In
+            values: [broker, broker-job]
+    ```
 
-  Otherwise the credmon sync job logs `htcondor_api.store.unreachable` for
-  every user and stores no top token when htcondor-api sits behind such a
-  policy.
+    Otherwise the credmon sync job logs `htcondor_api.store.unreachable` for
+    every user and stores no top token when htcondor-api sits behind such a
+    policy.
+
 - The scheduled credmon cycles run in the job pod, which Prometheus does not
   scrape. Each replica reads the last cycle from the credmon status record in
   Vault and publishes `af_mcp_credmon_sync_last_success_timestamp_seconds`

@@ -1842,8 +1842,8 @@ No user-facing changes.
   of tokens (!116)
 - Add a Kubernetes CronJob that removes expired tokens (!118)
 - Add token revocation for `oauth21-direct` identity providers. The portal
-  has an Unlink button, and `DELETE /v1/identities/link/{provider}` returns
-  204. When the provider sets `revocation_endpoint`, the broker also revokes
+  has an Unlink button, and `DELETE /v1/identities/link/{provider}`
+  returns 204. When the provider sets `revocation_endpoint`, the broker also revokes
   the token upstream (RFC 7009) (!105)
 - Add a sign-out control to the portal (!100)
 

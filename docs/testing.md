@@ -48,33 +48,33 @@ Rules that apply across the tiers:
 
 1. While you change code, run the tier you touched, or one file:
 
-   ```bash
-   pixi run test-unit          # pytest broker/ -m unit -v -n auto
-   pixi run test-integration   # pytest broker/ -m integration -v -n auto
-   pixi run -e dev pytest broker/tests/unit/test_config.py -v
-   ```
+    ```bash
+    pixi run test-unit          # pytest broker/ -m unit -v -n auto
+    pixi run test-integration   # pytest broker/ -m integration -v -n auto
+    pixi run -e dev pytest broker/tests/unit/test_config.py -v
+    ```
 
-   Arguments after a task name are added to its pytest command:
-   `pixi run test-unit -n 0` turns off parallel runs for debugging, and
-   `-k <name>` selects tests by name.
+    Arguments after a task name are added to its pytest command:
+    `pixi run test-unit -n 0` turns off parallel runs for debugging, and
+    `-k <name>` selects tests by name.
 
 2. Before you push, run the broker and skills tests together:
 
-   ```bash
-   pixi run test               # pytest broker/ skills/ -m 'not e2e' -v -n auto
-   ```
+    ```bash
+    pixi run test               # pytest broker/ skills/ -m 'not e2e' -v -n auto
+    ```
 
-   `pixi run check` runs `lint`, `typecheck` and `test` in one step.
+    `pixi run check` runs `lint`, `typecheck` and `test` in one step.
 
 3. To reproduce CI's "Broker tests" job (`.github/workflows/ci.yaml`), which
-   adds the spikes and coverage:
+    adds the spikes and coverage:
 
-   ```bash
-   pixi run test-all           # pytest broker/ skills/ spikes/ -m 'not e2e' -v -n auto, with coverage
-   ```
+    ```bash
+    pixi run test-all           # pytest broker/ skills/ spikes/ -m 'not e2e' -v -n auto, with coverage
+    ```
 
-   `pixi run test-spikes` runs the spikes alone; `pixi run check-all` runs
-   `lint-all` and `test-all`.
+    `pixi run test-spikes` runs the spikes alone; `pixi run check-all` runs
+    `lint-all` and `test-all`.
 
 ## 📋 Helpers shared between test modules
 
@@ -126,21 +126,21 @@ unset:
    a test bug: "Authorization denied" means no group of the account grants
    the permission, and "not linked" means an identity is not linked.
 2. Read the token without echoing it, so it never reaches shell history or a
-   file:
+    file:
 
-   ```bash
-   read -s -p "Bearer token: " MCP_BEARER_TOKEN
-   export MCP_BEARER_TOKEN
-   ```
+    ```bash
+    read -s -p "Bearer token: " MCP_BEARER_TOKEN
+    export MCP_BEARER_TOKEN
+    ```
 
 3. Run the tier:
 
-   ```bash
-   E2E_BROKER_URL=https://mcp.example.org pixi run test-e2e
-   ```
+    ```bash
+    E2E_BROKER_URL=https://mcp.example.org pixi run test-e2e
+    ```
 
-   The task runs `pytest broker/ -m e2e -v -rs -s`; `-s` prints the visible
-   tools grouped by service.
+    The task runs `pytest broker/ -m e2e -v -rs -s`; `-s` prints the visible
+    tools grouped by service.
 
 ### 📋 What the flow checks
 

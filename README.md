@@ -32,13 +32,13 @@ portal, shown here as `https://mcp-portal.example.org`. The portal's Overview
 page also shows the gateway address under "Connect to this endpoint".
 
 1. Add the gateway, with the trailing slash, as an HTTP MCP server. For Claude
-   Code:
+    Code:
 
-   ```bash
-   claude mcp add --transport http af-mcp https://mcp.example.org/mcp/
-   ```
+    ```bash
+    claude mcp add --transport http af-mcp https://mcp.example.org/mcp/
+    ```
 
-   For Claude, add a custom connector with the same address.
+    For Claude, add a custom connector with the same address.
 
 2. Call any tool. The client opens your facility's login page in your browser
    and keeps the resulting token.
