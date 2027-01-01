@@ -192,15 +192,15 @@ class TokenRecord:
             self.expires_at is None or self.expires_at > now
         )
 
+    def holds_name(self, name: str, now: float) -> bool:
+        """Return True if this record is active as of *now* and its name equals *name*, ignoring case: such a record blocks another PAT of its principal from taking *name*."""
+        return self.is_active(now) and self.name.casefold() == name.casefold()
+
 
 def _collides(existing: TokenRecord, candidate: TokenRecord, now: float) -> bool:
     """Return True if *existing* is a live record that blocks *candidate*'s name."""
-    still_live = existing.expires_at is None or existing.expires_at > now
-    return (
-        existing.lookup_id != candidate.lookup_id
-        and existing.revoked_at is None
-        and still_live
-        and existing.name.casefold() == candidate.name.casefold()
+    return existing.lookup_id != candidate.lookup_id and existing.holds_name(
+        candidate.name, now
     )
 
 

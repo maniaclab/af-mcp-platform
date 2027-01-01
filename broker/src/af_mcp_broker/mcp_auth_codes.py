@@ -95,6 +95,8 @@ _CODE_FIELDS = (
     "client_name",
     "permissions",
     "expires_in_days",
+    "token_name",
+    "token_note",
     "iat",
     "exp",
 )
@@ -115,6 +117,11 @@ class McpAuthCodeRecord:
     # is a permission PAT with exactly these.
     permissions: frozenset[str]
     expires_in_days: int
+    # The PAT's name and note as the user entered them on the consent screen;
+    # None when left blank, and the mint then uses its own defaults (see
+    # TokenService.mint_for_client).
+    token_name: str | None
+    token_note: str | None
 
 
 async def _claim_once(
@@ -168,6 +175,9 @@ class McpAuthCodeStore:
                 # Sorted list (JSON has no set).
                 "permissions": sorted(record.permissions),
                 "expires_in_days": record.expires_in_days,
+                # "" for None, as client_name.
+                "token_name": record.token_name or "",
+                "token_note": record.token_note or "",
             },
             iss=self._issuer,
             ttl_seconds=_CODE_TTL_SECONDS,
@@ -214,6 +224,8 @@ class McpAuthCodeStore:
             client_name=claims["client_name"] or None,
             permissions=frozenset(claims["permissions"]),
             expires_in_days=int(claims["expires_in_days"]),
+            token_name=claims["token_name"] or None,
+            token_note=claims["token_note"] or None,
         )
 
 

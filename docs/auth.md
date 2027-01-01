@@ -312,8 +312,16 @@ PAT, carried in the field OAuth clients expect.
    apply. The page shows the client's `client_id` URL and its host, the name
    the client gives itself, where the browser returns, and the permissions the
    user holds. The user chooses permissions and a lifetime in days (at most
-   the default PAT lifetime, `PAT_DEFAULT_EXPIRY_DAYS`, 90 by default) and approves, or denies, through
-   `POST /v1/oauth/consent`. The ticket is single use, through the shared
+   the default PAT lifetime, `PAT_DEFAULT_EXPIRY_DAYS`, 90 by default),
+   optionally a name and a note for the PAT, and approves, or denies, through
+   `POST /v1/oauth/consent`. The name and note have the same length limits as
+   in `POST /v1/tokens` (200 and 256 characters). The name field starts with
+   the consent response's `default_token_name`: the client's `client_name`
+   when none of the user's live PATs has that name, otherwise `null`. An
+   approval whose name a live PAT of the user already has (ignoring case) is
+   refused with HTTP 409 `Token name '<name>' is already in use.` and the
+   ticket stays usable, so the user can choose another name. A denial ignores
+   the name and note. The ticket is single use, through the shared
    state store (`mcp_consent_ticket:<id>`); without the store the broker
    refuses the decision with a 503. A denial sends the client
    `error=access_denied`. An approval is stored for the user and client, so the
@@ -323,8 +331,13 @@ PAT, carried in the field OAuth clients expect.
    enforced through the shared state store (`mcp_auth_code:<id>`).
 5. **`POST /v1/oauth/token`** checks the code, `client_id`, `redirect_uri`, and
    PKCE verifier, then mints a new permission PAT with the approved
-   permissions and lifetime, named after the client's `client_name` (or the
-   usual dated default), and records the `client_id` it was minted for. The
+   permissions and lifetime and records the `client_id` it was minted for.
+   The PAT has the name chosen at consent; without one, the client's
+   `client_name`, or the usual dated default when the client gives no name or
+   a live PAT already has it. A chosen name that another PAT took after the
+   consent also falls back to the dated default. The note is the one chosen
+   at consent, or `Created automatically when you connected an MCP client.`
+   without one. The
    mint counts toward the same hourly PAT mint limit as `POST /v1/tokens` and
    writes the same `token.minted` audit record, with
    `via=oauth_bootstrap client_id=<client_id>` in `args_summary`. Past the

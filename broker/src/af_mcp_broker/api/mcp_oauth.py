@@ -97,6 +97,8 @@ from af_mcp_broker.tokens.views import (
     ClientAuthorizationsResponse,
     PreviousApproval,
     RevokeClientAuthorizationResponse,
+    TokenNameField,
+    TokenNoteField,
     client_id_host,
 )
 
@@ -279,6 +281,10 @@ class ConsentRequestResponse(BaseModel):
     previous_approval: PreviousApproval | None
     default_expires_in_days: int
     max_expires_in_days: int
+    # The PAT name to pre-fill: the client's own name when none of the
+    # caller's live PATs holds it, else None (the mint then generates the
+    # dated default, which is not known before the PAT exists).
+    default_token_name: str | None
     # When the ticket expires; the decision must be posted before.
     expires_at: str
 
@@ -291,6 +297,10 @@ class ConsentDecisionRequest(BaseModel):
     # Required to approve; ignored for a denial.
     permissions: list[str] | None = None
     expires_in_days: int | None = None
+    # The PAT's name and note, constrained as POST /v1/tokens's; optional
+    # (blank keeps the defaults) and ignored for a denial.
+    name: TokenNameField = None
+    note: TokenNoteField = None
 
 
 class ConsentDecisionResponse(BaseModel):
@@ -358,6 +368,9 @@ async def get_consent(
         ),
         default_expires_in_days=settings.pat_default_expiry_days,
         max_expires_in_days=settings.pat_default_expiry_days,
+        default_token_name=await state.tokens.consent_token_name(
+            principal, pending.client_name
+        ),
         expires_at=_iso_z(pending.exp),
     )
 
@@ -377,8 +390,8 @@ async def post_consent(
 
     The caller is whoever's JWT this is: the ticket names nobody. An approval
     is validated before the ticket is consumed, so a correctable mistake
-    (no permission chosen, one not held) leaves the request open; once
-    consumed, a ticket cannot be decided again.
+    (no permission chosen, one not held, a token name already in use)
+    leaves the request open; once consumed, a ticket cannot be decided again.
     """
     tickets = _consent_tickets(request)
     pending = _open_ticket(tickets, body.ticket)
@@ -387,6 +400,7 @@ async def post_consent(
 
     grant: frozenset[str] = frozenset()
     expires_in_days = 0
+    token_name: str | None = None
     if body.decision == "approve":
         if body.expires_in_days is None:
             raise _bad_request("expires_in_days is required to approve")
@@ -394,6 +408,10 @@ async def post_consent(
         grant = service.validate_approval(
             principal, body.permissions or [], expires_in_days
         )
+        # Checked here, while the user can still change the name; the mint at
+        # /token falls back to the dated default should the name be taken in
+        # between.
+        token_name = await service.check_client_token_name(principal, body.name)
 
     try:
         first_use = await tickets.consume(pending)
@@ -427,6 +445,8 @@ async def post_consent(
             client_name=pending.client_name,
             permissions=grant,
             expires_in_days=expires_in_days,
+            token_name=token_name,
+            token_note=body.note,
         )
     )
     query = urlencode({"code": code, "state": pending.mcp_state})
@@ -646,7 +666,7 @@ async def token(
             "code_verifier does not match the code_challenge",
         )
 
-    # Always a new PAT, named after the client (see
+    # Always a new PAT, named as the user chose or after the client (see
     # TokenService.mint_for_client), with the bootstrap's own naming rules
     # but POST /v1/tokens's rate limit and audit record.
     try:
@@ -656,6 +676,8 @@ async def token(
             client_name=record.client_name,
             permissions=record.permissions,
             expires_in_days=record.expires_in_days,
+            name=record.token_name,
+            note=record.token_note,
         )
     except TokenMintRateLimitedError as exc:
         # RFC 6749 section 5.2 has no rate-limit error for the token

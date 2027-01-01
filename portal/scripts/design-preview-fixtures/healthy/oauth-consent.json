@@ -101,5 +101,6 @@
   "previous_approval": null,
   "default_expires_in_days": 90,
   "max_expires_in_days": 90,
+  "default_token_name": "Example MCP Client",
   "expires_at": "@iso+10m"
 }

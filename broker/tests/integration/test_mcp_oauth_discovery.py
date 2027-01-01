@@ -497,6 +497,7 @@ def test_full_bootstrap_round_trip_yields_a_permission_pat(consent_client) -> No
     assert screen["default_expires_in_days"] == 90
     assert screen["max_expires_in_days"] == 90
     assert screen["expires_at"].endswith("Z")
+    assert screen["default_token_name"] == "Test MCP Client"
     offered = {g["permission"] for g in screen["available_permissions"]}
     assert {"read_data", "submit_jobs"} <= offered
     assert set(screen["available_permissions"][0]) == {
@@ -644,6 +645,110 @@ def test_a_permission_not_held_is_refused_and_the_ticket_stays_open(
     assert accepted.status_code == 200
 
 
+def test_the_chosen_token_name_and_note_reach_the_minted_pat(consent_client) -> None:
+    client, _ = consent_client
+    ticket = _ticket_from(_authorize(client))
+
+    decided = _approve(
+        client, ticket, name=" laptop session ", note="analysis in ~/work/zee"
+    )
+    assert decided.status_code == 200, decided.text
+    code = _code_from(decided.json()["redirect_url"])
+    assert _token_request(client, code).status_code == 200
+
+    [row] = client.get("/v1/tokens").json()
+    assert row["name"] == "laptop session"
+    assert row["note"] == "analysis in ~/work/zee"
+
+
+def test_without_a_name_or_note_the_pat_keeps_the_defaults(consent_client) -> None:
+    client, _ = consent_client
+    code = _code_from(
+        _approve(client, _ticket_from(_authorize(client))).json()["redirect_url"]
+    )
+    assert _token_request(client, code).status_code == 200
+
+    [row] = client.get("/v1/tokens").json()
+    assert row["name"] == "Test MCP Client"
+    assert row["note"] == "Created automatically when you connected an MCP client."
+
+
+def test_a_taken_name_is_a_conflict_at_consent_and_the_ticket_stays_open(
+    consent_client,
+) -> None:
+    client, _ = consent_client
+    minted = client.post("/v1/tokens", json={"name": "Laptop Session"})
+    assert minted.status_code == 200, minted.text
+    ticket = _ticket_from(_authorize(client))
+
+    conflict = _approve(client, ticket, name="laptop session")
+    accepted = _approve(client, ticket, name="desktop session")
+
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"] == (
+        "Token name 'laptop session' is already in use."
+    )
+    assert accepted.status_code == 200, accepted.text
+
+
+def test_the_default_name_is_not_offered_when_a_live_pat_holds_it(
+    consent_client,
+) -> None:
+    client, _ = consent_client
+    first = _code_from(
+        _approve(client, _ticket_from(_authorize(client))).json()["redirect_url"]
+    )
+    assert _token_request(client, first).status_code == 200
+
+    screen = client.get(
+        "/v1/oauth/consent", params={"ticket": _ticket_from(_authorize(client))}
+    ).json()
+
+    assert screen["default_token_name"] is None
+
+
+@pytest.mark.parametrize(
+    ("field", "length"), [("name", 201), ("note", 257)], ids=["name", "note"]
+)
+def test_a_name_or_note_longer_than_post_tokens_allows_is_refused(
+    consent_client, field: str, length: int
+) -> None:
+    client, _ = consent_client
+    ticket = _ticket_from(_authorize(client))
+
+    too_long = _approve(client, ticket, **{field: "x" * length})
+    rejected_by_tokens = client.post("/v1/tokens", json={field: "x" * length})
+    accepted = _approve(client, ticket, **{field: "x" * (length - 1)})
+
+    assert too_long.status_code == 422
+    assert rejected_by_tokens.status_code == 422
+    assert accepted.status_code == 200, accepted.text
+
+
+def test_a_denial_ignores_the_name_and_note(consent_client) -> None:
+    client, _ = consent_client
+    minted = client.post("/v1/tokens", json={"name": "laptop session"})
+    assert minted.status_code == 200, minted.text
+    ticket = _ticket_from(_authorize(client))
+
+    decided = client.post(
+        "/v1/oauth/consent",
+        json={
+            "ticket": ticket,
+            "decision": "deny",
+            "name": "laptop session",
+            "note": "unused",
+        },
+    )
+
+    assert decided.status_code == 200, decided.text
+    query = parse_qs(urlparse(decided.json()["redirect_url"]).query)
+    assert query["error"] == ["access_denied"]
+    assert [row["name"] for row in client.get("/v1/tokens").json()] == [
+        "laptop session"
+    ]
+
+
 def test_a_client_dropped_from_the_allowlist_is_refused_at_consent(
     consent_client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -753,6 +858,8 @@ def test_token_rejects_pkce_mismatch(
                 client_name=None,
                 permissions=frozenset({"read_data"}),
                 expires_in_days=30,
+                token_name=None,
+                token_note=None,
             )
         )
         resp: Any = client.post(
@@ -792,6 +899,8 @@ def _bootstrap_code(client: Any) -> str:
             client_name=None,
             permissions=frozenset({"read_data"}),
             expires_in_days=30,
+            token_name=None,
+            token_note=None,
         )
     )
 

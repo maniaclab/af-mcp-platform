@@ -13,6 +13,11 @@
  * is no session and returns here with the same query, and shows the
  * no-access screen to a user who is not a platform member.
  *
+ * The token the app receives is named and annotated here: the name starts as
+ * the broker's default (GET /v1/oauth/consent's `default_token_name`), so the
+ * page repeats no naming rule, and an empty name or note keeps the broker's
+ * defaults. A name already in use comes back as the broker's 409 detail.
+ *
  * Nothing on this page submits by itself: the form has no submit button, so
  * pressing Enter in a field does nothing, and only a click on Approve or
  * Deny sends a decision.
@@ -23,6 +28,7 @@ import type { OAuthConsentDecision, OAuthConsentRequest } from '../lib/api';
 import { apiErrorDetail, describeApiError } from '../lib/apiError';
 import { expiryChoices, initialExpiry, initialSelection, leaveForClient } from '../lib/consent';
 import { formatIsoDateTime } from '../lib/relativeTime';
+import { NOTE_MAX_LENGTH } from '../lib/tokenDisplay';
 import { useAsyncAction } from '../lib/useAsyncAction';
 import { useLoadState } from '../lib/useLoadState';
 import AsyncState from './ui/AsyncState.vue';
@@ -33,6 +39,8 @@ const ticket = ref<string | null>(null);
 const request = ref<OAuthConsentRequest | null>(null);
 const selected = ref<Set<string>>(new Set());
 const expiryDays = ref(0);
+const tokenName = ref('');
+const tokenNote = ref('');
 
 // A request the page cannot show: no ticket in the URL, or one the broker
 // refuses (expired, already used, or a client no longer allowed).
@@ -58,6 +66,7 @@ onMounted(() => {
       const loaded = await fetchOAuthConsent(ticket.value!);
       selected.value = initialSelection(loaded);
       expiryDays.value = initialExpiry(loaded);
+      tokenName.value = loaded.default_token_name ?? '';
       request.value = loaded;
     } catch (err) {
       if (err instanceof APIError && err.status === 400) {
@@ -118,6 +127,8 @@ const {
 
 async function decide(decision: 'approve' | 'deny') {
   if (!ticket.value) return;
+  const name = tokenName.value.trim();
+  const note = tokenNote.value.trim();
   const body: OAuthConsentDecision =
     decision === 'approve'
       ? {
@@ -125,6 +136,8 @@ async function decide(decision: 'approve' | 'deny') {
           decision,
           permissions: [...selected.value],
           expires_in_days: expiryDays.value,
+          ...(name ? { name } : {}),
+          ...(note ? { note } : {}),
         }
       : { ticket: ticket.value, decision };
   await runSend(async () => {
@@ -227,6 +240,36 @@ const formDisabled = computed(() => sending.value || leaving.value);
               </select>
             </div>
 
+            <div class="field">
+              <label for="ac-name">Token name</label>
+              <input
+                id="ac-name"
+                v-model="tokenName"
+                type="text"
+                class="input"
+                maxlength="200"
+                aria-describedby="ac-name-hint"
+                :disabled="formDisabled"
+              />
+              <p id="ac-name-hint" class="af-help">
+                The Tokens page lists the token under this name, so you can tell this sign-in from
+                others. Leave it empty for a generated name.
+              </p>
+            </div>
+
+            <div class="field">
+              <label for="ac-note">Note (optional)</label>
+              <textarea
+                id="ac-note"
+                v-model="tokenNote"
+                class="textarea ap__textarea"
+                :maxlength="NOTE_MAX_LENGTH"
+                rows="2"
+                placeholder="e.g. the project or computer this session runs on"
+                :disabled="formDisabled"
+              ></textarea>
+            </div>
+
             <div v-if="sendError" class="alert af-note bad" role="alert">
               <span class="af-mark bad" aria-hidden="true"></span>
               <span>{{ sendError }}</span>
@@ -298,6 +341,10 @@ const formDisabled = computed(() => sending.value || leaving.value);
 
 .ap__expiry {
   max-width: 16rem;
+}
+
+.ap__textarea {
+  resize: vertical;
 }
 
 .ap__actions {

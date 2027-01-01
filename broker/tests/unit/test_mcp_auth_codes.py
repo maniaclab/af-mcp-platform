@@ -60,6 +60,24 @@ async def test_none_client_name_round_trips(key: bytes) -> None:
     assert await store.consume(store.put(record)) == record
 
 
+async def test_the_chosen_token_name_and_note_round_trip(key: bytes) -> None:
+    store = _store(key, InMemorySharedState())
+    record = _record(token_name="laptop session", token_note="analysis in ~/work")
+
+    redeemed = await store.consume(store.put(record))
+
+    assert redeemed is not None
+    assert redeemed.token_name == "laptop session"
+    assert redeemed.token_note == "analysis in ~/work"
+
+
+async def test_an_omitted_token_name_and_note_round_trip_as_none(key: bytes) -> None:
+    store = _store(key, InMemorySharedState())
+    record = _record(token_name=None, token_note=None)
+
+    assert await store.consume(store.put(record)) == record
+
+
 async def test_consume_is_single_use(key: bytes) -> None:
     store = _store(key, InMemorySharedState())
     code = store.put(_record())

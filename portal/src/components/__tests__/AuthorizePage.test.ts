@@ -21,6 +21,7 @@ vi.mock('../../lib/consent', async (importOriginal) => ({
 import { APIError, AccessDeniedError, fetchOAuthConsent, submitOAuthConsent } from '../../lib/api';
 import type { OAuthConsentRequest } from '../../lib/api';
 import { leaveForClient } from '../../lib/consent';
+import { NOTE_MAX_LENGTH } from '../../lib/tokenDisplay';
 import AuthorizePage from '../AuthorizePage.vue';
 
 const CLIENT_ID = 'https://client.example.org/oauth/metadata.json';
@@ -42,6 +43,7 @@ function consent(overrides: Partial<OAuthConsentRequest> = {}): OAuthConsentRequ
     previous_approval: null,
     default_expires_in_days: 90,
     max_expires_in_days: 90,
+    default_token_name: 'Example client',
     expires_at: '2026-12-31T21:10:00Z',
     ...overrides,
   };
@@ -162,6 +164,75 @@ describe('AuthorizePage — first approval', () => {
       await wrapper.get(`#ac-perm-${p.replace(':', '\\:')}`).setValue(false);
     }
     expect(button(wrapper, 'Approve').attributes('disabled')).toBeDefined();
+  });
+});
+
+describe('AuthorizePage — token name and note', () => {
+  it('pre-fills the token name with the broker default and leaves the note empty', async () => {
+    const wrapper = await mountPage();
+    const name = wrapper.get('#ac-name').element as HTMLInputElement;
+    expect(name.value).toBe('Example client');
+    expect(name.maxLength).toBe(200);
+    expect(wrapper.get('label[for="ac-name"]').text()).toBe('Token name');
+    const note = wrapper.get('#ac-note').element as HTMLTextAreaElement;
+    expect(note.value).toBe('');
+    expect(note.maxLength).toBe(NOTE_MAX_LENGTH);
+    expect(wrapper.get('label[for="ac-note"]').text()).toBe('Note (optional)');
+  });
+
+  it('leaves the name empty when the broker has no default to offer', async () => {
+    const wrapper = await mountPage(consent({ default_token_name: null }));
+    expect((wrapper.get('#ac-name').element as HTMLInputElement).value).toBe('');
+    expect(wrapper.text()).toContain('Leave it empty for a generated name.');
+  });
+
+  it('posts the name and note the user typed, trimmed', async () => {
+    vi.mocked(submitOAuthConsent).mockResolvedValue('http://127.0.0.1:53412/callback?code=C');
+    const wrapper = await mountPage();
+    await wrapper.get('#ac-name').setValue('  laptop session ');
+    await wrapper.get('#ac-note').setValue(' analysis in ~/work/zee ');
+
+    await button(wrapper, 'Approve').trigger('click');
+    await flushPromises();
+
+    expect(vi.mocked(submitOAuthConsent).mock.calls[0][0]).toMatchObject({
+      decision: 'approve',
+      name: 'laptop session',
+      note: 'analysis in ~/work/zee',
+    });
+  });
+
+  it('omits a blank name and note so the broker keeps its defaults', async () => {
+    vi.mocked(submitOAuthConsent).mockResolvedValue('http://127.0.0.1:53412/callback?code=C');
+    const wrapper = await mountPage();
+    await wrapper.get('#ac-name').setValue('   ');
+
+    await button(wrapper, 'Approve').trigger('click');
+    await flushPromises();
+
+    const sent = vi.mocked(submitOAuthConsent).mock.calls[0][0];
+    expect(sent).not.toHaveProperty('name');
+    expect(sent).not.toHaveProperty('note');
+  });
+
+  it('keeps the form and names the conflict when the name is taken', async () => {
+    vi.mocked(submitOAuthConsent).mockRejectedValue(
+      new APIError(
+        409,
+        'Conflict',
+        JSON.stringify({ detail: "Token name 'Example client' is already in use." }),
+      ),
+    );
+    const wrapper = await mountPage();
+
+    await button(wrapper, 'Approve').trigger('click');
+    await flushPromises();
+
+    expect(leaveForClient).not.toHaveBeenCalled();
+    expect(wrapper.get('[role="alert"]').text()).toContain(
+      "Token name 'Example client' is already in use.",
+    );
+    expect((wrapper.get('#ac-name').element as HTMLInputElement).disabled).toBe(false);
   });
 });
 

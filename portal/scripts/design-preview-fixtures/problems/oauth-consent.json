@@ -95,5 +95,6 @@
   },
   "default_expires_in_days": 90,
   "max_expires_in_days": 90,
+  "default_token_name": null,
   "expires_at": "@iso+10m"
 }
