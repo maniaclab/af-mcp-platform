@@ -8,6 +8,7 @@ against an in-process fake backend authorization server.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from datetime import UTC, datetime, timedelta
@@ -1260,6 +1261,94 @@ async def test_mark_rejected_leaves_the_winner_when_a_rotated_refresh_token_is_r
     assert stored is not None
     assert stored[0].access_token.get_secret_value() == "winning-racer-token"
     assert stored[0].rejected_at is None
+
+
+class _RotatingTokenEndpoint(_FakeTokenClient):
+    """An authorization server that rotates the refresh token on every refresh.
+
+    The current refresh token is exchanged for a new pair; any other is
+    answered ``invalid_grant``. The first successful refresh holds its
+    response until ``release`` is set, after setting ``rotated``: the window
+    in which the winner has rotated the token at the AS but not yet written.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._current = "refresh-token-1"
+        self._generation = 1
+        self.rotated = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def post(
+        self, url: str, data: dict[str, Any], **kwargs: Any
+    ) -> httpx2.Response:
+        self.calls.append({"url": url, "data": data})
+        request = httpx2.Request("POST", url)
+        if data["refresh_token"] != self._current:
+            return httpx2.Response(
+                400, json={"error": "invalid_grant"}, request=request
+            )
+        self._generation += 1
+        self._current = f"refresh-token-{self._generation}"
+        body = {
+            "access_token": f"access-token-{self._generation}",
+            "refresh_token": self._current,
+            "expires_in": 3600,
+        }
+        if not self.rotated.is_set():
+            self.rotated.set()
+            await self.release.wait()
+        return httpx2.Response(200, json=body, request=request)
+
+
+async def _winner_issue(provider: OAuth21Provider) -> None:
+    issued = await provider.issue(_principal(), ALIAS)
+    assert issued.payload["access_token"] == "access-token-2"
+
+
+async def _winner_mark_rejected(provider: OAuth21Provider) -> None:
+    await provider.mark_rejected(_principal(), "access-token-1")
+
+
+@pytest.mark.parametrize(
+    "winner", [_winner_issue, _winner_mark_rejected], ids=["issue", "mark_rejected"]
+)
+async def test_a_refresh_that_loses_the_rotation_race_cannot_reject_the_winner(
+    winner: Any,
+) -> None:
+    """Issue #762: two replicas refresh one credential at once.
+
+    The winner rotates the refresh token at the AS; before it writes, the
+    loser is answered ``invalid_grant``, finds the store unchanged and marks
+    the link rejected. The winner's write then conflicts, and it must still
+    store the rotated tokens it holds rather than lose them to the rejection.
+    """
+    store = InMemoryTokenStore()
+    await store.write_cas(
+        SUBJECT,
+        ALIAS,
+        _make_cred(expires_at=datetime.now(UTC) - timedelta(seconds=10)),
+        expected_version=None,
+    )
+    endpoint = _RotatingTokenEndpoint()
+    winning_replica = _make_provider(store, http_client=endpoint)
+    losing_replica = _make_provider(store, http_client=endpoint)
+
+    winner_task = asyncio.create_task(winner(winning_replica))
+    await endpoint.rotated.wait()
+    with pytest.raises(CredentialReauthRequiredError):
+        await losing_replica.issue(_principal(), ALIAS)
+    assert await losing_replica.is_rejected(_principal()) is True
+    endpoint.release.set()
+    await winner_task
+
+    stored = await store.get(SUBJECT, ALIAS)
+    assert stored is not None
+    assert stored[0].rejected_at is None
+    assert stored[0].access_token.get_secret_value() == "access-token-2"
+    assert stored[0].refresh_token is not None
+    assert stored[0].refresh_token.get_secret_value() == "refresh-token-2"
+    assert await winning_replica.is_linked(_principal()) is True
 
 
 def test_provider_exposes_client_id() -> None:
