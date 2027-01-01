@@ -415,13 +415,13 @@ _OPTIONAL = (
     "broker.oidc.internalUrl=https://keycloak-internal.example.com/realms/example",
 )
 # What the broker's settings say about Vault, so a job's Settings decide
-# whether Vault is used (Settings.uses_vault) as the replicas' do.
+# whether Vault is used (Settings.uses_vault) as the replicas' do, for the
+# stores the jobs read. MAINTENANCE_MODE_BACKEND is the daily report's alone.
 _VAULT_USE = {
     "IDENTITY_PROVIDERS",
     "TOKEN_STORE_BACKEND",
     "TOKEN_REGISTRY_BACKEND",
     "PRINCIPAL_CACHE_BACKEND",
-    "MAINTENANCE_MODE_BACKEND",
     "VAULT_ADDR",
     "VAULT_AUTH_MOUNT",
     "VAULT_AUTH_ROLE",
@@ -506,6 +506,7 @@ def test_the_daily_report_job_gets_only_what_the_report_reads(
         "POSTGRES_POOL_MAX_SIZE",
         "USAGE_STORE_BACKEND",
         "FEEDBACK_ENABLED",
+        "MAINTENANCE_MODE_BACKEND",
         "MAINTENANCE_MODE_CACHE_TTL_SECONDS",
         "SHARED_STATE_URL",
         "SHARED_STATE_KEY_PREFIX",
@@ -549,6 +550,26 @@ def test_the_offboarding_job_gets_only_what_the_sweep_reads(
     assert settings.vault is not None
     assert settings.access_groups == ["/example/af", "/example/ops"]
     assert settings.offboarding_dry_run is True
+
+
+@pytest.mark.parametrize("backend", ["in-memory", "vault", "postgres"])
+@pytest.mark.parametrize(
+    "job", [_CREDMON_JOB, _DAILY_JOB, _OFFBOARDING_JOB], ids=lambda job: job[1]
+)
+def test_each_job_s_settings_load_whatever_the_maintenance_mode_backend(
+    job: tuple[str, str], backend: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job that gets a store selector must get what that store needs at Settings load: MAINTENANCE_MODE_BACKEND=postgres without POSTGRES_DSN refuses to start."""
+    docs = _render(
+        *_CREDMON_ON,
+        *_DAILY_ON,
+        *_OFFBOARDING,
+        *_EVERY_SECRET,
+        f"broker.maintenanceMode.backend={backend}",
+    )
+    env = _env(_container(docs[job]))
+
+    _parse_settings(env, monkeypatch)
 
 
 def test_the_offboarding_job_mounts_the_service_account_token() -> None:
