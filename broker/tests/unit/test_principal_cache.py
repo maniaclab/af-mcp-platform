@@ -1321,3 +1321,20 @@ class TestVaultPutCasRetries:
         await backend.put("p1", record)
 
         assert await backend.get("p1") == record
+
+    async def test_delete_destroys_the_record_and_its_history(
+        self, sa_token_path: Path
+    ) -> None:
+        fake = FakeVault()
+        backend = _make_vault_backend(fake, sa_token_path)
+        await backend.put(
+            "p1", PersistedPrincipalRecord(attributes=_attrs(), resolved_at=1.0)
+        )
+        await backend.put(
+            "p2", PersistedPrincipalRecord(attributes=_attrs(), resolved_at=1.0)
+        )
+
+        await backend.delete("p1")
+
+        assert await backend.get("p1") is None
+        assert await backend.get("p2") is not None

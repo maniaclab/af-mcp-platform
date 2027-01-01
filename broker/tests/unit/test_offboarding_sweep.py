@@ -22,6 +22,7 @@ from offboarding_support import (
     REVOCATION_ENDPOINT,
     holdings,
     seed_linked_user,
+    seed_principal_cache_record,
 )
 from vault_fakes import FakeVault, make_vault_kv
 
@@ -37,6 +38,7 @@ from af_mcp_broker.offboarding.sweep import (
     OffboardingStores,
     OffboardingSweep,
 )
+from af_mcp_broker.principal_cache import VaultPrincipalCacheBackend
 from af_mcp_broker.principal_directory import (
     PrincipalAttributes,
     PrincipalDirectory,
@@ -118,6 +120,9 @@ def _stores(vault_kv: VaultKV, revocations: _Revocations) -> OffboardingStores:
         client_authorizations=VaultClientAuthorizationBackend(
             vault_kv=vault_kv, kv_path_prefix=KV_PATHS.client_authorizations
         ),
+        principal_cache=VaultPrincipalCacheBackend(
+            vault_kv=vault_kv, kv_path_prefix=KV_PATHS.principal_cache
+        ),
     )
 
 
@@ -167,6 +172,7 @@ async def test_the_inventory_lists_every_store_a_subject_holds(
     assert inventory[LEAVER] == [
         "client-authorizations",
         "krb5",
+        "principal-cache",
         "servicex",
         "token-registry",
         f"tokens/{OAUTH21_ALIAS}",
@@ -209,6 +215,7 @@ async def test_a_departure_past_the_window_removes_everything_the_subject_holds(
     assert audit["action"] == "offboarding.removed"
     assert "dry_run=false" in audit["args_summary"]
     assert "x509" in audit["args_summary"]
+    assert "principal-cache" in removed["stores"]
 
 
 async def test_a_dry_run_removes_nothing_and_audits_what_it_would_remove(
@@ -227,6 +234,7 @@ async def test_a_dry_run_removes_nothing_and_audits_what_it_would_remove(
     assert (report.due, report.removed, report.dry_run) == (1, 0, True)
     [planned] = [e for e in logs if e["event"] == "offboarding.removal_planned"]
     assert planned["dry_run"] is True
+    assert "principal-cache" in planned["stores"]
     [audit] = [e for e in logs if e["event"] == "audit"]
     assert audit["action"] == "offboarding.removal_planned"
     assert "dry_run=true" in audit["args_summary"]
@@ -286,6 +294,18 @@ async def test_revoked_pats_alone_are_nothing_to_remove(harness: _Harness) -> No
     harness.directory.gone.add(LEAVER)
     harness.set_gone_since({LEAVER: NOW - 14 * DAY})
     await harness.sweep(dry_run=False).run()
+
+    assert LEAVER not in await harness.stores.inventory()
+
+
+async def test_a_principal_cache_record_alone_is_nothing_to_remove(
+    harness: _Harness,
+) -> None:
+    """Every user the broker has seen has a principal-cache record; only one holding a credential, PAT or approval is a candidate."""
+    harness.directory.gone.add(LEAVER)
+    harness.set_gone_since({LEAVER: NOW - 14 * DAY})
+    await harness.sweep(dry_run=False).run()
+    await seed_principal_cache_record(harness.vault_kv, LEAVER)
 
     assert LEAVER not in await harness.stores.inventory()
 

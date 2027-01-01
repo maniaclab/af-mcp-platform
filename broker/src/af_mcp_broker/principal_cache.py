@@ -337,6 +337,10 @@ class VaultPrincipalCacheBackend(PrincipalCacheBackend):
                 f"put(): exceeded retry budget for principal_id={principal_id!r}"
             )
 
+    async def delete(self, principal_id: str) -> None:
+        """Destroy *principal_id*'s record and all its KV-v2 version history: the offboarding sweep's removal of a departed user."""
+        await self._vault_kv.delete_metadata(self._path(principal_id))
+
 
 @dataclass(frozen=True)
 class _CacheEntry:

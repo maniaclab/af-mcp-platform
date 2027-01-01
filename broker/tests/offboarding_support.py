@@ -22,6 +22,11 @@ from af_mcp_broker.credentials.oauth21 import StoredOAuthCredential
 from af_mcp_broker.credentials.servicex_vault import VaultServiceXStore
 from af_mcp_broker.credentials.vault import VaultTokenStore
 from af_mcp_broker.credentials.x509_vault import VaultX509Store
+from af_mcp_broker.principal_cache import (
+    PersistedPrincipalRecord,
+    VaultPrincipalCacheBackend,
+)
+from af_mcp_broker.principal_directory import PrincipalAttributes
 from af_mcp_broker.token_registry import TokenRecord, VaultTokenRegistryBackend
 
 if TYPE_CHECKING:
@@ -35,7 +40,7 @@ DAY = 24 * 60 * 60.0
 
 
 async def seed_linked_user(vault_kv: VaultKV, subject: str) -> None:
-    """Give *subject* a record in every store: an oauth21 link, x509, krb5 and ServiceX links, an active PAT and an MCP client approval."""
+    """Give *subject* a record in every store: an oauth21 link, x509, krb5 and ServiceX links, an active PAT, an MCP client approval and a principal-cache record."""
     now = datetime.now(UTC)
     await VaultTokenStore(vault_kv=vault_kv, kv_path_prefix=KV_PATHS.tokens).write_cas(
         subject,
@@ -92,6 +97,27 @@ async def seed_linked_user(vault_kv: VaultKV, subject: str) -> None:
             approved_at=time.time(),
         )
     )
+    await seed_principal_cache_record(vault_kv, subject)
+
+
+async def seed_principal_cache_record(vault_kv: VaultKV, subject: str) -> None:
+    """Persist *subject*'s attributes in the principal cache, as a broker replica does on resolving them."""
+    await VaultPrincipalCacheBackend(
+        vault_kv=vault_kv, kv_path_prefix=KV_PATHS.principal_cache
+    ).put(
+        subject,
+        PersistedPrincipalRecord(
+            attributes=PrincipalAttributes(
+                uid=1000,
+                gid=1000,
+                unixname="someone",
+                groups=["af-users"],
+                email="someone@example.org",
+                display_name="Some One",
+            ),
+            resolved_at=time.time(),
+        ),
+    )
 
 
 async def holdings(vault_kv: VaultKV, subject: str) -> dict[str, bool]:
@@ -122,6 +148,10 @@ async def holdings(vault_kv: VaultKV, subject: str) -> dict[str, bool]:
             r.is_active(now) for r in await registry.list_for_principal(subject)
         ),
         "approvals": bool(await approvals.list_for_subject(subject)),
+        "principal_cache": await VaultPrincipalCacheBackend(
+            vault_kv=vault_kv, kv_path_prefix=KV_PATHS.principal_cache
+        ).get(subject)
+        is not None,
     }
 
 
@@ -132,5 +162,6 @@ ALL_HELD = {
     "servicex": True,
     "pats": True,
     "approvals": True,
+    "principal_cache": True,
 }
 NOTHING_HELD = dict.fromkeys(ALL_HELD, False)

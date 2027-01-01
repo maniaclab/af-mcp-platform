@@ -15,7 +15,14 @@ and the store ``delete`` that ``KrbTokenProvider.unlink``,
 ``ServiceXProvider.unlink`` and x509's self-unlink call. A stored token whose
 alias is no longer configured has no revocation endpoint to call and is only
 deleted. PATs are revoked with ``TokenRegistry.revoke_all`` and approvals
-deleted, as an admin's revocation does.
+deleted, as an admin's revocation does. Last, the subject's persisted
+principal-cache record (``principal-cache``: email, display name, groups and
+POSIX identity) is deleted: personal data with no use once the user has gone.
+
+A principal-cache record alone does not make a subject a candidate: every
+user the broker has resolved has one, so enumerating them would ask the
+directory about everyone, every run. Such a record is removed only together
+with something the subject held.
 
 Unlink also drops the replica's in-process credential cache entries. The
 sweep runs in its own pod, which caches nothing; the broker replicas' cached
@@ -59,6 +66,7 @@ if TYPE_CHECKING:
     from af_mcp_broker.credentials.vault import VaultTokenStore
     from af_mcp_broker.credentials.x509_vault import VaultX509Store
     from af_mcp_broker.offboarding.decision import Observation
+    from af_mcp_broker.principal_cache import VaultPrincipalCacheBackend
     from af_mcp_broker.principal_directory import PrincipalDirectory
     from af_mcp_broker.token_registry import TokenRegistry
     from af_mcp_broker.vault_kv import VaultKV
@@ -73,6 +81,7 @@ CLIENT_AUTHORIZATIONS = "client-authorizations"
 X509 = "x509"
 KRB5 = "krb5"
 SERVICEX = "servicex"
+PRINCIPAL_CACHE = "principal-cache"
 _TOKENS = "tokens/"
 
 _MISSING_STORE = "a subject holds a record in a store the sweep did not enumerate"
@@ -118,6 +127,7 @@ class OffboardingStores:
     servicex: VaultServiceXStore | None
     token_registry: TokenRegistry | None
     client_authorizations: ClientAuthorizationBackend | None
+    principal_cache: VaultPrincipalCacheBackend | None
 
     async def inventory(self) -> dict[str, list[str]]:
         """Return every subject holding something, with the sorted names of the stores it holds it in."""
@@ -151,6 +161,13 @@ class OffboardingStores:
             for subject in _leaves(await self.vault_kv.list(prefix)):
                 if await self.client_authorizations.list_for_subject(subject):
                     _add(subject, CLIENT_AUTHORIZATIONS)
+        if self.principal_cache is not None:
+            # Only for subjects already holding something: see the module docstring.
+            for subject in _leaves(
+                await self.vault_kv.list(self.kv_paths.principal_cache)
+            ):
+                if subject in held:
+                    _add(subject, PRINCIPAL_CACHE)
         return {subject: sorted(stores) for subject, stores in held.items()}
 
     async def remove(self, subject: str, stores: list[str]) -> None:
@@ -176,6 +193,8 @@ class OffboardingStores:
             await require(self.krb5, _MISSING_STORE).delete(subject)
         if SERVICEX in stores:
             await require(self.servicex, _MISSING_STORE).delete(subject)
+        if PRINCIPAL_CACHE in stores:
+            await require(self.principal_cache, _MISSING_STORE).delete(subject)
 
 
 class GoneSinceRecord:

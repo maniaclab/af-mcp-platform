@@ -1,7 +1,8 @@
 """``af-mcp-broker offboarding sweep``: one offboarding pass (offboarding/, issue #751).
 
 Run by the chart's offboarding CronJob with only the settings the pass reads:
-the Vault connection and store backends, ``IDENTITY_PROVIDERS`` (which
+the Vault connection and store backends (``PRINCIPAL_CACHE_BACKEND``
+included), ``IDENTITY_PROVIDERS`` (which
 stores exist, and each oauth21-direct entry's revocation endpoint and client
 credentials), the Keycloak admin client the directory answers through,
 ``ACCESS_GROUPS`` and the ``OFFBOARDING_*`` settings. It builds no credential
@@ -36,6 +37,7 @@ from af_mcp_broker.offboarding.sweep import (
     OffboardingStores,
     OffboardingSweep,
 )
+from af_mcp_broker.principal_cache import VaultPrincipalCacheBackend
 from af_mcp_broker.principal_directory import KeycloakPrincipalDirectory
 from af_mcp_broker.token_registry import TokenRegistry, VaultTokenRegistryBackend
 from af_mcp_broker.wiring.credentials import build_oauth21_provider
@@ -97,6 +99,16 @@ def _build_stores(
             reason="in_memory",
         )
 
+    principal_cache: VaultPrincipalCacheBackend | None = None
+    if isinstance(settings.principal_cache, VaultBackendConfig):
+        principal_cache = VaultPrincipalCacheBackend(
+            vault_kv=vault_kv, kv_path_prefix=kv_paths.principal_cache
+        )
+    else:
+        log.info(
+            "offboarding.store_skipped", store="principal-cache", reason="in_memory"
+        )
+
     return OffboardingStores(
         vault_kv=vault_kv,
         kv_paths=kv_paths,
@@ -113,6 +125,7 @@ def _build_stores(
         else None,
         token_registry=token_registry,
         client_authorizations=client_authorizations,
+        principal_cache=principal_cache,
     )
 
 

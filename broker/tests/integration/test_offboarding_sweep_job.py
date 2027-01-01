@@ -131,6 +131,7 @@ def world(monkeypatch: pytest.MonkeyPatch, sa_token_path: Path) -> _World:
         "BROKER_STATE_KEY": Fernet.generate_key().decode(),
         "TOKEN_STORE_BACKEND": "vault",
         "TOKEN_REGISTRY_BACKEND": "vault",
+        "PRINCIPAL_CACHE_BACKEND": "vault",
         "VAULT_ADDR": "https://vault.invalid",
         "VAULT_KV_ROOT": "mcp",
         "VAULT_AUTH_ROLE": "af-mcp-broker",
@@ -176,7 +177,9 @@ async def test_a_departed_user_is_removed_after_the_window_and_kept_before(
     assert await run_offboarding_sweep(Settings(_env_file=None)) == 0
     assert await holdings(vault_kv, LEAVER) == ALL_HELD
 
-    # Fourteen days in: everything the user held is gone, upstream included.
+    # Fourteen days in: everything the user held is gone, upstream included,
+    # and so is the principal cache's copy of their email, groups and POSIX
+    # identity.
     world.vault.entries[GONE_SINCE]["data"][LEAVER] = started - 14 * DAY
     with structlog.testing.capture_logs() as logs:
         assert await run_offboarding_sweep(Settings(_env_file=None)) == 0
@@ -257,7 +260,12 @@ async def test_a_failed_removal_fails_the_run(
     ("unset", "reason"),
     [
         (
-            ("VAULT_ADDR", "TOKEN_STORE_BACKEND", "TOKEN_REGISTRY_BACKEND"),
+            (
+                "VAULT_ADDR",
+                "TOKEN_STORE_BACKEND",
+                "TOKEN_REGISTRY_BACKEND",
+                "PRINCIPAL_CACHE_BACKEND",
+            ),
             "vault_not_configured",
         ),
         (("KEYCLOAK_ADMIN_CLIENT_SECRET",), "directory_not_configured"),
@@ -280,3 +288,25 @@ async def test_a_job_without_its_stores_or_directory_is_refused(
     [refused] = [e for e in logs if e["event"] == "offboarding.refused"]
     assert refused["reason"] == reason
     assert refused["log_level"] == "error"
+
+
+async def test_a_principal_cache_kept_in_memory_is_skipped(
+    world: _World, vault_kv: VaultKV, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The broker replicas' in-memory principal cache is out of the job's reach; the Vault one is untouched by its absence."""
+    monkeypatch.setenv("OFFBOARDING_DRY_RUN", "false")
+    monkeypatch.setenv("PRINCIPAL_CACHE_BACKEND", "in_memory")
+    world.disabled.add(LEAVER)
+    world.vault.entries[GONE_SINCE] = {"data": {LEAVER: 0.0}, "version": 1}
+
+    with structlog.testing.capture_logs() as logs:
+        assert await run_offboarding_sweep(Settings(_env_file=None)) == 0
+
+    assert await holdings(vault_kv, LEAVER) == {
+        **NOTHING_HELD,
+        "principal_cache": True,
+    }
+    skipped = [e for e in logs if e["event"] == "offboarding.store_skipped"]
+    assert {e["store"] for e in skipped} == {"principal-cache"}
+    [removed] = [e for e in logs if e["event"] == "offboarding.removed"]
+    assert "principal-cache" not in removed["stores"]
