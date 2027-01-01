@@ -13,6 +13,81 @@ the project follows [Semantic Versioning](https://semver.org/). Before 1.0.0,
 a minor release can contain breaking changes; each one is marked
 **BREAKING**.
 
+## [0.24.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.23.0...v0.24.0) - 2027-01-01
+
+### Added
+
+- Add an offboarding sweep CronJob (`broker.offboarding`, off by default and
+  in dry-run mode when on). For each user the directory has reported
+  disabled, deleted or outside `broker.accessGroups` for
+  `broker.offboarding.graceDays` (default 14) without a break, it does what
+  the user's own unlink does (upstream revocation where the provider supports
+  it, deletion of each stored credential), revokes their PATs and MCP client
+  approvals, and deletes their principal cache record. A directory error
+  never removes anyone. Each removal, or planned removal in a dry run, is
+  logged and audited as `offboarding.removed` or
+  `offboarding.removal_planned`. The sweep needs extra Vault grants; see
+  [Offboarding sweep](deployment-runbook.md#offboarding-sweep) (!779)
+- Let the user name the PAT and add a note on the MCP OAuth consent page.
+  `POST /v1/oauth/consent` takes optional `name` and `note`, and answers 409
+  when the name is already used by one of the user's PATs (!772)
+- Record a minted PAT's permissions and expiry in the `token.minted` audit
+  record's `args_summary` (`permissions=`, `expires_at=`) (!769)
+- Add `broker.exposeApiDocs` (`EXPOSE_API_DOCS`) to serve `/docs`, `/redoc`
+  and `/openapi.json` (!777)
+- Attach an SBOM attestation to the broker and portal images (!775)
+
+### Changed
+
+- **BREAKING**: Refuse an identity-provider `alias` that is not lowercase
+  letters and digits in words joined by `-` or by `_` (never both), and two
+  entries with the same alias, in the chart and at broker startup. A
+  `keycloak-brokered` alias must still equal the realm's identity-provider
+  alias. See
+  [Identity-provider aliases follow one pattern](deployment-runbook.md#identity-provider-aliases-follow-one-pattern)
+  (!770)
+- Keep one Vault record per `x509` identity-provider entry, at
+  `<kvRoot>/x509/<subject>/x509/<alias>`. The default entry moves an existing
+  record on first read; other entries start unlinked. A rollback to an
+  earlier release means linking again. See
+  [x509 records are kept per entry](deployment-runbook.md#x509-records-are-kept-per-entry)
+  (!782)
+- Turn off the broker's `/docs`, `/redoc` and `/openapi.json` by default
+  (!777)
+- Give the credmon-sync and daily-report jobs only the settings they read:
+  no OAuth 2.1 client secrets, state key or notification credentials. The
+  server still refuses to start without them (!780)
+- Admit metrics scrapes from the Prometheus pods
+  (`app.kubernetes.io/name: prometheus`) in the `monitoring` namespace by
+  default, instead of every pod there, and deny all egress from the portal
+  pod. See
+  [Metrics ingress selects the Prometheus pods](deployment-runbook.md#metrics-ingress-selects-the-prometheus-pods)
+  (!776)
+- Stop tagging the broker and portal images `latest`; use a version tag or
+  digest (!775)
+
+### Fixed
+
+- Refuse to start when two `services.yaml` entries share a `name` (!767)
+- Keep each `x509` identity-provider entry's record separate; two entries
+  overwrote each other's (!782)
+- Cache a brokered Keycloak token until its own expiry instead of a flat
+  hour (!774)
+- Build the OAuth 2.1 link URL from `BROKER_PUBLIC_ORIGIN`, not the
+  request's `Host` or forwarded headers (!778)
+- Keep a successfully refreshed OAuth 2.1 link when a concurrent refresh
+  that lost the rotation race marked it rejected (!785)
+- Drop a revoked credential from every replica's cache, not only the one
+  that served the request: unlink, proxy revocation (!786) and
+  `DELETE /v1/credential`, which now drops every target the user has cached
+  on any replica (!788)
+
+### Security
+
+- Send the portal's login token only to the broker's own origin when
+  starting an identity link (!778)
+- Mount no ServiceAccount token in the `helm test` pod (!768)
+
 ## [0.23.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.22.2...v0.23.0) - 2026-12-31
 
 ### Added
