@@ -19,6 +19,7 @@ from af_mcp_broker.credentials import (
 from af_mcp_broker.principal import Principal
 
 if TYPE_CHECKING:
+    from af_mcp_broker.config import Settings
     from af_mcp_broker.credentials import CredentialProvider
 
 logger = structlog.get_logger(__name__)
@@ -185,15 +186,17 @@ class IdentitiesResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-def _oauth21_link_url(request: Request, alias: str) -> str:
+def _oauth21_link_url(settings: Settings, alias: str) -> str:
     """Full URL (the broker's own origin) the portal navigates to in order to begin an OAuth 2.1 linking flow — see ``api/oauth21.py``'s ``authorize`` route.
 
-    Returned as a full URL rather than a bare path since the portal is
-    served from a different origin than the broker (``request.url``/
-    ``request.base_url`` report the client-visible scheme+host thanks to the
-    proxy-headers middleware in ``app.py``).
+    Returned as a full URL rather than a bare path since the portal may be
+    served from a different origin than the broker. Built on
+    ``broker_public_origin``, the same origin as ``api/oauth21.py``'s
+    ``_callback_url``, never on the request's Host or forwarded headers: the
+    portal sends its Bearer to this URL, and the linking flow's host-only
+    nonce cookie set at authorize must come back at the callback.
     """
-    base = str(request.base_url).rstrip("/")
+    base = settings.broker_public_origin.rstrip("/")
     query = urlencode({"return": "/identities/"})
     return f"{base}/v1/oauth/authorize/{alias}?{query}"
 
@@ -221,7 +224,9 @@ async def _build_providers(
     for alias, provider in identity_providers.items():
         cfg = identity_provider_configs[alias]
         link_url = (
-            _oauth21_link_url(request, alias) if cfg.type == "oauth21-direct" else None
+            _oauth21_link_url(state.settings, alias)
+            if cfg.type == "oauth21-direct"
+            else None
         )
         link_permission_denied = False
         krb5_has_keytab = False
