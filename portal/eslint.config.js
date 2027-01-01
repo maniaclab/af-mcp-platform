@@ -28,6 +28,14 @@ export default [
     },
   },
   {
+    // ESLint lints only files a config entry names, so without this entry the
+    // .ts modules and tests (src/lib, the __tests__ folders) were never linted.
+    files: ['**/*.ts'],
+    languageOptions: {
+      parser: typescriptEslintParser,
+    },
+  },
+  {
     ignores: ['dist/**', 'node_modules/**', '.astro/**'],
   },
 ];
