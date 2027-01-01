@@ -89,7 +89,7 @@ const {
   try {
     return await fetchX509Preflight();
   } catch (err) {
-    throw new Error(x509PreflightErrorMessage(err));
+    throw new Error(x509PreflightErrorMessage(err), { cause: err });
   }
 }, 'Could not load the certificate checklist. Try again.');
 

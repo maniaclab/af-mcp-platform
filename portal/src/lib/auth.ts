@@ -341,6 +341,8 @@ export function safeReturnPath(raw: unknown): string {
   if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//')) {
     return DEFAULT_RETURN_PATH;
   }
+  // The control-character range is the point of this check (see above).
+  // eslint-disable-next-line no-control-regex
   if (raw.includes('\\') || /[\u0000-\u001f\u007f]/.test(raw)) return DEFAULT_RETURN_PATH;
   const url = new URL(raw, window.location.origin);
   if (url.origin !== window.location.origin) return DEFAULT_RETURN_PATH;
