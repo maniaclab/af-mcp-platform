@@ -262,6 +262,14 @@ Attributes** shows each key next to its display label; the label (for example
 authenticates; only a backend that needs POSIX identity refuses them, with an
 error that names the attribute keys it looked for.
 
+Only administrators may edit these attributes. The broker puts them into
+HTCondor tokens, broker identity tokens and proxy-minting requests, so a user
+who could edit them could act as another POSIX user. In **Realm settings → User
+profile → Attributes**, select each of the three attributes and, under
+**Permission**, set **Who can edit** to **Admin** only (clear **User**). Keep
+the realm's **Unmanaged Attributes** setting at **Disabled** or **Admin can
+edit**, so that a user cannot add an attribute the profile does not declare.
+
 #### Required Keycloak role: `broker`'s `read-token`
 
 Only for `keycloak-brokered` identity providers: an upstream identity provider
