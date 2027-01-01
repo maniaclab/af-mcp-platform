@@ -47,6 +47,7 @@ class _Replica:
                 self.backend_providers
             ),
             forget_credential=lambda subject, target: None,
+            forget_subject_credentials=lambda subject: None,
             forget_all_credentials=lambda: None,
             retry_delays=(0.05, 0.2),
         )

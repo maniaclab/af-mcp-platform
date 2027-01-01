@@ -5,8 +5,8 @@ The aggregator's per-(subject, service) ``tools/list`` cache
 (``mcp/aggregator.py``'s ``_ObservableProxyProvider``) must not keep serving
 a listing cached under a subject's now-revoked credential state. Rather than
 wire that invalidation into every individual unlink/burn-credential call
-site, ``CredentialCache.revoke()`` (and, by delegation, ``revoke_all()``)
-calls an optional ``on_revoke(subject, target)`` callback -- app.py wires the
+site, ``CredentialCache.revoke()`` (and ``revoke_all()``, with ``target``
+``None``) calls an optional ``on_revoke(subject, target)`` callback -- app.py wires the
 real one (``invalidate_subject_cache``); these tests use a plain recording
 stub so the hook's firing conditions are pinned independently of the
 aggregator.
@@ -75,8 +75,9 @@ async def test_revoke_calls_on_revoke_hook_even_when_nothing_was_cached():
     assert calls == [("sub-1", TARGET)]
 
 
-async def test_revoke_all_calls_hook_once_per_cached_target():
-    calls: list[tuple[str, str]] = []
+async def test_revoke_all_calls_hook_once_with_no_target():
+    """One subject-wide revoke, so other replicas drop targets this one never cached."""
+    calls: list[tuple[str, str | None]] = []
     cache = CredentialCache(
         on_revoke=lambda subject, target: calls.append((subject, target))
     )
@@ -86,7 +87,22 @@ async def test_revoke_all_calls_hook_once_per_cached_target():
 
     await cache.revoke_all("sub-1")
 
-    assert sorted(calls) == [("sub-1", "ami"), ("sub-1", "rucio")]
+    assert calls == [("sub-1", None)]
+    assert await cache.peek("sub-1", "rucio") is None
+    assert await cache.peek("sub-1", "ami") is None
+    assert await cache.peek("sub-2", "rucio") is not None
+
+
+async def test_revoke_all_calls_hook_even_when_nothing_was_cached():
+    """Another replica may hold the subject's credentials."""
+    calls: list[tuple[str, str | None]] = []
+    cache = CredentialCache(
+        on_revoke=lambda subject, target: calls.append((subject, target))
+    )
+
+    await cache.revoke_all("sub-1")
+
+    assert calls == [("sub-1", None)]
 
 
 async def test_no_on_revoke_configured_is_a_noop():
@@ -209,3 +225,25 @@ async def test_forget_all_drops_every_entry_without_calling_the_hook():
     assert await cache.peek("sub-1", TARGET) is None
     assert await cache.peek("sub-2", "panda") is None
     assert calls == []
+
+
+async def test_forget_subject_drops_the_subjects_entries_without_calling_the_hook():
+    """A subject-wide revoke that arrived as a broadcast must not be broadcast again."""
+    calls: list[tuple[str, str | None]] = []
+    cache = CredentialCache(
+        on_revoke=lambda subject, target: calls.append((subject, target))
+    )
+    await cache.put("sub-1", "rucio", _cred("rucio"))
+    await cache.put("sub-1", "ami", _cred("ami"))
+    await cache.put("sub-2", "rucio", _cred("rucio"))
+
+    with structlog.testing.capture_logs() as logs:
+        cache.forget_subject("sub-1")
+
+    assert await cache.peek("sub-1", "rucio") is None
+    assert await cache.peek("sub-1", "ami") is None
+    assert await cache.peek("sub-2", "rucio") is not None
+    assert calls == []
+    assert [(e["event"], e["count"]) for e in logs] == [
+        ("credential_cache.revoked_all", 2)
+    ]

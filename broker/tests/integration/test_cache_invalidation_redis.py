@@ -94,19 +94,33 @@ async def _list_until(replica: _Replica, expected: list[str]) -> None:
             await asyncio.sleep(0.02)
 
 
-@pytest.mark.parametrize("target", ["example", None], ids=["one-service", "all"])
 async def test_a_link_on_one_replica_refreshes_the_other_replicas_cache(
     replicas: tuple[_Replica, _Replica],
     monkeypatch: pytest.MonkeyPatch,
     alice: Principal,
-    target: str | None,
 ) -> None:
     replica_a, replica_b = replicas
     _patch_context(monkeypatch, alice, active_backend=None)
     assert await replica_b.list_tools() == ["widget_old"]  # cached on B
     replica_b.client.tools = [_tool("widget_new")]
 
-    replica_a.invalidator.invalidate(alice.subject, target)
+    replica_a.invalidator.invalidate(alice.subject, "example")
+
+    await _list_until(replica_b, ["widget_new"])
+
+
+async def test_a_revoke_of_every_target_refreshes_the_other_replicas_cache(
+    replicas: tuple[_Replica, _Replica],
+    monkeypatch: pytest.MonkeyPatch,
+    alice: Principal,
+) -> None:
+    """``revoke_all`` names no target, so every service's listing goes."""
+    replica_a, replica_b = replicas
+    _patch_context(monkeypatch, alice, active_backend=None)
+    assert await replica_b.list_tools() == ["widget_old"]  # cached on B
+    replica_b.client.tools = [_tool("widget_new")]
+
+    replica_a.invalidator.revoke(alice.subject, None)
 
     await _list_until(replica_b, ["widget_new"])
 
@@ -193,6 +207,36 @@ async def test_a_revoke_on_one_replica_drops_the_credential_on_the_other(
             await store.close()
 
 
+async def test_revoke_all_on_one_replica_drops_targets_cached_only_on_the_other(
+    shared_state_url: str,
+    alice: Principal,
+    make_principal: Callable[..., Principal],
+) -> None:
+    """``DELETE /v1/credential`` must reach a target the handling replica never cached."""
+    bob = make_principal(subject=f"bob-{uuid.uuid4()}")
+    settings = Settings(oidc_issuer=ISSUER, oidc_audience=AUDIENCE)
+    stores = (RedisSharedState(shared_state_url), RedisSharedState(shared_state_url))
+    try:
+        async with AsyncExitStack() as stack:
+            cache_a, cache_b = (
+                build_credential_cache(settings, store, BackendProviders(), stack)
+                for store in stores
+            )
+            await _await_subscribed(shared_state_url, len(stores))
+            await cache_a.put(alice.subject, "rucio", _issued("rucio"))
+            await cache_b.put(alice.subject, "panda", _issued("panda"))
+            await cache_b.put(bob.subject, "panda", _issued("panda"))
+
+            await cache_a.revoke_all(alice.subject)
+
+            assert await cache_a.peek(alice.subject, "rucio") is None
+            await _eventually(lambda: (alice.subject, "panda") not in cache_b._entries)
+            assert await cache_b.peek(bob.subject, "panda") is not None
+    finally:
+        for store in stores:
+            await store.close()
+
+
 async def test_store_down_leaves_other_replicas_on_ttl_staleness(
     shared_state_url: str,
     unreachable_shared_state_url: str,
@@ -274,6 +318,7 @@ async def test_a_store_that_went_silent_is_reported_and_resubscribed(
             invalidate=lambda subject, target: None,
             invalidate_all=lambda: invalidated_all.append(None),
             forget_credential=lambda subject, target: None,
+            forget_subject_credentials=lambda subject: None,
             forget_all_credentials=lambda: None,
             retry_delays=(0.05, 0.2),
         )

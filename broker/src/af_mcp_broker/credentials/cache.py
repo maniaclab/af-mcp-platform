@@ -121,7 +121,7 @@ class CredentialCache:
         self,
         max_failed_unlocks: int = 5,
         unlock_window_seconds: int = 15 * 60,
-        on_revoke: Callable[[str, str], None] | None = None,
+        on_revoke: Callable[[str, str | None], None] | None = None,
         on_link: Callable[[str, str], None] | None = None,
         shared_state: SharedState | None = None,
     ) -> None:
@@ -147,8 +147,9 @@ class CredentialCache:
         self._unlock_window_seconds = unlock_window_seconds
         self._janitor_task: asyncio.Task | None = None
         self._log = structlog.get_logger(__name__).bind(component="CredentialCache")
-        # Called at the end of revoke() (and, by delegation, revoke_all())
-        # with (subject, target) -- issue #320's hook for dropping the
+        # Called at the end of revoke() with (subject, target), and of
+        # revoke_all() with (subject, None) for every target -- issue #320's
+        # hook for dropping the
         # aggregator's per-subject tools/list cache entries for that service
         # when a subject's linked identity is revoked. Kept generic (no
         # af_mcp_broker.mcp import here) so this module stays unaware of the
@@ -449,10 +450,25 @@ class CredentialCache:
             )
 
     async def revoke_all(self, subject: str) -> None:
-        """Revoke all cached credentials for *subject* — call on logout."""
+        """Revoke all cached credentials for *subject* — call on logout.
+
+        Calls ``on_revoke(subject, None)`` once, whatever this cache holds:
+        ``None`` names every target, so another replica also drops the
+        targets only it has cached.
+        """
+        self.forget_subject(subject)
+        if self._on_revoke is not None:
+            self._on_revoke(subject, None)
+
+    def forget_subject(self, subject: str) -> None:
+        """Drop every entry for *subject*, without calling ``on_revoke``.
+
+        For a ``revoke_all`` another replica made; see ``forget()``. Logs
+        ``credential_cache.revoked_all`` like ``revoke_all()``.
+        """
         targets = [t for (s, t) in list(self._entries) if s == subject]
         for target in targets:
-            await self.revoke(subject, target)
+            del self._entries[(subject, target)]
         self._log.info(
             "credential_cache.revoked_all", subject=subject, count=len(targets)
         )
