@@ -262,15 +262,15 @@ def test_identity_providers_oauth21_direct_raises_when_public_origin_missing():
 
 def test_a_job_s_settings_parse_without_the_server_s_oauth21_settings(monkeypatch):
     """Issue #753: only the server runs the linking flows, so a job's Settings need no state key, client id, public origin or client secret."""
-    monkeypatch.delenv("OAUTH21_CLIENT_SECRET_JUPYTER_HUB_AF", raising=False)
+    monkeypatch.delenv("OAUTH21_CLIENT_SECRET_JUPYTER_HUB", raising=False)
 
     settings = Settings(identity_providers=[_OAUTH21_ENTRY, _CONFIDENTIAL_ENTRY])
 
-    assert [p.alias for p in settings.identity_providers] == ["a", "jupyter-hub.af"]
+    assert [p.alias for p in settings.identity_providers] == ["a", "jupyter-hub"]
 
 
 def test_the_server_settings_check_passes_with_every_server_setting(monkeypatch):
-    monkeypatch.setenv("OAUTH21_CLIENT_SECRET_JUPYTER_HUB_AF", "s3cret")
+    monkeypatch.setenv("OAUTH21_CLIENT_SECRET_JUPYTER_HUB", "s3cret")
     settings = Settings(
         broker_state_key="fake-key",
         oauth21_client_id="https://mcp.example/.well-known/cimd",

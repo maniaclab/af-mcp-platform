@@ -425,7 +425,7 @@ def test_stateful_multi_replica_warning_does_not_fire_when_safe(
 
 _OAUTH21_ENTRY = {
     "type": "oauth21-direct",
-    "alias": "hub.af",
+    "alias": "hub-af",
     "targets": [],
     "authorization_endpoint": "https://hub.example/authorize",
     "token_endpoint": "https://hub.example/token",
@@ -472,7 +472,7 @@ _SERVER_ONLY_ENV = {
             "OAUTH21_CLIENT_SECRET_HUB_AF",
             "config.oauth21_invalid",
             "OAUTH21_CLIENT_SECRET_HUB_AF must be set when oauth21-direct "
-            "provider 'hub.af' sets confidential: true -- it is the client "
+            "provider 'hub-af' sets confidential: true -- it is the client "
             "secret the broker authenticates to the backend AS with.",
         ),
         (
