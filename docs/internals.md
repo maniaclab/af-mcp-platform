@@ -250,9 +250,12 @@ The `/v1` routes that complete a link call
 identity-provider entry: `is_linked` is per user, so a link made through one
 target makes all the entry's targets usable. `notify_linked` is the
 counterpart of `revoke()`, which calls its `on_revoke` hook.
-`wiring.credentials.build_credential_cache` wires both hooks (`on_link` and
-`on_revoke`) to `ListCacheInvalidator.invalidate`
-(`mcp/cache_invalidation.py`).
+`wiring.credentials.build_credential_cache` wires `on_link` to
+`ListCacheInvalidator.invalidate` and `on_revoke` to
+`ListCacheInvalidator.revoke` (`mcp/cache_invalidation.py`). A revoke also
+reaches the other replicas' credential caches: each drops the revoked entry
+with `CredentialCache.forget`, which does not call `on_revoke` again, so the
+revoke is not broadcast a second time.
 
 The invalidation drops, for that caller only, the cached listing and the
 caller's own failure record (`not_linked` or `unauthorized`) for those
@@ -262,7 +265,7 @@ publishes the drop over the shared state store, so every other replica drops
 its copy (see
 [Replica consistency](architecture.md#replica-consistency-and-the-shared-state-store)).
 A replica that reconnects to the store after an outage drops every cached
-listing. Without `SHARED_STATE_URL` (each replica then has its own in-memory
+listing and every cached credential. Without `SHARED_STATE_URL` (each replica then has its own in-memory
 store), or while the store is unreachable, other replicas keep their entries
 until the time to live (TTL) expires.
 

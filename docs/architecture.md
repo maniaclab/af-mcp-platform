@@ -607,13 +607,17 @@ differently:
 
 **Cache invalidation across replicas.** Linking or revoking a credential
 drops the cached listings on the replica that handled it, then publishes
-`{origin, subject, target}` on one publish/subscribe channel; every other
-replica drops the same entries. A counter that every reader checks would also
-work, but it would put a store round trip (up to the 2-second socket timeout
+`{origin, kind, subject, target}` on one publish/subscribe channel; every other
+replica drops the same entries. `kind` is `link` or `revoke`. For a `revoke`
+(unlinking an identity, revoking an x509 proxy), every other replica also
+drops that user's cached credential for `target` from its in-process
+credential cache, so it stops serving a revoked x509 proxy, Kerberos ticket or
+token. The message never carries a credential. A counter that every reader
+checks would also work, but it would put a store round trip (up to the 2-second socket timeout
 during an outage) in front of every `tools/list` and every `tools/call` with
 arguments; publish/subscribe touches the store only on the rare link and
 revoke events. Delivery is at most once, so a replica that subscribes again
-after an outage drops all its cached listings
+after an outage drops all its cached listings and cached credentials
 (`list_cache_invalidation.resubscribed`) rather than assume it missed
 nothing. A store host that dies can leave the subscription's connection open
 with nothing arriving on it, so after 30 seconds without traffic the
@@ -651,6 +655,7 @@ unavailable. A failure that concerns one caller's credential (`unauthorized`,
 | PAT mint cap (10 per hour per subject) | `token_registry.py` | Cap multiplied by the replica count | Counts per replica; logs `token_registry.shared_state_unavailable` |
 | Feedback submission limit (per subject) | `feedback/service.py` | Limit multiplied by the replica count | Counts per replica; logs `feedback.shared_state_unavailable` |
 | Per-(subject, service) `tools/list` cache, 30-second negative cache | `mcp/aggregator.py`, `mcp/cache_invalidation.py` | A link or revoke clears only the replica that handled it | Local drop still happens; logs `list_cache_invalidation.shared_state_unavailable`; other replicas wait for the time-to-live |
+| Cached credentials (x509 proxies, Kerberos tickets, minted tokens) | `credentials/cache.py`, `mcp/cache_invalidation.py` | A revoke drops the credential only on the replica that handled it | Local drop still happens; logs `list_cache_invalidation.shared_state_unavailable`; other replicas serve the revoked credential until it expires |
 | Service-wide listing failures (service status) | `service_registry.py` | Status differs by replica; the daily report shows its Services section as not available | Each replica records and reads its own failures; logs `service_registry.shared_state_unavailable`; the daily report shows the section as not available |
 | Caller listing-failure records | `service_registry.py` | Status differs by replica until each lists again | Cleared with the listing cache; fails open |
 | Admin lint tables | `lint_observations.py` | Each replica reports only what it observed | Reports this replica's observations; logs `lint_observations.shared_state_unavailable` |
