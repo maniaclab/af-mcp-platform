@@ -98,7 +98,7 @@ class _FakeExpiredIdentityProvider(_FakeIdentityProvider):
 
 def _idp_config(display_name: str, enables: str) -> KeycloakBrokeredProviderConfig:
     return KeycloakBrokeredProviderConfig(
-        alias=display_name.lower(),
+        alias=display_name.lower().replace(" ", "-"),
         display_name=display_name,
         enables=enables,
     )

@@ -70,6 +70,7 @@ def _helm_template(
         ("service-typo", ["requried_permission"]),
         ("x509-without-service-url", ["serviceUrl"]),
         ("x509-without-voms", ["voms"]),
+        ("identity-provider-alias-pattern", ["alias"]),
         ("hosts-empty", ["hosts", "mcp", "portal"]),
         ("removed-ingress-hosts", ["mcpHost", "portalHost"]),
         ("missing-required", ["issuer", "clientId", "brokerOrigin"]),

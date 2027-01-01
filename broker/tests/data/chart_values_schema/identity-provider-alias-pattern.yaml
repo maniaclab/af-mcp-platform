@@ -1,0 +1,5 @@
+# An identity provider alias that mixes "-" and "_" separators.
+broker:
+  identityProviders:
+    - type: keycloak-brokered
+      alias: example-vo_oidc

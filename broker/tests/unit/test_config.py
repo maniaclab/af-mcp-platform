@@ -3,8 +3,19 @@ from __future__ import annotations
 import json
 
 import pytest
+from pydantic import BaseModel, ValidationError
 
-from af_mcp_broker.config import Settings, get_settings
+from af_mcp_broker.config import (
+    BrokerIssuedProviderConfig,
+    CondorTokenProviderConfig,
+    KeycloakBrokeredProviderConfig,
+    KrbTokenProviderConfig,
+    OAuth21DirectProviderConfig,
+    ServiceXTokenProviderConfig,
+    Settings,
+    X509ProviderConfig,
+    get_settings,
+)
 from af_mcp_broker.constants import BUILTIN_SERVICE_NAME
 
 
@@ -135,6 +146,89 @@ def test_identity_providers_oauth21_direct_ok_when_state_key_and_client_id_set()
     assert [p.alias for p in settings.identity_providers] == ["a"]
 
 
+@pytest.mark.parametrize(
+    "alias",
+    [
+        "condor",
+        "x509",
+        "krb5",
+        "servicex",
+        "filesystem-mcp",
+        "jupyterhub",
+        "cern-gitlab",
+        "indico-cern",
+        "atlas-oidc",
+        "rucio-mcp-escape",
+        "cern_gitlab",
+        "rucio_mcp_escape",
+    ],
+)
+def test_identity_provider_alias_accepts_lowercase_words_joined_by_one_separator(
+    alias,
+):
+    settings = Settings(identity_providers=[{**_KEYCLOAK_ENTRY, "alias": alias}])
+
+    assert [p.alias for p in settings.identity_providers] == [alias]
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        KeycloakBrokeredProviderConfig,
+        OAuth21DirectProviderConfig,
+        BrokerIssuedProviderConfig,
+        CondorTokenProviderConfig,
+        KrbTokenProviderConfig,
+        X509ProviderConfig,
+        ServiceXTokenProviderConfig,
+    ],
+)
+@pytest.mark.parametrize(
+    "alias",
+    [
+        "",
+        "-leading",
+        "trailing-",
+        "double--dash",
+        "_leading",
+        "trailing_",
+        "double__underscore",
+        "a-b_c",
+        "a_b-c",
+        "Upper",
+        "dotted.alias",
+        "a/b",
+        "..",
+    ],
+)
+def test_identity_provider_alias_outside_the_pattern_is_refused(
+    model: type[BaseModel], alias: str
+):
+    # The alias becomes a Vault KV path segment and part of the
+    # OAUTH21_CLIENT_SECRET_<ALIAS> env var name, so every provider type
+    # refuses it at settings load rather than at first use.
+    with pytest.raises(ValidationError) as excinfo:
+        model(alias=alias)
+
+    assert any(
+        error["loc"] == ("alias",) and error["type"] == "string_pattern_mismatch"
+        for error in excinfo.value.errors()
+    )
+
+
+def test_identity_provider_aliases_must_be_unique_across_types():
+    with pytest.raises(ValueError, match="'atlas-oidc'"):
+        Settings(
+            broker_state_key="fake-key",
+            oauth21_client_id="https://mcp.example/.well-known/cimd",
+            broker_public_origin=_PUBLIC_ORIGIN,
+            identity_providers=[
+                _KEYCLOAK_ENTRY,
+                {**_OAUTH21_ENTRY, "alias": "atlas-oidc", "targets": ["b"]},
+            ],
+        )
+
+
 def test_identity_providers_oauth21_direct_raises_when_state_key_missing():
     with pytest.raises(ValueError, match="broker_state_key"):
         Settings(
@@ -190,7 +284,7 @@ _OWN_CLIENT_ENTRY = {**_OAUTH21_ENTRY, "alias": "own", "client_id": "own-client"
 
 _CONFIDENTIAL_ENTRY = {
     **_OAUTH21_ENTRY,
-    "alias": "jupyter-hub.af",
+    "alias": "jupyter-hub",
     "targets": ["jupyterhub_service"],
     "client_id": "service-af-mcp-platform",
     "confidential": True,
@@ -235,8 +329,8 @@ def test_oauth21_direct_cimd_client_id_required_when_any_entry_lacks_client_id()
 
 
 def test_oauth21_direct_confidential_reads_secret_from_alias_env_var(monkeypatch):
-    # alias "jupyter-hub.af": uppercased, every non-alphanumeric -> "_".
-    monkeypatch.setenv("OAUTH21_CLIENT_SECRET_JUPYTER_HUB_AF", "s3cret")
+    # alias "jupyter-hub": uppercased, every non-alphanumeric -> "_".
+    monkeypatch.setenv("OAUTH21_CLIENT_SECRET_JUPYTER_HUB", "s3cret")
     settings = Settings(
         broker_state_key="fake-key",
         broker_public_origin=_PUBLIC_ORIGIN,
@@ -244,7 +338,7 @@ def test_oauth21_direct_confidential_reads_secret_from_alias_env_var(monkeypatch
     )
     provider = settings.identity_providers[0]
     assert provider.type == "oauth21-direct"
-    assert provider.client_secret_env_var == "OAUTH21_CLIENT_SECRET_JUPYTER_HUB_AF"
+    assert provider.client_secret_env_var == "OAUTH21_CLIENT_SECRET_JUPYTER_HUB"
     assert provider.client_secret is not None
     assert provider.client_secret.get_secret_value() == "s3cret"
 
@@ -254,10 +348,10 @@ def test_oauth21_direct_confidential_raises_when_secret_env_missing(
     monkeypatch, secret
 ):
     if secret is None:
-        monkeypatch.delenv("OAUTH21_CLIENT_SECRET_JUPYTER_HUB_AF", raising=False)
+        monkeypatch.delenv("OAUTH21_CLIENT_SECRET_JUPYTER_HUB", raising=False)
     else:
-        monkeypatch.setenv("OAUTH21_CLIENT_SECRET_JUPYTER_HUB_AF", secret)
-    with pytest.raises(ValueError, match="OAUTH21_CLIENT_SECRET_JUPYTER_HUB_AF"):
+        monkeypatch.setenv("OAUTH21_CLIENT_SECRET_JUPYTER_HUB", secret)
+    with pytest.raises(ValueError, match="OAUTH21_CLIENT_SECRET_JUPYTER_HUB"):
         Settings(
             broker_state_key="fake-key",
             broker_public_origin=_PUBLIC_ORIGIN,
@@ -306,16 +400,17 @@ def test_oauth21_direct_client_secret_is_not_accepted_from_json():
 def test_oauth21_direct_raises_when_two_confidential_aliases_share_env_var(
     monkeypatch,
 ):
-    # "jupyter-hub.af" and "jupyter_hub-af" both map to the same env var;
-    # silently sharing one secret between two providers is never intended.
-    monkeypatch.setenv("OAUTH21_CLIENT_SECRET_JUPYTER_HUB_AF", "s3cret")
-    with pytest.raises(ValueError, match="OAUTH21_CLIENT_SECRET_JUPYTER_HUB_AF"):
+    # "jupyter-hub" and "jupyter_hub" are both valid aliases and both map to
+    # the same env var; silently sharing one secret between two providers is
+    # never intended.
+    monkeypatch.setenv("OAUTH21_CLIENT_SECRET_JUPYTER_HUB", "s3cret")
+    with pytest.raises(ValueError, match="OAUTH21_CLIENT_SECRET_JUPYTER_HUB"):
         Settings(
             broker_state_key="fake-key",
             broker_public_origin=_PUBLIC_ORIGIN,
             identity_providers=[
                 _CONFIDENTIAL_ENTRY,
-                {**_CONFIDENTIAL_ENTRY, "alias": "jupyter_hub-af"},
+                {**_CONFIDENTIAL_ENTRY, "alias": "jupyter_hub"},
             ],
         )
 

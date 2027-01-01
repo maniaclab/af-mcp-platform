@@ -982,6 +982,26 @@ af-mcp-platform:
 All errors are reported together, and types are checked too
 (`replicaCount: abc` fails).
 
+#### Identity-provider aliases follow one pattern
+
+For every deployment that sets `broker.identityProviders`. Each `alias` must
+be lowercase letters and digits in words joined by single `-` or by single
+`_`, never both in one alias, and no two entries may share an alias. The chart
+refuses to render an alias outside the pattern, and the broker refuses to
+start with one, or with a shared alias, and logs
+`config.identity_providers_invalid` for the shared alias. See
+[Identity provider types](identity-providers.md#identity-provider-types).
+
+1. Check each `alias` in your values against the pattern with
+   `helm template ... -f my-values.yaml`.
+2. For any other entry outside the pattern, rename the alias. An
+   `oauth21-direct` entry stores each user's token in Vault under its alias,
+   so its users link the identity again after the rename; for a confidential
+   one, rename the `OAUTH21_CLIENT_SECRET_<ALIAS>` variable to match.
+3. For a `keycloak-brokered` entry outside the pattern, rename the identity
+   provider in the Keycloak realm first, then set the same alias in your
+   values: the alias must equal the realm's identity-provider alias.
+
 #### MCP OAuth sign-in asks for the user's consent
 
 For a deployment that set `broker.tokenMint`. An MCP client that signs in
