@@ -255,7 +255,10 @@ counterpart of `revoke()`, which calls its `on_revoke` hook.
 `ListCacheInvalidator.revoke` (`mcp/cache_invalidation.py`). A revoke also
 reaches the other replicas' credential caches: each drops the revoked entry
 with `CredentialCache.forget`, which does not call `on_revoke` again, so the
-revoke is not broadcast a second time.
+revoke is not broadcast a second time. `CredentialCache.revoke_all`
+(`DELETE /v1/credential`) calls `on_revoke(subject, None)` once; `None` names
+every target, so each other replica drops all the user's entries with
+`CredentialCache.forget_subject`, whatever the handling replica had cached.
 
 The invalidation drops, for that caller only, the cached listing and the
 caller's own failure record (`not_linked` or `unauthorized`) for those

@@ -612,7 +612,10 @@ replica drops the same entries. `kind` is `link` or `revoke`. For a `revoke`
 (unlinking an identity, revoking an x509 proxy), every other replica also
 drops that user's cached credential for `target` from its in-process
 credential cache, so it stops serving a revoked x509 proxy, Kerberos ticket or
-token. The message never carries a credential. A counter that every reader
+token. `DELETE /v1/credential` publishes one `revoke` with `target` `null`:
+every other replica drops all of that user's cached credentials and listings,
+including those for targets the handling replica never cached. Only a `revoke`
+may leave out `target`. The message never carries a credential. A counter that every reader
 checks would also work, but it would put a store round trip (up to the 2-second socket timeout
 during an outage) in front of every `tools/list` and every `tools/call` with
 arguments; publish/subscribe touches the store only on the rare link and
