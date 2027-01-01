@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 LIST_CACHE_INVALIDATION_CHANNEL = "list-cache-invalidation"
 
 # A message's ``kind``: a link drops listings only; a revoke also drops the
-# revoked credential.
+# revoked credential, or with no target every credential of the subject.
 _LINK = "link"
 _REVOKE = "revoke"
 
@@ -71,8 +71,8 @@ def _parse_message(raw: str) -> tuple[str, str, str, str | None]:
         raise TypeError("origin, subject and target must be strings")
     if kind not in (_LINK, _REVOKE):
         raise ValueError(f"unknown kind {kind!r}")
-    if kind == _REVOKE and target is None:
-        raise TypeError("a revoke names its target")
+    if kind == _LINK and target is None:
+        raise TypeError("a link names its target")
     return origin, kind, subject, target
 
 
@@ -81,8 +81,9 @@ class ListCacheInvalidator:
 
     *invalidate* drops *subject*'s entries for one service (*target*) or, with
     ``target=None``, every service; *invalidate_all* drops every subject's
-    entries. *forget_credential* drops one cached credential and
-    *forget_all_credentials* every one, without broadcasting again. All four
+    entries. *forget_credential* drops one cached credential,
+    *forget_subject_credentials* every one of a subject and
+    *forget_all_credentials* every one, without broadcasting again. All five
     are applied to this replica's caches only.
     """
 
@@ -93,6 +94,7 @@ class ListCacheInvalidator:
         invalidate: Callable[[str, str | None], None],
         invalidate_all: Callable[[], None],
         forget_credential: Callable[[str, str], None],
+        forget_subject_credentials: Callable[[str], None],
         forget_all_credentials: Callable[[], None],
         retry_delays: tuple[float, float] = _DEFAULT_RETRY_DELAYS,
     ) -> None:
@@ -100,6 +102,7 @@ class ListCacheInvalidator:
         self._invalidate = invalidate
         self._invalidate_all = invalidate_all
         self._forget_credential = forget_credential
+        self._forget_subject_credentials = forget_subject_credentials
         self._forget_all_credentials = forget_all_credentials
         self._retry_delays = retry_delays
         # Tells this replica's own messages apart when they come back from the
@@ -126,7 +129,7 @@ class ListCacheInvalidator:
             subscriber.cancel()
             await asyncio.gather(subscriber, return_exceptions=True)
 
-    def invalidate(self, subject: str, target: str | None = None) -> None:
+    def invalidate(self, subject: str, target: str) -> None:
         """Drop the entries here now, and tell the other replicas to drop theirs.
 
         Synchronous so it can serve as the credential cache's link hook. The
@@ -137,11 +140,14 @@ class ListCacheInvalidator:
         self._invalidate(subject, target)
         self._broadcast(_LINK, subject, target)
 
-    def revoke(self, subject: str, target: str) -> None:
+    def revoke(self, subject: str, target: str | None) -> None:
         """Drop the listings here now, and tell the other replicas to drop their listings and their cached credential.
 
         The credential cache's revoke hook: that cache has already dropped
-        its own entry when it calls this. Broadcast as ``invalidate`` is.
+        its own entry when it calls this. ``target=None`` is ``revoke_all``:
+        every replica drops all of *subject*'s listings and cached
+        credentials, including targets only it has cached. Broadcast as
+        ``invalidate`` is.
         """
         self._invalidate(subject, target)
         self._broadcast(_REVOKE, subject, target)
@@ -224,6 +230,9 @@ class ListCacheInvalidator:
             return
         if origin == self._origin:
             return
-        if kind == _REVOKE and target is not None:
-            self._forget_credential(subject, target)
+        if kind == _REVOKE:
+            if target is None:
+                self._forget_subject_credentials(subject)
+            else:
+                self._forget_credential(subject, target)
         self._invalidate(subject, target)

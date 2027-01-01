@@ -251,14 +251,14 @@ class TestSweep:
 
 class TestRevoke:
     async def test_revoke_all_only_touches_the_subject(self):
-        revoked: list[tuple[str, str]] = []
+        revoked: list[tuple[str, str | None]] = []
         cache = CredentialCache(on_revoke=lambda s, t: revoked.append((s, t)))
         await cache.put(SUBJECT, "a", 1)
         await cache.put(SUBJECT, "b", 2)
         await cache.put("other", "a", 3)
         await cache.revoke_all(SUBJECT)
         assert set(cache._entries) == {("other", "a")}
-        assert sorted(revoked) == [(SUBJECT, "a"), (SUBJECT, "b")]
+        assert revoked == [(SUBJECT, None)]
 
     async def test_get_proxy_meta_is_per_subject_and_target(self):
         meta = ProxyMeta(dn="/dn", voms_attributes=["/atlas"], not_after=NOW)

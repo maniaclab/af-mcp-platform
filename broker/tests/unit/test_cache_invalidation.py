@@ -34,6 +34,7 @@ class _Replica:
         self.dropped: list[tuple[str, str | None]] = []
         self.dropped_all = 0
         self.forgotten: list[tuple[str, str]] = []
+        self.forgotten_subjects: list[str] = []
         self.forgot_all = 0
         self.invalidator = ListCacheInvalidator(
             store,
@@ -42,6 +43,7 @@ class _Replica:
             forget_credential=lambda subject, target: self.forgotten.append(
                 (subject, target)
             ),
+            forget_subject_credentials=self.forgotten_subjects.append,
             forget_all_credentials=self._forget_all,
             retry_delays=(0.01, 0.05),
         )
@@ -146,14 +148,19 @@ async def test_a_replica_does_not_reapply_its_own_message(
     assert replica_a.dropped == [("alice", "rucio")]
 
 
-async def test_a_subject_wide_invalidation_has_no_target(
+async def test_a_subject_wide_revoke_drops_every_credential_and_listing_on_the_other_replica(
     replicas: tuple[_Replica, _Replica],
 ) -> None:
+    """``DELETE /v1/credential`` is one revoke with no target, whatever each replica cached."""
     replica_a, replica_b = replicas
-    replica_a.invalidator.invalidate("alice", None)
+    replica_a.invalidator.revoke("alice", None)
     await _eventually(lambda: replica_b.dropped == [("alice", None)])
 
-    assert replica_b.dropped == [("alice", None)]
+    assert replica_b.forgotten_subjects == ["alice"]
+    assert replica_b.forgotten == []
+    # The publisher's credential cache already dropped its own entries.
+    assert replica_a.forgotten_subjects == []
+    assert replica_a.dropped == [("alice", None)]
 
 
 async def test_malformed_messages_are_logged_and_ignored(
@@ -166,6 +173,8 @@ async def test_malformed_messages_are_logged_and_ignored(
             json.dumps({"subject": 1}),
             json.dumps([1]),
             json.dumps({"origin": "x", "kind": "evict", "subject": "a", "target": "b"}),
+            # Only a revoke may leave out the target.
+            json.dumps({"origin": "x", "kind": "link", "subject": "a", "target": None}),
         ):
             await store.publish(LIST_CACHE_INVALIDATION_CHANNEL, bad)
         replicas[0].invalidator.invalidate("alice", "rucio")
@@ -175,7 +184,7 @@ async def test_malformed_messages_are_logged_and_ignored(
     bad_events = [
         e for e in logs if e["event"] == "list_cache_invalidation.bad_message"
     ]
-    assert len(bad_events) == 8  # two replicas x four bad messages
+    assert len(bad_events) == 10  # two replicas x five bad messages
 
 
 class _FlakySubscribeStore(InMemorySharedState):

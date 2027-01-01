@@ -126,7 +126,7 @@ def build_credential_cache(
     """Build the credential cache and its cross-replica invalidator, start both and register their stops on *stack*.
 
     on_revoke wires issue #320's per-(subject, service) tools/list cache
-    invalidation to every revoke() (and, by delegation, revoke_all()) call
+    invalidation to every revoke() and revoke_all() call
     -- covering api/identities.py's unlink_identity (oauth21-direct/
     krb5-token/servicex-token, all three revoke through this cache) and
     api/credentials.py's ``DELETE /v1/credential`` (revoke_all) alike,
@@ -137,8 +137,8 @@ def build_credential_cache(
 
     The invalidator drops this replica's cached listings and tells the
     other replicas to drop theirs (mcp/cache_invalidation.py); for a revoke
-    it also tells them to drop the revoked credential from their own
-    in-process cache.
+    it also tells them to drop the revoked credential (for revoke_all(),
+    every credential of that subject) from their own in-process cache.
     """
     # The cache's hooks call the invalidator and the invalidator's
     # forget callbacks call the cache, so one side must be bound late; the
@@ -153,6 +153,9 @@ def build_credential_cache(
         invalidate_all=lambda: invalidate_all_subject_caches(backend_providers),
         forget_credential=lambda subject, target: credential_cache.forget(  # noqa: PLW0108 -- late-bound: credential_cache is assigned below
             subject, target
+        ),
+        forget_subject_credentials=lambda subject: credential_cache.forget_subject(  # noqa: PLW0108 -- late-bound: credential_cache is assigned below
+            subject
         ),
         forget_all_credentials=lambda: credential_cache.forget_all(),  # noqa: PLW0108 -- late-bound: credential_cache is assigned below
     )
