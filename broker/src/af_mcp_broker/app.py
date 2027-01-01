@@ -217,6 +217,11 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
     async with AsyncExitStack() as stack:
         settings = Settings()
         configure_logging(settings.log_level, settings.audit_log_file)
+        # What only the server reads (the linking flows' settings, each
+        # notification channel's credential): the jobs load Settings without
+        # it, so the server checks it here, before it builds or serves
+        # anything.
+        settings.validate_server_settings()
         # Tracing initializes before any FastMCP object exists: fastmcp 4.0.4
         # acquires its tracer lazily per span, so this early placement is
         # conservative rather than load-bearing (see init_tracing's docstring)

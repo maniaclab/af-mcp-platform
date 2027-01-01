@@ -1,4 +1,4 @@
-"""The ``af-mcp-broker`` command: the broker server, and the jobs the chart's CronJobs run with the broker's own image and environment.
+"""The ``af-mcp-broker`` command: the broker server, and the jobs the chart's CronJobs run with the broker's own image and the settings each job reads.
 
 ``af-mcp-broker`` (or ``af-mcp-broker serve``) starts the server. The job
 subcommands each run one pass and exit:
@@ -13,7 +13,9 @@ subcommands each run one pass and exit:
   registry (token_sweep.py).
 
 A job subcommand loads ``Settings`` from the environment as the server does,
-configures the same JSON logging, and exits with the job's exit code.
+configures the same JSON logging, and exits with the job's exit code. It does
+not run the server's startup check (``Settings.validate_server_settings``),
+so it needs none of the settings only the server reads.
 """
 
 from __future__ import annotations

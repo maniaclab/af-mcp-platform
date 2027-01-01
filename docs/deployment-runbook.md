@@ -1164,8 +1164,17 @@ No values change is needed for these.
 - The usage-rollup job gets only the usage store and Postgres settings, and
   the token-sweep job only the token registry and Vault settings, plus
   `broker.env` in both. Neither receives the Keycloak admin client secret or
-  any other broker Secret. The credmon-sync and daily-report jobs keep the
-  broker's whole environment: both read the Keycloak directory.
+  any other broker Secret.
+- The credmon-sync and daily-report jobs get only the settings their command
+  reads, plus `broker.env`. The credmon-sync job gets Vault, the Keycloak
+  directory (with the admin client secret), the identity providers, the
+  credmon settings and the identity-token signing key. The daily-report job
+  gets Postgres, the shared state store, the store backends, Vault and
+  `NOTIFICATION_CHANNELS`, and the Keycloak directory only when
+  `broker.reports.daily.includeUsers` is `true`. Neither receives an
+  oauth21-direct client secret, `BROKER_STATE_KEY` or a notification
+  channel's webhook URL or API key: only the broker pods read those, and the
+  broker refuses to start without them.
 - The portal sends `Strict-Transport-Security: max-age=86400` on every
   response (`portal.hsts`). Raise `portal.hsts.maxAge` once https works for
   `hosts.portal`, or set `portal.hsts.enabled: false` to send no header. The

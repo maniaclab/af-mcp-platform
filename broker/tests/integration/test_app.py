@@ -5,14 +5,17 @@ FastAPI app (see test_dev_bypass.py / test_api.py for full-boot coverage).
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from typing import TYPE_CHECKING, Any
 
 import asyncpg
 import pytest
+from conftest import _DEFAULT_IDENTITY_PROVIDERS
 
 import af_mcp_broker.app as app_module
+import af_mcp_broker.config as config_module
 from af_mcp_broker.feedback.store import PostgresFeedbackStore
 from af_mcp_broker.maintenance.store import PostgresMaintenanceModeStore
 from af_mcp_broker.mcp.middleware.authorization_mw import AuthorizationMiddleware
@@ -412,6 +415,141 @@ def test_stateful_multi_replica_warning_does_not_fire_when_safe(
         pass
 
     assert not any(event == "mcp.stateful_multi_replica" for event, _ in events)
+
+
+# ---------------------------------------------------------------------------
+# Settings only the server reads (issue #753): the jobs load Settings without
+# them, so the server's lifespan refuses to start without each one, with the
+# same error and config.* event Settings validation used to give.
+# ---------------------------------------------------------------------------
+
+_OAUTH21_ENTRY = {
+    "type": "oauth21-direct",
+    "alias": "hub-af",
+    "targets": [],
+    "authorization_endpoint": "https://hub.example/authorize",
+    "token_endpoint": "https://hub.example/token",
+    "issuer": "https://hub.example",
+}
+_SERVER_ONLY_ENV = {
+    "BROKER_STATE_KEY": "Ue3v0v2xkqQZ3s7v7kq7cY3QpQ8l0m2n4p6r8t0v2x4=",
+    "OAUTH21_CLIENT_ID": "https://mcp.example/.well-known/cimd",
+    "BROKER_PUBLIC_ORIGIN": "https://mcp-portal.example",
+    "OAUTH21_CLIENT_SECRET_HUB_AF": "s3cret",
+    "NOTIFICATION_WEBHOOK_URL_OPS": "https://hooks.example/ops",
+    "NOTIFICATION_MAILGUN_API_KEY_ADMINS_MAIL": "key-x",
+}
+
+
+@pytest.mark.parametrize(
+    ("unset", "event", "message"),
+    [
+        (
+            "BROKER_STATE_KEY",
+            "config.oauth21_invalid",
+            "broker_state_key (BROKER_STATE_KEY) must be set when "
+            "identity_providers contains an oauth21-direct entry — it "
+            "protects in-flight OAuth 2.1 linking flows.",
+        ),
+        (
+            "OAUTH21_CLIENT_ID",
+            "config.oauth21_invalid",
+            "oauth21_client_id (OAUTH21_CLIENT_ID) must be set when "
+            "identity_providers contains an oauth21-direct entry without "
+            "its own client_id — it identifies the broker as an OAuth 2.1 "
+            "client via its CIMD document.",
+        ),
+        (
+            "BROKER_PUBLIC_ORIGIN",
+            "config.oauth21_invalid",
+            "broker_public_origin (BROKER_PUBLIC_ORIGIN) must be set when "
+            "identity_providers contains an oauth21-direct entry — it is "
+            "the canonical origin for the redirect_uri the broker sends "
+            "to a backend AS and for the redirect_uris advertised in the "
+            "CIMD document; the two must always agree.",
+        ),
+        (
+            "OAUTH21_CLIENT_SECRET_HUB_AF",
+            "config.oauth21_invalid",
+            "OAUTH21_CLIENT_SECRET_HUB_AF must be set when oauth21-direct "
+            "provider 'hub-af' sets confidential: true -- it is the client "
+            "secret the broker authenticates to the backend AS with.",
+        ),
+        (
+            "NOTIFICATION_WEBHOOK_URL_OPS",
+            "config.notification_channel_invalid",
+            "Notification channel 'ops': NOTIFICATION_WEBHOOK_URL_OPS is unset "
+            "or empty; it must be the channel's https webhook URL.",
+        ),
+        (
+            "NOTIFICATION_MAILGUN_API_KEY_ADMINS_MAIL",
+            "config.notification_channel_invalid",
+            "Notification channel 'admins-mail': "
+            "NOTIFICATION_MAILGUN_API_KEY_ADMINS_MAIL is unset or empty.",
+        ),
+    ],
+    ids=[
+        "state-key",
+        "client-id",
+        "public-origin",
+        "client-secret",
+        "webhook-url",
+        "mailgun-api-key",
+    ],
+)
+def test_the_server_refuses_to_start_without_a_server_only_setting(
+    monkeypatch: pytest.MonkeyPatch,
+    app_client_factory: Callable[..., Any],
+    unset: str,
+    event: str,
+    message: str,
+) -> None:
+    """Each check runs before the lifespan opens Postgres, so the DSN is never dialled."""
+    monkeypatch.setenv(
+        "IDENTITY_PROVIDERS",
+        json.dumps(
+            [
+                *_DEFAULT_IDENTITY_PROVIDERS,
+                {**_OAUTH21_ENTRY, "client_id": "hub-client", "confidential": True},
+                {**_OAUTH21_ENTRY, "alias": "cimd-client"},
+            ]
+        ),
+    )
+    monkeypatch.setenv(
+        "NOTIFICATION_CHANNELS",
+        json.dumps(
+            [
+                {"name": "ops", "type": "slack"},
+                {
+                    "name": "admins-mail",
+                    "type": "mailgun",
+                    "mailgun": {
+                        "domain": "mg.example.org",
+                        "from": "AF <noreply@mg.example.org>",
+                        "to": ["admins@example.org"],
+                    },
+                },
+            ]
+        ),
+    )
+    monkeypatch.setenv("POSTGRES_DSN", "postgresql://broker@postgres.invalid/af")
+    for name, value in _SERVER_ONLY_ENV.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv(unset)
+    events: list[str] = []
+    original_error = config_module.log.error
+
+    def _capture(name: str, **kwargs: Any) -> Any:
+        events.append(name)
+        return original_error(name, **kwargs)
+
+    monkeypatch.setattr(config_module.log, "error", _capture)
+
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):  # noqa: SIM117
+        with app_client_factory():
+            pass
+
+    assert event in events
 
 
 # ---------------------------------------------------------------------------

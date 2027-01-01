@@ -5,6 +5,8 @@
 # Vault, as a manual sync on a broker replica does, so the two never overlap.
 # It signs the top tokens, so it gets the identity-token signing key, and it
 # authenticates to htcondor-api with the token the broker container also
-# mounts.
-{{ include "af-mcp-platform.broker.cronJob" (dict "root" $ "name" "credmon-sync" "schedule" .Values.broker.credmon.syncSchedule "args" (list "credmon" "sync") "env" (include "af-mcp-platform.broker.identityTokenEnv" $) "volumeMounts" (printf "%s\n%s" (include "af-mcp-platform.broker.identityTokenVolumeMounts" $) (include "af-mcp-platform.broker.credmonVolumeMounts" $)) "volumes" (printf "%s\n%s" (include "af-mcp-platform.broker.identityTokenVolumes" $) (include "af-mcp-platform.broker.credmonVolumes" $))) }}
+# mounts. It gets only the settings the storer reads
+# (af-mcp-platform.broker.credmonSyncEnv): no oauth21-direct client secret,
+# state key, notification credential or Postgres DSN.
+{{ include "af-mcp-platform.broker.cronJob" (dict "root" $ "name" "credmon-sync" "schedule" .Values.broker.credmon.syncSchedule "args" (list "credmon" "sync") "env" (include "af-mcp-platform.broker.credmonSyncEnv" $) "onlyEnv" true "volumeMounts" (printf "%s\n%s" (include "af-mcp-platform.broker.identityTokenVolumeMounts" $) (include "af-mcp-platform.broker.credmonVolumeMounts" $)) "volumes" (printf "%s\n%s" (include "af-mcp-platform.broker.identityTokenVolumes" $) (include "af-mcp-platform.broker.credmonVolumes" $))) }}
 {{- end }}

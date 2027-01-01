@@ -3,7 +3,10 @@
 # The daily status report (docs/admin.md, broker reports/run.py): writes one
 # message per broker.reports.daily.channels entry to the notification outbox,
 # which the broker replicas deliver. A second run on the same UTC day adds
-# nothing, so the job's retries are safe.
-{{ include "af-mcp-platform.broker.cronJob" (dict "root" $ "name" "daily-report" "schedule" .schedule "args" (list "report" "daily")) }}
+# nothing, so the job's retries are safe. It gets only the settings the
+# report reads (af-mcp-platform.broker.dailyReportEnv): no channel
+# credential, since the replicas deliver, and the Keycloak admin client only
+# when the report names users.
+{{ include "af-mcp-platform.broker.cronJob" (dict "root" $ "name" "daily-report" "schedule" .schedule "args" (list "report" "daily") "env" (include "af-mcp-platform.broker.dailyReportEnv" $) "onlyEnv" true) }}
 {{- end }}
 {{- end }}

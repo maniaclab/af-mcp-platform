@@ -503,8 +503,10 @@ either is made in both by hand.
 For the operator. The chart's CronJob
 `<release>-af-mcp-platform-broker-credmon-sync` runs `af-mcp-broker credmon
 sync` on `broker.credmon.syncSchedule` (UTC, `concurrencyPolicy: Forbid`),
-with the broker's image, settings, signing key and htcondor-api token; the
-broker replicas run no cycle on their own. A cycle, scheduled or manual,
+with the broker's image, signing key and htcondor-api token and the settings
+the storer reads (Vault, the Keycloak directory, the identity providers and
+the credmon settings, but no oauth21-direct client secret or notification
+credential); the broker replicas run no cycle on their own. A cycle, scheduled or manual,
 runs only while it holds the per-cycle lease in Vault, so a manual run never
 overlaps the job. Whoever runs the cycle writes the status record, and every
 replica answers status queries from it. The command exits 0 after a

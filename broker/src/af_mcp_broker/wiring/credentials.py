@@ -69,8 +69,8 @@ def build_state_cipher(settings: Settings) -> Fernet | None:
     The cipher is shared by two independent flows that both encrypt
     in-flight state (oauth_state.py): backend-account-linking (oauth21-direct
     identity_providers) and the MCP OAuth bootstrap (issue #140,
-    api/mcp_oauth.py). Settings._validate_oauth21_config already refused to
-    construct *settings* if an oauth21-direct entry is configured without
+    api/mcp_oauth.py). Settings.validate_server_settings already refused to
+    start the server if an oauth21-direct entry is configured without
     broker_state_key; the MCP OAuth bootstrap is available exactly when the
     key is set.
     """

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 import pytest
+import structlog.testing
 from pydantic import BaseModel, ValidationError
 
 from af_mcp_broker.config import (
@@ -230,30 +231,54 @@ def test_identity_provider_aliases_must_be_unique_across_types():
 
 
 def test_identity_providers_oauth21_direct_raises_when_state_key_missing():
+    settings = Settings(
+        oauth21_client_id="https://mcp.example/.well-known/cimd",
+        broker_public_origin=_PUBLIC_ORIGIN,
+        identity_providers=[_OAUTH21_ENTRY],
+    )
     with pytest.raises(ValueError, match="broker_state_key"):
-        Settings(
-            oauth21_client_id="https://mcp.example/.well-known/cimd",
-            broker_public_origin=_PUBLIC_ORIGIN,
-            identity_providers=[_OAUTH21_ENTRY],
-        )
+        settings.validate_server_settings()
 
 
 def test_identity_providers_oauth21_direct_raises_when_client_id_missing():
+    settings = Settings(
+        broker_state_key="fake-key",
+        broker_public_origin=_PUBLIC_ORIGIN,
+        identity_providers=[_OAUTH21_ENTRY],
+    )
     with pytest.raises(ValueError, match="oauth21_client_id"):
-        Settings(
-            broker_state_key="fake-key",
-            broker_public_origin=_PUBLIC_ORIGIN,
-            identity_providers=[_OAUTH21_ENTRY],
-        )
+        settings.validate_server_settings()
 
 
 def test_identity_providers_oauth21_direct_raises_when_public_origin_missing():
+    settings = Settings(
+        broker_state_key="fake-key",
+        oauth21_client_id="https://mcp.example/.well-known/cimd",
+        identity_providers=[_OAUTH21_ENTRY],
+    )
     with pytest.raises(ValueError, match="broker_public_origin"):
-        Settings(
-            broker_state_key="fake-key",
-            oauth21_client_id="https://mcp.example/.well-known/cimd",
-            identity_providers=[_OAUTH21_ENTRY],
-        )
+        settings.validate_server_settings()
+
+
+def test_a_job_s_settings_parse_without_the_server_s_oauth21_settings(monkeypatch):
+    """Issue #753: only the server runs the linking flows, so a job's Settings need no state key, client id, public origin or client secret."""
+    monkeypatch.delenv("OAUTH21_CLIENT_SECRET_JUPYTER_HUB", raising=False)
+
+    settings = Settings(identity_providers=[_OAUTH21_ENTRY, _CONFIDENTIAL_ENTRY])
+
+    assert [p.alias for p in settings.identity_providers] == ["a", "jupyter-hub"]
+
+
+def test_the_server_settings_check_passes_with_every_server_setting(monkeypatch):
+    monkeypatch.setenv("OAUTH21_CLIENT_SECRET_JUPYTER_HUB", "s3cret")
+    settings = Settings(
+        broker_state_key="fake-key",
+        oauth21_client_id="https://mcp.example/.well-known/cimd",
+        broker_public_origin=_PUBLIC_ORIGIN,
+        identity_providers=[_OAUTH21_ENTRY, _CONFIDENTIAL_ENTRY],
+    )
+
+    settings.validate_server_settings()
 
 
 def test_identity_providers_oauth21_direct_raises_when_public_origin_has_trailing_slash():
@@ -274,6 +299,40 @@ def test_identity_providers_oauth21_direct_raises_when_public_origin_not_http():
             broker_public_origin="ftp://mcp-portal.example",
             identity_providers=[_OAUTH21_ENTRY],
         )
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "event"),
+    [
+        (
+            {
+                "oauth21_client_id": "https://mcp.example/.well-known/cimd",
+                "broker_public_origin": _PUBLIC_ORIGIN,
+                "identity_providers": [_OAUTH21_ENTRY],
+            },
+            "config.oauth21_invalid",
+        ),
+        (
+            {
+                "notification_channels": [{"name": "unset-hook", "type": "slack"}],
+                "postgres_dsn": "postgresql://u:p@db/af",
+            },
+            "config.notification_channel_invalid",
+        ),
+    ],
+    ids=["oauth21", "notification-channel"],
+)
+def test_the_server_settings_check_logs_the_config_event(kwargs, event):
+    settings = Settings(**kwargs)
+
+    with (
+        structlog.testing.capture_logs() as logs,
+        pytest.raises(ValueError, match=r"must be|is unset"),
+    ):
+        settings.validate_server_settings()
+
+    [logged] = [e for e in logs if e["event"] == event]
+    assert logged["log_level"] == "error"
 
 
 # ---------------------------------------------------------------------------
@@ -320,12 +379,13 @@ def test_oauth21_direct_own_client_id_needs_no_cimd_client_id():
 
 
 def test_oauth21_direct_cimd_client_id_required_when_any_entry_lacks_client_id():
+    settings = Settings(
+        broker_state_key="fake-key",
+        broker_public_origin=_PUBLIC_ORIGIN,
+        identity_providers=[_OWN_CLIENT_ENTRY, _OAUTH21_ENTRY],
+    )
     with pytest.raises(ValueError, match="oauth21_client_id"):
-        Settings(
-            broker_state_key="fake-key",
-            broker_public_origin=_PUBLIC_ORIGIN,
-            identity_providers=[_OWN_CLIENT_ENTRY, _OAUTH21_ENTRY],
-        )
+        settings.validate_server_settings()
 
 
 def test_oauth21_direct_confidential_reads_secret_from_alias_env_var(monkeypatch):
@@ -351,12 +411,19 @@ def test_oauth21_direct_confidential_raises_when_secret_env_missing(
         monkeypatch.delenv("OAUTH21_CLIENT_SECRET_JUPYTER_HUB", raising=False)
     else:
         monkeypatch.setenv("OAUTH21_CLIENT_SECRET_JUPYTER_HUB", secret)
+    settings = Settings(
+        broker_state_key="fake-key",
+        broker_public_origin=_PUBLIC_ORIGIN,
+        identity_providers=[_CONFIDENTIAL_ENTRY],
+    )
+    [provider] = settings.identity_providers
+    assert provider.type == "oauth21-direct"
+    # The secret is read where it is used: by the server's boot check and by
+    # the provider the server builds, never while Settings load.
     with pytest.raises(ValueError, match="OAUTH21_CLIENT_SECRET_JUPYTER_HUB"):
-        Settings(
-            broker_state_key="fake-key",
-            broker_public_origin=_PUBLIC_ORIGIN,
-            identity_providers=[_CONFIDENTIAL_ENTRY],
-        )
+        settings.validate_server_settings()
+    with pytest.raises(ValueError, match="OAUTH21_CLIENT_SECRET_JUPYTER_HUB"):
+        _ = provider.client_secret
 
 
 def test_oauth21_direct_confidential_raises_without_own_client_id(monkeypatch):
@@ -404,15 +471,16 @@ def test_oauth21_direct_raises_when_two_confidential_aliases_share_env_var(
     # the same env var; silently sharing one secret between two providers is
     # never intended.
     monkeypatch.setenv("OAUTH21_CLIENT_SECRET_JUPYTER_HUB", "s3cret")
+    settings = Settings(
+        broker_state_key="fake-key",
+        broker_public_origin=_PUBLIC_ORIGIN,
+        identity_providers=[
+            _CONFIDENTIAL_ENTRY,
+            {**_CONFIDENTIAL_ENTRY, "alias": "jupyter_hub"},
+        ],
+    )
     with pytest.raises(ValueError, match="OAUTH21_CLIENT_SECRET_JUPYTER_HUB"):
-        Settings(
-            broker_state_key="fake-key",
-            broker_public_origin=_PUBLIC_ORIGIN,
-            identity_providers=[
-                _CONFIDENTIAL_ENTRY,
-                {**_CONFIDENTIAL_ENTRY, "alias": "jupyter_hub"},
-            ],
-        )
+        settings.validate_server_settings()
 
 
 # ---------------------------------------------------------------------------
@@ -1230,14 +1298,39 @@ def test_a_channel_reads_its_webhook_from_its_own_env_var(monkeypatch):
 
 def test_a_channel_without_its_webhook_refuses_to_boot(monkeypatch):
     monkeypatch.delenv("NOTIFICATION_WEBHOOK_URL_SLACK_OPS", raising=False)
+    settings = Settings(
+        notification_channels=[{"name": "slack-ops", "type": "slack"}],
+        postgres_dsn=_DSN,
+    )
     with pytest.raises(ValueError, match="NOTIFICATION_WEBHOOK_URL_SLACK_OPS"):
-        Settings(notification_channels=[{"name": "slack-ops", "type": "slack"}])
+        settings.validate_server_settings()
 
 
 def test_a_plain_http_webhook_refuses_to_boot(monkeypatch):
     monkeypatch.setenv("NOTIFICATION_WEBHOOK_URL_SLACK_OPS", "http://hooks.example/x")
+    settings = Settings(
+        notification_channels=[{"name": "slack-ops", "type": "slack"}],
+        postgres_dsn=_DSN,
+    )
     with pytest.raises(ValueError, match="https"):
-        Settings(notification_channels=[{"name": "slack-ops", "type": "slack"}])
+        settings.validate_server_settings()
+    [channel] = settings.notification_channels
+    with pytest.raises(ValueError, match="https"):
+        _ = channel.webhook_url
+
+
+def test_a_job_s_settings_parse_without_the_channels_credentials(monkeypatch):
+    """Issue #753: only the server's delivery worker sends, so a job that enqueues (the daily report) needs no webhook URL or API key."""
+    monkeypatch.delenv("NOTIFICATION_WEBHOOK_URL_OPS", raising=False)
+    monkeypatch.delenv("NOTIFICATION_MAILGUN_API_KEY_TRIAGE_MAIL", raising=False)
+
+    settings = Settings(
+        notification_channels=[{"name": "ops", "type": "slack"}, _mailgun_channel()],
+        report_daily_channels=["ops", "triage-mail"],
+        postgres_dsn=_DSN,
+    )
+
+    assert [c.name for c in settings.notification_channels] == ["ops", "triage-mail"]
 
 
 @pytest.mark.parametrize("name", ["Slack", "slack_ops", "-slack", ""])
@@ -1427,8 +1520,12 @@ def test_a_trailing_slash_on_the_api_base_url_is_ignored(monkeypatch):
 
 def test_a_mailgun_channel_without_its_api_key_refuses_to_boot(monkeypatch):
     monkeypatch.delenv("NOTIFICATION_MAILGUN_API_KEY_TRIAGE_MAIL", raising=False)
+    settings = Settings(notification_channels=[_mailgun_channel()], postgres_dsn=_DSN)
     with pytest.raises(ValueError, match="NOTIFICATION_MAILGUN_API_KEY_TRIAGE_MAIL"):
-        Settings(notification_channels=[_mailgun_channel()])
+        settings.validate_server_settings()
+    [channel] = settings.notification_channels
+    with pytest.raises(ValueError, match="NOTIFICATION_MAILGUN_API_KEY_TRIAGE_MAIL"):
+        _ = channel.api_key
 
 
 def test_a_mailgun_channel_without_its_settings_refuses_to_boot(monkeypatch):

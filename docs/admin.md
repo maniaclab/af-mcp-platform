@@ -1043,8 +1043,8 @@ These examples are for a release named `af-mcp` in the namespace `af-mcp`.
 2. Check the broker log for `notifications.delivered` with `source`
    `report.daily:<YYYY-MM-DD>` for each channel.
 3. To send the report again on the same day, for example after you fix a
-    channel, run the command with `--force` in a broker pod, which has the
-    same settings and Secrets:
+    channel, run the command with `--force` in a broker pod, which has every
+    setting and Secret the job has:
 
     ```bash
     kubectl -n af-mcp exec deploy/af-mcp-af-mcp-platform-broker -- \

@@ -1,9 +1,10 @@
 """``af-mcp-broker report daily``: gather the daily status report and enqueue it for the configured channels (issue #662).
 
-Run by the chart's daily-report CronJob with the broker's own environment.
-It writes one message per channel in ``REPORT_DAILY_CHANNELS`` to the
-notification outbox and exits; the broker replicas' outbox workers deliver
-them. Each message's ``source`` is ``report.daily:<UTC
+Run by the chart's daily-report CronJob with the broker's settings the
+report reads (the chart's af-mcp-platform.broker.dailyReportEnv), no channel
+credential among them. It writes one message per channel in
+``REPORT_DAILY_CHANNELS`` to the notification outbox and exits; the broker
+replicas' outbox workers deliver them. Each message's ``source`` is ``report.daily:<UTC
 date>``, and a message is added only when the outbox holds none with its
 source and channel (``PostgresOutbox.enqueue_once``), so a retried or
 repeated run on the same UTC day adds nothing. ``force`` adds them anyway,
