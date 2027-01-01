@@ -104,7 +104,6 @@ from af_mcp_broker.wiring.credentials import (
     build_broker_token_issuer,
     build_credential_cache,
     build_credential_providers,
-    build_list_cache_invalidator,
     build_state_cipher,
     resolve_x509_provider,
 )
@@ -246,15 +245,12 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[dict[str, Any], None]
         catalog = build_service_catalog(settings, shared_state=shared_state)
         targets = build_identity_targets(settings, catalog.services)
 
-        # Created ahead of the aggregator: the cache invalidator below reads
-        # it, and the credential providers the aggregator needs are built
-        # over that invalidator.
+        # Created ahead of the aggregator: the credential cache's invalidator
+        # reads it, and the credential providers the aggregator needs are
+        # built over that cache.
         backend_providers = BackendProviders()
-        list_cache_invalidator = build_list_cache_invalidator(
-            shared_state, backend_providers, stack
-        )
         credential_cache = build_credential_cache(
-            settings, shared_state, list_cache_invalidator, stack
+            settings, shared_state, backend_providers, stack
         )
         vaults = await build_vault_connections(settings, http_client)
         oauth21_state_cipher = build_state_cipher(settings)

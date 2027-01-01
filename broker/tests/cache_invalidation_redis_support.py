@@ -46,6 +46,8 @@ class _Replica:
             invalidate_all=lambda: aggregator.invalidate_all_subject_caches(
                 self.backend_providers
             ),
+            forget_credential=lambda subject, target: None,
+            forget_all_credentials=lambda: None,
             retry_delays=(0.05, 0.2),
         )
 

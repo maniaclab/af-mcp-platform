@@ -10,7 +10,9 @@ uses for the listing cache itself.
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
+from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING
 
 import pytest
@@ -21,15 +23,23 @@ from cache_invalidation_redis_support import (  # noqa: F401
     _Replica,
     alice_fixture,
 )
-from conftest import find_available_port, run_redis_server
+from conftest import AUDIENCE, ISSUER, find_available_port, run_redis_server
 from mcp_aggregator_support import (
     _CountingListClient,
     _patch_context,
     _tool,
 )
 
+from af_mcp_broker.config import Settings
+from af_mcp_broker.credentials.base import (
+    CredentialKind,
+    ExecutionModel,
+    IssuedCredential,
+)
+from af_mcp_broker.mcp.aggregator import BackendProviders
 from af_mcp_broker.mcp.cache_invalidation import ListCacheInvalidator
 from af_mcp_broker.shared_state import RedisSharedState
+from af_mcp_broker.wiring.credentials import build_credential_cache
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
@@ -144,6 +154,45 @@ async def test_other_subjects_stay_cached_on_the_other_replica(
     assert await replica_b.list_tools() == ["widget_old"]  # bob's entry is untouched
 
 
+def _issued(target: str) -> IssuedCredential:
+    return IssuedCredential(
+        cred_class="test",
+        target=target,
+        kind=CredentialKind.BEARER,
+        expires_at=time.time() + 3600,
+        payload={"access_token": "placeholder"},
+        audit_id="test-audit",
+        source="test",
+        execution_model=ExecutionModel.DELEGATED,
+    )
+
+
+async def test_a_revoke_on_one_replica_drops_the_credential_on_the_other(
+    shared_state_url: str,
+    alice: Principal,
+) -> None:
+    """Each replica's credential cache is in process; an unlink must still reach them all."""
+    settings = Settings(oidc_issuer=ISSUER, oidc_audience=AUDIENCE)
+    stores = (RedisSharedState(shared_state_url), RedisSharedState(shared_state_url))
+    try:
+        async with AsyncExitStack() as stack:
+            cache_a, cache_b = (
+                build_credential_cache(settings, store, BackendProviders(), stack)
+                for store in stores
+            )
+            await _await_subscribed(shared_state_url, len(stores))
+            await cache_b.put(alice.subject, "rucio", _issued("rucio"))
+            await cache_b.put(alice.subject, "panda", _issued("panda"))
+
+            await cache_a.revoke(alice.subject, "rucio")
+
+            await _eventually(lambda: (alice.subject, "rucio") not in cache_b._entries)
+            assert await cache_b.peek(alice.subject, "panda") is not None
+    finally:
+        for store in stores:
+            await store.close()
+
+
 async def test_store_down_leaves_other_replicas_on_ttl_staleness(
     shared_state_url: str,
     unreachable_shared_state_url: str,
@@ -224,6 +273,8 @@ async def test_a_store_that_went_silent_is_reported_and_resubscribed(
             store,
             invalidate=lambda subject, target: None,
             invalidate_all=lambda: invalidated_all.append(None),
+            forget_credential=lambda subject, target: None,
+            forget_all_credentials=lambda: None,
             retry_delays=(0.05, 0.2),
         )
         try:

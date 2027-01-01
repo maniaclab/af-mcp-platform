@@ -117,36 +117,13 @@ def build_broker_token_issuer(settings: Settings) -> BrokerTokenIssuer | None:
     return broker_token_issuer
 
 
-def build_list_cache_invalidator(
-    shared_state: SharedState,
-    backend_providers: BackendProviders,
-    stack: AsyncExitStack,
-) -> ListCacheInvalidator:
-    """Start the cross-replica list-cache invalidator and register its ``stop`` on *stack*.
-
-    The credential cache's link/revoke hooks go through it: it drops this
-    replica's cached listings and tells the other replicas to drop theirs
-    (mcp/cache_invalidation.py).
-    """
-    list_cache_invalidator = ListCacheInvalidator(
-        shared_state,
-        invalidate=lambda subject, target: invalidate_subject_cache(
-            backend_providers, subject, target
-        ),
-        invalidate_all=lambda: invalidate_all_subject_caches(backend_providers),
-    )
-    list_cache_invalidator.start()
-    stack.push_async_callback(list_cache_invalidator.stop)
-    return list_cache_invalidator
-
-
 def build_credential_cache(
     settings: Settings,
     shared_state: SharedState,
-    list_cache_invalidator: ListCacheInvalidator,
+    backend_providers: BackendProviders,
     stack: AsyncExitStack,
 ) -> CredentialCache:
-    """Build the credential cache, start its janitor and register the janitor's stop on *stack*.
+    """Build the credential cache and its cross-replica invalidator, start both and register their stops on *stack*.
 
     on_revoke wires issue #320's per-(subject, service) tools/list cache
     invalidation to every revoke() (and, by delegation, revoke_all()) call
@@ -157,17 +134,40 @@ def build_credential_cache(
     code. The janitor's own expiry sweep does NOT go through revoke() (see
     CredentialCache._expire()), so a credential simply expiring never fires
     this hook -- only an actual identity-affecting revoke does.
+
+    The invalidator drops this replica's cached listings and tells the
+    other replicas to drop theirs (mcp/cache_invalidation.py); for a revoke
+    it also tells them to drop the revoked credential from their own
+    in-process cache.
     """
+    # The cache's hooks call the invalidator and the invalidator's
+    # forget callbacks call the cache, so one side must be bound late; the
+    # invalidator's callbacks run only once start() subscribes, after the
+    # cache exists.
+    credential_cache: CredentialCache
+    list_cache_invalidator = ListCacheInvalidator(
+        shared_state,
+        invalidate=lambda subject, target: invalidate_subject_cache(
+            backend_providers, subject, target
+        ),
+        invalidate_all=lambda: invalidate_all_subject_caches(backend_providers),
+        forget_credential=lambda subject, target: credential_cache.forget(  # noqa: PLW0108 -- late-bound: credential_cache is assigned below
+            subject, target
+        ),
+        forget_all_credentials=lambda: credential_cache.forget_all(),  # noqa: PLW0108 -- late-bound: credential_cache is assigned below
+    )
     credential_cache = CredentialCache(
         max_failed_unlocks=settings.credential_unlock_max_failures,
         unlock_window_seconds=settings.credential_unlock_window_seconds,
         shared_state=shared_state,
-        on_revoke=list_cache_invalidator.invalidate,
+        on_revoke=list_cache_invalidator.revoke,
         # The mirror of on_revoke for issue #355: the /v1 routes that complete
         # a link call credential_cache.notify_linked(), so a caller who just
         # linked does not wait out a cached "no tools" listing.
         on_link=list_cache_invalidator.invalidate,
     )
+    list_cache_invalidator.start()
+    stack.push_async_callback(list_cache_invalidator.stop)
     credential_cache.start_janitor()
     stack.push_async_callback(credential_cache.stop_janitor)
     return credential_cache

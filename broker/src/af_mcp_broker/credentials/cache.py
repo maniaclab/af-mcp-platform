@@ -368,6 +368,17 @@ class CredentialCache:
         way, so a revoke that finds nothing cached still invalidates
         downstream state and must still be visible in the logs.
         """
+        self.forget(subject, target)
+        if self._on_revoke is not None:
+            self._on_revoke(subject, target)
+
+    def forget(self, subject: str, target: str) -> None:
+        """Drop one entry for a revoke another replica made, without calling ``on_revoke``.
+
+        ``on_revoke`` broadcasts the revoke to every replica, so calling it
+        for a revoke that arrived as a broadcast would send it round again.
+        Logs ``credential_cache.revoked`` like ``revoke()``.
+        """
         entry = self._entries.pop((subject, target), None)
         self._log.info(
             "credential_cache.revoked",
@@ -376,8 +387,14 @@ class CredentialCache:
             had_entry=entry is not None,
             cred_class=self._cred_class(entry) if entry is not None else None,
         )
-        if self._on_revoke is not None:
-            self._on_revoke(subject, target)
+
+    def forget_all(self) -> None:
+        """Drop every subject's entries, without calling ``on_revoke``.
+
+        For a replica that may have missed revokes broadcast while it was
+        not subscribed; the caller logs why.
+        """
+        self._entries.clear()
 
     def notify_linked(self, subject: str, target: str) -> None:
         """Signal that *subject*'s credential for *target* just became usable through an explicit link event (issue #355).

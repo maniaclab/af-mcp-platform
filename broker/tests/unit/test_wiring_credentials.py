@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any
 
 import httpx2
 import pytest
+import structlog.testing
 from cryptography.fernet import Fernet
 from pydantic import SecretStr
 from vault_fakes import FakeVault
@@ -30,16 +32,24 @@ from af_mcp_broker.credentials import (
     VaultTokenStore,
     X509Provider,
 )
+from af_mcp_broker.credentials.base import (
+    CredentialKind,
+    ExecutionModel,
+    IssuedCredential,
+)
 from af_mcp_broker.credentials.stores import VaultLinkStores
 from af_mcp_broker.credentials.x509_vault import VaultX509Store
+from af_mcp_broker.mcp.cache_invalidation import LIST_CACHE_INVALIDATION_CHANNEL
 from af_mcp_broker.service_registry import ServiceRegistry, ServiceSpec
-from af_mcp_broker.shared_state import InMemorySharedState
+from af_mcp_broker.shared_state import (
+    InMemorySharedState,
+    SharedStateUnavailableError,
+)
 from af_mcp_broker.vault_kv import VaultConnections
 from af_mcp_broker.wiring.credentials import (
     build_broker_token_issuer,
     build_credential_cache,
     build_credential_providers,
-    build_list_cache_invalidator,
     build_state_cipher,
     resolve_x509_provider,
 )
@@ -154,16 +164,102 @@ class TestStartedResourcesCloseWithTheStack:
         settings = _settings()
         shared_state = InMemorySharedState()
         async with AsyncExitStack() as stack:
-            invalidator = build_list_cache_invalidator(
-                shared_state, backend_providers=_NoProviders(), stack=stack
+            cache = build_credential_cache(
+                settings, shared_state, _NoProviders(), stack
             )
-            cache = build_credential_cache(settings, shared_state, invalidator, stack)
             await asyncio.sleep(0)
             assert cache._janitor_task is not None
             assert not cache._janitor_task.done()
             janitor = cache._janitor_task
 
         assert janitor.done()
+
+
+def _issued(target: str) -> IssuedCredential:
+    return IssuedCredential(
+        cred_class="test",
+        target=target,
+        kind=CredentialKind.BEARER,
+        expires_at=time.time() + 3600,
+        payload={"access_token": "placeholder"},
+        audit_id="test-audit",
+        source="test",
+        execution_model=ExecutionModel.DELEGATED,
+    )
+
+
+async def _eventually(condition: Any, timeout: float = 2.0) -> None:
+    async with asyncio.timeout(timeout):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+class TestCredentialRevocationReachesEveryReplica:
+    """Two caches built by ``build_credential_cache`` on one store stand in for two replicas."""
+
+    async def test_a_revoke_on_one_replica_drops_the_entry_on_the_other(
+        self,
+    ) -> None:
+        settings = _settings()
+        shared_state = InMemorySharedState()
+        async with AsyncExitStack() as stack:
+            cache_a = build_credential_cache(
+                settings, shared_state, _NoProviders(), stack
+            )
+            cache_b = build_credential_cache(
+                settings, shared_state, _NoProviders(), stack
+            )
+            await _eventually(
+                lambda: (
+                    len(
+                        shared_state._subscribers.get(
+                            LIST_CACHE_INVALIDATION_CHANNEL, ()
+                        )
+                    )
+                    == 2
+                )
+            )
+            await cache_a.put("alice", "rucio", _issued("rucio"))
+            await cache_b.put("alice", "rucio", _issued("rucio"))
+            await cache_b.put("alice", "panda", _issued("panda"))
+
+            await cache_a.revoke("alice", "rucio")
+
+            assert await cache_a.peek("alice", "rucio") is None
+            await _eventually(lambda: ("alice", "rucio") not in cache_b._entries)
+            assert ("alice", "panda") in cache_b._entries
+
+    async def test_a_failed_publish_still_revokes_locally_and_logs(
+        self,
+    ) -> None:
+        class _PublishFails(InMemorySharedState):
+            async def publish(self, channel: str, message: str) -> None:
+                raise SharedStateUnavailableError("down")
+
+        settings = _settings()
+        async with AsyncExitStack() as stack:
+            cache = build_credential_cache(
+                settings, _PublishFails(), _NoProviders(), stack
+            )
+            await cache.put("alice", "rucio", _issued("rucio"))
+            with structlog.testing.capture_logs() as logs:
+                await cache.revoke("alice", "rucio")
+                assert ("alice", "rucio") not in cache._entries
+                await _eventually(
+                    lambda: any(
+                        e["event"] == "list_cache_invalidation.shared_state_unavailable"
+                        for e in logs
+                    )
+                )
+
+        [failure] = [
+            e
+            for e in logs
+            if e["event"] == "list_cache_invalidation.shared_state_unavailable"
+        ]
+        assert failure["log_level"] == "warning"
+        assert (failure["subject"], failure["target"]) == ("alice", "rucio")
+        assert "credential" in failure["effect"]
 
 
 class _NoProviders:
