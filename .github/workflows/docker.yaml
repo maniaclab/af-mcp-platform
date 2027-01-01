@@ -45,8 +45,11 @@ jobs:
         id: meta-broker
         with:
           images: ghcr.io/maniaclab/af-mcp-platform-broker
+          # No latest tag: deployments pin a version tag or a digest. The
+          # action's default (latest=auto) would add one on each semver tag.
+          flavor: |
+            latest=false
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
@@ -71,6 +74,9 @@ jobs:
           build-args: |
             SETUPTOOLS_SCM_PRETEND_VERSION_FOR_AF_MCP_BROKER=${{ steps.version.outputs.version }}
           pull: true
+          # An SPDX SBOM attestation in the image index, next to BuildKit's
+          # provenance; the signed provenance below covers the index digest.
+          sbom: true
 
       # Pushed to the registry next to the image, so `gh attestation verify
       # oci://...` finds it. create-storage-record is off because it needs the
@@ -114,8 +120,11 @@ jobs:
         id: meta-portal
         with:
           images: ghcr.io/maniaclab/af-mcp-platform-portal
+          # No latest tag: deployments pin a version tag or a digest. The
+          # action's default (latest=auto) would add one on each semver tag.
+          flavor: |
+            latest=false
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
@@ -140,6 +149,9 @@ jobs:
           build-args: |
             PUBLIC_APP_VERSION=${{ steps.version.outputs.version }}
           pull: true
+          # An SPDX SBOM attestation in the image index, next to BuildKit's
+          # provenance; the signed provenance below covers the index digest.
+          sbom: true
 
       # Pushed to the registry next to the image, so `gh attestation verify
       # oci://...` finds it. create-storage-record is off because it needs the
