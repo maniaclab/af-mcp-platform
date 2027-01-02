@@ -13,6 +13,19 @@ the project follows [Semantic Versioning](https://semver.org/). Before 1.0.0,
 a minor release can contain breaking changes; each one is marked
 **BREAKING**.
 
+## [0.24.1](https://github.com/maniaclab/af-mcp-platform/compare/v0.24.0...v0.24.1) - 2027-01-01
+
+### Security
+
+- Keep query strings out of the portal's nginx access log. The OIDC
+  callback's `code` and `state`, and `/v1/oauth/authorize`'s `state` and
+  `code_challenge`, no longer reach the request path or Referer fields; the
+  line keeps the `combined` field layout, so existing parsers still read it.
+  The nginx error log still carries them, so a log shipper has to redact
+  error lines; see
+  [Process and portal log lines](observability.md#process-and-portal-log-lines)
+  (!792)
+
 ## [0.24.0](https://github.com/maniaclab/af-mcp-platform/compare/v0.23.0...v0.24.0) - 2027-01-01
 
 ### Added
