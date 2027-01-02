@@ -13,6 +13,8 @@ map "$http_user_agent $status" $loggable {
 # credentials in their query strings, and every asset the callback page loads
 # repeats that URL as its Referer. Pod logs reach `kubectl logs`, node files and
 # log shippers, so the access log records each without its query string.
+# The error log's format is fixed: its request: and referrer: fields keep the
+# query string, so shippers still redact error lines.
 # $request_uri is the path the client sent; $uri is not used because try_files
 # and index rewrite it (every SPA route would log as /index.html).
 map $request_uri $request_path {
