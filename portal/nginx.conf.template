@@ -9,6 +9,33 @@ map "$http_user_agent $status" $loggable {
     default 1;
 }
 
+# The OIDC callback (/callback/?code=…&state=…) and /v1/oauth/authorize carry
+# credentials in their query strings, and every asset the callback page loads
+# repeats that URL as its Referer. Pod logs reach `kubectl logs`, node files and
+# log shippers, so the access log records each without its query string.
+# The error log's format is fixed: its request: and referrer: fields keep the
+# query string, so shippers still redact error lines.
+# $request_uri is the path the client sent; $uri is not used because try_files
+# and index rewrite it (every SPA route would log as /index.html).
+map $request_uri $request_path {
+    "~^(?<path>[^?]*)" $path;
+}
+
+# combined logs a missing Referer as "-"; the exact "" entry wins over the
+# regex, which would log it as "".
+map $http_referer $referer_no_query {
+    ""                 "-";
+    "~^(?<base>[^?]*)" $base;
+}
+
+# nginx's `combined` with $request and $http_referer replaced by the
+# query-free values above; the field layout is unchanged, so parsers written
+# for `combined` still read it.
+log_format combined_no_query
+    '$remote_addr - $remote_user [$time_local] '
+    '"$request_method $request_path $server_protocol" $status $body_bytes_sent '
+    '"$referer_no_query" "$http_user_agent"';
+
 server {
     listen 8081;
     server_name _;
@@ -28,8 +55,9 @@ server {
     index index.html;
 
     # /var/log/nginx/access.log is the base image's symlink to stdout; naming
-    # it here only adds the probe filter above to the image's default.
-    access_log /var/log/nginx/access.log combined if=$loggable;
+    # it here only adds the probe filter and the query-free format above to
+    # the image's default.
+    access_log /var/log/nginx/access.log combined_no_query if=$loggable;
 
     # Gzip compression
     gzip on;

@@ -631,11 +631,18 @@ lines on `fastmcp.server.server` appear only for an unexpected exception, at
 (not found, not linked, refused) logs no such line; its `audit` line records
 the failure with `outcome=error`.
 
-The portal's nginx writes its standard access log, without two kinds of line:
-a successful kubelet probe (user agent `kube-probe/*` answered 2xx or 3xx; a
-failing probe is still logged), and the `[error] open() failed` line for the
-favicon the portal does not ship (the request is still answered 404 and
-access-logged).
+The portal's nginx writes its access log in nginx's `combined` layout, with
+the query string removed from the request path and from the Referer: the OIDC
+callback's `code` and `state`, and `/v1/oauth/authorize`'s `state` and
+`code_challenge`, are not in the access log. Parsers written for `combined`
+read it unchanged. nginx's error log has a fixed format: its `request:` and
+`referrer:` fields still carry the full query string. An asset that fails to
+load from the callback page (for example, an `open() failed` 404 after a
+deploy) logs the callback URL with its `code` and `state` as `referrer:`, so a
+log shipper still redacts the error log. Two kinds of line are left out: a
+successful kubelet probe (user agent `kube-probe/*` answered 2xx or 3xx; a
+failing probe is still logged), and the `[error] open() failed` line for the favicon the portal does
+not ship (the request is still answered 404 and access-logged).
 
 ### 🔧 Finding rate-limit refusals
 
